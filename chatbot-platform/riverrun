@@ -17,6 +17,7 @@
 #   ./riverrun db-roles    un usuario de PostgreSQL por servicio (lo hacen solos install, update y restore)
 #   ./riverrun admin-password [correo]   recupera el acceso del superadministrador: contraseña nueva y sesiones cerradas
 #   ./riverrun plan-unico  deja un solo plan: 5,000 MXN + IVA al mes y 270 USD (privado; --usd-publico lo publica)
+#   ./riverrun domain <dominio|nip.io|sslip.io>   cambia el dominio (nip.io: provisional con la IP del servidor; --no-restart)
 #   ./riverrun keys        muestra las llaves que hay que guardar fuera del servidor (solo en una terminal; --stdout)
 #   sudo ./riverrun harden firewall (también para lo que publica Docker), SSH solo con llave, fail2ban y actualizaciones
 #                          automáticas (Debian, Ubuntu, Fedora, AlmaLinux, Rocky, RHEL; --yes, --skip-firewall, --skip-ssh; HARDEN_ALLOW_PORTS="8080,…")
@@ -26,7 +27,8 @@
 #   RIVERRUN_OBSERVE_SECONDS  tiempo que la versión nueva se observa antes de dar por buena (120; 0 = no observar)
 # Opciones de install (o variables de entorno, para instalar sin preguntas):
 #   --non-interactive  --no-start
-#   RIVERRUN_DOMAIN  RIVERRUN_ADMIN_EMAIL  RIVERRUN_ADMIN_PASSWORD  OPENROUTER_API_KEY  SMTP_URL
+#   --nip-io | --sslip-io   sin dominio propio: usa <IP-del-servidor>.nip.io (o sslip.io) con HTTPS, para probar
+#   RIVERRUN_DOMAIN (o nip.io / sslip.io)  RIVERRUN_PUBLIC_IP (si no se detecta sola)  RIVERRUN_ADMIN_EMAIL  RIVERRUN_ADMIN_PASSWORD  OPENROUTER_API_KEY  SMTP_URL
 set -Eeuo pipefail
 
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -650,9 +652,98 @@ cmd_keys() {
   return 0
 }
 
+# ------------------------------------------------------------------ dominio
+# Dominio provisional sin comprar uno: nip.io y sslip.io responden con la IP que va en el nombre
+# (203-0-113-10.nip.io → 203.0.113.10), así que Caddy puede sacar un certificado HTTPS real para esa dirección.
+is_ip_domain() { [[ "${1,,}" =~ \.(nip|sslip)\.io$ ]]; }
+# Nombre de dominio válido (letras, números, guiones y puntos): lo que va en DOMAIN termina en el Caddyfile.
+valid_domain() { [[ ! "$1" =~ ^[0-9.]+$ && "${#1}" -le 253 && "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; }
+# IPv4 pública: sin rangos privados, locales ni compartidos (nip.io con una IP privada no se alcanza desde internet).
+valid_public_ipv4() {
+  local o='(0|[1-9][0-9]{0,2})'
+  [[ "$1" =~ ^$o\.$o\.$o\.$o$ ]] || return 1
+  local a=$((10#${BASH_REMATCH[1]})) b=$((10#${BASH_REMATCH[2]})) c=$((10#${BASH_REMATCH[3]})) d=$((10#${BASH_REMATCH[4]}))
+  (( a <= 255 && b <= 255 && c <= 255 && d <= 255 )) || return 1
+  (( a == 0 || a == 10 || a == 127 || a >= 224 )) && return 1
+  (( a == 169 && b == 254 )) && return 1
+  (( a == 172 && b >= 16 && b <= 31 )) && return 1
+  (( a == 192 && b == 168 )) && return 1
+  (( a == 100 && b >= 64 && b <= 127 )) && return 1
+  return 0
+}
+# IP pública de este servidor: RIVERRUN_PUBLIC_IP si se da; si no, la Reserved IP del Droplet (no cambia al recrearlo),
+# la IP propia del Droplet (metadatos de DigitalOcean) o la que ven ipify/ifconfig.me desde afuera. Solo se manda la
+# petición; no se envía ningún dato del negocio.
+public_ipv4() {
+  local ip url md=http://169.254.169.254/metadata/v1
+  if [[ -n "${RIVERRUN_PUBLIC_IP:-}" ]]; then valid_public_ipv4 "$RIVERRUN_PUBLIC_IP" && { echo "$RIVERRUN_PUBLIC_IP"; return 0; }; return 1; fi
+  command -v curl >/dev/null 2>&1 || return 1
+  if [[ -z "${RIVERRUN_IP_URLS:-}" && "$(curl -fsS --connect-timeout 2 --max-time 5 "$md/reserved_ip/ipv4/active" 2>/dev/null || true)" == "true" ]]; then
+    ip="$(curl -fsS --connect-timeout 2 --max-time 5 "$md/reserved_ip/ipv4/ip_address" 2>/dev/null | tr -d '[:space:]' || true)"
+    valid_public_ipv4 "$ip" && { echo "$ip"; return 0; }
+  fi
+  for url in ${RIVERRUN_IP_URLS:-http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address https://api.ipify.org https://ifconfig.me/ip}; do
+    ip="$(curl -fsS --connect-timeout 2 --max-time 5 "$url" 2>/dev/null | tr -d '[:space:]')" || continue
+    valid_public_ipv4 "$ip" && { echo "$ip"; return 0; }
+  done
+  return 1
+}
+# "nip.io" o "sslip.io" se completan con la IP pública (203-0-113-10.nip.io); cualquier otro dominio queda igual.
+expand_ip_domain() {
+  local d="${1,,}" ip
+  case "$d" in nip.io|sslip.io) ;; *) printf '%s' "$d"; return 0 ;; esac
+  ip="$(public_ipv4)" || die "No se pudo averiguar la IP pública de este servidor. Escríbela tú: RIVERRUN_PUBLIC_IP=203.0.113.10 ./riverrun …"
+  printf '%s.%s' "${ip//./-}" "$d"
+}
+# Deja .env listo para un dominio (vacío = solo en este servidor, sin HTTPS).
+apply_domain() {
+  local domain="$1" old mail; old="$(env_get DOMAIN)"; mail="$(env_get MAIL_FROM)"
+  if [[ -z "$domain" ]]; then
+    env_set SECURE_COOKIES false; env_set COMPOSE_PROFILES ""; env_set DOMAIN "localhost"; env_set PUBLIC_BASE_URL "http://127.0.0.1:3000"
+    return 0
+  fi
+  env_set DOMAIN "$domain"; env_set SECURE_COOKIES true; env_set COMPOSE_PROFILES https; env_set PUBLIC_BASE_URL "https://$domain"
+  # El remitente solo se cambia si es el de ejemplo o el del dominio anterior: uno ya verificado en Resend se respeta.
+  # Con nip.io/sslip.io no se pone: nadie puede verificar esos dominios en un proveedor de correo.
+  if ! is_ip_domain "$domain" && [[ -z "$mail" || "$mail" == *@tudominio.com* || ( -n "$old" && ( "$mail" == *"@$old>"* || "$mail" == *"@$old" ) ) ]]; then
+    env_set MAIL_FROM "Riverrun <no-responder@$domain>"
+  fi
+}
+# Qué sirve y qué no con un dominio provisional, y cómo pasar al definitivo.
+ip_domain_notes() {
+  local domain="$1" other=sslip.io; [[ "${domain,,}" == *.sslip.io ]] && other=nip.io
+  warn "Dominio provisional: https://$domain (apunta a la IP de este servidor; no es tuyo ni lo compraste)."
+  say "  Sirve para probar el panel, el chat web, Telegram y las redes con HTTPS."
+  say "  No sirve para el correo: Resend, el correo entrante y las campañas piden un dominio propio verificado."
+  say "  Tampoco para clientes reales: Turnstile, los dominios de marca y los avisos legales deben ir con tu dominio."
+  say "  Si cambia la IP del servidor, cambia la dirección (usa una Reserved IP de DigitalOcean)."
+  say "  Si no sale el certificado (mucha gente comparte ese servicio y Let's Encrypt pone límites): ./riverrun domain $other"
+  say "  Cuando compres tu dominio: apunta su registro A a esta IP y corre ./riverrun domain app.tumarca.com"
+}
+# ./riverrun domain <dominio|nip.io|sslip.io> [--no-restart]: cambia el dominio de una instalación que ya existe.
+cmd_domain() {
+  local new="" restart=1 a old
+  for a in "$@"; do case "$a" in --no-restart) restart=0 ;; -*) die "Opción desconocida: $a" ;; *) [[ -z "$new" ]] || die "Escribe un solo dominio."; new="$a" ;; esac; done
+  [[ -n "$new" ]] || die "Falta el dominio. Ejemplos: ./riverrun domain app.tumarca.com  ·  ./riverrun domain nip.io (provisional)"
+  [[ -f "$ENV_FILE" ]] || die "No hay .env: primero instala con ./riverrun install"
+  new="$(expand_ip_domain "$new")" || exit 1
+  valid_domain "$new" || die "\"$new\" no es un dominio válido (ejemplo: app.tumarca.com)."
+  old="$(env_get DOMAIN)"
+  apply_domain "$new"
+  if [[ "$old" == "$new" ]]; then ok "El dominio ya es $new (revisados PUBLIC_BASE_URL, HTTPS y cookies seguras)"
+  else ok "Dominio: ${old:-ninguno} → $new (PUBLIC_BASE_URL=https://$new)"; fi
+  if is_ip_domain "$new"; then ip_domain_notes "$new"
+  else say "Antes de seguir, el registro A de $new debe apuntar a la IP de este servidor (el certificado se pide al reiniciar)."; fi
+  if [[ -n "$old" && "$old" != "localhost" && "$old" != "$new" ]]; then
+    warn "Los canales conectados con $old (Telegram, redes, webhooks) siguen avisando a esa dirección: vuelve a conectarlos en el panel."
+  fi
+  if (( restart )); then cmd_restart; else say "Para aplicarlo: ./riverrun restart"; fi
+}
+
 cmd_install() {
   INTERACTIVE=1; START=1
-  for a in "$@"; do case "$a" in --non-interactive) INTERACTIVE=0 ;; --no-start) START=0 ;; *) die "Opción desconocida: $a" ;; esac; done
+  local ipdns=""
+  for a in "$@"; do case "$a" in --non-interactive) INTERACTIVE=0 ;; --no-start) START=0 ;; --nip-io) ipdns=nip.io ;; --sslip-io) ipdns=sslip.io ;; *) die "Opción desconocida: $a" ;; esac; done
   [[ -t 0 ]] || INTERACTIVE=0
   say "${B}Instalación de Riverrun${N}"; say
 
@@ -690,11 +781,24 @@ cmd_install() {
 
   # Datos del negocio
   local domain email pass
-  domain="${RIVERRUN_DOMAIN:-$(env_get DOMAIN)}"; [[ "$domain" == "chatbot.tudominio.com" ]] && domain=""
-  if [[ -z "${RIVERRUN_DOMAIN:-}" && "$NEW" == "1" && "$INTERACTIVE" == "1" ]]; then
+  domain="${ipdns:-${RIVERRUN_DOMAIN:-$(env_get DOMAIN)}}"; [[ "$domain" == "chatbot.tudominio.com" || "$domain" == "localhost" ]] && domain=""
+  # --nip-io no reemplaza en silencio un dominio propio que ya está en uso (o que se pidió con RIVERRUN_DOMAIN).
+  if [[ -n "$ipdns" ]]; then
+    local cur_dom="${RIVERRUN_DOMAIN:-$(env_get DOMAIN)}"
+    if [[ -n "$cur_dom" && "$cur_dom" != localhost && "$cur_dom" != chatbot.tudominio.com && "${cur_dom,,}" != nip.io && "${cur_dom,,}" != sslip.io ]] && ! is_ip_domain "$cur_dom"; then
+      die "Ya hay un dominio ($cur_dom): --nip-io no lo reemplaza. Si de verdad quieres el provisional: ./riverrun domain $ipdns"
+    fi
+  fi
+  if [[ -z "$ipdns" && -z "${RIVERRUN_DOMAIN:-}" && "$NEW" == "1" && "$INTERACTIVE" == "1" ]]; then
     say; say "Dominio (ej. bot.minegocio.com): necesario para HTTPS, Telegram, Instagram, Messenger y el chat web."
     say "Apúntalo antes (registro DNS tipo A) a la IP de este servidor. Déjalo vacío para probar solo en este servidor."
+    say "¿Aún no tienes dominio? Escribe nip.io y se usa uno provisional con la IP de este servidor (cámbialo después con ./riverrun domain)."
     domain="$(ask 'Dominio' "$domain")"
+  fi
+  if [[ -n "$domain" ]]; then
+    domain="$(expand_ip_domain "$domain")" || exit 1
+    valid_domain "$domain" || die "\"$domain\" no es un dominio válido (ejemplo: app.tumarca.com, o nip.io para uno provisional)."
+    is_ip_domain "$domain" && ok "Dominio provisional: $domain"
   fi
   email="${RIVERRUN_ADMIN_EMAIL:-$(env_get ADMIN_USER)}"; [[ "$email" == "tu@correo.com" ]] && email=""
   if [[ -z "${RIVERRUN_ADMIN_EMAIL:-}" && ( "$NEW" == "1" || -z "$email" ) ]]; then email="$(ask 'Tu correo (será el usuario administrador)' "$email")"; fi
@@ -714,12 +818,7 @@ cmd_install() {
     if [[ -n "$current" && -z "$pass" ]]; then shown="$current"; fi
   fi
 
-  if [[ -n "$domain" ]]; then
-    env_set DOMAIN "$domain"; env_set SECURE_COOKIES true; env_set COMPOSE_PROFILES https
-    env_set PUBLIC_BASE_URL "https://$domain"; env_set MAIL_FROM "Riverrun <no-responder@$domain>"
-  else
-    env_set SECURE_COOKIES false; env_set COMPOSE_PROFILES ""; env_set DOMAIN "localhost"; env_set PUBLIC_BASE_URL "http://127.0.0.1:3000"
-  fi
+  apply_domain "$domain"
 
   local key="${OPENROUTER_API_KEY:-$(env_get OPENROUTER_API_KEY)}"
   if [[ -z "$key" && "$NEW" == "1" && "$INTERACTIVE" == "1" ]]; then
@@ -747,6 +846,7 @@ cmd_install() {
 
   if (( ! START )); then
     say; ok "Listo (sin iniciar: usaste --no-start). Para arrancar: ./riverrun restart"
+    if [[ -n "$domain" ]] && is_ip_domain "$domain"; then ip_domain_notes "$domain"; fi
     if [[ -n "$shown" && -t 1 ]]; then say "  Contraseña generada del administrador: ${B}$shown${N}"
     elif [[ -n "$shown" ]]; then say "  Contraseña generada del administrador: en .env (ADMIN_PASSWORD); no se muestra porque la salida no es una terminal."; fi
     return 0
@@ -785,7 +885,8 @@ cmd_install() {
   say "${B}Endurece el servidor${N} (firewall, SSH solo con llave, fail2ban, actualizaciones): sudo ./riverrun harden"
   say
   [[ "$(app_url)" == http://127.0.0.1* ]] && say "Para abrir el panel desde tu computadora: ssh -L 3000:127.0.0.1:3000 usuario@este-servidor  →  http://localhost:3000"
-  [[ -n "$domain" ]] && say "Recuerda abrir los puertos 80 y 443 del servidor y apuntar $domain a esta IP."
+  if [[ -n "$domain" ]] && is_ip_domain "$domain"; then say "Recuerda abrir los puertos 80 y 443 del servidor."; ip_domain_notes "$domain"
+  elif [[ -n "$domain" ]]; then say "Recuerda abrir los puertos 80 y 443 del servidor y apuntar $domain a esta IP."; fi
   [[ -z "$(env_get OPENROUTER_API_KEY)" ]] && warn "Falta OPENROUTER_API_KEY en .env: sin ella el asistente no responde. Después: ./riverrun restart"
   say "Otros comandos: ./riverrun status · update · backup · restore · logs"
 }
@@ -1384,6 +1485,7 @@ cmd_preflight() {
   local domain mode evo_img
   domain="$(env_get DOMAIN)"; mode="$(env_get OUTBOUND_MODE)"
   if [[ -z "$domain" || "$domain" == "localhost" ]]; then pf_warn "Sin dominio público (DOMAIN=${domain:-vacío}): todavía no es un servidor de producción."
+  elif is_ip_domain "$domain"; then pf_warn "Dominio provisional ($domain): sirve para probar, no para clientes ni para correo. Con tu dominio: ./riverrun domain app.tumarca.com"
   else pf_ok "Dominio: $domain"; fi
   if [[ "$mode" == "sandbox" ]]; then pf_warn "OUTBOUND_MODE=sandbox: los envíos reales están bloqueados (correcto en pruebas; en producción debe ser live)."
   else pf_ok "Envíos reales habilitados (OUTBOUND_MODE=${mode:-live})"; fi
@@ -1452,6 +1554,7 @@ case "${1:-help}" in
   plan-unico) shift; cmd_single_plan "$@" ;;
   keys) shift; cmd_keys "$@" ;;
   harden) shift; cmd_harden "$@" ;;
+  domain) shift; cmd_domain "$@" ;;
   preflight) shift; cmd_preflight "$@" ;;
   semantic) shift; cmd_semantic "$@" ;;
   help|-h|--help) usage ;;

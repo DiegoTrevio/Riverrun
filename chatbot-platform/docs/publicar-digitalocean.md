@@ -11,7 +11,7 @@ El detalle de cada pieza está en [produccion.md](produccion.md); aquí va solo 
 | Qué | Para qué | Dónde |
 |---|---|---|
 | Cuenta de DigitalOcean con tarjeta | El servidor | digitalocean.com |
-| Un dominio (por ejemplo `tumarca.com`) | La dirección del panel y HTTPS (obligatorio para Telegram, Messenger, Instagram y el chat web) | Cualquier registrador |
+| Un dominio (por ejemplo `tumarca.com`) | La dirección del panel y HTTPS (obligatorio para Telegram, Messenger, Instagram y el chat web). Para probar sin comprarlo, ve [Sin dominio todavía](#sin-dominio-todavía-probar-con-nipio) | Cualquier registrador |
 | Llave de OpenRouter con saldo | La IA que contesta | openrouter.ai → Keys |
 | Cuenta de Resend con tu dominio verificado | Correos: verificación, recuperar contraseña y avisos | resend.com → Domains y API Keys |
 | Llaves de Cloudflare Turnstile (gratis) | Captcha del registro público; sin ellas el registro queda cerrado | dash.cloudflare.com → Turnstile |
@@ -40,6 +40,8 @@ en el [README](../README.md#facebook-e-instagram-con-un-botón-app-de-meta-de-la
    servidor, el dominio no cambia. Si la asignas, usa esa IP en el paso 2.
 
 ## 2. Apuntar el dominio (Tú)
+
+¿Todavía no tienes dominio? Sáltate este paso y sigue [Sin dominio todavía](#sin-dominio-todavía-probar-con-nipio).
 
 En el registrador de tu dominio (o en **Networking → Domains** de DigitalOcean si delegas el dominio ahí), crea un
 registro **A**:
@@ -72,6 +74,46 @@ El instalador:
 - Pregunta el correo saliente (`SMTP_URL`): **déjalo vacío** (Enter) y configúralo en el paso 4 con Resend.
 - Genera solo todas las contraseñas internas, levanta los servicios, pide el certificado HTTPS y al final imprime la
   dirección del panel, tu usuario y la **contraseña inicial**. Anótala.
+
+### Sin dominio todavía: probar con nip.io
+
+[nip.io](https://nip.io) es un servicio gratuito que contesta con la IP que va escrita en el nombre:
+`203-0-113-10.nip.io` lleva a `203.0.113.10`. Así el servidor tiene una dirección con HTTPS de verdad sin comprar nada
+ni tocar DNS. Instala con:
+
+```bash
+./riverrun install --nip-io
+```
+
+El instalador averigua la IP pública del Droplet y usa `<tu-IP-con-guiones>.nip.io` como dominio. Si no la encuentra,
+dásela tú: `RIVERRUN_PUBLIC_IP=203.0.113.10 ./riverrun install --nip-io`. También puedes escribir `nip.io` cuando
+pregunta el dominio.
+
+Sirve para probar el panel, el chat web, Telegram y las redes. **No sirve** para:
+
+- **Correo:** Resend (y cualquier proveedor) pide verificar un dominio propio, así que no hay correos de verificación,
+  recuperación de contraseña ni avisos, ni correo entrante ni campañas. El instalador deja la confirmación de correo
+  apagada mientras no haya correo.
+- **Clientes reales:** el registro público con Turnstile, los dominios de marca y los avisos de privacidad deben ir
+  con tu dominio. Usa nip.io solo para pruebas tuyas.
+
+Cuidados:
+
+- La dirección depende de la IP: si recreas el Droplet, cambia. Asígnale una **Reserved IP** (paso 1.4) antes de
+  instalar; el instalador la detecta y la usa en lugar de la IP propia del Droplet.
+- Mucha gente usa nip.io y Let's Encrypt pone límites de certificados. Si el panel no abre con HTTPS
+  (`./riverrun logs caddy` dice *rateLimited* o *too many certificates*), cambia al servicio gemelo
+  [sslip.io](https://sslip.io): `./riverrun domain sslip.io`.
+
+**Cuando compres tu dominio:** haz el [paso 2](#2-apuntar-el-dominio-tú) (registro A a la IP del Droplet) y luego:
+
+```bash
+./riverrun domain app.tumarca.com
+```
+
+Cambia `DOMAIN` y `PUBLIC_BASE_URL`, deja HTTPS encendido, pone el remitente de tu dominio si seguía el de ejemplo, y reinicia para que Caddy saque el certificado nuevo.
+Después vuelve a conectar en el panel los canales que conectaste con la dirección provisional (Telegram y las redes
+avisan a la dirección anterior) y sigue con el correo (paso 4).
 
 Guarda en tu gestor de contraseñas las llaves que imprime:
 
@@ -222,6 +264,7 @@ confirmar que los respaldos de Spaces sí se abren.
 
 | Qué ves | Qué hacer |
 |---|---|
+| El panel no abre con HTTPS con nip.io | Let's Encrypt llegó a su límite para ese servicio compartido: `./riverrun domain sslip.io`. |
 | El panel no abre con HTTPS después de instalar | El dominio todavía no apunta a la IP (paso 2), o los puertos 80 y 443 están cerrados por un firewall de DigitalOcean (*Networking → Firewalls*). Corrígelo y corre `./riverrun restart`; `./riverrun logs caddy` muestra por qué no salió el certificado. |
 | No llegan correos | `./riverrun preflight` dice si el servidor llega al puerto del correo. En Resend, revisa que el dominio esté verificado y que `MAIL_FROM` sea de ese dominio. |
 | El asistente no contesta | Revisa la llave y el saldo de OpenRouter; `./riverrun status` lo muestra. |
