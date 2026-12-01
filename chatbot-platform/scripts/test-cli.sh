@@ -612,6 +612,47 @@ ap="$(sed -n 's/^ADMIN_PASSWORD=//p' "$ins/.env" | tail -n 1)"
 [[ -n "$ap" ]] && ! grep -qF "$ap" "$work/out" && grep -q "no se muestra" "$work/out" || { cat "$work/out"; echo "ERROR: install imprimió la contraseña sin terminal"; exit 1; }
 ! grep -qF "$(sed -n 's/^SESSION_SECRET=//p' "$ins/.env" | tail -n 1)" "$work/out" || { echo "ERROR: install imprimió SESSION_SECRET"; exit 1; }
 
+echo "== dominio provisional: --nip-io arma <IP>.nip.io con HTTPS, sin remitente de correo, y domain pasa a uno real"
+nip="$work/nip"; mkdir -p "$nip"; cp "$here/riverrun" "$here/.env.example" "$nip/"
+printf '203.0.113.10\n' > "$work/ip-publica"; printf '10.0.0.5\n' > "$work/ip-privada"
+(cd "$nip" && RIVERRUN_IP_URLS="file://$work/ip-privada file://$work/ip-publica" RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx \
+  ./riverrun install --non-interactive --no-start --nip-io > "$work/out" 2>&1) || { cat "$work/out"; echo "ERROR: install --nip-io falló"; exit 1; }
+nget() { sed -n "s/^$1=//p" "$nip/.env" | tail -n 1; }
+[[ "$(nget DOMAIN)" == "203-0-113-10.nip.io" && "$(nget PUBLIC_BASE_URL)" == "https://203-0-113-10.nip.io" && "$(nget COMPOSE_PROFILES)" == "https" && "$(nget SECURE_COOKIES)" == "true" ]] \
+  || { cat "$nip/.env"; echo "ERROR: --nip-io no dejó el dominio con la IP pública (debía saltarse la privada)"; exit 1; }
+[[ "$(nget MAIL_FROM)" != *nip.io* ]] || { echo "ERROR: el remitente de correo no puede ser de nip.io"; exit 1; }
+grep -q "Dominio provisional" "$work/out" && grep -q "./riverrun domain sslip.io" "$work/out" && grep -q "Resend" "$work/out" \
+  || { cat "$work/out"; echo "ERROR: install --nip-io no explicó qué no sirve y cómo cambiar"; exit 1; }
+# Pasar al dominio comprado: DOMAIN, PUBLIC_BASE_URL y el remitente de ejemplo cambian; aviso de reconectar canales.
+(cd "$nip" && ./riverrun domain App.TuMarca.com --no-restart > "$work/out" 2>&1) || { cat "$work/out"; echo "ERROR: domain falló"; exit 1; }
+[[ "$(nget DOMAIN)" == "app.tumarca.com" && "$(nget PUBLIC_BASE_URL)" == "https://app.tumarca.com" && "$(nget MAIL_FROM)" == "Riverrun <no-responder@app.tumarca.com>" ]] \
+  || { cat "$nip/.env"; echo "ERROR: domain no pasó al dominio real"; exit 1; }
+grep -q "vuelve a conectarlos" "$work/out" || { cat "$work/out"; echo "ERROR: domain no avisó de reconectar canales"; exit 1; }
+# Un remitente propio (ya verificado en Resend) no se pisa al cambiar de dominio.
+sed -i 's/^MAIL_FROM=.*/MAIL_FROM=Mi Marca <hola@mimarca.mx>/' "$nip/.env"
+(cd "$nip" && ./riverrun domain otra.tumarca.com --no-restart > "$work/out" 2>&1) || { cat "$work/out"; echo "ERROR: domain falló"; exit 1; }
+[[ "$(nget MAIL_FROM)" == "Mi Marca <hola@mimarca.mx>" ]] || { echo "ERROR: domain pisó un remitente propio"; exit 1; }
+# sslip.io con la IP dada a mano; un dominio con caracteres raros (terminaría en el Caddyfile) se rechaza.
+(cd "$nip" && RIVERRUN_PUBLIC_IP=198.51.100.7 ./riverrun domain sslip.io --no-restart > "$work/out" 2>&1) && [[ "$(nget DOMAIN)" == "198-51-100-7.sslip.io" ]] \
+  || { cat "$work/out"; echo "ERROR: domain sslip.io con RIVERRUN_PUBLIC_IP"; exit 1; }
+for malo in 'mal dominio.com' 'x.com}' 'localhost' '203.0.113.10'; do
+  set +e; (cd "$nip" && ./riverrun domain "$malo" --no-restart > "$work/out" 2>&1); rc=$?; set -e
+  [[ "$rc" != 0 && "$(nget DOMAIN)" == "198-51-100-7.sslip.io" ]] && grep -q "no es un dominio válido" "$work/out" || { cat "$work/out"; echo "ERROR: domain aceptó \"$malo\""; exit 1; }
+done
+# Sin IP pública detectable: falla con instrucciones, sin tocar .env.
+set +e; (cd "$nip" && RIVERRUN_PUBLIC_IP=192.168.1.20 ./riverrun domain nip.io --no-restart > "$work/out" 2>&1); rc=$?; set -e
+[[ "$rc" != 0 && "$(nget DOMAIN)" == "198-51-100-7.sslip.io" ]] && grep -q "RIVERRUN_PUBLIC_IP=" "$work/out" && ! grep -q "Algo salió mal" "$work/out" \
+  || { cat "$work/out"; echo "ERROR: domain nip.io con IP privada debía fallar con instrucciones"; exit 1; }
+# Con un dominio propio ya puesto, install --nip-io no lo reemplaza en silencio.
+(cd "$nip" && ./riverrun domain app.tumarca.com --no-restart > /dev/null 2>&1)
+set +e; (cd "$nip" && RIVERRUN_PUBLIC_IP=203.0.113.10 ./riverrun install --non-interactive --no-start --nip-io > "$work/out" 2>&1); rc=$?; set -e
+[[ "$rc" != 0 && "$(nget DOMAIN)" == "app.tumarca.com" ]] && grep -q "no lo reemplaza" "$work/out" || { cat "$work/out"; echo "ERROR: install --nip-io pisó un dominio propio"; exit 1; }
+# Reinstalar una instalación sin dominio (DOMAIN=localhost) no la vuelve HTTPS para "localhost".
+loc="$work/loc"; mkdir -p "$loc"; cp "$here/riverrun" "$here/.env.example" "$loc/"
+(cd "$loc" && RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx ./riverrun install --non-interactive --no-start > /dev/null 2>&1 \
+  && RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx ./riverrun install --non-interactive --no-start > "$work/out" 2>&1) || { cat "$work/out"; echo "ERROR: reinstalar sin dominio falló"; exit 1; }
+[[ "$(sed -n 's/^COMPOSE_PROFILES=//p' "$loc/.env" | tail -n 1)" == "" ]] || { echo "ERROR: reinstalar sin dominio activó HTTPS para localhost"; exit 1; }
+
 echo "== harden: actualizaciones, fail2ban, SSH solo con llave y firewall que también cubre a Docker"
 hd="$work/harden"; mkdir -p "$hd/bin" "$hd/root/etc/ssh" "$hd/root/etc/ufw" "$hd/root/root/.ssh"
 HLOG="$hd/log"; export HLOG; : > "$HLOG"
