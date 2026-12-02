@@ -29,7 +29,7 @@ const deliver = (body: Record<string, unknown>) => {
 };
 /** Conecta un número de WhatsApp desde "Redes sociales" y devuelve la red y el perfil usado. */
 async function connectWhatsapp(zid: string, onboarding: 'api' | 'business_app') {
-  const r = await owner('POST', '/api/social-accounts/connect', { platform: 'whatsapp', chatbot_id: h.botId, onboarding });
+  const r = await owner('POST', '/api/social-accounts/connect', { platform: 'whatsapp', chatbot_id: h.botId, onboarding, accept_meta_billing: true });
   assert.equal(r.statusCode, 200, r.body);
   const q = lastConnect().query;
   const profileId = q.get('profileId')!;

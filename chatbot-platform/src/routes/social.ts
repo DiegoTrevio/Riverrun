@@ -14,7 +14,10 @@ import {
 import { ZernioBusyError, zernioBudgetStatus } from '../channels/zernio-budget.js';
 import { accountProfile } from '../channels/zernio-connect.js';
 import { createTemplate, deleteTemplate, listTemplates, registerWhatsappPin, syncTemplates, TemplateInputSchema } from '../channels/zernio-templates.js';
+import { META_WHATSAPP_BILLING, recordWhatsappBillingAcceptance, whatsappBillingAcceptedAt } from '../billing/whatsapp-meta.js';
 import { config } from '../config.js';
+import { visitorLang } from '../locale.js';
+import { whatsappBillingNotice } from './whatsapp-billing-page.js';
 import { query } from '../db.js';
 import { logEvent } from '../logs.js';
 import * as store from '../store/index.js';
@@ -42,6 +45,9 @@ async function viaZernio<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Lo que ve quien intenta conectar WhatsApp sin aceptar el aviso (el panel siempre lo pide antes). */
+const WHATSAPP_BILLING_REQUIRED = 'Para conectar WhatsApp acepta el aviso: Meta cobra los mensajes de WhatsApp a la tarjeta de tu negocio.';
+
 const idParam = (req: any) => parse(z.object({ id: z.string().uuid() }), req.params).id;
 
 /** El agente elegido debe ser del mismo negocio. */
@@ -59,8 +65,12 @@ export async function socialRoutes(api: FastifyInstance) {
 
   api.get('/api/social-accounts', admins, async (req: any) => {
     const accountId = await targetAccount(req.user, req.query?.account_id);
-    const [accounts, limits, usage] = await Promise.all([listSocialAccounts(accountId), effectiveLimits(accountId), usageOf(accountId)]);
-    return { accounts, meta_direct: metaConnectEnabled(), limit: { used: usage.social_accounts, max: limits.limits.social_accounts ?? null } };
+    const [accounts, limits, usage, accepted] = await Promise.all([listSocialAccounts(accountId), effectiveLimits(accountId), usageOf(accountId), whatsappBillingAcceptedAt(accountId)]);
+    return {
+      accounts, meta_direct: metaConnectEnabled(), limit: { used: usage.social_accounts, max: limits.limits.social_accounts ?? null },
+      // Aviso antes de conectar WhatsApp: Meta cobra los mensajes a la tarjeta del negocio.
+      whatsapp_billing: { ...META_WHATSAPP_BILLING, accepted_at: accepted },
+    };
   });
 
   /**
@@ -74,6 +84,8 @@ export async function socialRoutes(api: FastifyInstance) {
       platform: z.string().max(40), chatbot_id: z.string().uuid().nullable().optional(), reconnect: z.string().uuid().optional(), account_id: z.string().uuid().optional(),
       /** WhatsApp: business_app = seguir usando la app WhatsApp Business en el teléfono; api = solo por la plataforma. */
       onboarding: z.enum(['api', 'business_app']).optional(),
+      /** WhatsApp: el negocio aceptó que Meta le cobra los mensajes a su tarjeta (obligatorio al conectar un número). */
+      accept_meta_billing: z.boolean().optional(),
     }), req.body ?? {});
     const accountId = await targetAccount(req.user, b.account_id ?? req.query?.account_id);
     await checkBot(req.user, accountId, b.chatbot_id);
@@ -101,6 +113,10 @@ export async function socialRoutes(api: FastifyInstance) {
         channelId = ch.id;
       }
       return { kind: 'channel', channel_id: channelId };
+    }
+    if (network.id === 'whatsapp' && !b.reconnect) {
+      if (b.accept_meta_billing !== true) throw new HttpError(400, WHATSAPP_BILLING_REQUIRED);
+      await recordWhatsappBillingAcceptance(accountId, req.user.id, 'panel');
     }
     const { token } = await viaZernio(() => createConnectSession(accountId, network.id, { kind: 'panel', chatbotId: b.chatbot_id ?? null, userId: req.user.id, reconnect: b.reconnect, onboarding: b.onboarding }));
     const session = (await connectSession(token))!;
@@ -271,19 +287,48 @@ export async function socialPublicRoutes(app: FastifyInstance) {
     return reply.redirect(`${config.publicBaseUrl}/#/redes?zernio=${code}`);
   });
 
-  /** Enlace que el administrador le manda al cliente: lo lleva directo a autorizar su red, sin iniciar sesión. */
-  app.get('/conectar-red/:token', async (req: any, reply) => {
-    if (await limited(ipLimitKey('zernio-link', req.ip), 30, 60_000)) return page(reply, 429, 'Demasiadas visitas', 'Intenta de nuevo en un minuto.');
-    const token = String(req.params.token);
-    const session = await connectSession(token);
-    if (!session || session.kind !== 'link' || session.used_at) return page(reply, 404, ...LINK_RESULT.invalid);
-    if (!session.fresh) return page(reply, 410, ...LINK_RESULT.expired);
-    if (!zernioEnabled()) return page(reply, 503, 'No disponible por ahora', 'Las redes sociales no están activas en este momento. Inténtalo más tarde.');
-    try {
-      return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').redirect(await connectAuthUrl(session, token));
-    } catch (e: any) {
-      await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo abrir el enlace de conexión: ${e?.message ?? e}`, accountId: session.account_id });
-      return page(reply, 502, ...LINK_RESULT.error);
-    }
+  /**
+   * Enlace que el administrador le manda al cliente: lo lleva directo a autorizar su red, sin iniciar sesión. Con
+   * WhatsApp primero ve el aviso del cobro de Meta y lo acepta (formulario a esta misma dirección).
+   */
+  await app.register(async (scope) => {
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 1024 },
+      (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(String(body)))));
+    const openLink = async (req: any, reply: FastifyReply) => {
+      if (await limited(ipLimitKey('zernio-link', req.ip), 30, 60_000)) return { session: null, sent: page(reply, 429, 'Demasiadas visitas', 'Intenta de nuevo en un minuto.') };
+      const token = String(req.params.token);
+      const session = await connectSession(token);
+      if (!session || session.kind !== 'link' || session.used_at) return { session: null, sent: page(reply, 404, ...LINK_RESULT.invalid) };
+      if (!session.fresh) return { session: null, sent: page(reply, 410, ...LINK_RESULT.expired) };
+      if (!zernioEnabled()) return { session: null, sent: page(reply, 503, 'No disponible por ahora', 'Las redes sociales no están activas en este momento. Inténtalo más tarde.') };
+      return { session, token, sent: null };
+    };
+    const toZernio = async (reply: FastifyReply, session: NonNullable<Awaited<ReturnType<typeof connectSession>>>, token: string) => {
+      try {
+        return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').redirect(await connectAuthUrl(session, token));
+      } catch (e: any) {
+        await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo abrir el enlace de conexión: ${e?.message ?? e}`, accountId: session.account_id });
+        return page(reply, 502, ...LINK_RESULT.error);
+      }
+    };
+    const notice = (req: any, reply: FastifyReply, code: number, missing = false) =>
+      reply.code(code).header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8')
+        .send(whatsappBillingNotice(visitorLang(req), { missing }));
+
+    scope.get('/conectar-red/:token', async (req: any, reply) => {
+      const { session, token, sent } = await openLink(req, reply);
+      if (!session) return sent;
+      if (session.platform === 'whatsapp') return notice(req, reply, 200);
+      return toZernio(reply, session, token!);
+    });
+
+    scope.post('/conectar-red/:token', async (req: any, reply) => {
+      const { session, token, sent } = await openLink(req, reply);
+      if (!session) return sent;
+      if (session.platform !== 'whatsapp') return toZernio(reply, session, token!);
+      if (req.body?.accept !== '1') return notice(req, reply, 400, true);
+      await recordWhatsappBillingAcceptance(session.account_id, null, 'link');
+      return toZernio(reply, session, token!);
+    });
   });
 }

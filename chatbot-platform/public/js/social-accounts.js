@@ -35,24 +35,48 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
   const byId = Object.fromEntries(networks.map((n) => [n.id, n]));
 
   /**
-   * WhatsApp oficial, guiado: qué se necesita y si el número sigue en la app WhatsApp Business del teléfono
-   * (coexistencia). Devuelve la opción elegida, o null si se canceló.
+   * Aviso del cobro de WhatsApp: Meta cobra los mensajes directo a la tarjeta del negocio (en su cuenta de WhatsApp
+   * Business). Precios de lista que manda el servidor; el negocio marca que lo entiende antes de conectar.
+   */
+  const billing = data.whatsapp_billing;
+  const COUNTRY = { MX: 'México', US: 'Estados Unidos' };
+  const usd = (n) => h('span', { translate: 'no' }, `$${n} USD`);
+  const billingNotice = (check) => h('section', { class: 'banner warn', 'aria-labelledby': 'wa-billing-title' },
+    h('strong', { id: 'wa-billing-title' }, 'Meta cobra los mensajes de WhatsApp a tu tarjeta'),
+    h('p', { class: 'small' }, 'Meta cobra los mensajes de WhatsApp directamente a la tarjeta que tu negocio tenga en su cuenta de WhatsApp Business (en Meta). Es un cobro aparte de tu plan y no lo cobramos nosotros.'),
+    h('table', { class: 'small' },
+      h('caption', {}, 'Precio aproximado por mensaje entregado, según el país de tu cliente'),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'País'), h('th', { scope: 'col' }, 'Promoción'), h('th', { scope: 'col' }, 'Avisos y seguimiento'))),
+      h('tbody', {}, billing.markets.map((m) => h('tr', {}, h('td', {}, COUNTRY[m.country] || m.country), h('td', {}, usd(m.marketing)), h('td', {}, usd(m.utility)))))),
+    h('p', { class: 'small' }, `Las primeras ${billing.free_service_per_month.toLocaleString()} respuestas de cada mes dentro de las 24 horas desde el último mensaje de tu cliente no se cobran (por número). Sin una tarjeta válida en Meta, WhatsApp deja de enviar tus plantillas y, después de las respuestas gratis, también tus respuestas.`),
+    h('p', { class: 'small' },
+      h('a', { href: billing.rates_url, target: '_blank', rel: 'noopener noreferrer' }, 'Precios oficiales de Meta'), ' · ',
+      h('a', { href: billing.payment_url, target: '_blank', rel: 'noopener noreferrer' }, 'Poner tu tarjeta en Meta')),
+    h('label', { class: 'check', style: 'align-items:flex-start' }, check, h('span', {}, 'Entiendo y acepto que Meta cobra estos mensajes a la tarjeta de mi negocio.')));
+
+  /**
+   * WhatsApp oficial, guiado: qué se necesita, el aviso del cobro de Meta y si el número sigue en la app WhatsApp
+   * Business del teléfono (coexistencia). Devuelve la opción elegida, o null si se canceló.
    */
   const whatsappSteps = async () => {
     const choice = { onboarding: 'business_app' };
     const option = (value, title, help) => h('label', { class: 'check', style: 'align-items:flex-start;margin:8px 0' },
       h('input', { type: 'radio', name: 'wa-onboarding', value, checked: choice.onboarding === value, onchange: () => (choice.onboarding = value) }),
       h('span', {}, h('strong', {}, title), h('br'), h('span', { class: 'small muted' }, help)));
+    const accept = h('input', { type: 'checkbox', required: true, name: 'wa-billing' });
     const ok = await dialog('Conectar WhatsApp Business (API oficial)', h('div', {},
       h('p', {}, 'Vas a iniciar sesión con Facebook y elegir tu número. Ten a la mano:'),
       h('ul', { class: 'small' },
         h('li', {}, 'El celular con el número, para recibir el código de verificación.'),
         h('li', {}, 'Acceso de administrador a la cuenta de Meta Business de tu negocio (o se crea una en el proceso).'),
+        h('li', {}, 'Una tarjeta para pagarle a Meta los mensajes (se pone en tu cuenta de Meta).'),
         h('li', {}, 'Si tu número tiene PIN de verificación en dos pasos, tenlo listo: te lo pediremos después.')),
+      billingNotice(accept),
       h('fieldset', { class: 'field' }, h('legend', {}, '¿Quieres seguir usando la app WhatsApp Business en tu teléfono?'),
         option('business_app', 'Sí, sigo usándola', 'Contestas desde el teléfono y tu agente también responde aquí (los mensajes se ven en los dos lados).'),
-        option('api', 'No, solo desde aquí', 'El número queda solo en la API oficial; úsalo si ya está en otra plataforma o es un número nuevo.'))), 'Continuar');
-    return ok ? choice.onboarding : null;
+        option('api', 'No, solo desde aquí', 'El número queda solo en la API oficial; úsalo si ya está en otra plataforma o es un número nuevo.'))), 'Continuar',
+      () => accept.reportValidity());
+    return ok && accept.checked ? choice.onboarding : null;
   };
 
   const connect = async (platform, chatbotId = '', reconnect = '') => {
@@ -61,7 +85,7 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
       onboarding = await whatsappSteps();
       if (!onboarding) return;
     }
-    const r = await run(() => api('POST', withAcct('/api/social-accounts/connect'), { platform, chatbot_id: chatbotId || null, ...(reconnect ? { reconnect } : {}), ...(onboarding ? { onboarding } : {}) }));
+    const r = await run(() => api('POST', withAcct('/api/social-accounts/connect'), { platform, chatbot_id: chatbotId || null, ...(reconnect ? { reconnect } : {}), ...(onboarding ? { onboarding, accept_meta_billing: true } : {}) }));
     if (!r) return;
     // Mensajes directos con Telegram o Bluesky: se termina en su conexión (código para el bot o contraseña de aplicación).
     if (r.kind === 'channel') { location.hash = `#/agentes/conexion/${r.channel_id}`; return; }
@@ -85,7 +109,9 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
         h('div', { class: 'social-account-name' },
           h('div', { class: 'social-account-title' }, h('strong', {}, a.display_name || a.username || n.label), h('span', { class: `badge ${color}` }, label)),
           h('div', { class: 'small muted' }, n.label, a.username ? ` · @${a.username}` : ''),
-          a.status === 'active' && a.health?.problem ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', a.health.problem) : null),
+          a.status === 'active' && a.health?.problem ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', a.health.problem) : null,
+          a.meta_payment_issue ? h('div', { class: 'small stats-warn', role: 'alert' }, icon('alert', 14), ' ', 'Meta no está enviando mensajes de este número porque falta una tarjeta válida.', ' ',
+            h('a', { href: billing.payment_url, target: '_blank', rel: 'noopener noreferrer' }, 'Poner tu tarjeta en Meta')) : null),
         h('div', { class: 'social-account-actions' },
           a.status !== 'active' || a.health?.reconnect ? h('button', { class: 'small primary', onclick: () => connect(a.platform, a.chatbot_id, a.id) }, 'Reconectar') : null,
           a.platform === 'whatsapp' ? h('a', { class: 'btn small', href: `#/redes/whatsapp/${a.id}` }, 'Plantillas') : null,
