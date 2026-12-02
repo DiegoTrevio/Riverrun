@@ -1187,6 +1187,19 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     IMAGE_PROMISE_RE.test(x) || (textNounIsPhoto && TEXT_PROMISE_RE.test(x)) || (customerTalksPhoto && PRONOUN_PROMISE_RE.test(x)) ||
     (hasFiles && !/cotizaci/i.test(normalize(x)) && !INLINE_CONTENT_RE.test(x) &&
       (FILE_PROMISE_RE.test(x) || (ANY_SEND_RE.test(x) && namedImages(x, fileItems).length > 0)));
+  // ---------- Escritura de otro idioma ----------
+  // Algunos modelos (DeepSeek, Qwen) cuelan a veces caracteres chinos, japoneses o coreanos: delatan al asistente.
+  // Se vale lo que escribió el negocio (no los mensajes anteriores del asistente), el nombre del cliente o su idioma.
+  const scriptSources = [bot.name, input.knownName ?? '', ...(input.claimSources ?? input.groundingSources)];
+  const scriptCustomer = [input.customerText, ...(input.customerSources ?? [])].join(' ');
+  const strayScript = messages.map((m) => foreignScript(m, scriptSources, scriptCustomer)).find(Boolean);
+  if (strayScript) {
+    soft(
+      `Escribiste caracteres de otro idioma («${strayScript}»). Responde solo en el idioma del cliente, sin caracteres chinos, japoneses ni coreanos.`,
+      () => (messages = messages.map((m) => stripForeignScript(m, scriptSources, scriptCustomer)).filter((m) => /\p{L}/u.test(m))),
+      `Se quitaron caracteres de otro idioma («${strayScript}») en el último intento`,
+    );
+  }
   /** La oración promete una foto que no sale: la que nombra (si nombra una del catálogo) o cualquiera (si no nombra ninguna). */
   const brokenPromise = (x: string) => {
     // Una pregunta de la lista la escribió el negocio y ofrece, no promete («¿Te envío nuestro folleto?»).
@@ -1262,6 +1275,38 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     bookingIssue,
     quoteIssue,
   };
+}
+
+const FOREIGN_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const HANGUL_RE = /\p{Script=Hangul}/u;
+
+/** El cliente escribe con la misma escritura (chino o japonés; coreano): contestarle con ella se vale. */
+function customerUsesScript(run: string, customer: string): boolean {
+  return HANGUL_RE.test(run) ? HANGUL_RE.test(customer) : CJK_RE.test(customer);
+}
+
+/**
+ * Primer tramo de escritura china, japonesa o coreana del texto que el negocio no escribió tal cual (`sources`: su
+ * nombre, su información, el nombre del cliente); null si no hay. Si el cliente (`customer`) escribe con esa escritura, se vale.
+ */
+export function foreignScript(text: string, sources: string[], customer = ''): string | null {
+  const allowed = sources.join(' ');
+  for (const [run] of text.matchAll(FOREIGN_SCRIPT_RE)) {
+    if (!allowed.includes(run) && !customerUsesScript(run, customer)) return run;
+  }
+  return null;
+}
+
+/** Quita solo los tramos de otra escritura (y su puntuación china o japonesa), sin perder el resto de la oración. */
+export function stripForeignScript(text: string, sources: string[], customer = ''): string {
+  const allowed = sources.join(' ');
+  return text
+    .replace(FOREIGN_SCRIPT_RE, (run) => (allowed.includes(run) || customerUsesScript(run, customer) ? run : ''))
+    .replace(/[。、，！？：；「」『』（）]+/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([.,;:!?])/g, '$1')
+    .trim();
 }
 
 export function emptyPlan(action: Action): ExecutionPlan {
