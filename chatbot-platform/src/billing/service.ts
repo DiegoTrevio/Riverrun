@@ -271,6 +271,9 @@ export async function changePlan(o: { accountId: string; email: string; planKey:
     throw e;
   }
   if (!deferred && pending) await setPending('', null, 0);
+  // Mercado Pago deja el monto del plan solo (sin redes extra): se vuelven a sumar en la siguiente revisión
+  // (syncAllSocialExtras), cuando el plan nuevo ya cobró si estaba esperando. En Stripe el concepto de redes sigue igual.
+  if (sub.provider === 'mercadopago') await query(`UPDATE subscriptions SET social_extras = 0, updated_at = now() WHERE account_id = $1`, [o.accountId]);
   // El estado se aplica ya (el aviso del proveedor llegará después y no repite nada).
   await applyState({ ...state, accountId: o.accountId, planKey: deferred ? sub.plan_key : plan.key });
   const acc = await queryOne<{ name: string }>(`SELECT name FROM accounts WHERE id = $1`, [o.accountId]);
@@ -448,6 +451,8 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
        pending_plan_since = CASE WHEN $10 <> '' THEN $11::timestamptz WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.pending_plan_since END,
        pending_amount_cents = CASE WHEN $10 <> '' THEN $12::int WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.pending_amount_cents ELSE 0 END,
        collection_paused = CASE WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.collection_paused ELSE false END,
+       -- Una suscripción nueva en el proveedor no trae redes extra: la revisión las vuelve a sumar (syncAllSocialExtras).
+       social_extras = CASE WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.social_extras ELSE 0 END,
        -- El precio aceptado se renueva solo cuando el plan guardado es el que el precio cobrado dio (PAY-28).
        accepted_price_ref = CASE WHEN $13 <> '' THEN $13 WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.accepted_price_ref ELSE '' END,
        updated_at = now()`,

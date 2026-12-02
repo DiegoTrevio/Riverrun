@@ -46,6 +46,12 @@ const longDate = (d) => (d ? new Date(d).toLocaleDateString(LOCALE, { day: 'nume
 const LIMIT_SHORT = { messages_per_month: ['mensajes al mes', 'mensaje al mes'], channels: ['canales', 'canal'], users: ['usuarios', 'usuario'], chatbots: ['asistentes', 'asistente'], social_accounts: ['redes sociales', 'red social'], storage_mb: ['MB de archivos', 'MB de archivos'] };
 /** "hasta 1,000 mensajes al mes · 1 canal · …" (vacío si el plan no tiene límites). */
 export const limitsText = (limits = {}) => Object.entries(LIMIT_SHORT).filter(([k]) => limits[k]).map(([k, [pl, sg]]) => `${limits[k].toLocaleString(LOCALE)} ${limits[k] === 1 ? sg : pl}`).join(' · ');
+/** Redes incluidas y precio de cada red extra (sin IVA, como el precio del plan); vacío si el plan no cobra redes de más. */
+export const extrasText = (p) => {
+  if (!(p.social_account_extra_cents > 0)) return '';
+  const each = `${money(p.social_account_extra_cents / 100, p.currency)}${p.tax_percent ? ' + IVA' : ''}`;
+  return `${p.social_accounts_included} redes sociales incluidas; cada red extra ${each} al mes`;
+};
 
 /** Persona del RFC: 12 caracteres = empresa (moral), 13 = persona física. */
 const personaOf = (rfc) => (rfc.length === 12 ? 'moral' : rfc.length === 13 ? 'fisica' : '');
@@ -225,6 +231,7 @@ export async function viewPlan(root, params) {
         h('div', { class: 'kpi', style: 'margin:8px 0' }, planPrice(p), h('span', { class: 'muted small' }, ` / ${per(p)}`)),
         totalText(p) ? h('p', { class: 'muted small', style: 'margin-top:0' }, totalText(p)) : null,
         limitsText(p.limits) ? h('p', { class: 'small' }, okMark(true), ' Incluye ', limitsText(p.limits)) : h('p', { class: 'small' }, okMark(true), ' Sin límites de uso'),
+        extrasText(p) ? h('p', { class: 'small' }, okMark(true), ' ', extrasText(p)) : null,
         p.key === sub.pending_plan_key ? h('button', { disabled: true }, 'Empieza con tu siguiente cobro') : h('button', { class: 'primary', onclick: async () => {
           if (!await confirmAction(`¿Cambiar al plan ${p.name}? ${changeEffect(sub, current, p)}`)) return;
           const r = await run(() => api('POST', withAcct('/api/billing/change'), { plan: p.key }));
@@ -266,6 +273,7 @@ export async function viewPlan(root, params) {
         totalText(p) ? h('p', { class: 'muted small', style: 'margin-top:0' }, totalText(p)) : null,
         p.description ? h('p', { class: 'muted' }, p.description) : null,
         limitsText(p.limits) ? h('p', { class: 'small' }, okMark(true), ' Incluye ', limitsText(p.limits)) : h('p', { class: 'small' }, okMark(true), ' Sin límites de uso'),
+        extrasText(p) ? h('p', { class: 'small' }, okMark(true), ' ', extrasText(p)) : null,
         p.providers.length
           ? h('div', { class: 'stack' }, p.providers.flatMap((pr) => [
             payButton(p, pr, trialOffer ? `${cc.card_used ? 'Usar otra tarjeta' : 'Agregar tarjeta'} con ${PROVIDER_NAME[pr.name] || pr.label}` : `Contratar con ${pr.label}`, 'primary'),

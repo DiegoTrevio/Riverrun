@@ -80,6 +80,8 @@ const shownPlan = (p: any) => ({
   key: p.key, name: p.name, description: p.description, price: p.price, total: p.total, tax_percent: p.tax_percent, currency: p.currency,
   // Con el tope de archivos por omisión si el plan no tiene el suyo: lo que se muestra es lo que se aplica.
   interval: p.interval, billing_interval: p.billing_interval, limits: withPlanDefaults(p.limits ?? {}), price_cents: p.price_cents,
+  // Redes incluidas y precio de cada red extra (sin IVA; 0 = el plan no cobra redes de más).
+  social_accounts_included: Number(p.social_accounts_included ?? 0), social_account_extra_cents: Number(p.social_account_extra_cents ?? 0),
 });
 
 /**
