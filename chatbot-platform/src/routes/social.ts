@@ -16,8 +16,8 @@ import { accountProfile } from '../channels/zernio-connect.js';
 import { createTemplate, deleteTemplate, listTemplates, registerWhatsappPin, syncTemplates, TemplateInputSchema } from '../channels/zernio-templates.js';
 import { META_WHATSAPP_BILLING, recordWhatsappBillingAcceptance, whatsappBillingAcceptedAt } from '../billing/whatsapp-meta.js';
 import { config } from '../config.js';
-import { visitorLang } from '../locale.js';
-import { whatsappBillingNotice } from './whatsapp-billing-page.js';
+import { visitorLang, type Lang } from '../locale.js';
+import { continueToMeta, whatsappBillingNotice } from './whatsapp-billing-page.js';
 import { query } from '../db.js';
 import { logEvent } from '../logs.js';
 import * as store from '../store/index.js';
@@ -114,11 +114,11 @@ export async function socialRoutes(api: FastifyInstance) {
       }
       return { kind: 'channel', channel_id: channelId };
     }
-    if (network.id === 'whatsapp' && !b.reconnect) {
-      if (b.accept_meta_billing !== true) throw new HttpError(400, WHATSAPP_BILLING_REQUIRED);
-      await recordWhatsappBillingAcceptance(accountId, req.user.id, 'panel');
-    }
+    const newWhatsapp = network.id === 'whatsapp' && !b.reconnect;
+    if (newWhatsapp && b.accept_meta_billing !== true) throw new HttpError(400, WHATSAPP_BILLING_REQUIRED);
     const { token } = await viaZernio(() => createConnectSession(accountId, network.id, { kind: 'panel', chatbotId: b.chatbot_id ?? null, userId: req.user.id, reconnect: b.reconnect, onboarding: b.onboarding }));
+    // Se registra cuando de verdad empieza la conexión (no si el plan o Zernio la frenaron antes).
+    if (newWhatsapp) await recordWhatsappBillingAcceptance(accountId, req.user.id, 'panel', { ip: req.ip, userAgent: req.headers['user-agent'] });
     const session = (await connectSession(token))!;
     try {
       return { kind: 'oauth', authUrl: await viaZernio(() => connectAuthUrl(session, token)) };
@@ -303,9 +303,16 @@ export async function socialPublicRoutes(app: FastifyInstance) {
       if (!zernioEnabled()) return { session: null, sent: page(reply, 503, 'No disponible por ahora', 'Las redes sociales no están activas en este momento. Inténtalo más tarde.') };
       return { session, token, sent: null };
     };
-    const toZernio = async (reply: FastifyReply, session: NonNullable<Awaited<ReturnType<typeof connectSession>>>, token: string) => {
+    /**
+     * A autorizar en Zernio. Después de enviar el formulario no se redirige: la regla del navegador `form-action 'self'`
+     * bloquearía el salto a otro sitio. Se muestra una página que lleva sola (y con un enlace) a la autorización.
+     */
+    const toZernio = async (reply: FastifyReply, session: NonNullable<Awaited<ReturnType<typeof connectSession>>>, token: string, lang?: Lang) => {
       try {
-        return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').redirect(await connectAuthUrl(session, token));
+        const url = await connectAuthUrl(session, token);
+        reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');
+        if (lang) return reply.code(200).type('text/html; charset=utf-8').send(continueToMeta(lang, url));
+        return reply.redirect(url);
       } catch (e: any) {
         await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo abrir el enlace de conexión: ${e?.message ?? e}`, accountId: session.account_id });
         return page(reply, 502, ...LINK_RESULT.error);
@@ -318,17 +325,18 @@ export async function socialPublicRoutes(app: FastifyInstance) {
     scope.get('/conectar-red/:token', async (req: any, reply) => {
       const { session, token, sent } = await openLink(req, reply);
       if (!session) return sent;
-      if (session.platform === 'whatsapp') return notice(req, reply, 200);
+      // Reconectar un número ya aceptado no vuelve a pedir el aviso (igual que en el panel).
+      if (session.platform === 'whatsapp' && !session.reconnect_account_id) return notice(req, reply, 200);
       return toZernio(reply, session, token!);
     });
 
     scope.post('/conectar-red/:token', async (req: any, reply) => {
       const { session, token, sent } = await openLink(req, reply);
       if (!session) return sent;
-      if (session.platform !== 'whatsapp') return toZernio(reply, session, token!);
+      if (session.platform !== 'whatsapp' || session.reconnect_account_id) return toZernio(reply, session, token!);
       if (req.body?.accept !== '1') return notice(req, reply, 400, true);
-      await recordWhatsappBillingAcceptance(session.account_id, null, 'link');
-      return toZernio(reply, session, token!);
+      await recordWhatsappBillingAcceptance(session.account_id, null, 'link', { ip: req.ip, userAgent: req.headers['user-agent'] });
+      return toZernio(reply, session, token!, visitorLang(req));
     });
   });
 }

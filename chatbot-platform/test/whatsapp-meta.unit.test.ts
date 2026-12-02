@@ -15,4 +15,7 @@ test('otras fallas no se confunden con un problema de pago', () => {
   assert.equal(isMetaPaymentError(131047, 'Re-engagement message'), false);
   assert.equal(isMetaPaymentError(undefined, undefined), false);
   assert.equal(isMetaPaymentError('', 'Customer asked about payment of their order'), false);
+  assert.equal(isMetaPaymentError('', 'Payment issue with the order'), false);
+  // Con otro código, el texto no basta.
+  assert.equal(isMetaPaymentError('TEMPLATE_REQUIRED', 'There was an error related to your payment method'), false);
 });

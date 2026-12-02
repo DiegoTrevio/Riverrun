@@ -20,6 +20,7 @@ const TEXT = {
     rates: 'Precios oficiales de Meta', pay: 'Poner tu tarjeta en Meta',
     accept: 'Entiendo y acepto que Meta cobra estos mensajes a la tarjeta de mi negocio.',
     go: 'Aceptar y continuar', must: 'Marca la casilla para continuar.',
+    next: 'Listo. Te llevamos a Meta para autorizar tu número.', link: 'Si no avanza sola, toca aquí para continuar',
   },
   en: {
     title: 'Before you connect WhatsApp Business',
@@ -32,6 +33,7 @@ const TEXT = {
     rates: "Meta's official prices", pay: 'Add your card at Meta',
     accept: 'I understand and agree that Meta charges these messages to my business card.',
     go: 'Agree and continue', must: 'Check the box to continue.',
+    next: 'Done. Taking you to Meta to authorize your number.', link: "If it doesn't move on its own, tap here to continue",
   },
 } as const;
 
@@ -56,4 +58,14 @@ export function whatsappBillingNotice(lang: Lang, opts: { missing?: boolean } = 
     + (opts.missing ? `<p role="alert" style="color:#b42318">${esc(t.must)}</p>` : '')
     + `<p><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="accept" value="1" required style="margin-top:5px"> <span>${esc(t.accept)}</span></label></p>`
     + `<button type="submit" style="font:inherit;padding:10px 18px">${esc(t.go)}</button></form>`;
+}
+
+/** Después de aceptar: lleva sola a la autorización (y deja el enlace por si el navegador no avanza). */
+export function continueToMeta(lang: Lang, url: string): string {
+  const t = TEXT[lang];
+  const u = esc(url);
+  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<meta http-equiv="refresh" content="0;url=${u}"><title>${esc(t.title)}</title>`
+    + `<body style="font:16px/1.5 system-ui;max-width:440px;margin:15vh auto;padding:0 20px;text-align:center">`
+    + `<p>${esc(t.next)}</p><p><a href="${u}">${esc(t.link)}</a></p>`;
 }

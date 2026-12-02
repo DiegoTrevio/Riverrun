@@ -116,10 +116,21 @@ t('el enlace de conexión de WhatsApp muestra el aviso y solo lleva a Meta despu
   assert.equal(r.statusCode, 400);
   assert.deepEqual(await acceptances(other), []);
 
-  r = await h.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'accept=1' });
-  assert.equal(r.statusCode, 302);
-  assert.match(String(r.headers.location), /^https:\/\/zernio\.example\/auth\//);
+  // Tras aceptar no se redirige (form-action 'self' del navegador lo bloquearía): una página lleva sola a autorizar.
+  const accept = () => h.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'Navegador de prueba' }, payload: 'accept=1' });
+  r = await accept();
+  assert.equal(r.statusCode, 200);
+  assert.match(r.body, /<meta http-equiv="refresh" content="0;url=https:\/\/zernio\.example\/auth\//);
+  assert.match(r.body, /<a href="https:\/\/zernio\.example\/auth\//);
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.equal(r.headers['referrer-policy'], 'no-referrer');
   assert.deepEqual(await acceptances(other), [{ user_id: null, via: 'link', version: META_WHATSAPP_TERMS_VERSION }]);
+  const origin = (await pool.query(`SELECT ip, user_agent FROM whatsapp_billing_acceptances WHERE account_id = $1`, [other])).rows[0];
+  assert.ok(origin.ip, 'guarda la IP como constancia');
+  assert.equal(origin.user_agent, 'Navegador de prueba');
+  // Volver a enviar el formulario no repite la constancia.
+  assert.equal((await accept()).statusCode, 200);
+  assert.equal((await acceptances(other)).length, 1);
 
   // Otra red con enlace sigue yendo directo a autorizar.
   const tw = (await h.authed('POST', `/api/system/zernio/tenants/${other}/connect-link`, { platform: 'twitter' })).json();

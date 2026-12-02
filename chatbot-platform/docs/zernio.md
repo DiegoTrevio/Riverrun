@@ -97,7 +97,8 @@ el negocio pone en Meta. Zernio no los revende y Riverrun no los cobra. Por eso:
   avisos y seguimiento), los enlaces a los precios oficiales de Meta y a la página para poner la tarjeta, y una casilla
   «Entiendo y acepto». Sin marcarla no se conecta (`accept_meta_billing` en `POST /api/social-accounts/connect`). El
   enlace de conexión para el cliente muestra el mismo aviso (en español o inglés, según su navegador) antes de llevarlo a
-  Meta. Cada aceptación queda en `whatsapp_billing_acceptances` (quién, cuándo, panel o enlace, versión de precios).
+  Meta. Cada aceptación queda en `whatsapp_billing_acceptances` (quién, cuándo, panel o enlace, IP, navegador y versión
+  de precios; con el enlace, una por negocio y versión).
   Reconectar un número no pide aceptar otra vez.
 - Si Meta rechaza un mensaje por falta de pago (código 131042), los administradores reciben un aviso (uno al día por
   número) y la tarjeta del número en Redes sociales lo dice, con el enlace para poner la tarjeta en Meta.

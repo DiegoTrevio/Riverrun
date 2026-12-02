@@ -175,19 +175,26 @@ const messageIds = (body: any): string[] =>
  * sus administradores con el enlace para poner la tarjeta en Meta, una vez al día por número.
  */
 async function warnMetaPayment(channelIds: string[]) {
-  const claimed = await query<{ account_id: string; label: string }>(
-    `UPDATE social_accounts SET meta_payment_issue_at = now()
-      WHERE channel_id = ANY($1::uuid[]) AND platform = 'whatsapp'
-        AND (meta_payment_issue_at IS NULL OR meta_payment_issue_at < now() - interval '1 day')
-      RETURNING account_id, coalesce(nullif(display_name, ''), nullif(username, ''), 'WhatsApp') AS label`, [channelIds]);
+  const claimed = await query<{ id: string; account_id: string; label: string; previous: Date | null }>(
+    `UPDATE social_accounts s SET meta_payment_issue_at = now()
+       FROM (SELECT id, meta_payment_issue_at AS previous FROM social_accounts WHERE channel_id = ANY($1::uuid[]) FOR UPDATE) p
+      WHERE s.id = p.id AND s.platform = 'whatsapp'
+        AND (s.meta_payment_issue_at IS NULL OR s.meta_payment_issue_at < now() - interval '1 day')
+      RETURNING s.id, s.account_id, coalesce(nullif(s.display_name, ''), nullif(s.username, ''), 'WhatsApp') AS label, p.previous`, [channelIds]);
   for (const r of claimed) {
-    const admins = await query<{ id: string }>(`SELECT id FROM users WHERE account_id = $1 AND role = 'admin' AND active`, [r.account_id]);
-    await notifyUsers(r.account_id, admins.map((a) => a.id), {
-      title: 'WhatsApp: Meta pide un método de pago',
-      body: `Meta no envió mensajes de ${r.label} porque tu cuenta de WhatsApp Business no tiene una tarjeta válida. Meta cobra los mensajes de WhatsApp directo a tu tarjeta: agrégala o actualízala en ${META_WHATSAPP_BILLING.payment_url}`,
-      link: '#/redes',
-      kind: 'channel',
-    });
+    try {
+      const admins = await query<{ id: string }>(`SELECT id FROM users WHERE account_id = $1 AND role = 'admin' AND active`, [r.account_id]);
+      await notifyUsers(r.account_id, admins.map((a) => a.id), {
+        title: 'WhatsApp: Meta pide un método de pago',
+        body: `Meta no envió mensajes de ${r.label} porque tu cuenta de WhatsApp Business no tiene una tarjeta válida. Meta cobra los mensajes de WhatsApp directo a tu tarjeta: agrégala o actualízala en ${META_WHATSAPP_BILLING.payment_url}`,
+        link: '#/redes',
+        kind: 'channel',
+      });
+    } catch (e) {
+      // No se pudo avisar: se suelta el día para que el reintento del evento sí avise.
+      await query(`UPDATE social_accounts SET meta_payment_issue_at = $2 WHERE id = $1`, [r.id, r.previous]);
+      throw e;
+    }
     await logEvent({ level: 'warn', source: 'channel', message: `WhatsApp: Meta rechazó mensajes de ${r.label} por falta de método de pago; se avisó al negocio`, accountId: r.account_id });
   }
 }
