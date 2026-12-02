@@ -15,6 +15,10 @@ export interface Plan {
   limits: Record<string, number | null>;
   /** Cada cuánto se cobra. El precio (sin IVA) es por ese periodo. */
   billing_interval: 'month' | 'year';
+  /** Redes de Zernio que incluye el precio; las de más se cobran a `social_account_extra_cents` (sin IVA) cada periodo. */
+  social_accounts_included?: number;
+  /** Precio sin IVA de cada red extra por periodo (0 = el plan no cobra redes de más). */
+  social_account_extra_cents?: number;
 }
 
 export interface Subscription {
@@ -43,6 +47,8 @@ export interface Subscription {
   pending_amount_cents: number;
   /** Riverrun detuvo sus cobros por una disputa abierta (no es un pago pendiente). */
   collection_paused: boolean;
+  /** Redes extra que ya se cobran en el proveedor (`syncSocialExtras`). */
+  social_extras?: number;
 }
 
 /** Estado de una suscripción tal como lo informa el proveedor, ya normalizado. */
@@ -164,6 +170,11 @@ export interface BillingProvider {
    */
   schedulePlanChange?(sub: Subscription, plan: Plan): Promise<void>;
   cancelScheduledChange?(sub: Subscription): Promise<void>;
+  /**
+   * Cobra `extras` redes extra cada periodo, desde el siguiente cobro y sin prorratear: Stripe con un concepto aparte
+   * (cantidad = redes extra), Mercado Pago cambiando el monto de la suscripción. 0 las quita.
+   */
+  setSocialExtras(sub: Subscription, plan: Plan, extras: number): Promise<void>;
   /** Estado actual de una suscripción (conciliación: por si un aviso se perdió). */
   subscriptionState(subscriptionId: string, plans: Plan[], now?: Date): Promise<SubscriptionState>;
   /** Cobros confirmados de la suscripción desde `since` (conciliación: los que no llegaron por aviso). */

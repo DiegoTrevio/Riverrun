@@ -30,6 +30,7 @@ const COPY = {
       ['storage_mb', 'MB para tus archivos', 'MB para tus archivos'],
     ] as [string, string, string][],
     unlimitedMessages: 'Mensajes del asistente sin límite',
+    socialExtras: (n: number, price: string, tax: string, per: string) => `${n} redes sociales incluidas; cada red extra $${price}${tax} al ${per}`,
     noLimits: 'Sin límites de uso',
     buy: 'Contratar', buyPlan: (n: string) => ` el plan ${n}`,
     startTrial: 'Empezar prueba gratis',
@@ -68,6 +69,7 @@ const COPY = {
       ['storage_mb', 'MB for your files', 'MB for your files'],
     ] as [string, string, string][],
     unlimitedMessages: 'Unlimited assistant messages',
+    socialExtras: (n: number, price: string, tax: string, per: string) => `${n} social accounts included; each extra account $${price}${tax} per ${per}`,
     noLimits: 'No usage limits',
     buy: 'Get started', buyPlan: (n: string) => ` with the ${n} plan`,
     startTrial: 'Start free trial',
@@ -119,6 +121,10 @@ function planCard(p: Offered, o: PageOpts) {
   const limits = t.limits.filter(([k]) => lim[k]).map(([k, pl, sg]) => `<li>${esc(Number(lim[k]).toLocaleString(t.locale))} ${lim[k] === 1 ? sg : pl}</li>`);
   // Un plan con otros límites pero sin tope de mensajes lo dice (si no tiene ninguno, sale «Sin límites de uso»).
   if (limits.length && !lim.messages_per_month) limits.unshift(`<li>${t.unlimitedMessages}</li>`);
+  // Redes sin límite: las incluidas y el precio de cada una de más (sin IVA, como el precio del plan).
+  if (Number(p.social_account_extra_cents) > 0) {
+    limits.push(`<li>${esc(t.socialExtras(Number(p.social_accounts_included ?? 0), amount(Number(p.social_account_extra_cents) / 100), ` ${p.currency}${p.tax_percent ? t.tax : ''}`, per))}</li>`);
+  }
   return `<article class="plan">
   <h2>${esc(p.name)}</h2>
   <p class="price"><strong>$${esc(amount(p.price))}</strong> <span>${esc(p.currency)}${p.tax_percent ? t.tax : ''} / ${per}</span></p>
