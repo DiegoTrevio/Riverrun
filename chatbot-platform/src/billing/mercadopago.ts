@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { platformSecret } from '../platform-secrets.js';
 import { credentialAllowed } from '../outbound-guard.js';
-import { chargeCents } from './tax.js';
+import { chargeCents, extraChargeCents } from './tax.js';
 import { acceptedPriceOf, type AcceptedPrice } from './accepted-price.js';
 import { ProviderError, WebhookError, type BillingProvider, type DisputeInfo, type PaymentInfo, type SubStatus, type Plan, type SubscriptionState, type WebhookResult } from './types.js';
 
@@ -221,6 +221,17 @@ export const mercadopago: BillingProvider = {
       auto_recurring: { transaction_amount: chargeCents(plan) / 100, currency_id: plan.currency },
     });
     return stateFromPreapproval(await call('GET', path), [plan]);
+  },
+
+  async setSocialExtras(sub, plan, extras) {
+    // El monto nuevo aplica desde el siguiente cobro (Mercado Pago no prorratea). La base es lo que se cobra hoy menos
+    // las redes extra que ya se cobraban: quien aceptó un precio anterior del plan lo conserva (PAY-28).
+    const path = `/preapproval/${encodeURIComponent(sub.provider_subscription_id)}`;
+    const now = Math.round(Number((await call('GET', path)).auto_recurring?.transaction_amount ?? 0) * 100);
+    const each = extraChargeCents(plan);
+    const base = now > 0 ? now - Number(sub.social_extras ?? 0) * each : chargeCents(plan);
+    if (base <= 0) throw new ProviderError('Mercado Pago: el monto de la suscripción no cuadra con sus redes extra');
+    await call('PUT', path, { auto_recurring: { transaction_amount: (base + extras * each) / 100, currency_id: plan.currency } });
   },
 
   /**

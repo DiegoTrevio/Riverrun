@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { platformSecret } from '../platform-secrets.js';
 import { credentialAllowed } from '../outbound-guard.js';
-import { chargeCents } from './tax.js';
+import { chargeCents, extraChargeCents } from './tax.js';
 import { acceptedPriceOf, type AcceptedPrice } from './accepted-price.js';
 import { ProviderError, WebhookError, type BillingProvider, type DisputeInfo, type PaymentInfo, type Plan, type RefundInfo, type SubStatus, type SubscriptionState, type WebhookResult } from './types.js';
 
@@ -108,9 +108,13 @@ export async function exchangeRate(chargeRef: string): Promise<number | null> {
 
 /** Cada plan tiene su producto en Stripe con un ID fijo: se crea la primera vez que alguien lo contrata. */
 export const productId = (planKey: string) => `riverrun_${planKey}`;
+/** Producto del concepto de redes extra (uno para todos los planes; el precio va en cada suscripción). */
+export const EXTRA_SOCIAL_PRODUCT = 'riverrun_red_extra';
+const productOf = (item: any): string => (typeof item?.price?.product === 'string' ? item.price.product : item?.price?.product?.id ?? '');
+/** El concepto del plan dentro de la suscripción (no el de redes extra, que puede venir antes). */
+export const planItem = (items: any[] | undefined): any => (items ?? []).find((i) => productOf(i) !== EXTRA_SOCIAL_PRODUCT);
 
-async function ensureProduct(plan: Plan): Promise<string> {
-  const id = productId(plan.key);
+async function ensureProduct(plan: Plan, id = productId(plan.key), name = plan.name): Promise<string> {
   const get = () => call('GET', `/v1/products/${encodeURIComponent(id)}`).catch((e) => {
     if (e instanceof ProviderError && e.status === 404) return null;
     throw e;
@@ -118,14 +122,14 @@ async function ensureProduct(plan: Plan): Promise<string> {
   let product = await get();
   if (!product) {
     try {
-      product = await call('POST', '/v1/products', { id, name: plan.name, metadata: { plan_key: plan.key } });
+      product = await call('POST', '/v1/products', { id, name, metadata: { plan_key: plan.key } });
     } catch (e) {
       // Otro proceso lo pudo crear al mismo tiempo.
       product = await get();
       if (!product) throw e;
     }
   }
-  if (product.name !== plan.name || product.active === false) await call('POST', `/v1/products/${encodeURIComponent(id)}`, { name: plan.name, active: 'true' });
+  if (product.name !== name || product.active === false) await call('POST', `/v1/products/${encodeURIComponent(id)}`, { name, active: 'true' });
   return id;
 }
 
@@ -168,7 +172,7 @@ export function planFromPrice(price: any, plans: Plan[], accepted?: Pick<Accepte
 
 /** Normaliza una suscripción de Stripe (compatible con versiones de la API que mueven current_period_end al renglón). */
 export function stateFromSubscription(sub: any, plans: Plan[], accepted?: AcceptedPrice): SubscriptionState {
-  const item = sub.items?.data?.[0];
+  const item = planItem(sub.items?.data);
   const periodEnd = sub.current_period_end ?? item?.current_period_end;
   const fromPrice = planFromPrice(item?.price, plans, accepted);
   return {
@@ -359,7 +363,7 @@ export const stripe: BillingProvider = {
 
   async schedulePlanChange(sub, plan) {
     const s = await call('GET', `/v1/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`);
-    const price = s.items?.data?.[0]?.price?.id;
+    const price = planItem(s.items?.data)?.price?.id;
     if (!price) throw new ProviderError('Stripe: la suscripción no tiene un concepto que cambiar');
     let scheduleId = typeof s.schedule === 'string' ? s.schedule : s.schedule?.id;
     if (!scheduleId) scheduleId = (await call('POST', '/v1/subscription_schedules', { from_subscription: sub.provider_subscription_id })).id;
@@ -392,7 +396,7 @@ export const stripe: BillingProvider = {
 
   async changePlan(sub, plan, { upgrade }) {
     const path = `/v1/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`;
-    const item = (await call('GET', path)).items?.data?.[0]?.id;
+    const item = planItem((await call('GET', path)).items?.data)?.id;
     if (!item) throw new ProviderError('Stripe: la suscripción no tiene un concepto que cambiar');
     const updated = await call('POST', path, {
       items: [{ id: item, ...(await priceOf(plan)) }],
@@ -403,6 +407,22 @@ export const stripe: BillingProvider = {
       ...(upgrade ? { payment_behavior: 'error_if_incomplete' } : {}),
     });
     return stateFromSubscription(updated, [plan]);
+  },
+
+  async setSocialExtras(sub, plan, extras) {
+    const path = `/v1/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`;
+    const found = ((await call('GET', path)).items?.data ?? []).filter((i: any) => productOf(i) === EXTRA_SOCIAL_PRODUCT);
+    const unit = unitAmount(extraChargeCents(plan), plan.currency);
+    const interval = plan.billing_interval === 'year' ? 'year' : 'month';
+    const fits = (i: any) => i.price?.unit_amount === unit && String(i.price?.currency ?? '').toUpperCase() === plan.currency.toUpperCase() && i.price?.recurring?.interval === interval;
+    const keep = extras > 0 ? found.find(fits) : undefined;
+    if (keep && found.length === 1 && keep.quantity === extras) return;
+    // Un solo cambio a la suscripción (todo o nada): conserva o crea un concepto de redes extra con su cantidad y quita
+    // cualquier otro (precio viejo o duplicado). Sin prorratear: se cobra completo desde el siguiente periodo.
+    const items: Record<string, unknown>[] = found.filter((i: any) => i !== keep).map((i: any) => ({ id: i.id, deleted: 'true' }));
+    if (keep) items.push({ id: keep.id, quantity: extras });
+    else if (extras > 0) items.push({ quantity: extras, price_data: { currency: plan.currency.toLowerCase(), unit_amount: unit, recurring: { interval }, product: await ensureProduct(plan, EXTRA_SOCIAL_PRODUCT, 'Red social extra') } });
+    if (items.length) await call('POST', path, { items, proration_behavior: 'none' });
   },
 
   async subscriptionState(subscriptionId, plans) {

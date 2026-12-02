@@ -416,3 +416,43 @@ t('Mercado Pago con el cobro rechazado: cambiar la tarjeta cobra ya y la cuenta 
   assert.deepEqual(outbox.filter((m) => m.to === 'ari@cafe.mx').map((m) => m.subject), ['Recibimos tu pago, ¡gracias!']);
   assert.equal(await superNotices('Nueva suscripción: Negocio'), before);
 });
+
+t('redes extra: Stripe las cobra en un concepto aparte y Mercado Pago sube el monto, sin cambiar el plan', async () => {
+  const { stripe, stateFromSubscription } = await import('../src/billing/stripe.js');
+  const { mercadopago } = await import('../src/billing/mercadopago.js');
+  const plan = { key: 'riverrun', name: 'Riverrun', description: '', price_cents: 250_000, currency: 'MXN', stripe_price_id: '', active: true, sort_order: 0, limits: {}, billing_interval: 'month' as const, social_accounts_included: 5, social_account_extra_cents: 12_000 };
+  const sub = { account_id: '00000000-0000-0000-0000-000000000000', provider_subscription_id: 'sub_redes', social_extras: 0 } as any;
+  fake.stripe.subs.sub_redes = stripeSub({ id: 'sub_redes', metadata: { account_id: '', plan_key: 'riverrun' } });
+  const items = () => fake.stripe.subs.sub_redes.items.data.filter((i: any) => i.price.product === 'riverrun_red_extra');
+  const lastUpdate = () => fake.stripe.requests.filter((r) => r.path === '/v1/subscriptions/sub_redes' && r.method === 'POST').at(-1)!;
+  await stripe.setSocialExtras(sub, plan, 2);
+  assert.deepEqual(items().map((i: any) => [i.quantity, i.price.unit_amount, i.price.currency, i.price.recurring.interval]), [[2, 13_920, 'mxn', 'month']]);
+  assert.equal(lastUpdate().body.get('proration_behavior'), 'none', 'se cobra desde el siguiente periodo');
+  // Con el concepto de redes antes, el plan sigue saliendo del concepto del plan.
+  fake.stripe.subs.sub_redes.items.data.reverse();
+  assert.equal(stateFromSubscription(fake.stripe.subs.sub_redes, [plan as any]).planKey, 'riverrun');
+  await stripe.setSocialExtras(sub, plan, 3);
+  assert.deepEqual(items().map((i: any) => i.quantity), [3], 'cambia la cantidad del mismo concepto');
+  const sent = fake.stripe.requests.length;
+  await stripe.setSocialExtras(sub, plan, 3);
+  assert.equal(fake.stripe.requests.filter((r) => r.method === 'POST').length, fake.stripe.requests.slice(0, sent).filter((r) => r.method === 'POST').length, 'sin cambio no se toca la suscripción');
+  // Un concepto duplicado o con un precio viejo se quita en el mismo cambio.
+  fake.stripe.subs.sub_redes.items.data.push({ id: 'si_viejo', quantity: 1, price: { product: 'riverrun_red_extra', unit_amount: 9_999, currency: 'mxn', recurring: { interval: 'month' } } });
+  await stripe.setSocialExtras(sub, plan, 3);
+  assert.deepEqual(items().map((i: any) => [i.quantity, i.price.unit_amount]), [[3, 13_920]]);
+  await stripe.setSocialExtras(sub, plan, 0);
+  assert.deepEqual(items(), [], 'sin redes extra se quita el concepto');
+  assert.equal(fake.stripe.subs.sub_redes.items.data.length, 1, 'el concepto del plan sigue');
+
+  // Mercado Pago: parte de lo que se cobra hoy, así quien aceptó un precio anterior lo conserva (PAY-28).
+  const mpPut = () => fake.mp.requests.filter((r) => r.method === 'PUT' && r.path === '/preapproval/pre_redes').at(-1)!.body;
+  fake.mp.preapprovals.pre_redes = { id: 'pre_redes', status: 'authorized', external_reference: 'x:riverrun', auto_recurring: { transaction_amount: 2900, currency_id: 'MXN', frequency: 1, frequency_type: 'months' } };
+  const mpSub = { ...sub, provider_subscription_id: 'pre_redes' };
+  await mercadopago.setSocialExtras(mpSub, plan, 2);
+  assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 3178.4, currency_id: 'MXN' } });
+  await mercadopago.setSocialExtras({ ...mpSub, social_extras: 2 }, plan, 0);
+  assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 2900, currency_id: 'MXN' } });
+  fake.mp.preapprovals.pre_redes.auto_recurring.transaction_amount = 5800;
+  await mercadopago.setSocialExtras(mpSub, plan, 1);
+  assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 5939.2, currency_id: 'MXN' } }, 'el precio aceptado de 5,800 se queda');
+});

@@ -1,4 +1,4 @@
-/** Plan único: 5,000 MXN + IVA al mes (México) y 270 USD sin IVA (Estados Unidos), con límites que cubren Zernio y la IA. */
+/** Plan único: 2,500 MXN + IVA al mes (México) y 149 USD sin IVA (Estados Unidos), con 5 redes incluidas y límites que cubren Zernio y la IA. */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, dbAvailable, pool } from './harness.js';
@@ -9,10 +9,12 @@ let h: Awaited<ReturnType<typeof createHarness>>;
 const single = await import('../src/billing/single-plan.js');
 const tax = await import('../src/billing/tax.js');
 
-test('el plan único cuesta 5,000 MXN + IVA y 270 USD al mes', () => {
+test('el plan único cuesta 2,500 MXN + IVA y 149 USD al mes, con redes extra a 120 MXN + IVA o 7 USD', () => {
   const [mx, us] = single.singlePlans();
-  assert.deepEqual([mx.key, mx.price, mx.currency, mx.interval, mx.public], ['riverrun', 5000, 'MXN', 'month', true]);
-  assert.deepEqual([us.key, us.price, us.currency, us.interval], ['riverrun-usd', 270, 'USD', 'month']);
+  assert.deepEqual([mx.key, mx.price, mx.currency, mx.interval, mx.public], ['riverrun', 2500, 'MXN', 'month', true]);
+  assert.deepEqual([us.key, us.price, us.currency, us.interval], ['riverrun-usd', 149, 'USD', 'month']);
+  assert.deepEqual([mx.social_accounts_included, mx.social_account_extra_cents], [5, 12_000]);
+  assert.deepEqual([us.social_accounts_included, us.social_account_extra_cents], [5, 700]);
   assert.deepEqual(mx.limits, us.limits, 'los dos precios dan lo mismo');
   assert.equal(mx.ai_usd_per_month, us.ai_usd_per_month);
 });
@@ -21,10 +23,13 @@ test('el plan no limita los mensajes y aun con 100,000 al mes cuesta menos de la
   const [mx, us] = single.singlePlans();
   assert.equal(mx.limits.messages_per_month, undefined, 'sin límite de mensajes');
   assert.ok(us.ai_usd_per_month > 0, 'lo que frena al asistente es el tope de IA');
-  const cost = single.monthCostUsd(us.limits, us.ai_usd_per_month, 100_000);
-  // 10 redes a 6 USD (tarifa más alta de Zernio), 100,000 mensajes a 0.0001 USD y el tope de IA.
-  assert.equal(cost, 10 * 6 + 100_000 * 0.0001 + 50);
+  const cost = single.monthCostUsd(us.social_accounts_included, us.ai_usd_per_month, 100_000);
+  // Las 5 redes incluidas a 6 USD (tarifa más alta de Zernio; las extra se cobran aparte), 100,000 mensajes a 0.0001 USD
+  // y el tope de IA (20 USD: con DeepSeek alcanzan unas 25,000 respuestas).
+  assert.equal(cost, 5 * 6 + 100_000 * 0.0001 + 20);
   assert.ok(cost < us.price / 2, `cuesta ${cost} USD de ${us.price}`);
+  // En pesos, con el dólar a 20.
+  assert.ok(cost * 20 < mx.price / 2, `cuesta ${cost * 20} MXN de ${mx.price}`);
 });
 
 test('el IVA se suma solo a los planes en pesos', () => {
@@ -61,28 +66,31 @@ t('aplicar el plan único crea los dos precios y apaga los demás planes sin bor
   const again = await single.applySinglePlan();
   assert.equal((await pool.query(`SELECT stripe_price_id FROM plans WHERE key = 'riverrun'`)).rows[0].stripe_price_id, '');
   assert.deepEqual(again.deactivated, [], 'se puede correr dos veces');
-  const rows = (await pool.query(`SELECT key, price_cents, currency, active, public, billing_interval, limits, ai_usd_per_month::float AS ai FROM plans ORDER BY key`)).rows;
+  const rows = (await pool.query(`SELECT key, price_cents, currency, active, public, billing_interval, limits, ai_usd_per_month::float AS ai, social_accounts_included AS inc, social_account_extra_cents AS extra FROM plans ORDER BY key`)).rows;
   assert.deepEqual(rows.map((r) => [r.key, r.active]), [['basico', false], ['pro', false], ['riverrun', true], ['riverrun-usd', true]]);
   const mx = rows.find((r) => r.key === 'riverrun')!;
   const us = rows.find((r) => r.key === 'riverrun-usd')!;
-  assert.deepEqual([mx.price_cents, mx.currency, mx.public, mx.billing_interval, mx.ai], [500_000, 'MXN', true, 'month', 50]);
-  assert.deepEqual([us.price_cents, us.currency, us.public], [27_000, 'USD', false], 'el de dólares queda privado hasta tener la versión en inglés');
-  assert.equal(mx.limits.social_accounts, 10);
+  assert.deepEqual([mx.price_cents, mx.currency, mx.public, mx.billing_interval, mx.ai], [250_000, 'MXN', true, 'month', 20]);
+  assert.deepEqual([us.price_cents, us.currency, us.public], [14_900, 'USD', false], 'el de dólares queda privado hasta tener la versión en inglés');
+  assert.equal(mx.limits.social_accounts, undefined, 'sin límite de redes');
+  assert.deepEqual([mx.inc, mx.extra, us.inc, us.extra], [5, 12_000, 5, 700]);
 
   // Precios publica solo el plan en pesos, con su total con IVA.
   const page = await h.app.inject({ method: 'GET', url: '/precios' });
-  assert.match(page.body, /\$5,000<\/strong> <span>MXN \+ IVA \/ mes/);
-  assert.match(page.body, /Total con IVA: \$5,800 MXN al mes/);
+  assert.match(page.body, /\$2,500<\/strong> <span>MXN \+ IVA \/ mes/);
+  assert.match(page.body, /Total con IVA: \$2,900 MXN al mes/);
+  assert.match(page.body, /<li>5 redes sociales incluidas; cada red extra \$120 MXN \+ IVA al mes<\/li>/);
   assert.match(page.body, /<li>Mensajes del asistente sin límite<\/li>/);
   assert.doesNotMatch(page.body, /Básico|USD/);
 
   // Con usdPublic, el de dólares se publica, sin IVA, para quien entra en inglés; en español sigue el de pesos.
   await single.applySinglePlan({ usdPublic: true });
   const page2 = await h.app.inject({ method: 'GET', url: '/precios', headers: { 'accept-language': 'en-US' } });
-  assert.match(page2.body, /\$270<\/strong> <span>USD \/ month/);
+  assert.match(page2.body, /\$149<\/strong> <span>USD \/ month/);
+  assert.match(page2.body, /<li>5 social accounts included; each extra account \$7 USD per month<\/li>/);
   assert.doesNotMatch(page2.body, /MXN/);
   const page3 = await h.app.inject({ method: 'GET', url: '/precios' });
-  assert.match(page3.body, /\$5,000<\/strong> <span>MXN \+ IVA \/ mes/);
+  assert.match(page3.body, /\$2,500<\/strong> <span>MXN \+ IVA \/ mes/);
   assert.doesNotMatch(page3.body, /USD/);
 });
 

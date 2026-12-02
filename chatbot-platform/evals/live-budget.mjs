@@ -24,9 +24,10 @@ export class LiveBudget {
   }
   save() { if (this.path) writeFileSync(this.path, JSON.stringify(this.snapshot(), null, 2) + '\n', { mode: 0o600 }); }
   async request(kind, model, input, execute) {
-    const expected = kind === 'embedding' ? 'text-embedding-3-small' : 'gpt-4.1-mini';
-    // Unsupported models need a reviewed price/reservation policy before use.
-    const validModel = model === expected || model === `openai/${expected}`;
+    // Unsupported models need a reviewed price/reservation policy before use. The reservation below (5 USD/M input,
+    // 20 USD/M output) is far above both models' prices: gpt-4.1-mini (0.40/1.60) and DeepSeek V4 Flash 0731 (0.14/0.28 in ai_prices).
+    const allowed = kind === 'embedding' ? ['text-embedding-3-small', 'openai/text-embedding-3-small'] : ['gpt-4.1-mini', 'openai/gpt-4.1-mini', 'deepseek/deepseek-v4-flash-0731'];
+    const validModel = allowed.includes(model);
     const bytes = Buffer.byteLength(JSON.stringify(input), 'utf8');
     const reserve = (bytes + 4096) * (kind === 'embedding' ? 1 : 5) / 1e6 + (kind === 'embedding' ? 0 : this.maxTokens * 20 / 1e6);
     if (this.blocked || !validModel || bytes > 100000 || this.calls >= this.maxCalls || this.reportedUsd + this.reservedUsd + reserve > this.maxUsd) {

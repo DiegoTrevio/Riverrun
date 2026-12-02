@@ -4,8 +4,8 @@ Riverrun se vende con un solo plan mensual, **Riverrun**, con dos precios:
 
 | Precio | Clave | Moneda | IVA | Se cobra con | Se publica |
 |---|---|---|---|---|---|
-| $5,000 MXN al mes | `riverrun` | MXN | + 16 % (total $5,800) | Stripe o Mercado Pago | Sí, en `/precios` y el registro |
-| $270 USD al mes | `riverrun-usd` | USD | Sin IVA | Solo Stripe | No, hasta tener la versión en inglés (`--usd-publico`) |
+| $2,500 MXN al mes | `riverrun` | MXN | + 16 % (total $2,900) | Stripe o Mercado Pago | Sí, en `/precios` y el registro |
+| $149 USD al mes | `riverrun-usd` | USD | Sin IVA | Solo Stripe | No, hasta tener la versión en inglés (`--usd-publico`) |
 
 Los dos incluyen lo mismo:
 
@@ -13,11 +13,11 @@ Los dos incluyen lo mismo:
 |---|---|
 | Mensajes del asistente | Sin límite |
 | Canales (WhatsApp, Instagram, chat web…) | 10 |
-| Redes sociales conectadas (Zernio) | 10 |
+| Redes sociales conectadas (Zernio) | Sin límite: 5 incluidas y cada extra $120 MXN + IVA (o $7 USD) al mes |
 | Personas del equipo | 10 |
 | Asistentes | 5 |
 | Archivos | 5 GB |
-| Tope interno de IA (no se publica) | 50 USD al mes |
+| Tope interno de IA (no se publica) | 20 USD al mes |
 
 ## Cómo se aplica
 
@@ -42,16 +42,17 @@ Zernio cobra a la plataforma por cada red conectada (gratis las 2 primeras de to
 hasta la 10.ª, 3 USD hasta la 100.ª y 1 USD después) y por cada mensaje enviado después de los primeros 10,000 al mes
 (0.0001 USD). Los mensajes recibidos y los comentarios no cuestan.
 
-Los mensajes no tienen límite. Lo que protege el costo es el **tope de IA de 50 USD al mes**: al llegar, el asistente
+Los mensajes no tienen límite. Lo que protege el costo es el **tope de IA de 20 USD al mes**: al llegar, el asistente
 deja de contestar solo hasta el mes siguiente (el negocio puede seguir contestando a mano). Los mensajes de Zernio son
-baratos: 100,000 enviados cuestan 10 USD. Un mes muy pesado, con todo al tope y la tarifa más alta de Zernio:
+baratos: 100,000 enviados cuestan 10 USD. Con el modelo por omisión (DeepSeek V4 Flash 0731, unos 0.0007 USD por
+respuesta), 20 USD alcanzan unas 25,000 respuestas del asistente al mes; con gpt-4.1-mini, 50 USD daban unas 10,000. Un mes muy pesado, con todo al tope y la tarifa más alta de Zernio:
 
 | Concepto | USD al mes |
 |---|---|
-| 10 redes × 6 USD | 60 |
+| 5 redes incluidas × 6 USD | 30 |
 | 100,000 mensajes × 0.0001 USD | 10 |
-| IA (se corta en el tope) | 50 |
-| **Total** | **120** de 270 que se cobran |
+| IA (se corta en el tope) | 20 |
+| **Total** | **60** de 149 que se cobran (en pesos, unos 1,110 de 2,500) |
 
 Un negocio típico usa 2 o 3 redes y mucho menos IA, así que el margen real es mayor. Lo que no tiene tope son los
 mensajes que envían las automatizaciones y campañas sin IA (1 USD por cada 10,000); si un negocio abusa, ponle un límite
@@ -59,6 +60,21 @@ de mensajes con el botón **Límites** de su cuenta. La prueba `test/single-plan
 deja ese mes por encima de la mitad del precio. No cuenta
 el servidor, las comisiones de Stripe (alrededor de 4 %) ni los mensajes de plantilla de WhatsApp, que Meta cobra a la
 cuenta de WhatsApp Business del negocio.
+
+## Redes extra
+
+Las redes sociales no tienen límite. El precio incluye 5 y cada red conectada de más (también las que piden reconectar,
+porque Zernio las sigue cobrando) se suma al cobro mensual: **$120 MXN + IVA** ($139.20) o **$7 USD**. Cubre los 6 USD
+que cobra Zernio por red en su tarifa más alta, más la comisión de cobro.
+
+- Cuando cambia el número de redes extra, la revisión periódica (cada pocos minutos) ajusta la suscripción: en Stripe,
+  un concepto «Red social extra» con la cantidad de redes; en Mercado Pago, el monto de la suscripción. El cambio se
+  cobra completo desde el siguiente cobro, sin prorratear, y los administradores reciben un aviso con el nuevo monto.
+- Si el proveedor falla, no se da por hecho: se reintenta en la siguiente revisión.
+- Mientras un cambio de plan espera su primer cobro en Mercado Pago, las redes extra esperan también.
+- Precios, registro y Mi plan muestran «5 redes sociales incluidas; cada red extra $120 MXN + IVA al mes».
+- Código: `src/billing/social-extras.ts`; precio por plan en las columnas `social_accounts_included` y
+  `social_account_extra_cents` de `plans` (0 = el plan no cobra redes de más).
 
 ## Topar un límite
 

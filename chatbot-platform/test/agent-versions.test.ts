@@ -30,7 +30,7 @@ t('la revisión optimista evita sobrescribir cambios desde otra sesión',async()
 t('las pruebas usan las instrucciones del borrador y publican una sola versión con autor',async()=>{
  await draft({name:'Publicado',personality:{prompt:'INSTRUCCION SOLO DEL BORRADOR'}});await suite();
  h.setScript(req=>{assert.match(JSON.stringify(req.messages),/INSTRUCCION SOLO DEL BORRADOR/);return {messages:['Con gusto te ayudo.']};});
- const initial=await versions(),result=await evaluate();assert.equal(result.status,'passed',JSON.stringify(result.results));assert.equal(result.calls,1);assert.deepEqual(result.models,['openai/gpt-4.1-mini']);
+ const initial=await versions(),result=await evaluate();assert.equal(result.status,'passed',JSON.stringify(result.results));assert.equal(result.calls,1);assert.deepEqual(result.models,['deepseek/deepseek-v4-flash-0731']);
  assert.equal(h.sent.length,0);assert.equal((await publish(result)).statusCode,200);
  const final=await versions();assert.equal(final.releases.length,initial.releases.length+1);assert.equal(final.releases[0].author_name,'admin@test.mx');assert.equal(final.changed,false);assert.equal((await store.getChatbot(h.botId))!.name,'Publicado');
  assert.equal((await publish(result)).statusCode,409);
