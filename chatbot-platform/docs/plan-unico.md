@@ -17,7 +17,7 @@ Los dos incluyen lo mismo:
 | Personas del equipo | 10 |
 | Asistentes | 5 |
 | Archivos | 5 GB |
-| Tope interno de IA (no se publica) | 50 USD al mes |
+| Tope interno de IA (no se publica) | 20 USD al mes |
 
 ## Cómo se aplica
 
@@ -42,16 +42,17 @@ Zernio cobra a la plataforma por cada red conectada (gratis las 2 primeras de to
 hasta la 10.ª, 3 USD hasta la 100.ª y 1 USD después) y por cada mensaje enviado después de los primeros 10,000 al mes
 (0.0001 USD). Los mensajes recibidos y los comentarios no cuestan.
 
-Los mensajes no tienen límite. Lo que protege el costo es el **tope de IA de 50 USD al mes**: al llegar, el asistente
+Los mensajes no tienen límite. Lo que protege el costo es el **tope de IA de 20 USD al mes**: al llegar, el asistente
 deja de contestar solo hasta el mes siguiente (el negocio puede seguir contestando a mano). Los mensajes de Zernio son
-baratos: 100,000 enviados cuestan 10 USD. Un mes muy pesado, con todo al tope y la tarifa más alta de Zernio:
+baratos: 100,000 enviados cuestan 10 USD. Con el modelo por omisión (DeepSeek V4 Flash 0731, unos 0.0007 USD por
+respuesta), 20 USD alcanzan unas 25,000 respuestas del asistente al mes; con gpt-4.1-mini, 50 USD daban unas 10,000. Un mes muy pesado, con todo al tope y la tarifa más alta de Zernio:
 
 | Concepto | USD al mes |
 |---|---|
 | 10 redes × 6 USD | 60 |
 | 100,000 mensajes × 0.0001 USD | 10 |
-| IA (se corta en el tope) | 50 |
-| **Total** | **120** de 270 que se cobran |
+| IA (se corta en el tope) | 20 |
+| **Total** | **90** de 270 que se cobran |
 
 Un negocio típico usa 2 o 3 redes y mucho menos IA, así que el margen real es mayor. Lo que no tiene tope son los
 mensajes que envían las automatizaciones y campañas sin IA (1 USD por cada 10,000); si un negocio abusa, ponle un límite

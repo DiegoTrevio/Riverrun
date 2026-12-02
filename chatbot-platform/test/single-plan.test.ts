@@ -22,8 +22,9 @@ test('el plan no limita los mensajes y aun con 100,000 al mes cuesta menos de la
   assert.equal(mx.limits.messages_per_month, undefined, 'sin límite de mensajes');
   assert.ok(us.ai_usd_per_month > 0, 'lo que frena al asistente es el tope de IA');
   const cost = single.monthCostUsd(us.limits, us.ai_usd_per_month, 100_000);
-  // 10 redes a 6 USD (tarifa más alta de Zernio), 100,000 mensajes a 0.0001 USD y el tope de IA.
-  assert.equal(cost, 10 * 6 + 100_000 * 0.0001 + 50);
+  // 10 redes a 6 USD (tarifa más alta de Zernio), 100,000 mensajes a 0.0001 USD y el tope de IA (20 USD: con DeepSeek
+  // alcanzan unas 25,000 respuestas, más del doble de las ~10,000 que daban 50 USD con gpt-4.1-mini).
+  assert.equal(cost, 10 * 6 + 100_000 * 0.0001 + 20);
   assert.ok(cost < us.price / 2, `cuesta ${cost} USD de ${us.price}`);
 });
 
@@ -65,7 +66,7 @@ t('aplicar el plan único crea los dos precios y apaga los demás planes sin bor
   assert.deepEqual(rows.map((r) => [r.key, r.active]), [['basico', false], ['pro', false], ['riverrun', true], ['riverrun-usd', true]]);
   const mx = rows.find((r) => r.key === 'riverrun')!;
   const us = rows.find((r) => r.key === 'riverrun-usd')!;
-  assert.deepEqual([mx.price_cents, mx.currency, mx.public, mx.billing_interval, mx.ai], [500_000, 'MXN', true, 'month', 50]);
+  assert.deepEqual([mx.price_cents, mx.currency, mx.public, mx.billing_interval, mx.ai], [500_000, 'MXN', true, 'month', 20]);
   assert.deepEqual([us.price_cents, us.currency, us.public], [27_000, 'USD', false], 'el de dólares queda privado hasta tener la versión en inglés');
   assert.equal(mx.limits.social_accounts, 10);
 

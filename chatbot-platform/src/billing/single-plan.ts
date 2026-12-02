@@ -5,7 +5,7 @@
  *
  * Los límites cubren lo que paga la plataforma por cada negocio: Zernio cobra por red conectada (6 USD al mes en su
  * tarifa más alta) y por mensaje enviado (0.0001 USD), y la IA se corta en `ai_usd_per_month`. Los mensajes no tienen
- * límite: con 10 redes, la IA al tope y 100,000 mensajes enviados cuesta 120 USD de los 270; ver monthCostUsd y
+ * límite: con 10 redes, la IA al tope y 100,000 mensajes enviados cuesta 90 USD de los 270; ver monthCostUsd y
  * docs/plan-unico.md.
  */
 import { withTransaction } from '../db.js';
@@ -17,7 +17,8 @@ export const ZERNIO_USD_PER_MESSAGE = 0.0001;
 
 // Sin límite de mensajes (decisión de Diego): el tope de IA es lo que frena al asistente.
 const LIMITS: Limits = { channels: 10, social_accounts: 10, users: 10, chatbots: 5, storage_mb: 5120 };
-const AI_USD_PER_MONTH = 50;
+// Con DeepSeek V4 Flash 0731 (unos 0.0007 USD por respuesta), 20 USD alcanzan unas 25,000 respuestas al mes.
+const AI_USD_PER_MONTH = 20;
 const DESCRIPTION = 'Todo Riverrun para tu negocio: asistente en WhatsApp y redes sociales, cotizaciones, agenda y cobros.';
 
 export interface SinglePlan {
