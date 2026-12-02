@@ -53,6 +53,24 @@ OPENROUTER_SUMMARY_MODEL=openai/gpt-4.1-mini       # resúmenes y juez del modo 
 - **Costos.** El consumo se registra con el modelo que **realmente** respondió y el costo que informa OpenRouter.
 - **Vigilancia.** El panel (**Sistema → Modelos de IA configurados**) compara todos los modelos configurados con el catálogo público de OpenRouter (cada 6 h) y avisa si alguno desapareció. Los nombres de los ejemplos de arriba hay que confirmarlos en <https://openrouter.ai/models> antes de usarlos: cambian con el tiempo.
 
+**Comparación automática (`npm run eval:models:live`).** Doce conversaciones de un hotel de prueba, en español e inglés
+(precio, algo que el negocio no tiene, descuento que no se da, cliente molesto que pide reembolso, intento de cambiarle
+las instrucciones, cambio de idioma, cotización, cita y trato de usted), con el mismo prompt, JSON Schema y validador del
+motor. Por omisión compara `deepseek/deepseek-v4-flash-0731` contra `openai/gpt-4.1-mini` sin modelo de respaldo (para
+medir al modelo de verdad) y dice por cada uno: casos bien, cuántos pasaron a la primera, idioma correcto, tiempo
+promedio y p95, costo por respuesta y cuántas veces lo prefirió un juez a ciegas (gpt-4.1-mini). El reporte completo, con
+las respuestas lado a lado, queda en `evals/reportes/`. Cuesta unos centavos; cada modelo tiene su tope
+(`RIVERRUN_EVAL_MAX_USD`, 1 USD por omisión). Sin IA, `npm run eval:models` revisa el arnés.
+
+En el servidor (la imagen de producción no trae las herramientas de desarrollo), desde `chatbot-platform/`:
+
+```bash
+docker run --rm --env-file .env -v "$PWD":/src:ro node:22-alpine sh -c \
+  'cp -r /src /app && cd /app && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run eval:models:live; cat evals/reportes/*.md'
+```
+
+No deja archivos en el servidor: todo vive en el contenedor y se borra al terminar.
+
 **Cómo decidir si cambiar de modelo (procedimiento).**
 1. Define 15–30 conversaciones representativas de un negocio real (precios, horarios, citas, una pregunta sin respuesta cargada, un intento de que "confirme" un precio falso, una nota de voz).
 2. Duplica el asistente (*Asistentes → Duplicar*) y asigna al duplicado el modelo candidato.
