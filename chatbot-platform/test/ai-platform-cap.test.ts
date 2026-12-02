@@ -107,6 +107,16 @@ t('los modelos por omisión tienen precio (también gemini-2.5-flash, para audio
   }
 });
 
+t('el modelo del asistente por omisión (DeepSeek V4 Flash 0731) tiene precio, también con variantes de OpenRouter', async () => {
+  const { platformPrice } = await import('../src/ai/budget.js');
+  assert.equal(config.openai.defaultModel, 'deepseek/deepseek-v4-flash-0731');
+  for (const id of ['deepseek/deepseek-v4-flash-0731', 'deepseek/deepseek-v4-flash-0731:nitro']) {
+    const q = await platformPrice(id);
+    assert.ok(q, `${id} sin precio: con el tope de IA sus llamadas se bloquearían`);
+    assert.deepEqual([q.input_per_mtok, q.cached_per_mtok, q.output_per_mtok], [0.14, 0.028, 0.28]);
+  }
+});
+
 t('un plan sin su propio tope lleva el de por omisión (PLAN_DEFAULT_AI_USD); con el suyo, el suyo', async () => {
   const { platformAiCap } = await import('../src/ai/budget.js');
   const savedDefault = config.signup.planDefaultAiUsd;

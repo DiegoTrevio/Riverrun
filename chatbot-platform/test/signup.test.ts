@@ -314,8 +314,9 @@ t('contraseña olvidada: enlace de un solo uso que vence; la nueva contraseña c
 t('gasto de IA: costo por llamada, por cuenta y solo de la propia cuenta', async () => {
   const runs = (await pool.query(`SELECT * FROM ai_runs WHERE account_id = $1 AND kind = 'decision'`, [L.account])).rows;
   assert.ok(runs.length >= 1);
-  // gpt-4.1-mini: 100 tokens de entrada × $0.40/M + 20 de salida × $1.60/M
-  assert.equal(Number(runs[0].cost_usd), 0.000072);
+  // Modelo por omisión (deepseek/deepseek-v4-flash-0731): 100 tokens de entrada × $0.14/M + 20 de salida × $0.28/M =
+  // 0.0000196, guardado a millonésimos.
+  assert.equal(Number(runs[0].cost_usd), 0.00002);
 
   // Transcripción: por minuto de audio.
   const { insertAiRun } = await import('../src/store/index.js');
@@ -327,7 +328,7 @@ t('gasto de IA: costo por llamada, por cuenta y solo de la propia cuenta', async
 
   const mine = (await L.api('GET', '/api/usage')).json();
   assert.equal(mine.account_id, L.account);
-  assert.ok(Math.abs(mine.total_usd - (0.000072 * runs.length + 0.0015 + 0.25)) < 1e-9);
+  assert.ok(Math.abs(mine.total_usd - (0.00002 * runs.length + 0.0015 + 0.25)) < 1e-9);
   assert.ok(mine.kinds.some((k: any) => k.kind === 'transcription'));
   const other = (await L.api('GET', `/api/usage?account_id=${h.accountId || '00000000-0000-0000-0000-000000000000'}`)).json();
   assert.equal(other.account_id, L.account, 'un administrador solo ve su cuenta');

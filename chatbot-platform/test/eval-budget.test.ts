@@ -80,3 +80,11 @@ test('el reporte de consumo contiene solamente cifras y límites', async () => {
     assert.equal(JSON.parse(text).calls, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('la evaluación en vivo acepta el modelo por omisión del asistente (DeepSeek V4 Flash 0731)', async () => {
+  const b = new LiveBudget();
+  const r = await b.request('completion', 'deepseek/deepseek-v4-flash-0731', [], async () => reply(0.0005));
+  assert.equal(r.cost_usd, 0.0005); assert.equal(b.calls, 1);
+  // Otro modelo de DeepSeek sin política revisada sigue fuera.
+  await assert.rejects(new LiveBudget().request('completion', 'deepseek/deepseek-r1', [], async () => { throw new Error('No debe ejecutarse'); }));
+});

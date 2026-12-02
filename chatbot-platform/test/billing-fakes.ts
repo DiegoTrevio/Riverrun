@@ -179,16 +179,37 @@ const stripeUrl = await serve((req, raw, res) => {
       else if (body.has('pause_collection')) sub.pause_collection = null;
       // Terminar la prueba ya (tarjeta que ya tuvo una): Stripe cobra al momento y la suscripción queda activa.
       if (body.get('trial_end') === 'now') { sub.status = 'active'; delete sub.trial_end; }
-      // Cambio de plan: el renglón toma el nuevo precio (por ID o armado con price_data).
-      if (body.has('items[0][id]')) {
-        const item = sub.items.data[0];
-        item.price = body.get('items[0][price]')
-          ? { id: body.get('items[0][price]') }
-          : { id: `price_${++fake.stripe.n}`, unit_amount: Number(body.get('items[0][price_data][unit_amount]')), recurring: { interval: body.get('items[0][price_data][recurring][interval]') }, product: body.get('items[0][price_data][product]') };
+      // Conceptos: cambio de plan (el renglón toma el nuevo precio, por ID o armado con price_data), cantidad, quitar o
+      // agregar uno nuevo (redes extra).
+      for (let n = 0; body.has(`items[${n}][id]`) || body.has(`items[${n}][quantity]`) || body.has(`items[${n}][price]`) || body.has(`items[${n}][price_data][unit_amount]`); n++) {
+        const k = (f: string) => body.get(`items[${n}]${f}`);
+        const priceOf = () => (k('[price]') ? { id: k('[price]') } : { id: `price_${++fake.stripe.n}`, unit_amount: Number(k('[price_data][unit_amount]')), currency: k('[price_data][currency]'), recurring: { interval: k('[price_data][recurring][interval]') }, product: k('[price_data][product]') });
+        const i = k('[id]') ? sub.items.data.findIndex((x: any) => x.id === k('[id]')) : -1;
+        if (i < 0) { sub.items.data.push({ id: `si_${++fake.stripe.n}`, quantity: Number(k('[quantity]') ?? 1), price: priceOf() }); continue; }
+        if (k('[deleted]') === 'true') { sub.items.data.splice(i, 1); continue; }
+        if (k('[quantity]')) sub.items.data[i].quantity = Number(k('[quantity]'));
+        if (k('[price]') || k('[price_data][unit_amount]')) sub.items.data[i].price = priceOf();
       }
       if (body.has('metadata[plan_key]')) sub.metadata = { ...sub.metadata, plan_key: body.get('metadata[plan_key]') };
     }
     return json(res, 200, sub);
+  }
+  // Conceptos de una suscripción (redes extra): crear, cambiar la cantidad y quitar.
+  if (path === '/v1/subscription_items' && req.method === 'POST') {
+    const sub = fake.stripe.subs[body.get('subscription') ?? ''];
+    if (!sub) return json(res, 404, { error: { message: 'No such subscription', code: 'resource_missing' } });
+    const item = { id: `si_${++fake.stripe.n}`, quantity: Number(body.get('quantity')), price: { id: `price_${fake.stripe.n}`, unit_amount: Number(body.get('price_data[unit_amount]')), currency: body.get('price_data[currency]'), recurring: { interval: body.get('price_data[recurring][interval]') }, product: body.get('price_data[product]') } };
+    sub.items.data.push(item);
+    return json(res, 200, item);
+  }
+  const si = path.match(/^\/v1\/subscription_items\/([\w-]+)$/);
+  if (si) {
+    const sub = Object.values(fake.stripe.subs).find((s: any) => s.items.data.some((i: any) => i.id === si[1])) as any;
+    if (!sub) return json(res, 404, { error: { message: 'No such subscription item', code: 'resource_missing' } });
+    const i = sub.items.data.findIndex((x: any) => x.id === si[1]);
+    if (req.method === 'DELETE') { sub.items.data.splice(i, 1); return json(res, 200, { id: si[1], deleted: true }); }
+    if (body.has('quantity')) sub.items.data[i].quantity = Number(body.get('quantity'));
+    return json(res, 200, sub.items.data[i]);
   }
   json(res, 404, { error: { message: 'ruta desconocida' } });
 });

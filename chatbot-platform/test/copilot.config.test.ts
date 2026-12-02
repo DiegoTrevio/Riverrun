@@ -424,7 +424,8 @@ t('AI-9: la IA que gastan las herramientas por dentro cuenta para el costo del p
   const own = spend.find((r) => r.kind === 'copilot')?.usd ?? 0;
   assert.ok(sub > 0, `la edición de instrucciones tiene costo: ${JSON.stringify(spend)}`);
   const turn = (await pool.query(`SELECT cost_usd::float8 AS usd FROM copilot_turns WHERE account_id = $1 ORDER BY started_at DESC LIMIT 1`, [h.accountId])).rows[0];
-  assert.ok(Math.abs(turn.usd - (own + sub)) < 1e-6, `el turno (${turn.usd}) suma lo del Copiloto (${own}) y lo de la herramienta (${sub})`);
+  // Cada parte se guarda redondeada a millonésimos de dólar: la suma puede diferir hasta un millonésimo por parte.
+  assert.ok(Math.abs(turn.usd - (own + sub)) < 2e-6, `el turno (${turn.usd}) suma lo del Copiloto (${own}) y lo de la herramienta (${sub})`);
   await undo(lastAction(out));
 });
 
@@ -450,7 +451,7 @@ t('AI-9: la IA de la vista previa de una tarjeta cuenta para el pedido; confirma
   const editBefore = await spent('prompt_edit');
   assert.ok(editBefore - edit0 > 0, 'la vista previa gastó IA');
   const before = await turnCost();
-  assert.ok(Math.abs(before - (editBefore - edit0) - (await spent('copilot') - own0)) < 1e-6, 'el pedido suma la vista previa y el Copiloto');
+  assert.ok(Math.abs(before - (editBefore - edit0) - (await spent('copilot') - own0)) < 2e-6, 'el pedido suma la vista previa y el Copiloto');
   assert.equal((await confirm(a)).statusCode, 200);
   // Al confirmar se aplica el texto que se vio: sin otra llamada de IA y sin sumar otra vez.
   assert.equal(await spent('prompt_edit'), editBefore);

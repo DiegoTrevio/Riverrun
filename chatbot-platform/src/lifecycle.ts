@@ -15,6 +15,7 @@ import { checkAccountRetention, keptNote } from './accounts/retention.js';
 import { checkScheduledDeletions } from './accounts/self-service.js';
 import { billingEnabled, cancelLongUnpaid, checkDunning, enforceAccess, syncPendingCheckouts } from './billing/service.js';
 import { checkStuckEvents, checkWebhookSilence, processBillingActions, reconcileSubscriptions } from './billing/autopilot.js';
+import { syncAllSocialExtras } from './billing/social-extras.js';
 import { checkGlobalInvoice, processCfdi } from './billing/cfdi.js';
 import { logEvent } from './logs.js';
 import { sendMailDurable } from './mail-retry.js';
@@ -154,6 +155,7 @@ export async function lifecycleTick(deadlineMs = TICK_DEADLINE_MS): Promise<'ran
           .then(() => checkDunning())
           .then(() => cancelLongUnpaid())
           .then(() => processBillingActions())
+          .then(() => syncAllSocialExtras())
           .then(() => checkWebhookSilence())
           .then(() => checkStuckEvents())
           .catch((e) => logEvent({ level: 'error', source: 'system', message: `Revisión de pagos: ${e?.message ?? e}` })),

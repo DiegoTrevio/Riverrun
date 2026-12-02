@@ -36,11 +36,19 @@ Decisiones de diseño y cómo operarlas. Todo esto funciona hoy con **un solo VP
 **Configuración** (`.env`):
 
 ```dotenv
-OPENROUTER_MODEL=openai/gpt-4.1-mini               # principal (cada asistente puede usar el suyo)
-OPENROUTER_FALLBACK_MODELS=google/gemini-2.5-flash,anthropic/claude-haiku-4.5   # máx. 2
+OPENROUTER_MODEL=deepseek/deepseek-v4-flash-0731   # principal (cada asistente puede usar el suyo)
+OPENROUTER_FALLBACK_MODELS=openai/gpt-4.1-mini     # máx. 2
 OPENROUTER_SUMMARY_MODEL=openai/gpt-4.1-mini       # resúmenes y juez del modo estricto
 ```
 
+- **Por qué DeepSeek V4 Flash 0731.** Cada respuesta manda unos 9,000 tokens de entrada y recibe unos 400. A precio
+  promedio de OpenRouter (diciembre de 2026: 0.05 USD por millón de entrada y 0.26 de salida, más 5.5 % de comisión al
+  comprar saldo) son unos 0.0006 USD por respuesta, 0.0007 contando los reintentos del validador: unos 7 USD por cada
+  10,000 respuestas, contra unos 50 con gpt-4.1-mini. El precio cambia según el proveedor que atienda; en `ai_prices` se
+  guarda uno más alto que el promedio para que la reserva del tope no se quede corta. Si DeepSeek falla o ningún
+  proveedor acepta el JSON Schema, contesta gpt-4.1-mini (respaldo). Los resúmenes y el juez del modo estricto siguen en
+  gpt-4.1-mini. En un servidor ya instalado, el modelo lo decide `OPENROUTER_MODEL` de su `.env`: cámbialo ahí y corre
+  `./riverrun update`.
 - **Respaldo.** Con `OPENROUTER_FALLBACK_MODELS` la petición lleva `models: [principal, respaldo1, respaldo2]` y OpenRouter prueba el siguiente si falla, está saturado o rechaza la solicitud. Los modelos de respaldo deben aceptar salidas estructuradas (JSON Schema); si no, OpenRouter los omite (`require_parameters`). Cada asistente puede definir los suyos (*Opciones avanzadas*).
 - **Costos.** El consumo se registra con el modelo que **realmente** respondió y el costo que informa OpenRouter.
 - **Vigilancia.** El panel (**Sistema → Modelos de IA configurados**) compara todos los modelos configurados con el catálogo público de OpenRouter (cada 6 h) y avisa si alguno desapareció. Los nombres de los ejemplos de arriba hay que confirmarlos en <https://openrouter.ai/models> antes de usarlos: cambian con el tiempo.
@@ -52,4 +60,4 @@ OPENROUTER_SUMMARY_MODEL=openai/gpt-4.1-mini       # resúmenes y juez del modo 
 4. Compara **costo por respuesta y latencia** en *Consumo de IA* tras unos días con tráfico real o de prueba.
 5. Cambia el modelo principal solo si gana en calidad **o** en costo sin perder en lo otro, y deja el anterior como respaldo.
 
-Las evaluaciones automáticas en vivo (`npm run eval:engine:live`) están restringidas a `gpt-4.1-mini` por política de gasto (`evals/live-budget.mjs`): sirven para detectar regresiones del motor, no para comparar modelos, salvo que se revise antes el precio del candidato en esa política.
+Las evaluaciones automáticas en vivo (`npm run eval:engine:live`) están restringidas a `gpt-4.1-mini` y `deepseek/deepseek-v4-flash-0731` por política de gasto (`evals/live-budget.mjs`): sirven para detectar regresiones del motor, no para comparar modelos, salvo que se revise antes el precio del candidato en esa política.

@@ -18,6 +18,9 @@ export const withTax = (cents: number, percent = taxPercent()) => cents + Math.r
 /** Lo que se le cobra al cliente por el plan. */
 export const chargeCents = (plan: Pick<Plan, 'price_cents' | 'currency'>) => withTax(plan.price_cents, taxPercent(plan.currency));
 
+/** Lo que se le cobra al cliente por cada red extra del plan (`social_account_extra_cents` + IVA). */
+export const extraChargeCents = (plan: Pick<Plan, 'currency' | 'social_account_extra_cents'>) => withTax(Number(plan.social_account_extra_cents ?? 0), taxPercent(plan.currency));
+
 /** Desglosa un total que ya incluye IVA: subtotal + IVA = total. */
 export function splitTax(totalCents: number, percent = taxPercent()) {
   const subtotal = Math.round((totalCents * 100) / (100 + percent));
