@@ -286,6 +286,8 @@ export async function acceptDialogs(opts: { context: BrowserContext; base: strin
         const value = asked ? asked[1] || asked[2] || asked[3] : type === 'number' ? '1' : type === 'date' ? new Date(Date.now() + 86400_000).toISOString().slice(0, 10) : type === 'email' ? 'auditoria@prueba.test' : 'Prueba de la auditoría';
         await input.fill(value).catch(() => {});
       }
+      // Casillas obligatorias (p. ej. «Entiendo y acepto» del cobro de WhatsApp): las marca, como haría la persona.
+      for (const box of await dlg.locator('input[type=checkbox][required]:visible').all()) await box.check().catch(() => {});
       const beforeHash = await page.evaluate(() => location.hash);
       await s.start();
       await dlg.getByRole('button', { name: acceptName, exact: true }).last().click({ timeout: 3000 });

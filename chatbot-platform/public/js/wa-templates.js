@@ -69,7 +69,7 @@ export async function viewWaTemplates(root, socialId) {
       h('h2', { style: 'margin-top:0' }, 'Nueva plantilla'),
       h('div', { class: 'grid' },
         field('Nombre', text(m, 'name', { placeholder: 'recordatorio_cita', maxlength: 100 }), 'En minúsculas, sin espacios ni acentos (usa _).'),
-        field('Tipo', select(m, 'category', [['UTILITY', 'Avisos y seguimiento (citas, pedidos, recordatorios)'], ['MARKETING', 'Promoción (ofertas y novedades)']]), 'Meta cobra y revisa distinto cada tipo.'),
+        field('Tipo', select(m, 'category', [['UTILITY', 'Avisos y seguimiento (citas, pedidos, recordatorios)'], ['MARKETING', 'Promoción (ofertas y novedades)']]), 'Meta revisa y cobra distinto cada tipo; cada mensaje se cobra a la tarjeta de tu negocio en Meta.'),
         field('Idioma', select(m, 'language', [['es_MX', 'Español (México)'], ['es', 'Español'], ['es_ES', 'Español (España)'], ['en_US', 'Inglés (EE. UU.)']]))),
       field('Encabezado (opcional)', text(m, 'header', { maxlength: 60 })),
       field('Mensaje', area(m, 'body', { maxlength: 1024, placeholder: 'Hola {{1}}, te recordamos tu cita del {{2}}. ¿Nos confirmas?', oninput: drawExamples }), 'Usa {{1}}, {{2}}… para lo que cambia en cada cliente.'),

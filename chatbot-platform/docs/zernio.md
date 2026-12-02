@@ -89,6 +89,22 @@ negocio quiere **seguir usando la app WhatsApp Business en su teléfono**:
 - *No* (`onboarding=api`): el número queda solo en la API oficial (un número nuevo o que ya está en otra plataforma).
 
 La autorización es la página de Zernio en español (`signup=hosted`, Embedded Signup de Meta) con la marca del negocio.
+**Cobro de los mensajes (lo paga el negocio a Meta).** Meta cobra las plantillas y, pasadas las 1,000 respuestas
+gratis al mes por número, también las respuestas, directo a la cuenta de WhatsApp Business del negocio, con la tarjeta que
+el negocio pone en Meta. Zernio no los revende y Riverrun no los cobra. Por eso:
+
+- Antes de conectar un número, el panel muestra el aviso con los precios aproximados de México y EE. UU. (promoción y
+  avisos y seguimiento), los enlaces a los precios oficiales de Meta y a la página para poner la tarjeta, y una casilla
+  «Entiendo y acepto». Sin marcarla no se conecta (`accept_meta_billing` en `POST /api/social-accounts/connect`). El
+  enlace de conexión para el cliente muestra el mismo aviso (en español o inglés, según su navegador) antes de llevarlo a
+  Meta. Cada aceptación queda en `whatsapp_billing_acceptances` (quién, cuándo, panel o enlace, IP, navegador y versión
+  de precios; con el enlace, una por negocio y versión).
+  Reconectar un número no pide aceptar otra vez.
+- Si Meta rechaza un mensaje por falta de pago (código 131042), los administradores reciben un aviso (uno al día por
+  número) y la tarjeta del número en Redes sociales lo dice, con el enlace para poner la tarjeta en Meta.
+- Los precios viven en `src/billing/whatsapp-meta.ts`. Meta los cambia al inicio de cada trimestre: al actualizarlos,
+  cambia también `META_WHATSAPP_TERMS_VERSION`.
+
 **Zernio permite un WhatsApp por perfil**: el segundo número de un negocio se conecta en un perfil adicional suyo
 (`zernio_profiles`, `externalId` = `<negocio>:wa2`…); los mensajes de ese número llegan a su conexión.
 
@@ -252,4 +268,5 @@ envían campañas ni avisos por esas redes. Telegram, X, Bluesky y Reddit no la 
 - **Borrar un negocio:** sus redes y su perfil se quitan de Zernio en un trabajo aparte (`zernio_cleanup`), con
   reintentos, para no seguir pagando por ellas.
 - **Costos:** Zernio cobra por cuenta conectada (las 2 primeras, gratis) y por mensajes salientes (10 000 al mes
-  gratis). Los paga la plataforma.
+  gratis). Los paga la plataforma. Lo que cobra Meta por los mensajes de WhatsApp Business lo paga cada negocio con su
+  tarjeta en Meta (ver «Cobro de los mensajes» arriba).

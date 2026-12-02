@@ -267,7 +267,9 @@ async function linkChannel(
 export async function listSocialAccounts(accountId: string) {
   const rows = await query<any>(
     `SELECT s.id, s.platform, s.username, s.display_name, s.picture, s.status, s.channel_id, COALESCE(c.chatbot_id, s.chatbot_id) AS chatbot_id, s.comment_settings, s.connected_at,
-            s.health, s.token_expires_at
+            s.health, s.token_expires_at,
+            -- Meta rechazó mensajes de este número por falta de pago en los últimos 3 días.
+            coalesce(s.meta_payment_issue_at > now() - interval '3 days', false) AS meta_payment_issue
        FROM social_accounts s LEFT JOIN channels c ON c.id = s.channel_id WHERE s.account_id = $1 ORDER BY s.connected_at, s.id`, [accountId]);
   return rows.map(({ health, token_expires_at, ...r }) => ({ ...r, dm: zernioHandlesDm(r.platform), health: publicHealth({ platform: r.platform, status: r.status, health, token_expires_at }) }));
 }

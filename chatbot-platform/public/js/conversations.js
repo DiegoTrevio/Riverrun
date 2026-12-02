@@ -376,6 +376,7 @@ export async function viewConversation(root, id, opts = {}) {
       fill(box,
         field('Plantilla', h('select', { onchange: (e) => { pick.template_id = e.target.value; pick.params = []; draw(); } }, list.map((x) => h('option', { value: x.id, selected: x.id === pick.template_id }, `${x.name} (${x.language})`)))),
         h('p', { class: 'small muted', style: 'white-space:pre-wrap' }, t?.body || ''),
+        h('p', { class: 'small muted' }, 'Meta cobra cada plantilla a la tarjeta de tu negocio en Meta (aparte de tu plan).'),
         t?.variables ? Array.from({ length: t.variables }, (_, i) => field(`Variable {{${i + 1}}}`, h('input', { value: pick.params[i] ?? '', placeholder: '{{nombre}} o un texto', oninput: (e) => (pick.params[i] = e.target.value) }))) : null);
     };
     draw();

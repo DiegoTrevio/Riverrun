@@ -128,5 +128,7 @@
  "{{campo.{0}}}",
  "El mensaje de seguimiento para el cliente. Vacío si skip = true.",
  "true si no conviene escribir (el cliente ya dijo que no le interesa, se despidió, ya se resolvió o pidió no recibir mensajes).",
- "Por qué no conviene escribir (solo si skip = true)."
+ "Por qué no conviene escribir (solo si skip = true).",
+ "Antes de conectar WhatsApp Business",
+ "Before you connect WhatsApp Business"
 ]

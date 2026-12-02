@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { assertWithinLimit } from '../billing/limits.js';
+import { isMetaPaymentError, META_WHATSAPP_BILLING } from '../billing/whatsapp-meta.js';
+import { notifyUsers } from '../automation/store.js';
 import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { recordConnectionState } from '../lifecycle.js';
@@ -168,6 +170,35 @@ async function handleAccount(body: any, connected: boolean) {
 const messageIds = (body: any): string[] =>
   [...new Set([body?.message?.id, body?.message?.platformMessageId, body?.message?.messageId, body?.messageId, body?.data?.messageId].filter((x) => x != null && String(x)).map(String))];
 
+/**
+ * Meta rechazó un mensaje de WhatsApp porque la cuenta de WhatsApp Business del negocio no tiene cómo pagar: se avisa a
+ * sus administradores con el enlace para poner la tarjeta en Meta, una vez al día por número.
+ */
+async function warnMetaPayment(channelIds: string[]) {
+  const claimed = await query<{ id: string; account_id: string; label: string; previous: Date | null }>(
+    `UPDATE social_accounts s SET meta_payment_issue_at = now()
+       FROM (SELECT id, meta_payment_issue_at AS previous FROM social_accounts WHERE channel_id = ANY($1::uuid[]) FOR UPDATE) p
+      WHERE s.id = p.id AND s.platform = 'whatsapp'
+        AND (s.meta_payment_issue_at IS NULL OR s.meta_payment_issue_at < now() - interval '1 day')
+      RETURNING s.id, s.account_id, coalesce(nullif(s.display_name, ''), nullif(s.username, ''), 'WhatsApp') AS label, p.previous`, [channelIds]);
+  for (const r of claimed) {
+    try {
+      const admins = await query<{ id: string }>(`SELECT id FROM users WHERE account_id = $1 AND role = 'admin' AND active`, [r.account_id]);
+      await notifyUsers(r.account_id, admins.map((a) => a.id), {
+        title: 'WhatsApp: Meta pide un método de pago',
+        body: `Meta no envió mensajes de ${r.label} porque tu cuenta de WhatsApp Business no tiene una tarjeta válida. Meta cobra los mensajes de WhatsApp directo a tu tarjeta: agrégala o actualízala en ${META_WHATSAPP_BILLING.payment_url}`,
+        link: '#/redes',
+        kind: 'channel',
+      });
+    } catch (e) {
+      // No se pudo avisar: se suelta el día para que el reintento del evento sí avise.
+      await query(`UPDATE social_accounts SET meta_payment_issue_at = $2 WHERE id = $1`, [r.id, r.previous]);
+      throw e;
+    }
+    await logEvent({ level: 'warn', source: 'channel', message: `WhatsApp: Meta rechazó mensajes de ${r.label} por falta de método de pago; se avisó al negocio`, accountId: r.account_id });
+  }
+}
+
 /** Entregado, leído o fallido: se marca en nuestro mensaje enviado (de los canales de ese negocio). */
 async function handleMessageStatus(body: any, event: string) {
   const ids = messageIds(body);
@@ -185,6 +216,7 @@ async function handleMessageStatus(body: any, event: string) {
     for (const ch of channels) {
       await logEvent({ level: 'warn', source: 'channel', message: `Zernio: un mensaje no se pudo entregar${why ? `: ${why}` : ''}${code ? ` (${code})` : ''}`, accountId: ch.account_id, channelId: ch.id });
     }
+    if (isMetaPaymentError(code, why)) await warnMetaPayment(channelIds);
     return;
   }
   const column = event === 'message.read' ? 'read_at' : 'delivered_at';
