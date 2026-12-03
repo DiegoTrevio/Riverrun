@@ -341,7 +341,7 @@ services:
   # IN-6: Word → PDF de las cotizaciones (Gotenberg con LibreOffice). Sin secretos en su entorno, en una red interna sin
   # salida a internet (solo el backend la alcanza): una plantilla maliciosa no lee llaves ni llega a ningún lado.
   pdf:
-    image: ${PDF_IMAGE:-gotenberg/gotenberg:9.9.3-libreoffice@sha256:d7c238a1b1f5726c0e82e5838b2b5acbbead95a4f4a367c6ffa05c2dc20485f6}
+    image: ${PDF_IMAGE:-gotenberg/gotenberg:9.10.3-libreoffice@sha256:bf3efd63f83fa2ae3f9a8b422aca28984f696a31df94d3159059a1d2c296cc99}
     restart: unless-stopped
     mem_limit: ${PDF_MEM_LIMIT:-1g}
     pids_limit: 300
