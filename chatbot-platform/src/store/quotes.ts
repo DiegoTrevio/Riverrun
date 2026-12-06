@@ -47,7 +47,20 @@ export interface PriceItem {
   family: string;
   /** Atributos con los que la calculadora encuentra el precio (p. ej. producto, altura, escalón). */
   attributes: Record<string, string>;
+  /** Inventario: si la unidad (casa, auto) sigue disponible, está apartada o ya se vendió. */
+  status: ItemStatus;
+  /** Dónde está la unidad (colonia, ciudad, sucursal); vacío si no aplica. */
+  location: string;
+  /** Enlace a la ficha o anuncio de la unidad; vacío si no tiene. */
+  listing_url: string;
+  status_changed_at: string | null;
+  /** Fotos reales de la unidad (ids de archivos de la cuenta), en orden. */
+  photos: string[];
 }
+
+export const ITEM_STATUSES = ['available', 'reserved', 'sold'] as const;
+export type ItemStatus = (typeof ITEM_STATUSES)[number];
+export const MAX_ITEM_PHOTOS = 20;
 
 export interface QuoteLine extends LineInput {
   id: number;
@@ -130,8 +143,17 @@ function settingsRow(r: any): QuoteSettings {
 }
 
 function itemRow(r: any): PriceItem {
-  return { ...r, price_min: num(r.price_min), price_max: num(r.price_max), family: r.family ?? '', attributes: r.attributes ?? {} };
+  return {
+    ...r, price_min: num(r.price_min), price_max: num(r.price_max), family: r.family ?? '', attributes: r.attributes ?? {},
+    status: r.status ?? 'available', location: r.location ?? '', listing_url: r.listing_url ?? '',
+    status_changed_at: r.status_changed_at instanceof Date ? r.status_changed_at.toISOString() : (r.status_changed_at ?? null),
+    photos: r.photos ?? [],
+  };
 }
+
+/** Columnas del concepto más sus fotos en orden. */
+const ITEM_SELECT = `SELECT p.*, COALESCE((SELECT array_agg(ph.attachment_id::text ORDER BY ph.sort, ph.attachment_id)
+    FROM price_item_photos ph WHERE ph.item_id = p.id), '{}') AS photos FROM price_items p`;
 
 const MONEY_COLUMNS = ['subtotal_min', 'subtotal_max', 'iva_min', 'iva_max', 'total_min', 'total_max'] as const;
 
@@ -195,26 +217,56 @@ export async function updateQuoteSettings(accountId: string, patch: SettingsPatc
 /* ------------------------------ Lista de precios ------------------------------ */
 
 export async function listPriceItems(accountId: string, opts: { activeOnly?: boolean } = {}): Promise<PriceItem[]> {
+  // Para el asistente (activeOnly) solo cuenta lo que se puede ofrecer: activo y disponible (ni apartado ni vendido).
   const rows = await query(
-    `SELECT * FROM price_items WHERE account_id = $1 ${opts.activeOnly ? 'AND active' : ''} ORDER BY sort, name`,
+    `${ITEM_SELECT} WHERE p.account_id = $1 ${opts.activeOnly ? "AND p.active AND p.status = 'available'" : ''} ORDER BY p.sort, p.name`,
     [accountId],
   );
   return rows.map(itemRow);
 }
 
 export async function getPriceItem(accountId: string, id: string): Promise<PriceItem | null> {
-  const r = await queryOne('SELECT * FROM price_items WHERE account_id = $1 AND id = $2', [accountId, id]);
+  if (!UUID.test(id)) return null;
+  const r = await queryOne(`${ITEM_SELECT} WHERE p.account_id = $1 AND p.id = $2`, [accountId, id]);
   return r ? itemRow(r) : null;
 }
 
 /** Busca un concepto solo por su id (la ruta luego verifica que sea de la cuenta de quien pregunta). */
 export async function findPriceItem(id: string): Promise<PriceItem | null> {
   if (!UUID.test(id)) return null;
-  const r = await queryOne('SELECT * FROM price_items WHERE id = $1', [id]);
+  const r = await queryOne(`${ITEM_SELECT} WHERE p.id = $1`, [id]);
   return r ? itemRow(r) : null;
 }
 
-export type PriceItemInput = Omit<PriceItem, 'id' | 'account_id'>;
+/**
+ * Datos de un concepto al crearlo o cambiarlo. Estado, ubicación y enlace son opcionales: quien no los manda (el CSV
+ * sin esas columnas, el cotizador escrito) deja los que ya tenía la unidad. Las fotos se cambian aparte.
+ */
+export type PriceItemInput = Omit<PriceItem, 'id' | 'account_id' | 'status' | 'location' | 'listing_url' | 'status_changed_at' | 'photos'>
+  & Partial<Pick<PriceItem, 'status' | 'location' | 'listing_url'>>;
+
+const STATUS_SET = new Set<string>(ITEM_STATUSES);
+
+function inventoryProblem(i: PriceItemInput): string | null {
+  if (i.status != null && !STATUS_SET.has(i.status)) return 'El estado debe ser disponible, apartada o vendida';
+  if (i.location != null && (typeof i.location !== 'string' || i.location.length > 200)) return 'La ubicación admite hasta 200 caracteres';
+  if (i.listing_url != null) {
+    if (typeof i.listing_url !== 'string' || i.listing_url.length > 500) return 'El enlace admite hasta 500 caracteres';
+    if (i.listing_url.trim() && !safeListingUrl(i.listing_url.trim())) return 'El enlace debe empezar con https:// y llevar un sitio válido';
+  }
+  return null;
+}
+
+/** Enlace que se podrá mostrar a clientes: https, con dominio real y sin usuario ni contraseña. */
+function safeListingUrl(raw: string): boolean {
+  if (/\s/.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password && !/[<>"']/.test(raw);
+  } catch {
+    return false;
+  }
+}
 
 export function priceItemProblem(i: PriceItemInput): string | null {
   if (typeof i.code !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(i.code)) return 'La clave admite letras, números o guiones (hasta 40)';
@@ -230,7 +282,7 @@ export function priceItemProblem(i: PriceItemInput): string | null {
     if (!/^[a-z_][a-z0-9_]{0,39}$/.test(k)) return `El atributo «${k}» admite minúsculas, números y guion bajo`;
     if (typeof v !== 'string' || v.length > 60) return `El valor del atributo «${k}» admite hasta 60 caracteres`;
   }
-  return lineProblem({ ...i, qty: 1 });
+  return inventoryProblem(i) ?? lineProblem({ ...i, qty: 1 });
 }
 
 const ITEM_FIELDS = ['code', 'name', 'description', 'unit', 'price_mode', 'price_min', 'price_max', 'iva_mode', 'active', 'sort', 'family', 'attributes'] as const;
@@ -240,6 +292,22 @@ const itemValues = (i: PriceItemInput) => ITEM_FIELDS.map((k) => {
   return i[k];
 });
 
+/** Estado, ubicación y enlace: `null` cuando no vienen, para conservar lo que ya tenía la unidad. */
+const inventoryValues = (i: PriceItemInput) => [
+  i.status ?? null,
+  i.location == null ? null : i.location.trim(),
+  i.listing_url == null ? null : i.listing_url.trim(),
+];
+
+/**
+ * SET de inventario para un UPDATE u ON CONFLICT, con los parámetros $s (estado), $s+1 (ubicación) y $s+2 (enlace).
+ * Al cambiar el estado se anota cuándo.
+ */
+const inventorySet = (s: number) => `status = COALESCE($${s}::text, price_items.status),
+  status_changed_at = CASE WHEN $${s}::text IS NOT NULL AND $${s}::text <> price_items.status THEN now() ELSE price_items.status_changed_at END,
+  location = COALESCE($${s + 1}::text, price_items.location),
+  listing_url = COALESCE($${s + 2}::text, price_items.listing_url)`;
+
 function friendlyUnique(e: any): never {
   if (e?.code === '23505') throw new Error('Ya hay un concepto con esa clave');
   throw e;
@@ -248,22 +316,57 @@ function friendlyUnique(e: any): never {
 export async function createPriceItem(accountId: string, input: PriceItemInput): Promise<PriceItem> {
   const problem = priceItemProblem(input);
   if (problem) throw new Error(problem);
-  const r = await queryOne(
-    `INSERT INTO price_items (account_id, ${ITEM_FIELDS.join(', ')}) VALUES ($1, ${ITEM_FIELDS.map((_, i) => `$${i + 2}`).join(', ')}) RETURNING *`,
-    [accountId, ...itemValues(input)],
+  const n = ITEM_FIELDS.length + 2;
+  const r = await queryOne<{ id: string }>(
+    `INSERT INTO price_items (account_id, ${ITEM_FIELDS.join(', ')}, status, location, listing_url, status_changed_at)
+     VALUES ($1, ${ITEM_FIELDS.map((_, i) => `$${i + 2}`).join(', ')}, COALESCE($${n}::text, 'available'), COALESCE($${n + 1}::text, ''), COALESCE($${n + 2}::text, ''),
+       CASE WHEN COALESCE($${n}::text, 'available') <> 'available' THEN now() END)
+     RETURNING id`,
+    [accountId, ...itemValues(input), ...inventoryValues(input)],
   ).catch(friendlyUnique);
-  return itemRow(r);
+  return (await getPriceItem(accountId, r!.id))!;
 }
 
 export async function updatePriceItem(accountId: string, id: string, input: PriceItemInput): Promise<PriceItem | null> {
   const problem = priceItemProblem(input);
   if (problem) throw new Error(problem);
-  const r = await queryOne(
-    `UPDATE price_items SET ${ITEM_FIELDS.map((k, i) => `${k} = $${i + 3}`).join(', ')}, updated_at = now()
-      WHERE account_id = $1 AND id = $2 RETURNING *`,
-    [accountId, id, ...itemValues(input)],
+  if (!UUID.test(id)) return null;
+  const r = await queryOne<{ id: string }>(
+    `UPDATE price_items SET ${ITEM_FIELDS.map((k, i) => `${k} = $${i + 3}`).join(', ')}, ${inventorySet(ITEM_FIELDS.length + 3)}, updated_at = now()
+      WHERE account_id = $1 AND id = $2 RETURNING id`,
+    [accountId, id, ...itemValues(input), ...inventoryValues(input)],
   ).catch(friendlyUnique);
-  return r ? itemRow(r) : null;
+  return r ? getPriceItem(accountId, r.id) : null;
+}
+
+/**
+ * Cambia las fotos de una unidad (reemplaza la lista, en el orden dado). Solo imágenes de los archivos de la misma
+ * cuenta y hasta MAX_ITEM_PHOTOS. Devuelve null si el concepto no es de la cuenta.
+ */
+export async function setPriceItemPhotos(accountId: string, itemId: string, attachmentIds: string[]): Promise<PriceItem | null> {
+  if (!UUID.test(itemId)) return null;
+  const ids = [...new Set(attachmentIds.map((x) => String(x).toLowerCase()))];
+  if (ids.length > MAX_ITEM_PHOTOS) throw new Error(`Una unidad admite hasta ${MAX_ITEM_PHOTOS} fotos`);
+  if (ids.some((x) => !UUID.test(x))) throw new Error('Alguna foto no existe');
+  const ok = await withTransaction(async (client) => {
+    const item = await client.query('SELECT id FROM price_items WHERE account_id = $1 AND id = $2 FOR UPDATE', [accountId, itemId]);
+    if (!item.rowCount) return false;
+    const found = await client.query<{ id: string; kind: string }>(
+      'SELECT id::text, kind FROM attachments WHERE account_id = $1 AND id = ANY($2::uuid[]) FOR SHARE', [accountId, ids]);
+    if (found.rowCount !== ids.length) throw new Error('Alguna foto no existe');
+    if (found.rows.some((a) => a.kind !== 'image')) throw new Error('Solo se pueden agregar imágenes como fotos de la unidad');
+    await client.query('DELETE FROM price_item_photos WHERE item_id = $1', [itemId]);
+    if (ids.length) {
+      await client.query(
+        `INSERT INTO price_item_photos (item_id, attachment_id, sort)
+         SELECT $1, a.id, a.ord - 1 FROM unnest($2::uuid[]) WITH ORDINALITY AS a(id, ord)`,
+        [itemId, ids],
+      );
+    }
+    await client.query('UPDATE price_items SET updated_at = now() WHERE id = $1', [itemId]);
+    return true;
+  });
+  return ok ? getPriceItem(accountId, itemId) : null;
 }
 
 /** Borrar un concepto no altera las cotizaciones hechas: sus renglones guardan nombre y precio. */
@@ -289,12 +392,16 @@ export async function upsertPriceItems(client: PoolClient, accountId: string, it
   for (const item of items) {
     const problem = priceItemProblem(item);
     if (problem) throw new Error(`${item.code}: ${problem}`);
+    const n = ITEM_FIELDS.length + 3; // parámetros de inventario después de cuenta, campos y calculadora
     const { rows } = await client.query(
-      `INSERT INTO price_items (account_id, ${ITEM_FIELDS.join(', ')}, calculator_id) VALUES ($1, ${ITEM_FIELDS.map((_, i) => `$${i + 2}`).join(', ')}, $${ITEM_FIELDS.length + 2})
+      `INSERT INTO price_items (account_id, ${ITEM_FIELDS.join(', ')}, calculator_id, status, location, listing_url, status_changed_at)
+       VALUES ($1, ${ITEM_FIELDS.map((_, i) => `$${i + 2}`).join(', ')}, $${ITEM_FIELDS.length + 2},
+         COALESCE($${n}::text, 'available'), COALESCE($${n + 1}::text, ''), COALESCE($${n + 2}::text, ''),
+         CASE WHEN COALESCE($${n}::text, 'available') <> 'available' THEN now() END)
        ON CONFLICT (account_id, code) DO UPDATE SET ${ITEM_FIELDS.filter((k) => k !== 'code').map((k) => `${k} = EXCLUDED.${k}`).join(', ')},
-         calculator_id = COALESCE(EXCLUDED.calculator_id, price_items.calculator_id), updated_at = now()
+         calculator_id = COALESCE(EXCLUDED.calculator_id, price_items.calculator_id), ${inventorySet(n)}, updated_at = now()
        RETURNING (xmax = 0) AS inserted`,
-      [accountId, ...itemValues(item), calculatorId],
+      [accountId, ...itemValues(item), calculatorId, ...inventoryValues(item)],
     );
     if (rows[0].inserted) created++;
     else updated++;

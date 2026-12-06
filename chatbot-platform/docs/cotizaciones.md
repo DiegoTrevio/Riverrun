@@ -110,7 +110,7 @@ Instalación solo si la piden: $598 por metro. Aclara que es aproximado y sujeto
 - Edita el texto y **vuelve a armarlo** y activarlo. La versión sube; los precios que quitaste del texto **se apagan, no se borran**.
 - Una calculadora armada a mano o importada **no se pisa**: el texto crea la suya.
 - En **Cotizaciones → Calculadoras** ves cada calculadora: qué agente la usa, sus precios, lo que pide, sus reglas y el texto del que salió. Puedes **probarla con datos**, apagarla o encenderla, **exportarla** (con su texto y sus precios), **importar** una (llega apagada) o eliminarla.
-- En **Cotizaciones → Lista de precios** puedes **subir o bajar la lista en CSV** (de Excel). Al subir, primero ves cuántos se crean y actualizan (o los errores por fila); nada se guarda hasta «Confirmar». Cada columna extra (producto, altura, escalón…) es un atributo.
+- En **Cotizaciones → Lista de precios** puedes **subir o bajar la lista en CSV** (de Excel). Al subir, primero ves cuántos se crean y actualizan (o los errores por fila); nada se guarda hasta «Confirmar». Cada columna extra (producto, altura, escalón…) es un atributo. Para casas, autos u otras unidades únicas hay además estado, ubicación, enlace y fotos: ver [Inventario de unidades](inventario.md).
 - **Superadmin:** en el detalle de una calculadora, **«Copiar a otra cuenta»**, con o sin sus precios (llega apagada).
 
 ### Con el Copiloto
