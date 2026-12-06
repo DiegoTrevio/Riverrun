@@ -6334,5 +6334,22 @@
  "WhatsApp: Meta pide un método de pago": "WhatsApp: Meta needs a payment method",
  "Meta no envió mensajes de {0} porque tu cuenta de WhatsApp Business no tiene una tarjeta válida. Meta cobra los mensajes de WhatsApp directo a tu tarjeta: agrégala o actualízala en {1}": "Meta did not send messages from {0} because your WhatsApp Business account has no valid card. Meta charges WhatsApp messages directly to your card: add or update it at {1}",
  "Para conectar WhatsApp acepta el aviso: Meta cobra los mensajes de WhatsApp a la tarjeta de tu negocio.": "To connect WhatsApp, accept the notice: Meta charges WhatsApp messages to your business card.",
- "Meta cobra cada plantilla a la tarjeta de tu negocio en Meta (aparte de tu plan).": "Meta charges each template to your business card at Meta (separate from your plan)."
+ "Meta cobra cada plantilla a la tarjeta de tu negocio en Meta (aparte de tu plan).": "Meta charges each template to your business card at Meta (separate from your plan).",
+ "1 foto": "1 photo",
+ "Agregar foto": "Add photo",
+ "Apartada": "Reserved",
+ "Colonia, ciudad o sucursal": "Neighborhood, city or branch",
+ "Disponibilidad": "Availability",
+ "Enlace de la ficha o anuncio (opcional)": "Link to the listing or ad (optional)",
+ "Fotos guardadas": "Photos saved",
+ "Guarda el concepto para agregarle fotos.": "Save the item to add photos.",
+ "Inventario (casas, autos u otras unidades)": "Inventory (homes, cars or other units)",
+ "Si es una unidad única, marca si sigue disponible. Lo apartado o vendido deja de ofrecerse en el chat.": "If this is a single unit, mark whether it is still available. Reserved or sold units are no longer offered in the chat.",
+ "Sin fotos todavía.": "No photos yet.",
+ "Solo fotos reales de la unidad.": "Only real photos of the unit.",
+ "Solo se pueden agregar fotos JPG, PNG o WEBP": "Only JPG, PNG or WEBP photos can be added",
+ "Subir foto de la unidad": "Upload a photo of the unit",
+ "Ubicación (opcional)": "Location (optional)",
+ "Una unidad admite hasta {0} fotos": "A unit can have up to {0} photos",
+ "Vendida": "Sold"
 }

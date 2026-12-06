@@ -8,6 +8,9 @@ import { isAdmin, isSuper, withAcct } from './session.js';
 const TABS = [['precios', 'Lista de precios'], ['calculadoras', 'Calculadoras'], ['formatos', 'Formatos'], ['historial', 'Cotizaciones'], ['ajustes', 'Ajustes']];
 
 export const PRICE_MODE = { exact: 'Precio exacto', from: 'Desde (precio mínimo)', range: 'Rango (mínimo a máximo)', tbd: 'Por confirmar (sin precio)' };
+/** Inventario (casas, autos u otras unidades): lo apartado o vendido deja de ofrecerse en el chat. */
+const AVAILABILITY = { available: ['green', 'Disponible'], reserved: ['orange', 'Apartada'], sold: ['', 'Vendida'] };
+const MAX_PHOTOS = 20;
 const IVA_MODE = { plus: 'Se suma el IVA', included: 'El precio ya incluye IVA', exempt: 'Exento de IVA' };
 export const KIND = { approximate: ['orange', 'Aproximada'], final: ['green', 'Final'] };
 export const STATUS = {
@@ -95,15 +98,20 @@ async function viewPrices(root, editId) {
   // Los precios del cotizador se distinguen por familia y atributos (producto, altura, escalón…).
   const forWhat = (i) => [i.family, ...Object.entries(i.attributes || {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' · ');
   const withAttrs = items.some((i) => forWhat(i));
+  const hasInventory = (i) => i.status !== 'available' || i.location || i.listing_url || i.photos?.length;
+  const withInventory = items.some(hasInventory);
   root.append(h('div', { class: 'card' }, items.length
     ? h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Concepto'), withAttrs ? h('th', {}, 'Para') : null, h('th', {}, 'Clave'), h('th', {}, 'Precio'), h('th', {}, 'IVA'), h('th', {}, 'Estado'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Concepto'), withAttrs ? h('th', {}, 'Para') : null, h('th', {}, 'Clave'), h('th', {}, 'Precio'), h('th', {}, 'IVA'), withInventory ? h('th', {}, 'Disponibilidad') : null, h('th', {}, 'Estado'))),
         h('tbody', {}, items.map((i) => h('tr', { class: 'click', tabindex: '0', onclick: () => open(i), onkeydown: (e) => { if (e.key === 'Enter') open(i); } },
           h('td', {}, h('strong', {}, i.name), i.description ? h('div', { class: 'small muted' }, i.description) : null, i.calculator_id ? h('div', { class: 'small muted' }, 'Del cotizador') : null),
           withAttrs ? h('td', { class: 'small muted' }, forWhat(i) || '—') : null,
           h('td', { class: 'small' }, i.code),
           h('td', {}, unitPrice(i, settings.currency), h('span', { class: 'small muted' }, ` / ${i.unit}`)),
           h('td', { class: 'small' }, IVA_MODE[i.iva_mode]),
+          withInventory ? h('td', {}, badge(AVAILABILITY[i.status] || AVAILABILITY.available),
+            i.location ? h('div', { class: 'small muted' }, i.location) : null,
+            i.photos?.length ? h('div', { class: 'small muted' }, i.photos.length === 1 ? '1 foto' : `${i.photos.length} fotos`) : null) : null,
           h('td', {}, i.active ? badge(['green', 'Activo']) : badge(['', 'Inactivo'])))))))
     // Sin conceptos: la lista vacía enseña cómo se ve cada tipo de precio (ejemplos, en gris y marcados como tales).
     : [h('p', { style: 'margin-top:0' }, h('strong', {}, 'Aún no hay conceptos. '), 'Agrega los servicios o productos que cotizas; así se verá tu lista:'),
@@ -121,7 +129,7 @@ async function viewPrices(root, editId) {
 function priceForm(existing, settings) {
   const m = existing
     ? { ...existing, min: toPesos(existing.price_min), max: toPesos(existing.price_max) }
-    : { code: '', name: '', description: '', unit: 'servicio', price_mode: 'exact', min: '', max: '', iva_mode: settings.prices_include_iva ? 'included' : 'plus', active: true, sort: 0 };
+    : { code: '', name: '', description: '', unit: 'servicio', price_mode: 'exact', min: '', max: '', iva_mode: settings.prices_include_iva ? 'included' : 'plus', active: true, sort: 0, status: 'available', location: '', listing_url: '' };
   const cur = settings.currency;
   const amount = (key) => text(m, key, { type: 'number', min: 0, step: '0.01', inputmode: 'decimal', required: true });
   const prices = h('div', { class: 'row' });
@@ -135,6 +143,7 @@ function priceForm(existing, settings) {
       code: m.code.trim() || slug(m.name), name: m.name, description: m.description, unit: m.unit, price_mode: m.price_mode,
       price_min: m.price_mode === 'tbd' ? null : toCents(m.min), price_max: m.price_mode === 'range' ? toCents(m.max) : null,
       iva_mode: m.iva_mode, active: m.active, sort: Number(m.sort) || 0,
+      status: m.status || 'available', location: (m.location || '').trim(), listing_url: (m.listing_url || '').trim(),
     };
     if (existing) await api('PUT', `/api/price-items/${existing.id}`, body);
     else await api('POST', withAcct('/api/price-items'), body);
@@ -156,10 +165,70 @@ function priceForm(existing, settings) {
       field('IVA', select(m, 'iva_mode', Object.entries(IVA_MODE)))),
     prices,
     check(m, 'active', 'Activo (el asistente puede cotizarlo)'),
+    inventorySection(m, existing),
     h('div', { class: 'row' },
       h('button', { class: 'primary', onclick: save }, 'Guardar concepto'),
       h('a', { class: 'btn', href: '#/cotizaciones/precios' }, 'Cancelar'),
       existing ? h('button', { class: 'danger', onclick: remove }, 'Eliminar') : null));
+}
+
+/**
+ * Datos de inventario de una unidad (casa, auto): disponibilidad, ubicación, enlace y fotos reales. Plegado salvo que
+ * la unidad ya tenga alguno, para no estorbar a quien solo cotiza servicios.
+ */
+function inventorySection(m, existing) {
+  const used = m.status !== 'available' || m.location || m.listing_url || existing?.photos?.length;
+  return h('details', { style: 'margin:12px 0', open: used ? true : null },
+    h('summary', { style: 'cursor:pointer;min-height:32px' }, h('strong', {}, 'Inventario (casas, autos u otras unidades)')),
+    h('p', { class: 'small muted' }, 'Si es una unidad única, marca si sigue disponible. Lo apartado o vendido deja de ofrecerse en el chat.'),
+    h('div', { class: 'row' },
+      field('Disponibilidad', select(m, 'status', Object.entries(AVAILABILITY).map(([k, [, label]]) => [k, label]))),
+      field('Ubicación (opcional)', text(m, 'location', { maxlength: 200, placeholder: 'Colonia, ciudad o sucursal' }))),
+    field('Enlace de la ficha o anuncio (opcional)', text(m, 'listing_url', { type: 'url', maxlength: 500, placeholder: 'https://' }), 'Debe empezar con https://'),
+    existing ? photosEditor(existing) : h('p', { class: 'small muted' }, 'Guarda el concepto para agregarle fotos.'));
+}
+
+/** Fotos reales de la unidad: se suben como archivos de la cuenta y se guardan en el orden de la lista. */
+function photosEditor(item) {
+  let photos = [...(item.photos || [])];
+  let files = [];
+  const list = h('ul', { style: 'list-style:none;padding:0;margin:0 0 8px' });
+  let busy = false;
+  // Un cambio a la vez: así dos clics rápidos no reordenan sobre una lista vieja.
+  const save = async (next) => {
+    if (busy) return;
+    busy = true;
+    try {
+      await run(async () => {
+        const saved = await api('PUT', `/api/price-items/${item.id}/photos`, { photos: next });
+        photos = saved.photos;
+      }, 'Fotos guardadas');
+    } finally { busy = false; draw(); }
+  };
+  const nameOf = (id) => files.find((f) => f.id === id)?.name || 'Foto';
+  const draw = () => fill(list, photos.length
+    ? photos.map((id, n) => h('li', { class: 'row' },
+        h('span', {}, `${n + 1}. ${nameOf(id)}`),
+        n > 0 ? h('button', { class: 'small', 'aria-label': `Subir ${nameOf(id)}`, onclick: () => save(photos.map((x, k) => (k === n - 1 ? id : k === n ? photos[n - 1] : x))) }, '↑') : null,
+        h('button', { class: 'small danger', 'aria-label': `Quitar ${nameOf(id)}`, onclick: () => save(photos.filter((x) => x !== id)) }, 'Quitar')))
+    : h('li', { class: 'small muted' }, 'Sin fotos todavía.'));
+  const upload = h('input', { type: 'file', accept: '.jpg,.jpeg,.png,.webp', 'aria-label': 'Subir foto de la unidad', onchange: async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (photos.length >= MAX_PHOTOS) { toast(`Una unidad admite hasta ${MAX_PHOTOS} fotos`, true); return; }
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const created = await api('POST', withAcct('/api/attachments'), form, true);
+      if (created.kind !== 'image') { toast('Solo se pueden agregar fotos JPG, PNG o WEBP', true); return; }
+      files.push(created);
+      await save([...photos, created.id]);
+    } catch (err) { toast(err.message, true); }
+  } });
+  api('GET', withAcct('/api/attachments')).then((all) => { files = all; draw(); }).catch(() => draw());
+  draw();
+  return h('div', {}, h('h3', {}, 'Fotos'), list, field('Agregar foto', upload, 'Solo fotos reales de la unidad.'));
 }
 
 const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'CONCEPTO';
