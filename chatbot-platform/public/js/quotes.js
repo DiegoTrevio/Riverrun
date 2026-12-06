@@ -212,7 +212,7 @@ function photosEditor(item) {
         n > 0 ? h('button', { class: 'small', 'aria-label': `Subir ${nameOf(id)}`, onclick: () => save(photos.map((x, k) => (k === n - 1 ? id : k === n ? photos[n - 1] : x))) }, '↑') : null,
         h('button', { class: 'small danger', 'aria-label': `Quitar ${nameOf(id)}`, onclick: () => save(photos.filter((x) => x !== id)) }, 'Quitar')))
     : h('li', { class: 'small muted' }, 'Sin fotos todavía.'));
-  const upload = h('input', { type: 'file', accept: '.jpg,.jpeg,.png,.webp', 'aria-label': 'Subir foto de la unidad', onchange: async (e) => {
+  const upload = h('input', { type: 'file', accept: '.jpg,.jpeg,.png,.webp', onchange: async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
