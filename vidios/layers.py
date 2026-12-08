@@ -80,6 +80,8 @@ def export_svg(path: Path, size: tuple[int, int], layers: list[Layer], texts: li
         out.append(f'<image id="{html.escape(lay.name)}" x="{lay.x}" y="{lay.y}" width="{lay.image.width}" '
                    f'height="{lay.image.height}" href="data:image/png;base64,{_b64(lay.image)}"/>')
     for t in texts:
+        if t.get("raster"):          # display art (worn/outlined/italic title, spec list): already an image layer
+            continue
         fam = ("VidiosBold" if t.get("bold") else "VidiosRegular") + ", Arial, Helvetica, sans-serif"
         weight = "bold" if t.get("bold") else "normal"
         if t.get("button"):
@@ -216,6 +218,7 @@ document.getElementById('json').onclick = () => { const data = {name: DOC.name, 
 </script></body></html>"""
 
 LABELS = {"title": "Título", "subtitle": "Subtítulo", "cta": "Botón", "price": "Precio", "brand": "Marca",
+          "model": "Modelo", "tagline": "Frase", "legal": "Legal", "footer": "Pie", "price_label": "Etiqueta de precio",
           "price_before": "Precio antes", "discount": "Descuento", "deadline": "Vigencia", "tag": "Etiqueta"}
 
 
@@ -228,12 +231,22 @@ def export_editor(path: Path, name: str, size: tuple[int, int], layers: list[Lay
     doc_texts = [{"id": t["id"], "label": LABELS.get(t["kind"], t["kind"]), "text": t["text"], "box": t["box"],
                   "size": t["size"], "color": t["color"], "bold": t.get("bold", False), "align": t.get("align", "left"),
                   "upper": t.get("upper", False), "strike": t.get("strike", False), "button": t.get("button")}
-                 for t in texts]
+                 for t in texts if not t.get("raster")]   # art text stays a movable image layer
     doc = json.dumps({"name": name, "size": list(size), "layers": doc_layers, "texts": doc_texts}).replace("</", "<\\/")
     page = (EDITOR.replace("__TITLE__", html.escape(name)).replace("__FONTS__", _font_faces(fonts))
             .replace("__DOC__", doc))
     path.write_text(page, encoding="utf-8")
     return path
+
+
+def _file_safe(name: str) -> str:
+    """Layer name → safe file name (texts like 'Matriz / Cumbres' or 'PLAY: WIN?' must not break the path)."""
+    import re
+    import unicodedata
+
+    clean = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    clean = re.sub(r"[^A-Za-z0-9 _.-]+", "-", clean).strip(" .-")
+    return re.sub(r"[ -]{2,}", "-", clean)[:50] or "capa"
 
 
 def export_editable(out_dir: Path, name: str, size: tuple[int, int], layers: list[Layer],
@@ -244,7 +257,7 @@ def export_editable(out_dir: Path, name: str, size: tuple[int, int], layers: lis
     formats = formats or ["capas", "psd", "svg", "editor"]
     out_dir.mkdir(parents=True, exist_ok=True)
     written: dict = {}
-    files = [f"capas/{i:02d}-{lay.name}.png" for i, lay in enumerate(layers)]
+    files = [f"capas/{i:02d}-{_file_safe(lay.name)}.png" for i, lay in enumerate(layers)]
     if "capas" in formats:
         (out_dir / "capas").mkdir(exist_ok=True)
         for lay, rel in zip(layers, files):

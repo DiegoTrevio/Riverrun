@@ -195,6 +195,25 @@ y deja vacío el espacio donde va el texto. El texto lo compone Vidios con tipog
 
 Cambiar el texto, los colores o el logo cuesta **$0**: `disenos <p> --sin-generar` recompone sobre los fondos ya generados.
 
+### Pósters de motos (y autos)
+
+Cuatro plantillas al estilo de las campañas de agencias de motos:
+
+| Plantilla | Cómo se ve | Textos que usa |
+|---|---|---|
+| `poster-pista` (9:16) | pista mojada con tormenta y reflejo; el modelo enorme con letra gastada e inclinada; frase con `///` | `model`, `tagline` |
+| `ficha-tecnica` (4:5) | fondo claro; especificaciones con flechas; modelo con subrayado y marca de agua; tus dos logos y sucursales | `specs`, `model`, `footer` |
+| `agencia` (4:5) | la moto frente a la agencia; precio con su etiqueta y una línea indicadora; modelo en letra de contorno | `price_label`, `price`, `model` |
+| `financiamiento` (4:5) | túnel con neón rojo; frase grande; sello "ENGANCHE desde 10% hasta 60 MESES"; logos de financieras; letra legal | `title`, `model`, `finance_*`, `legal` |
+
+Cómo se evita cualquier error:
+- **Texto:** todo lo escribe Vidios con tipografía real, incluidas Anton, Archivo Black y Barlow (con licencia OFL, dentro del proyecto). La IA nunca dibuja letras.
+- **Tu moto:** se pega pixel por pixel.
+- **Datos:** las especificaciones, los precios y las condiciones de crédito solo aparecen si tú los escribes. Si falta un dato, ese elemento simplemente no se dibuja; nunca se inventa.
+- **Fachada:** pon una foto real de tu agencia en `brand/fachada.jpg` (en la app: "Foto real de tu agencia") y la plantilla `agencia` la usa como fondo. Sin costo y sin letreros con letras raras.
+
+Marca: `brand.logo` (tu logo), `brand.logo2` (la marca de la moto o el distribuidor) y `brand.partner_logos` (financieras). Todo se configura en la app o en `project.yaml`.
+
 ### Producto 100 % fiel (modo fiel, activado por defecto)
 
 La IA puede cambiar sin querer una etiqueta, un logo o una proporción. Para evitarlo, en las fotos héroe, de catálogo

@@ -26,7 +26,8 @@ REGULAR_FONTS = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
 DEFAULT_COLORS = {"text": "#FFFFFF", "muted": "#D5D9DF", "primary": "#FFFFFF", "on_primary": "#0B0B0C",
-                  "accent": "#E63946", "on_accent": "#FFFFFF"}
+                  "accent": "#E63946", "on_accent": "#FFFFFF", "dark": "#121417", "dark_muted": "#4A5058"}
+ART_KEYS = ("effect", "skew", "outline", "marks", "watermark", "underline", "rotate")
 BADGE_KINDS = {"cta", "discount", "tag"}          # drawn as a filled shape with text inside (button / seal / label)
 
 
@@ -71,12 +72,34 @@ class DesignError(RuntimeError):
 
 
 # ----------------------------------------------------------------------------- helpers
+FONT_DIR = Path(__file__).parent / "fonts"
+# Bundled OFL fonts (vidios/fonts/OFL-*.txt), so designs look the same on every computer
+NAMED_FONTS = {"display": "Anton-Regular.ttf", "wide": "ArchivoBlack-Regular.ttf", "italic": "Barlow-ExtraBoldItalic.ttf",
+               "bold": "Barlow-Bold.ttf", "regular": "Barlow-Regular.ttf"}
+
+
+def named_font(brand: dict, name: str | None, bold: bool) -> str:
+    """Element font: display | wide | italic | bold | regular | a .ttf path. brand.fonts.<name> overrides each one."""
+    if name:
+        custom = (brand.get("fonts") or {}).get(name)
+        if custom and Path(custom).exists():
+            return custom
+        if name in NAMED_FONTS and (FONT_DIR / NAMED_FONTS[name]).exists():
+            return str(FONT_DIR / NAMED_FONTS[name])
+        if Path(name).exists():
+            return name
+    return _font_path(brand, bold)
+
+
 def _font_path(brand: dict, bold: bool) -> str:
     key = "font" if bold else "font_regular"
     if brand.get(key) and Path(brand[key]).exists():
         return brand[key]
     if not bold and brand.get("font") and Path(brand["font"]).exists():
         return brand["font"]
+    bundled = FONT_DIR / NAMED_FONTS["bold" if bold else "regular"]
+    if bundled.exists():
+        return str(bundled)
     for f in (BOLD_FONTS if bold else REGULAR_FONTS):
         if Path(f).exists():
             return f
@@ -234,6 +257,266 @@ def _scrim_mask(size, side: str, size_frac: float, opacity: float):
     return strip.resize((w, h))
 
 
+# ----------------------------------------------------------------------------- art text & promo elements
+def _seed(text: str) -> int:
+    import hashlib
+
+    return int(hashlib.sha1(text.encode("utf-8")).hexdigest()[:8], 16)
+
+
+def _grunge(mask, strength: float, seed: int):
+    """Worn print look: random speckles and thin scratches eaten out of the letters (deterministic per text)."""
+    import random
+
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    rnd = random.Random(seed)
+    w, h = mask.size
+    holes = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(holes)
+    area = mask.getbbox()
+    if not area:
+        return mask
+    x0, y0, x1, y1 = area
+    n = int((x1 - x0) * (y1 - y0) / 900 * strength)
+    for _ in range(n):
+        cx, cy = rnd.uniform(x0, x1), rnd.uniform(y0, y1)
+        r = rnd.uniform(0.6, 2.6) * (1 + strength)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+    for _ in range(int(14 * strength)):            # dry-brush scratches
+        cx, cy = rnd.uniform(x0, x1), rnd.uniform(y0, y1)
+        length = rnd.uniform(0.05, 0.25) * (x1 - x0)
+        d.line((cx, cy, cx + length, cy + rnd.uniform(-3, 3)), fill=255, width=max(1, int(rnd.uniform(1, 3))))
+    holes = holes.filter(ImageFilter.GaussianBlur(0.7))
+    return ImageChops.subtract(mask, holes)
+
+
+def _skew(img, skew: float, center_y: float):
+    """Italic-style shear around a horizontal line (positive = leans right)."""
+    from PIL import Image
+
+    if not skew:
+        return img
+    return img.transform(img.size, Image.AFFINE, (1, skew, -skew * center_y, 0, 1, 0), Image.BICUBIC)
+
+
+def _art_text(W: int, H: int, el: dict, text: str, font_path: str, start: int, colors: dict, probe):
+    """Display text rendered as artwork (effects the live editor can't redraw): returns (RGBA canvas, meta)."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+    x, y, bw, bh = (round(v * d) for v, d in zip(el["box"], (W, H, W, H)))
+    align = el.get("align", "left")
+    marks = el.get("marks") or ""
+    mark_font = None
+    font, lines, lh = fit_text(probe, text, font_path, bw, bh, start, line_gap=float(el.get("line_gap", 1.02)))
+    top_trim = 0
+    if el.get("fit") == "width":
+        # one line that fills the box width, sized by the real glyph height (posters: "250SR" edge to edge)
+        size = max(12, start)
+        for _ in range(40):
+            f = ImageFont.truetype(font_path, size)
+            l, t, r, b = f.getbbox(text)
+            if (r - l) <= bw and (b - t) <= bh:
+                grow = min(bw / max(1, r - l), bh / max(1, b - t))
+                if grow < 1.02:
+                    break
+                size = int(size * min(grow, 1.25))
+            else:
+                size = max(12, int(size * 0.94))
+        font, lines = ImageFont.truetype(font_path, size), [text]
+        l, t, r, b = font.getbbox(text)
+        lh, top_trim = b - t, t
+    if marks:
+        mark_font = ImageFont.truetype(named_font({}, "italic", True), font.size)
+        mark_w = probe.textlength(marks + " ", font=mark_font)
+        if max(probe.textlength(ln, font=font) for ln in lines) + mark_w > bw:   # keep marks + text inside the box
+            font, lines, lh = fit_text(probe, text, font_path, int(bw - mark_w), bh, start)
+            mark_font = ImageFont.truetype(named_font({}, "italic", True), font.size)
+    fg = _color(colors, el.get("color"))
+    glyphs = Image.new("L", (W, H), 0)
+    accents = Image.new("L", (W, H), 0)
+    gd, ad = ImageDraw.Draw(glyphs), ImageDraw.Draw(accents)
+    placed, ty = [], y - top_trim
+    for ln in lines:
+        lw = probe.textlength(ln, font=font) + (probe.textlength(marks + " ", font=mark_font) if marks else 0)
+        lx = x if align == "left" else x + bw - lw if align == "right" else x + (bw - lw) / 2
+        if marks:
+            ad.text((lx, ty), marks, font=mark_font, fill=255)
+            lx += probe.textlength(marks + " ", font=mark_font)
+        gd.text((lx, ty), ln, font=font, fill=255)
+        placed.append((lx, ty, ln))
+        ty += lh
+    if el.get("outline"):
+        width = max(2, int(font.size * float(el["outline"])))
+        outer = Image.new("L", (W, H), 0)
+        od = ImageDraw.Draw(outer)
+        for lx, ly, ln in placed:
+            od.text((lx, ly), ln, font=font, fill=255, stroke_width=width, stroke_fill=255)
+        inner = glyphs.copy()
+        glyphs = ImageChops.subtract(outer, inner)
+    if el.get("underline"):
+        gb = glyphs.getbbox() or (x, y, x + bw, y + bh)
+        ux0, ux1 = gb[0], gb[2]
+        uy = gb[3] + max(4, font.size // 9)            # below the real bottom of the letters, never through them
+        ImageDraw.Draw(accents).rectangle((ux0, uy, ux1, uy + max(3, font.size // 14)), fill=255)
+    holes = None
+    if el.get("effect") == "grunge":
+        worn = _grunge(glyphs, float(el.get("grunge", 1.0)), _seed(text))
+        holes = ImageChops.subtract(glyphs, worn)       # where the print is worn away
+        glyphs = worn
+    opacity = float(el.get("opacity", 1.0))
+    if opacity < 1:
+        glyphs = glyphs.point(lambda v: int(v * opacity))
+        accents = accents.point(lambda v: int(v * opacity))
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if el.get("shadow", not (el.get("outline") or el.get("watermark"))):
+        from PIL import ImageFilter
+
+        sm = glyphs.filter(ImageFilter.GaussianBlur(max(2, font.size // 16))).point(lambda v: int(v * 0.5))
+        sm = ImageChops.offset(sm, max(1, font.size // 40), max(2, font.size // 22))
+        if holes is not None:
+            sm = ImageChops.subtract(sm, holes.filter(ImageFilter.MaxFilter(3)))   # worn spots show the scene
+        shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        shadow.putalpha(sm)
+        canvas = Image.alpha_composite(canvas, shadow)
+    fill = Image.new("RGBA", (W, H), fg + (0,))
+    fill.putalpha(glyphs)
+    canvas = Image.alpha_composite(canvas, fill)
+    if accents.getbbox():
+        acc = Image.new("RGBA", (W, H), _color(colors, el.get("accent_color"), "accent") + (0,))
+        acc.putalpha(accents)
+        canvas = Image.alpha_composite(canvas, acc)
+    canvas = _skew(canvas, float(el.get("skew", 0)), y + bh / 2)
+    if el.get("rotate"):
+        canvas = canvas.rotate(float(el["rotate"]), resample=Image.BICUBIC, center=(x + bw / 2, y + bh / 2))
+    return canvas, {"color": _hex(fg), "used_size": font.size, "placed": placed, "raster": True}
+
+
+def _chevron(size: int, color, light):
+    """Double arrow icon (spec sheets): a solid triangle with a lighter one behind it."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    s = size
+    d.polygon([(s * 0.05, s * 0.1), (s * 0.62, s * 0.5), (s * 0.05, s * 0.9), (s * 0.22, s * 0.5)], fill=light)
+    d.polygon([(s * 0.3, s * 0.1), (s * 0.95, s * 0.5), (s * 0.3, s * 0.9), (s * 0.48, s * 0.5)], fill=color)
+    return img
+
+
+def _specs(W: int, H: int, el: dict, specs: list, brand: dict, colors: dict, probe):
+    """Spec list: arrow icon + LABEL (small caps) + value (big), one row per spec, optional zig-zag."""
+    from PIL import Image, ImageDraw
+
+    x, y, bw, bh = (round(v * d) for v, d in zip(el["box"], (W, H, W, H)))
+    rows = [r for r in specs if isinstance(r, dict) and str(r.get("value", "")).strip()][: int(el.get("max", 8))]
+    if not rows:
+        return None
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    rh = bh / len(rows)
+    icon = int(rh * 0.62)
+    acc = _color(colors, el.get("accent_color"), "accent")
+    light = tuple(int(c + (255 - c) * 0.55) for c in acc) + (255,)
+    fg = _color(colors, el.get("color"), "dark")
+    bold = named_font(brand, "bold", True)
+    regular = bold                                   # labels are bold small caps too (like dealer spec sheets)
+    stagger = float(el.get("stagger", 0.0)) * W
+    for i, r in enumerate(rows):
+        ry = y + i * rh
+        rx = x + (stagger if i % 2 else 0)
+        canvas.alpha_composite(_chevron(icon, acc + (255,), light), (int(rx), int(ry + (rh - icon) / 2)))
+        tx, tw = rx + icon * 1.08, bw - icon * 1.1 - stagger
+        label = str(r.get("label", "")).upper()
+        f_label, l_lines, _ = fit_text(probe, label, regular, int(tw), int(rh * 0.36), int(rh * 0.34), min_px=10)
+        f_value, v_lines, _ = fit_text(probe, str(r["value"]), bold, int(tw), int(rh * 0.5), int(rh * 0.44), min_px=10)
+        top = ry + (rh - (f_label.size + f_value.size * 1.05)) / 2
+        d.text((tx, top), " ".join(l_lines), font=f_label, fill=fg + (255,))
+        d.text((tx, top + f_label.size * 1.05), " ".join(v_lines), font=f_value, fill=fg + (255,))
+    return canvas
+
+
+def _offer_box(W: int, H: int, el: dict, copy: dict, brand: dict, colors: dict, probe):
+    """Financing seal: outlined box with LABEL / desde / VALUE / hasta / TERM, slightly rotated."""
+    from PIL import Image, ImageDraw
+
+    value = str(copy.get("finance_value") or "").strip()
+    if not value:
+        return None
+    x, y, bw, bh = (round(v * d) for v, d in zip(el["box"], (W, H, W, H)))
+    fg = _color(colors, el.get("color"), "text")
+    pad = int(min(bw, bh) * 0.08)
+    rows = [(str(copy.get("finance_label") or "").upper(), "italic", 0.2),
+            (str(el.get("from_text", "desde")).upper(), "regular", 0.07),
+            (value.upper(), "display", 0.36),
+            (str(el.get("until_text", "hasta")).upper() if copy.get("finance_term") else "", "regular", 0.07),
+            (str(copy.get("finance_term") or "").upper(), "italic", 0.18)]
+    rows = [r for r in rows if r[0]]
+    total = sum(r[2] for r in rows)
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    d.rectangle((x, y, x + bw, y + bh), fill=(0, 0, 0, 70))                 # light tint so it reads on any scene
+    d.rectangle((x, y, x + bw, y + bh), outline=fg + (255,), width=max(3, bw // 70))
+    cy = y + pad
+    inner_h, inner_w = bh - 2 * pad, bw - 2 * pad
+    for text, fname, frac in rows:
+        hh = inner_h * frac / total
+        font, lines, _ = fit_text(probe, text, named_font(brand, fname, True), inner_w, int(hh * 1.05), int(hh * 1.1), min_px=8)
+        tw = probe.textlength(lines[0], font=font)
+        d.text((x + (bw - tw) / 2, cy), lines[0], font=font, fill=fg + (255,))
+        cy += hh
+    return canvas.rotate(float(el.get("rotate", -3)), resample=Image.BICUBIC, center=(x + bw / 2, y + bh / 2))
+
+
+def _logo_row(W: int, H: int, el: dict, paths: list[str]):
+    from PIL import Image
+
+    x, y, bw, bh = (round(v * d) for v, d in zip(el["box"], (W, H, W, H)))
+    logos = []
+    for pth in paths:
+        if pth and Path(pth).exists():
+            im = Image.open(pth).convert("RGBA")
+            im.thumbnail((bw, bh), Image.LANCZOS)
+            logos.append(im)
+    if not logos:
+        return None
+    gap = int(bh * 0.6)
+    while sum(i.width for i in logos) + gap * (len(logos) - 1) > bw and logos[0].height > 8:
+        logos = [i.resize((max(1, int(i.width * 0.9)), max(1, int(i.height * 0.9))), Image.LANCZOS) for i in logos]
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cx = x
+    for im in logos:
+        canvas.alpha_composite(im, (int(cx), int(y + (bh - im.height) / 2)))
+        cx += im.width + gap
+    return canvas
+
+
+def _line(W: int, H: int, el: dict, colors: dict):
+    from PIL import Image, ImageDraw
+
+    pts = [(px * W, py * H) for px, py in el.get("points") or []]
+    if len(pts) < 2:
+        return None
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    col = _color(colors, el.get("color")) + (255,)
+    d.line(pts, fill=col, width=max(2, int(W * float(el.get("width", 0.003)))))
+    if el.get("dot", True):
+        r = max(4, int(W * 0.008))
+        ex, ey = pts[-1]
+        d.ellipse((ex - r, ey - r, ex + r, ey + r), fill=col)
+    return canvas
+
+
+def _art_layer(name: str, canvas, kind: str = "art"):
+    from .composite import Layer
+
+    if canvas is None:
+        return None
+    box = canvas.getchannel("A").getbbox()
+    return Layer(name[:60], canvas.crop(box), box[0], box[1], kind) if box else None
+
+
 # ----------------------------------------------------------------------------- render
 def render_design(template: dict, background: Path, copy: dict, brand: dict, out_path: Path,
                   product: Path | None = None, comp_cfg: dict | None = None, editable: bool = True) -> Path:
@@ -268,8 +551,37 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     for idx, el in enumerate(template.get("elements", [])):
         kind = el["kind"]
-        x, y, bw, bh = (round(v * d) for v, d in zip(el["box"], (W, H, W, H)))
+        x, y, bw, bh = (round(v * d) for v, d in zip(el.get("box") or [0, 0, 1, 1], (W, H, W, H)))
         align = el.get("align", "left")
+
+        if kind in ("specs", "offer_box", "logos", "line", "logo2"):
+            if kind == "specs":
+                art = _specs(W, H, el, copy.get("specs") or [], brand, colors, probe)
+            elif kind == "offer_box":
+                art = _offer_box(W, H, el, copy, brand, colors, probe)
+            elif kind == "logos":
+                art = _logo_row(W, H, el, list(brand.get("partner_logos") or []))
+            elif kind == "logo2":
+                art = _logo_row(W, H, {**el, "box": el["box"]}, [brand.get("logo2")])
+                if art is not None and align != "left":       # right/center alignment for a single logo
+                    bb = art.getchannel("A").getbbox()
+                    shift = (x + bw - bb[2]) if align == "right" else (x + (bw - (bb[2] - bb[0])) // 2 - bb[0])
+                    moved = Image.new("RGBA", art.size, (0, 0, 0, 0))
+                    moved.alpha_composite(art.crop(bb), (bb[0] + shift, bb[1]))
+                    art = moved
+            else:
+                art = _line(W, H, el, colors)
+            label = {"specs": "especificaciones", "offer_box": "financiamiento", "logos": "logos aliados",
+                     "line": "línea", "logo2": "logo distribuidor"}[kind]
+            lay = _art_layer(label, art, "logo" if kind in ("logos", "logo2") else "art")
+            if lay:
+                layers.append(lay)
+                if kind == "specs":
+                    texts.append({"id": f"specs-{idx}", "kind": "specs", "text": "; ".join(
+                        f"{r.get('label', '')}: {r.get('value', '')}" for r in copy.get("specs") or [] if isinstance(r, dict)),
+                        "box": [x, y, bw, bh], "raster": True, "size": 0, "used_size": 0, "placed": [],
+                        "color": "#000000", "bold": True, "align": "left", "upper": False, "strike": False})
+            continue
 
         if kind == "logo":
             logo_path = brand.get("logo")
@@ -285,17 +597,40 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
                "cta": copy.get("cta", ""), "price": copy.get("price", ""),
                "price_before": copy.get("price_before", ""), "discount": discount_text(copy),
                "deadline": (el.get("prefix", "") + " " + str(copy["deadline"])).strip() if copy.get("deadline") else "",
-               "tag": copy.get("tag") or el.get("text", "")}.get(kind, el.get("text", ""))
+               "tag": copy.get("tag") or el.get("text", ""),
+               "model": copy.get("model") or copy.get("title", ""),
+               "tagline": copy.get("tagline", ""), "legal": copy.get("legal", ""), "footer": copy.get("footer", ""),
+               "price_label": copy.get("price_label", "")}.get(kind, el.get("text", ""))
+        if el.get("field"):                       # any copy key, e.g. field: model, with optional fallbacks
+            raw = next((copy.get(k) for k in [el["field"], *(el.get("fallback") or [])] if copy.get(k)), "")
         raw = " ".join(str(raw or "").split())
         if not raw:
             continue
         text = raw.upper() if el.get("upper") else raw
-        bold = el.get("weight") == "bold" or kind in ("cta", "title", "price", "discount", "tag")
-        font_path = _font_path(brand, bold)
+        bold = el.get("weight") == "bold" or kind in ("cta", "title", "price", "discount", "tag", "model")
+        font_path = named_font(brand, el.get("font"), bold)
         start = int(float(el.get("size", 0.04)) * H)
         tid = f"{kind}-{idx}"
         meta = {"id": tid, "kind": kind, "text": raw, "box": [x, y, bw, bh], "size": start, "bold": bold,
                 "align": align, "upper": bool(el.get("upper")), "strike": kind == "price_before" or bool(el.get("strike"))}
+
+        if any(el.get(k) for k in ART_KEYS):
+            # display text as artwork (worn print, italic lean, outline, ///, watermark): pixel-exact text, typed by us
+            canvas, extra = _art_text(W, H, el, text, font_path, start, colors, probe)
+            if not el.get("watermark") and not el.get("outline"):
+                bb = canvas.getchannel("A").getbbox()
+                if bb:
+                    mask, tone = _veil_mask(flatten((W, H), layers), bb, _color(colors, el.get("color")),
+                                            feather=max(16, extra["used_size"] // 3))
+                    if mask is not None:
+                        veil = _mask_layer(f"velo: {kind}", mask, tone, "veil")
+                        if veil:
+                            layers.append(veil)
+            lay = _art_layer(f"{'marca de agua' if el.get('watermark') else 'título'}: {raw}", canvas)
+            if lay:
+                layers.append(lay)
+            texts.append({**meta, **extra})
+            continue
 
         if kind in BADGE_KINDS or el.get("shape"):
             shape = el.get("shape") or ("circle" if kind == "discount" else "pill")
@@ -460,17 +795,28 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
     state = images_state(project)
     copy = resolve_copy(project, state, client)
     brand = dict(project.data.get("brand") or {})
-    for key in ("logo", "font", "font_regular"):
-        if brand.get(key) and not Path(brand[key]).is_absolute():
-            brand[key] = str(project.dir / brand[key])
-    from .images import composite_cfg, selected_take
+
+    def here(pth):
+        return pth if not pth or Path(pth).is_absolute() else str(project.dir / pth)
+
+    for key in ("logo", "font", "font_regular", "logo2"):
+        brand[key] = here(brand.get(key))
+    brand["partner_logos"] = [here(x) for x in brand.get("partner_logos") or []]
+    brand["fonts"] = {k: here(v) for k, v in (brand.get("fonts") or {}).items()}
+    from .images import composite_cfg, selected_take, user_background
 
     out = []
     for name in names:
         tpl = load_named("designs", name, project.dir)
         take = selected_take(project, f"fondo-{name}")
         product = None
-        if take and take.get("scene_file") and (project.dir / take["scene_file"]).exists():
+        own = user_background(project, tpl)
+        if own:
+            # your real photo (e.g. the storefront) + the REAL product composited on it
+            from .cutout import product_cutout
+
+            bg, product = own, product_cutout(project)
+        elif take and take.get("scene_file") and (project.dir / take["scene_file"]).exists():
             # faithful mode: empty AI scene + the REAL product on its own layer (pixel-exact, editable)
             from .cutout import product_cutout
 

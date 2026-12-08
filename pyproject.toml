@@ -37,7 +37,7 @@ build-backend = "setuptools.build_meta"
 packages = ["vidios"]
 
 [tool.setuptools.package-data]
-vidios = ["web/*.html"]
+vidios = ["web/*.html", "fonts/*.ttf", "fonts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

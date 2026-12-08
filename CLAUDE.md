@@ -70,6 +70,14 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `price_before` tachado, `deadline` con `prefix`), `carrusel` (`slides:` con `role: portada|beneficio|cierre`, un
   solo fondo; `design.resolve_slides` + `director.write_slides` con caché `slides_auto_N`), `ad-cuadrado`,
   `google-rectangulo`. Colores `accent`/`on_accent`. `images.all_design_names` para editar/recomponer cualquiera.
+- **Pósters de motos**: plantillas `poster-pista`, `ficha-tecnica`, `agencia`, `financiamiento` con `style_override`
+  (`pista-lluvia`, `estudio-claro`, `agencia`, `neon-rojo`) y `composite:` propio. Fuentes OFL en `vidios/fonts/`
+  (`font: display|wide|italic|bold|regular`, `brand.fonts.*` las cambia). Texto-arte (`ART_KEYS`: `effect: grunge`,
+  `skew`, `outline`, `marks`, `watermark`, `underline`, `rotate`, `fit: width`) → capa `art` + `raster: true` (el
+  editor/SVG no lo redibujan). Kinds `specs` (copy.specs, nunca inventadas), `offer_box` (finance_label/value/term),
+  `logos` (brand.partner_logos), `logo2`, `line`, y textos `model|tagline|legal|footer|price_label` o `field:`.
+  `background.user_photo` (p. ej. `brand/fachada.*`) usa una foto real y salta la generación. Nombres de capa
+  seguros (`layers._file_safe`).
 - `vidios/cli.py`: comandos en español `crear` (fotos → proyecto; Claude clasifica el tipo con
   `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
   imagenes, disenos, estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`,
@@ -81,7 +89,7 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 61 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 64 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)

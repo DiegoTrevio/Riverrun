@@ -65,7 +65,24 @@ def background_shot(project: Project, template_name: str, template: dict) -> dic
                    empty_scene=bg.get("empty_scene") or base.get("empty_scene"))
     if bg.get("mode"):
         job["mode"] = bg["mode"]
+    style = template.get("style_override") or bg.get("style_override")
+    if style:
+        job["style_override"] = style       # e.g. the racetrack-in-the-rain poster always uses its own scene
+    if template.get("composite"):
+        job["composite"] = template["composite"]
     return job
+
+
+def user_background(project: Project, template: dict) -> Path | None:
+    """A real photo the user supplies for this design (e.g. their storefront: brand/fachada.jpg). No AI, no cost,
+    no invented signage: the product is composited on it exactly like on an AI scene."""
+    pattern = (template.get("background") or {}).get("user_photo")
+    if not pattern:
+        return None
+    from .config import IMAGE_EXTS
+
+    hits = sorted(p for p in project.dir.glob(pattern) if p.suffix.lower() in IMAGE_EXTS)
+    return hits[0] if hits else None
 
 
 def job_mode(project: Project, job: dict) -> str:
@@ -127,7 +144,10 @@ def image_jobs(project: Project, only: list[str] | None = None, designs: list[st
             if not merged.get("skip"):
                 jobs.append(merged)
     for name in design_names(project, designs):
-        jobs.append(background_shot(project, name, load_named("designs", name, project.dir)))
+        tpl = load_named("designs", name, project.dir)
+        if user_background(project, tpl):
+            continue                      # your own photo is the background: nothing to generate, nothing to pay
+        jobs.append(background_shot(project, name, tpl))
     if only:
         jobs = [j for j in jobs if j["id"] in only or j["id"].split("-")[0] in only]
     return jobs

@@ -108,7 +108,9 @@ def _url(project, path: Path) -> str:
     return f"/archivos/{project.name}/{rel}?v={int(path.stat().st_mtime)}"
 
 
-def _group(name: str) -> str:
+def _group(name: str, tpl: dict | None = None) -> str:
+    if tpl and tpl.get("group"):
+        return str(tpl["group"])
     if name.startswith(("ad-", "google-")) or name == "banner":
         return "Anuncios"
     if name == "oferta":
@@ -121,7 +123,8 @@ def templates() -> list[dict]:
     for name in sorted(cfg.list_named("designs")):
         tpl = cfg.load_named("designs", name)
         out.append({"id": name, "label": tpl.get("label", name), "size": tpl.get("size"),
-                    "slides": len(tpl.get("slides") or []) or 1, "group": _group(name)})
+                    "slides": len(tpl.get("slides") or []) or 1, "group": _group(name, tpl),
+                    "own_photo": bool((tpl.get("background") or {}).get("user_photo"))})
     return out
 
 
@@ -200,7 +203,21 @@ def project_detail(name: str, variant: str | None = None) -> dict:
     return {"name": p.name, "variant": p.variant, "variants": cfg.variant_names(p.data), "type": p.subject_type,
             "noun": prompts.noun_of(p), "photos": [_url(p, r) for r in p.references],
             "brand": p.data.get("brand") or {}, "copy": p.data.get("copy") or {},
+            "assets": {k: _url(p, f) for k, f in _brand_files(p).items()},
             "spent": round(state.spent, 4), "designs": designs, "images": images}
+
+
+def _brand_files(p) -> dict:
+    out = {}
+    bdir = p.dir / "brand"
+    for stem in ("logo", "logo2", "fachada"):
+        hit = next(iter(sorted(bdir.glob(f"{stem}.*"))), None) if bdir.exists() else None
+        if hit:
+            out[stem] = hit
+    for i, rel in enumerate((p.data.get("brand") or {}).get("partner_logos") or []):
+        if (p.dir / rel).exists():
+            out[f"aliado{i + 1}"] = p.dir / rel
+    return out
 
 
 def _is_hex(val: Any) -> bool:
@@ -225,9 +242,13 @@ def save_project(name: str, body: dict) -> dict:
     data["brand"] = brand
     given_copy = body.get("copy") or {}
     copy = {**(data.get("copy") or {})}
-    for key in ("title", "subtitle", "cta", "price", "price_before", "discount", "deadline", "tag", "language"):
+    for key in ("title", "subtitle", "cta", "price", "price_before", "discount", "deadline", "tag", "language",
+                "model", "tagline", "price_label", "footer", "legal", "finance_label", "finance_value", "finance_term"):
         if key in given_copy:
             copy[key] = str(given_copy[key] or "").strip()
+    if "specs" in given_copy:      # only what you write: specs are never invented
+        copy["specs"] = [{"label": str(r.get("label", "")).strip()[:40], "value": str(r.get("value", "")).strip()[:30]}
+                         for r in given_copy["specs"] or [] if isinstance(r, dict) and str(r.get("value", "")).strip()][:8]
     if "slides" in given_copy:
         copy["slides"] = [{"title": str(s.get("title", "")).strip(), "subtitle": str(s.get("subtitle", "")).strip()}
                           for s in given_copy["slides"] or [] if isinstance(s, dict)]
@@ -290,8 +311,10 @@ def job_generate(log, name: str, variant: str | None, designs: list[str], photos
 
 
 def _has_background(p, design: str) -> bool:
-    from .images import selected_image
+    from .images import selected_image, user_background
 
+    if user_background(p, cfg.load_named("designs", design, p.dir)):
+        return True                                     # your own storefront photo
     return bool(selected_image(p, f"fondo-{design}") or selected_image(p, "01-hero"))
 
 
@@ -413,20 +436,47 @@ def create_app():
         return save_project(name, await request.json())
 
     @app.post("/api/proyectos/{name}/logo")
-    def api_logo(name: str, logo: UploadFile = File(...)):
+    def api_logo(name: str, logo: UploadFile = File(...), tipo: str = Form("logo")):
+        """tipo: logo (tuyo) · logo2 (marca de la moto / distribuidor) · aliado (financieras, se acumulan) ·
+        fachada (foto real de tu agencia para la plantilla 'agencia') · quitar-aliados."""
         from .cli import HEADER, _write_project
 
         pdir = _project_dir(name)
+        if tipo not in ("logo", "logo2", "aliado", "fachada"):
+            raise AppError(400, "Tipo de archivo de marca no válido")
         ext = Path(logo.filename or "").suffix.lower()
         if ext not in (".png", ".jpg", ".jpeg", ".webp"):
-            raise AppError(400, "El logo debe ser PNG (ideal, con fondo transparente), JPG o WEBP")
-        (pdir / "brand").mkdir(exist_ok=True)
-        for old in (pdir / "brand").glob("logo.*"):
-            old.unlink()
-        with (pdir / "brand" / f"logo{ext}").open("wb") as fh:
-            shutil.copyfileobj(logo.file, fh)
+            raise AppError(400, "Sube PNG (ideal con fondo transparente para logos), JPG o WEBP")
+        bdir = pdir / "brand"
+        bdir.mkdir(exist_ok=True)
         data = yaml.safe_load((pdir / "project.yaml").read_text(encoding="utf-8")) or {}
-        data.setdefault("brand", {})["logo"] = f"brand/logo{ext}"
+        brand = data.setdefault("brand", {})
+        if tipo == "aliado":
+            partners = [p for p in brand.get("partner_logos") or [] if (pdir / p).exists()][:5]
+            stem = f"aliado-{len(partners) + 1}"
+        else:
+            stem = tipo
+            for old in bdir.glob(f"{stem}.*"):
+                old.unlink()
+        with (bdir / f"{stem}{ext}").open("wb") as fh:
+            shutil.copyfileobj(logo.file, fh)
+        if tipo == "aliado":
+            brand["partner_logos"] = partners + [f"brand/{stem}{ext}"]
+        elif tipo != "fachada":                       # the storefront is found by the template (brand/fachada.*)
+            brand[tipo] = f"brand/{stem}{ext}"
+        _write_project(pdir, data, HEADER)
+        return project_detail(name)
+
+    @app.delete("/api/proyectos/{name}/aliados")
+    def api_clear_partners(name: str):
+        from .cli import HEADER, _write_project
+
+        pdir = _project_dir(name)
+        data = yaml.safe_load((pdir / "project.yaml").read_text(encoding="utf-8")) or {}
+        for p in (data.get("brand") or {}).get("partner_logos") or []:
+            if (pdir / p).exists() and (pdir / p).parent.name == "brand":
+                (pdir / p).unlink()
+        data.setdefault("brand", {})["partner_logos"] = []
         _write_project(pdir, data, HEADER)
         return project_detail(name)
 

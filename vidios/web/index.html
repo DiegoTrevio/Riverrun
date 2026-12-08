@@ -95,7 +95,12 @@ dialog h3{margin:0 0 8px}
         <div style="flex:0 0 auto"><label for="cPrimary">Principal</label><input type="color" id="cPrimary" value="#ffffff"></div>
         <div style="flex:0 0 auto"><label for="cAccent">Acento</label><input type="color" id="cAccent" value="#e63946"></div>
       </div>
-      <p class="hint">Principal = botón. Acento = sello de descuento y etiqueta.</p>
+      <p class="hint">Principal = botón. Acento = sello de descuento, flechas de la ficha y "///".</p>
+      <label for="logo2">Segundo logo (marca de la moto o distribuidor)</label><input type="file" class="asset" data-tipo="logo2" id="logo2" accept=".png,.jpg,.jpeg,.webp">
+      <label for="aliado">Logos de financieras (súbelos uno por uno)</label>
+      <div class="row"><input type="file" class="asset" data-tipo="aliado" id="aliado" accept=".png,.jpg,.jpeg,.webp"><button class="sec" id="clearPartners" style="flex:0 0 auto">Quitar</button></div>
+      <label for="fachada">Foto real de tu agencia (plantilla Agencia; sin costo y sin letreros inventados)</label><input type="file" class="asset" data-tipo="fachada" id="fachada" accept=".png,.jpg,.jpeg,.webp">
+      <div class="thumbs" id="assets"></div>
     </div>
 
     <div class="panel">
@@ -108,6 +113,19 @@ dialog h3{margin:0 0 8px}
       <div class="row"><div><label for="tBefore">Precio antes (oferta)</label><input id="tBefore" maxlength="30" placeholder="$1,199"></div>
         <div><label for="tDiscount">Descuento</label><input id="tDiscount" maxlength="12" placeholder="auto · 30% · 2x1"></div></div>
       <label for="tDeadline">Vigencia de la oferta</label><input id="tDeadline" maxlength="40" placeholder="31 de diciembre">
+      <div class="row"><div><label for="tModel">Modelo (pósters)</label><input id="tModel" maxlength="30" placeholder="250SR"></div>
+        <div><label for="tTagline">Frase corta</label><input id="tTagline" maxlength="40" placeholder="Play to win!"></div></div>
+      <label for="tPriceLabel">Etiqueta del precio</label><input id="tPriceLabel" maxlength="30" placeholder="Precio 2026">
+      <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Ficha técnica (solo lo que escribas aparece)</summary>
+        <div id="specs"></div><button class="sec" id="addSpec" style="margin-top:6px">+ Agregar dato</button>
+        <label for="tFooter">Sucursales o dirección (pie)</label><input id="tFooter" maxlength="120" placeholder="Matriz / San Pedro / Cumbres">
+      </details>
+      <details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Financiamiento (sello y letra pequeña)</summary>
+        <div class="row"><div><label for="tFinLabel">Concepto</label><input id="tFinLabel" maxlength="20" placeholder="Enganche"></div>
+          <div><label for="tFinValue">Valor</label><input id="tFinValue" maxlength="12" placeholder="10%"></div>
+          <div><label for="tFinTerm">Plazo</label><input id="tFinTerm" maxlength="20" placeholder="60 meses"></div></div>
+        <label for="tLegal">Letra pequeña</label><input id="tLegal" maxlength="220" placeholder="Consulta términos y condiciones con tu asesor.">
+      </details>
       <div class="slides" id="slidesBox">
         <label for="s1t">Carrusel · beneficio 1 (vacío = lo escribe Claude)</label>
         <input id="s1t" placeholder="Título" maxlength="60"><input id="s1s" placeholder="Texto" maxlength="140" style="margin-top:6px">
@@ -217,7 +235,7 @@ function fillModels() {
 function renderFormats() {
   const box = $('#formats'); box.innerHTML = ''; const groups = {};
   for (const t of S.opts.templates) (groups[t.group] = groups[t.group] || []).push(t);
-  for (const g of ['Redes', 'Promoción', 'Anuncios']) { if (!groups[g]) continue;
+  for (const g of ['Redes', 'Promoción', 'Anuncios', ...Object.keys(groups).filter(k => !['Redes', 'Promoción', 'Anuncios'].includes(k))]) { if (!groups[g]) continue;
     const wrap = el('div', {class: 'group'}, el('h3', {}, g));
     for (const t of groups[g]) {
       const cb = el('input', {type: 'checkbox', value: t.id, class: 'fmtcb'});
@@ -260,6 +278,12 @@ function fillForm(d) {
   $('#bName').value = b.name || ''; $('#cPrimary').value = col.primary || '#ffffff'; $('#cAccent').value = col.accent || '#e63946';
   $('#tTitle').value = c.title || ''; $('#tSubtitle').value = c.subtitle || ''; $('#tCta').value = c.cta || ''; $('#tPrice').value = c.price || '';
   $('#tBefore').value = c.price_before || ''; $('#tDiscount').value = c.discount || ''; $('#tDeadline').value = c.deadline || '';
+  $('#tModel').value = c.model || ''; $('#tTagline').value = c.tagline || ''; $('#tPriceLabel').value = c.price_label || '';
+  $('#tFooter').value = c.footer || ''; $('#tFinLabel').value = c.finance_label || ''; $('#tFinValue').value = c.finance_value || '';
+  $('#tFinTerm').value = c.finance_term || ''; $('#tLegal').value = c.legal || '';
+  renderSpecs(c.specs && c.specs.length ? c.specs : [{label: 'Motor', value: ''}, {label: 'Potencia', value: ''}, {label: 'Torque', value: ''}, {label: 'Peso', value: ''}]);
+  const as = $('#assets'); as.innerHTML = '';
+  for (const [k, u] of Object.entries(d.assets || {})) as.append(el('img', {src: u, alt: k, title: k, style: 'object-fit:contain;background:#30353d'}));
   const sl = c.slides || [];
   [['#s1t', '#s1s', 1], ['#s2t', '#s2s', 2]].forEach(([t, s, i]) => { $(t).value = (sl[i] || {}).title || ''; $(s).value = (sl[i] || {}).subtitle || ''; });
   $('#saved').textContent = '';
@@ -269,8 +293,22 @@ function formBody() {
   const slides = [{}, {title: $('#s1t').value, subtitle: $('#s1s').value}, {title: $('#s2t').value, subtitle: $('#s2s').value}, {}];
   return {brand: {name: $('#bName').value, colors: {primary: $('#cPrimary').value, accent: $('#cAccent').value}},
           copy: {title: $('#tTitle').value, subtitle: $('#tSubtitle').value, cta: $('#tCta').value, price: $('#tPrice').value,
-                 price_before: $('#tBefore').value, discount: $('#tDiscount').value, deadline: $('#tDeadline').value, slides}};
+                 price_before: $('#tBefore').value, discount: $('#tDiscount').value, deadline: $('#tDeadline').value, slides,
+                 model: $('#tModel').value, tagline: $('#tTagline').value, price_label: $('#tPriceLabel').value,
+                 footer: $('#tFooter').value, finance_label: $('#tFinLabel').value, finance_value: $('#tFinValue').value,
+                 finance_term: $('#tFinTerm').value, legal: $('#tLegal').value, specs: readSpecs()}};
 }
+function renderSpecs(rows) { const box = $('#specs'); box.innerHTML = '';
+  for (const r of rows) addSpecRow(r.label || '', r.value || ''); }
+function addSpecRow(label = '', value = '') {
+  if (document.querySelectorAll('#specs .row').length >= 8) return;
+  const l = el('input', {placeholder: 'Dato (ej. Motor)', maxlength: '40'}), v = el('input', {placeholder: 'Valor (ej. 249 cc)', maxlength: '30'});
+  l.value = label; v.value = value; [l, v].forEach(i => i.addEventListener('input', scheduleSave));
+  $('#specs').append(el('div', {class: 'row', style: 'margin-top:6px'}, l, v)); }
+function readSpecs() { return [...document.querySelectorAll('#specs .row')].map(r => { const [l, v] = r.querySelectorAll('input');
+  return {label: l.value, value: v.value}; }).filter(r => r.value.trim()); }
+$('#addSpec').addEventListener('click', () => addSpecRow());
+
 function scheduleSave() { if (!S.project) return; $('#saved').textContent = 'Guardando…'; clearTimeout(S.saveTimer); S.saveTimer = setTimeout(save, 600); }
 async function save() { if (!S.project) return; clearTimeout(S.saveTimer);
   try { await api(`/api/proyectos/${enc(S.project)}`, jsonOpts('PUT', formBody()));
@@ -278,6 +316,13 @@ async function save() { if (!S.project) return; clearTimeout(S.saveTimer);
   catch (e) { $('#saved').textContent = 'No se guardó: ' + e.message; } }
 document.querySelectorAll('#left input:not([type=file]):not([type=checkbox])').forEach(i => i.addEventListener('input', scheduleSave));
 
+document.querySelectorAll('.asset').forEach(inp => inp.addEventListener('change', async e => { const f = e.target.files[0]; if (!f || !S.project) return;
+  const fd = new FormData(); fd.append('logo', f); fd.append('tipo', e.target.dataset.tipo);
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}/logo`, {method: 'POST', body: fd}); fillForm(S.detail); toast('Guardado ✓ · toca “Actualizar textos”'); }
+  catch (err) { toast(err.message); } e.target.value = ''; }));
+$('#clearPartners').addEventListener('click', async () => { if (!S.project) return;
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}/aliados`, {method: 'DELETE'}); fillForm(S.detail); toast('Logos de financieras quitados'); }
+  catch (err) { toast(err.message); } });
 $('#logo').addEventListener('change', async e => { const f = e.target.files[0]; if (!f || !S.project) return;
   const fd = new FormData(); fd.append('logo', f);
   try { S.detail = await api(`/api/proyectos/${enc(S.project)}/logo`, {method: 'POST', body: fd}); toast('Logo guardado ✓ · toca “Actualizar textos”'); }

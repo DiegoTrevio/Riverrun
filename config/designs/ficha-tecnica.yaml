@@ -1,0 +1,23 @@
+# Ficha técnica 1080x1350 (4:5): fondo claro, especificaciones con flechas (copy.specs, SOLO las que tú escribes),
+# nombre del modelo arriba a la derecha con subrayado y marca de agua, tu logo y el segundo logo (brand.logo2) abajo,
+# y sucursales o dirección al pie (copy.footer).
+label: Ficha técnica 4:5
+group: Promoción
+size: [1080, 1350]
+style_override: estudio-claro
+background:
+  aspect_ratio: "4:5"
+  product_box: [0.24, 0.3, 0.74, 0.56]
+  anchor: bottom
+  layout: >-
+    the {noun} on the right half of the frame, the left half and the bottom 14% of the image are clean empty light
+    gray backdrop
+elements:
+  - {kind: model,  box: [0.46, 0.18, 0.54, 0.14], size: 0.13, align: right, color: dark, font: display, upper: true,
+     skew: -0.18, watermark: true, opacity: 0.06, fit: width}
+  - {kind: model,  box: [0.52, 0.045, 0.44, 0.085], size: 0.09, align: right, color: dark, font: display, upper: true,
+     skew: -0.2, underline: true, fit: width}
+  - {kind: specs,  box: [0.03, 0.04, 0.47, 0.48], color: dark, stagger: 0.05}
+  - {kind: logo,   box: [0.05, 0.875, 0.4, 0.07],  align: left}
+  - {kind: logo2,  box: [0.58, 0.875, 0.38, 0.07], align: right}
+  - {kind: footer, box: [0.02, 0.955, 0.96, 0.03], size: 0.018, align: left, color: dark, weight: bold, upper: true}

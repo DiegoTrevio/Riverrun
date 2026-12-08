@@ -1323,3 +1323,110 @@ def test_economico_tier_uses_faithful_first_frame_and_cheap_model(project_dir, t
     assert (p.dir / frame).exists() and (p.dir / frame).parent.name == "keyframes"
     assert prompts.shot_duration({"durations": [6, 10]}, {"duration": 8}) == 6
     assert prompts.shot_duration({"durations": [6, 10]}, {"duration": 9}) == 10
+
+
+# ---------- pósters de motos: pista, ficha técnica, agencia, financiamiento ----------
+
+def _logo_png(path, text="MARCA"):
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGBA", (400, 100), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rectangle((10, 20, 390, 80), fill=(255, 255, 255, 255))
+    im.save(path)
+    return path
+
+
+def test_moto_poster_templates_render_exact_text(project_dir):
+    from PIL import Image
+
+    from vidios.design import render_designs
+    from vidios.images import generate_images, image_jobs
+
+    _product_project(project_dir, "moto", copy={
+        "model": "250SR", "title": "Hecha para explorar", "tagline": "Play to win!", "price": "$95,200 MXN",
+        "price_label": "Precio 2026", "footer": "Matriz / San Pedro / Cumbres",
+        "specs": [{"label": "Motor", "value": "249cc"}, {"label": "Potencia", "value": "27.5 hp"}],
+        "finance_label": "Enganche", "finance_value": "10%", "finance_term": "60 meses",
+        "legal": "Consulta términos y condiciones con tu asesor."})
+    (project_dir / "brand").mkdir()
+    p = cfg.load_project("prueba")
+    p.data["brand"] = {"name": "Moto Norte", "logo": str(_logo_png(project_dir / "brand" / "logo.png")),
+                       "logo2": str(_logo_png(project_dir / "brand" / "logo2.png")),
+                       "partner_logos": [str(_logo_png(project_dir / "brand" / "a1.png")),
+                                         str(_logo_png(project_dir / "brand" / "a2.png"))]}
+    names = ["poster-pista", "ficha-tecnica", "agencia", "financiamiento"]
+    # your real storefront photo replaces the AI scene for "agencia": nothing generated, nothing paid
+    _png(project_dir / "brand" / "fachada.png", color=(90, 100, 120))
+    assert "fondo-agencia" not in {j["id"] for j in image_jobs(p, None, names, False)}
+    fake = FakeHiggsfield()
+    generate_images(p, make_client(fake), designs=names, include_set=False, log=lambda s: None, sleep=lambda s: None)
+    assert len(fake.submits) == 3
+    pista = next(b for u, b in fake.submits if "racetrack" in b["prompt"])
+    assert "no text" in pista["prompt"].lower() or "text" in pista["prompt"].lower()
+    assert any("neon" in b["prompt"] for _, b in fake.submits)                 # each template brings its scene
+    out = {o.stem: o for o in render_designs(p, names, log=lambda s: None)}
+    assert Image.open(out["poster-pista"]).size == (1080, 1920)
+
+    def doc(name):
+        return json.loads((out[name].parent / "editable" / name / "doc.json").read_text())
+
+    poster = {t["kind"]: t for t in doc("poster-pista")["texts"]}
+    assert poster["model"]["text"] == "250SR" and poster["model"]["raster"]       # typed by Vidios, as artwork
+    assert poster["tagline"]["text"] == "Play to win!"
+    ficha = doc("ficha-tecnica")
+    assert "Motor: 249cc; Potencia: 27.5 hp" in next(t["text"] for t in ficha["texts"] if t["kind"] == "specs")
+    assert {l["name"] for l in ficha["layers"]} >= {"logo", "logo distribuidor", "especificaciones"}
+    assert any(t["kind"] == "footer" and t["text"] == "Matriz / San Pedro / Cumbres" for t in ficha["texts"])
+    agencia = {t["kind"]: t["text"] for t in doc("agencia")["texts"]}
+    assert agencia["price_label"] == "Precio 2026" and agencia["price"] == "$95,200 MXN"
+    fin = doc("financiamiento")
+    assert {"financiamiento", "logos aliados"} <= {l["name"] for l in fin["layers"]}
+    # layer files with "/" in their text are saved safely
+    capas = list((out["ficha-tecnica"].parent / "editable" / "ficha-tecnica" / "capas").glob("*.png"))
+    assert capas and all("/" not in c.name for c in capas)
+    editor = (out["poster-pista"].parent / "editable" / "poster-pista" / "editor.html").read_text()
+    assert json.dumps("título: 250SR")[1:-1] in editor     # the artwork title is a movable layer in the editor
+
+
+def test_specs_and_financing_are_never_invented(project_dir):
+    from PIL import Image
+
+    from vidios.design import render_design
+
+    tpl_f = cfg.load_named("designs", "ficha-tecnica")
+    tpl_n = cfg.load_named("designs", "financiamiento")
+    bg = project_dir / "bg.png"
+    Image.new("RGB", (1080, 1350), (230, 230, 232)).save(bg)
+    out = render_design(tpl_f, bg, {"model": "X1"}, {}, project_dir / "f", None)
+    doc = json.loads((out.parent / "editable" / "f" / "doc.json").read_text())
+    assert not any(l["name"] == "especificaciones" for l in doc["layers"])       # no specs given → none drawn
+    out = render_design(tpl_n, bg, {"title": "Hola", "finance_label": "Enganche"}, {}, project_dir / "n", None)
+    doc = json.loads((out.parent / "editable" / "n" / "doc.json").read_text())
+    assert not any(l["name"] == "financiamiento" for l in doc["layers"])         # no value → no credit terms
+
+
+def test_webapp_moto_fields_and_brand_assets(monkeypatch, tmp_path):
+    client, _ = _app(monkeypatch, tmp_path)
+    photo = tmp_path / "m.png"
+    _png(photo)
+    client.post("/api/proyectos", files=[("fotos", ("m.png", photo.read_bytes(), "image/png"))], data={"nombre": "moto1"})
+    body = {"copy": {"model": "250NK", "tagline": "Play to win", "price_label": "Precio 2026", "footer": "Matriz / Sur",
+                     "finance_value": "10%", "specs": [{"label": "Motor", "value": "249cc"}, {"label": "Peso", "value": ""}]}}
+    d = client.put("/api/proyectos/moto1", json=body).json()
+    assert d["copy"]["model"] == "250NK" and d["copy"]["specs"] == [{"label": "Motor", "value": "249cc"}]
+    logo = _logo_png(tmp_path / "l.png")
+    for tipo in ("logo2", "aliado", "aliado", "fachada"):
+        r = client.post("/api/proyectos/moto1/logo", files=[("logo", ("l.png", logo.read_bytes(), "image/png"))],
+                        data={"tipo": tipo})
+        assert r.status_code == 200
+    d = r.json()
+    assert set(d["assets"]) >= {"logo2", "fachada", "aliado1", "aliado2"}
+    assert len(d["brand"]["partner_logos"]) == 2
+    assert client.delete("/api/proyectos/moto1/aliados").json()["brand"]["partner_logos"] == []
+    assert client.post("/api/proyectos/moto1/logo", files=[("logo", ("l.png", b"x", "image/png"))],
+                       data={"tipo": "../../etc"}).status_code == 400
+    opts = client.get("/api/opciones").json()
+    groups = {t["id"]: t["group"] for t in opts["templates"]}
+    assert groups["poster-pista"] == "Redes" and groups["financiamiento"] == "Promoción"
+    est = client.post("/api/proyectos/moto1/estimar", json={"plantillas": ["agencia"], "fotos": False}).json()
+    assert est["usd"] == 0 and est["jobs"] == []                                  # storefront photo: free
