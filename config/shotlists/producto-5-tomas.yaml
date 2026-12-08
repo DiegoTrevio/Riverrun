@@ -6,6 +6,7 @@ label: Comercial de producto 5 tomas
 category: product
 shots:
   - id: "01-revelacion"
+    motion: false   # usa physics_motion del perfil
     name: Revelación desde la oscuridad
     duration: 5
     camera: >-
@@ -16,6 +17,8 @@ shots:
         rolling across the surface around it and revealing its silhouette
 
   - id: "02-macro-textura"
+
+    motion: false
     name: Macro de materiales y detalles
     duration: 5
     camera: >-
@@ -29,6 +32,8 @@ shots:
         the seconds hand sweeps smoothly while light glides across the dial, indices and polished case edges
 
   - id: "03-orbita"
+
+    motion: false
     name: Órbita alrededor del producto
     duration: 5
     camera: >-
@@ -39,6 +44,8 @@ shots:
         shifting naturally across its surfaces
 
   - id: "04-interaccion"
+
+    motion: true
     name: Interacción con un elemento (cámara lenta)
     duration: 5
     camera: >-
@@ -48,6 +55,8 @@ shots:
         {interaction}
 
   - id: "05-hero-final"
+
+    motion: false
     name: Toma heroica final
     duration: 5
     camera: >-

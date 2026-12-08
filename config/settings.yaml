@@ -161,6 +161,7 @@ default_scene_model: seedream-4.5-t2i
 #             pero puede alterar detalles finos; el QC es más estricto).
 # Cada foto del set dice su modo (mode:) y su lugar (product_box:); aquí se decide el modo por defecto.
 fidelity:
+  match_camera: true         # la escena se genera con la misma altura/ángulo de cámara y luz que tu foto
   default_mode: composite
 
 cutout:
@@ -168,11 +169,20 @@ cutout:
   model: isnet-general-use    # modelo local de rembg (se descarga una vez); u2netp = rápido y ligero
 
 composite:
-  light_match: 0.0            # 0 = pixeles exactos · 0.1-0.3 ajusta solo el brillo hacia la escena (nunca el tono)
-  shadow_opacity: 0.55        # sombra de contacto bajo el producto
-  ambient_shadow: 0.3         # sombra suave alrededor
+  # Realismo sin redibujar el producto: forma, etiqueta, logos y texto quedan idénticos a tu foto.
+  harmonize: 0.5              # exposición y balance de blancos GLOBALES hacia la luz de la escena (0 = pixeles exactos)
+  light_wrap: 0.3             # un poco de la luz de la escena envuelve los bordes (como un lente real)
+  grain: auto                 # iguala el grano de cámara de la escena · número (0-12) · 0 = sin grano
+  clean_cutout: true          # quita restos sueltos del fondo original
+  defringe: true              # quita el halo del fondo original en los bordes
+  occlusion: 0.75             # línea oscura justo donde toca el piso (en cada punto de contacto)
+  shadow_opacity: 0.55        # sombra bajo el producto, siguiendo sus puntos de contacto reales
+  cast_shadow: 0.28           # sombra larga hacia el lado contrario de la luz principal
+  light_from: auto            # auto (se mide en la escena) · left · right · front
+  ambient_shadow: 0.25        # sombra suave alrededor
   reflection: auto            # auto = sí en estilos con piso brillante (floor_reflection: true) · true · false
   reflection_opacity: 0.22
+  max_upscale: 1.5            # aviso si tu foto se tiene que ampliar más que esto (se vería suave): sube una más grande
 
 editable:
   formats: [capas, psd, svg, editor]   # editor = editor.html (mover producto, cambiar textos/colores, exportar)
@@ -217,7 +227,7 @@ polling:
 realism: >-
   Photorealistic live-action footage shot on a real cinema camera, not CGI, not a render, not a video game.
   Real-world physics: correct weight, scale and inertia, natural motion blur, true reflections of the
-  environment on paint, glass, metal and other glossy surfaces, real depth of field.
+  environment on every glossy surface, real depth of field.
 
 # Se combinan con extra_constraints del perfil (moto/carro/perfume/...). {noun} = el sustantivo del perfil.
 constraints: >-

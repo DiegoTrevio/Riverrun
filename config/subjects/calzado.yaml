@@ -4,9 +4,9 @@ default_shotlist: producto-5-tomas
 campaign_styles: [noche-azul, estudio-negro, ciudad-lluvia, atardecer-dorado]
 noun: sneaker
 physics: >-
-  Real footwear physics: the upper keeps its exact shape and stitching, laces have weight and sway slightly,
-  the midsole foam compresses subtly on impact, the outsole tread grips and leaves a print in loose ground,
-  fabric and mesh textures catch the light realistically.
+  Real footwear physics: the upper keeps its exact shape and stitching, fabric, leather and mesh textures catch the light realistically.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  Laces have weight and sway slightly, the midsole foam compresses subtly on impact, the outsole tread grips and leaves a print in loose ground.
 interaction: >-
   the sneaker lands on loose black gravel in slow motion, the sole compressing slightly and kicking up a
   burst of dust and small stones that hang in the air

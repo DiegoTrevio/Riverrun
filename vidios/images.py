@@ -86,7 +86,7 @@ def selected_take(project: Project, job_id: str) -> dict | None:
     return next((x for x in done if x["take"] == ss.get("selected", 1)), None) or (done[0] if done else None)
 
 
-def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path) -> Path:
+def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, log: Log = print) -> Path:
     """Composite the REAL product cut-out into the scene → flat PNG + editable files (editor/PSD/SVG/layers)."""
     from PIL import Image
 
@@ -96,7 +96,12 @@ def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path) 
 
     scene = Image.open(scene_path).convert("RGB")
     product = Image.open(product_cutout(project)).convert("RGBA")
-    layers = compose(scene, product, job["product_box"], composite_cfg(project, job), job.get("anchor", "bottom"))
+    cfg = composite_cfg(project, job)
+    layers = compose(scene, product, job["product_box"], cfg, job.get("anchor", "bottom"))
+    up = layers[-1].meta.get("upscale", 1)
+    if up > float(cfg.get("max_upscale", 1.5)):
+        log(f"  ⚠ {job['id']}: tu foto se amplió {up:.1f}× y puede verse suave; sube una foto más grande "
+            f"(al menos {int(product.width * up)} px de ancho de producto)")
     flat = flatten(scene.size, layers)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     flat.save(out_path)
@@ -210,6 +215,13 @@ def generate_images(
             log(f"  ✂ producto recortado de tu foto: {cut.name}")
         except CutoutError as exc:
             raise HiggsfieldError(f"Modo fiel: {exc}") from exc
+        if (project.settings.get("fidelity") or {}).get("match_camera", True):
+            from .cutout import photo_view
+
+            view = photo_view(project, None, log)
+            for j in jobs:
+                if modes[j["id"]] == "composite" and view:
+                    j["view"] = view
     ref_urls, ref_paths = upload_references(project, client, state, log)
     description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = str(time.time()) if redo else ""
@@ -296,7 +308,7 @@ def generate_images(
                         continue
                     if fiel:
                         try:
-                            final = compose_take(project, by_id[jid], dest, project.output_dir / "images" / f"{jid}_t{n}.png")
+                            final = compose_take(project, by_id[jid], dest, project.output_dir / "images" / f"{jid}_t{n}.png", log)
                         except Exception as exc:
                             state.set_take(jid, n, url=urls[0], error=f"composición: {exc}")
                             log(f"  ✗ {jid} take {n}: no se pudo componer el producto ({exc})")
@@ -371,7 +383,7 @@ def recompose(project: Project, only: list[str] | None = None, log: Log = print)
         for t in state.shot(job["id"])["takes"]:
             if t.get("scene_file") and (project.dir / t["scene_file"]).exists():
                 out = project.dir / t["file"] if t.get("file") else project.output_dir / "images" / f"{job['id']}_t{t['take']}.png"
-                compose_take(project, job, project.dir / t["scene_file"], out)
+                compose_take(project, job, project.dir / t["scene_file"], out, log)
                 state.set_take(job["id"], t["take"], file=str(out.relative_to(project.dir)), composite=True)
                 count += 1
     log(f"  ✓ {count} imagen(es) recompuesta(s) sin costo")
@@ -402,6 +414,10 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     aspect = job.get("aspect_ratio") or project.fmt.get("aspect_ratio", "4:5")
 
     if fiel:
+        if (project.settings.get("fidelity") or {}).get("match_camera", True):
+            from .cutout import photo_view
+
+            job["view"] = photo_view(project, None, log)
         model_key, model_cfg = prompts.scene_model(project)
         prev_edits = (current or {}).get("edits") or []
         job["edit"] = "; ".join([*prev_edits, instruction])
@@ -434,7 +450,7 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     if fiel:
         scene = project.output_dir / "images" / f"{jid}_t{n}_escena{_ext_from_url(urls[0])}"
         client.download(urls[0], scene)
-        final = compose_take(project, job, scene, project.output_dir / "images" / f"{jid}_t{n}.png")
+        final = compose_take(project, job, scene, project.output_dir / "images" / f"{jid}_t{n}.png", log)
         state.set_take(jid, n, status="completed", url=urls[0], scene_file=str(scene.relative_to(project.dir)),
                        file=str(final.relative_to(project.dir)), composite=True,
                        editable=str((final.parent / "editable" / final.stem).relative_to(project.dir)))

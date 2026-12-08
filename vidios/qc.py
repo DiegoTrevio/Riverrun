@@ -37,8 +37,11 @@ MEDIA = {
     "composite": {
         "intro": ("The next {n} image(s) show the REAL product photo composited into an AI-generated scene. The product "
                   "pixels are the original photo; judge how believably it is integrated."),
-        "realism": ("the product looks physically present in the scene: correct scale for the setting, it rests on a "
-                    "surface (not floating or cut into objects), matching perspective, light direction and shadows"),
+        "realism": ("the product looks photographed IN the scene, not pasted: correct scale for the setting; it rests on "
+                    "the surface with every contact point grounded (no floating wheel or base, not cut into objects); "
+                    "the floor perspective and horizon match the product's camera angle; light direction, softness and "
+                    "color temperature match; no halo or leftover bits of the original background on its edges; "
+                    "similar sharpness and grain"),
         "follows": "the scene matches what was asked and leaves the requested empty space; no duplicate product in the scene",
         "prompt": "scene prompt (describe only how to change the empty scene: surface height, perspective, light)",
     },

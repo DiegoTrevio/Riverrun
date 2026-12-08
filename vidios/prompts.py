@@ -81,6 +81,28 @@ def video_tags(project: Project, count: int) -> list[str]:
     return [syntax.format(n=i) for i in range(1, count + 1)]
 
 
+
+def look_of(style: dict) -> str:
+    """camera_look + grade as two clean sentences (never 'precision rich deep blacks')."""
+    parts = [_clean(style.get("camera_look")), _clean(style.get("grade"))]
+    parts = [x.rstrip(" .,;") for x in parts if x]
+    return ". ".join(x[:1].upper() + x[1:] for x in parts)
+
+
+def physics_for(project: Project, shot: dict | None = None, still: bool = False) -> str:
+    """Material physics always; motion physics (drift, splash, lean…) only for shots that move the subject.
+
+    Mixing motion physics into a static shot contradicts its action and is a classic source of AI artifacts
+    (a rider that appears, a splash from nowhere). Profiles without physics_motion keep their old behavior."""
+    base = _clean(project.vehicle.get("physics"))
+    motion = _clean(project.vehicle.get("physics_motion"))
+    if still or not motion:
+        return base
+    moving = (shot or {}).get("motion", project.category == "vehicle")
+    if isinstance(moving, dict):
+        moving = pick_for_type(moving, project.subject_type, project.category, project)
+    return f"{base} {motion}".strip() if moving else base
+
 def build_prompt(
     project: Project,
     shot: dict,
@@ -126,8 +148,8 @@ def build_prompt(
         ("Camera", pick(project, shot.get("camera")), 9),
         ("Setting", environment_for(project), 8),
         ("Lighting", style_value(project, "light"), 7),
-        ("Look", _clean(f"{style.get('camera_look', '')} {style.get('grade', '')}"), 4),
-        ("Physics", _clean(project.vehicle.get("physics")), 6),
+        ("Look", look_of(style), 4),
+        ("Physics", physics_for(project, shot), 6),
         ("Realism", _clean(settings.get("realism")), 5),
     ]
     if project.fmt.get("audio") and project.vehicle.get("sound"):
@@ -215,7 +237,7 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
             f"Framing: {pick(project, shot.get('camera'))}.",
             f"Setting: {environment_for(project)}.",
             f"Lighting: {style_value(project, 'light')}.",
-            f"Look: {_clean(style.get('camera_look'))} {_clean(style.get('grade'))}.",
+            f"Look: {look_of(style)}.",
             "Real photograph, no CGI, no text, no logos added, no watermark.",
         ]
     )
@@ -285,8 +307,8 @@ def build_image_prompt(
         ("Layout", fill(_clean(layout), p), 9),
         ("Setting", environment_for(p), 7),
         ("Lighting", style_value(p, "light"), 7),
-        ("Look", _clean(f"{p.style.get('camera_look', '')} {p.style.get('grade', '')}"), 4),
-        ("Materials", _clean(p.vehicle.get("physics")), 5),
+        ("Look", look_of(p.style), 4),
+        ("Materials", physics_for(p, shot, still=True), 5),
         ("Notes", _clean(f"{p.data.get('extra_prompt') or ''} {shot.get('extra') or ''}"), 8),
         ("Important fix", _clean(fix_hint), 9),
     ]
@@ -385,8 +407,13 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
         f"Composition: {pick(p, job.get('framing'))}." if job.get("framing") else "",
         f"Layout: {fill(_clean(layout), p)}." if layout else "",
         f"Setting: {environment_for(p)}.",
+        (f"Camera: match the product photo exactly ({_clean((job.get('view') or {}).get('camera'))}); the floor and "
+         "horizon must be seen from that same height, angle and lens so the product sits on it naturally."
+         if (job.get("view") or {}).get("camera") else ""),
         f"Lighting: {style_value(p, 'light')}.",
-        f"Look: {_clean(p.style.get('camera_look'))} {_clean(p.style.get('grade'))}.",
+        (f"The key light must come from the same direction as on the product photo ({_clean((job.get('view') or {}).get('light'))}), "
+         "so shadows on the floor fall the same way." if (job.get("view") or {}).get("light") else ""),
+        f"Look: {look_of(p.style)}.",
         f"Notes: {_clean(job.get('extra'))}." if job.get("extra") else "",
         f"Edit request: {_clean(job.get('edit'))}." if job.get("edit") else "",
         f"Important fix: {_clean(fix_hint)}." if fix_hint else "",

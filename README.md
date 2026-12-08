@@ -132,12 +132,21 @@ La IA puede cambiar sin querer una etiqueta, un logo o una proporción. Para evi
 y de ambiente, y en los fondos de los diseños, **la IA nunca dibuja tu producto**:
 1. Vidios recorta tu foto real (quita el fondo con `rembg`, o por color si el fondo es liso).
 2. La IA genera solo la **escena vacía**, dejando libre el lugar del producto (`product_box`).
-3. Vidios pega tu producto **pixel por pixel**, con sombra de contacto, sombra suave y reflejo si el piso brilla.
+3. Vidios pega tu producto **pixel por pixel** y lo integra para que se vea fotografiado ahí, no pegado:
+   - encuentra sus puntos reales de contacto con el piso (las dos llantas y la pata de una moto en 3/4, la base de
+     un frasco) y sombrea cada uno, más una sombra larga hacia el lado contrario de la luz;
+   - ajusta solo la exposición y el balance de blancos globales hacia la luz de la escena, como lo haría la cámara
+     (`composite.harmonize`; con `0` quedan los pixeles exactos). La forma, la etiqueta y los logos nunca se tocan;
+   - quita restos y halos del fondo original, envuelve un poco los bordes con la luz de la escena e iguala el grano;
+   - la escena se genera con la misma altura y ángulo de cámara y la misma dirección de luz que tu foto (Claude lo
+     lee de la foto; también puedes fijarlo con `hero_view: {camera: ..., light: ...}` en el perfil).
 
 Las tomas donde el producto tiene que estar en una pose que tu foto no muestra (en el pie, en la mano, cenital) siguen
 generándose con IA, pero con un QC más estricto (`images.qc_floors`). Para pasar una toma a modo fiel, agrégale
 `mode: composite` y su `product_box` en `config/imagesets/`; para desactivarlo, usa `fidelity.default_mode: generate`.
-Para el mejor recorte, sube una foto con fondo liso o un PNG transparente, y marca cuál usar con `hero_ref:`.
+Para el mejor resultado, sube una foto **grande** (si se amplía más de 1.5× Vidios te avisa) con **fondo liso** o un PNG
+transparente, y marca cuál usar con `hero_ref:`. Con fondos llenos de cosas (un garaje, por ejemplo), el recorte puede
+arrastrar objetos pegados al producto.
 
 ### Editar fácil
 
@@ -167,6 +176,11 @@ está mal, Vidios te avisa exactamente qué corregir y no cobra nada.
 Costo aproximado por variante: 7 fotos + 3 fondos ≈ $0.64 (las 6 escenas fieles ≈ $0.04 cada una y 4 fotos generadas con Nano Banana Pro ≈ $0.10).
 
 ## 5. Reglas para que se vea 100 % real
+
+En los videos, la física de movimiento del perfil (`physics_motion`: derrape, inclinación, salpicadura, spray) solo
+entra en las tomas con `motion: true`. Las tomas quietas (macro, detalle, heroica final) usan solo la física de
+materiales (`physics`), para que el modelo no invente un piloto o una salpicadura que contradiga la acción.
+
 
 1. **Fotos buenas = producto fiel.** Varios ángulos, fondo limpio, sin dedos ni reflejos raros.
 2. **Una acción + un movimiento de cámara por toma**, de 4–6 s.

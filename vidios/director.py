@@ -112,6 +112,36 @@ def describe_vehicle(references: list[Path], noun: str, model: str) -> str:
     return " ".join(text.split())
 
 
+VIEW = """This is the product photo that will be cut out and placed into a new, separately generated scene.
+Describe ONLY how it was photographed, so the new scene can be shot to match:
+- camera: height and angle relative to the product (e.g. "slightly above, about 20 degrees down, three-quarter front
+  view from the left") and the apparent lens ("normal 50mm", "wide", "telephoto, flat perspective");
+- light: where the main light comes from (left/right/front/back/top), how hard it is, and its color temperature.
+Reply with ONLY JSON: {"camera": "...", "light": "..."}"""
+
+
+def describe_view(path: Path, model: str, client=None) -> dict:
+    """Camera angle/lens and key-light direction of the hero photo (so the empty scene is shot to match)."""
+    import json
+    import re
+
+    if client is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise RuntimeError("ANTHROPIC_API_KEY no está definida")
+        import anthropic
+
+        client = anthropic.Anthropic()
+    block = _image_block(path)
+    if not block:
+        raise RuntimeError(f"No pude leer {path.name}")
+    msg = client.messages.create(model=model, max_tokens=200, system=SYSTEM,
+                                 messages=[{"role": "user", "content": [block, {"type": "text", "text": VIEW}]}])
+    raw = "".join(getattr(b, "text", "") for b in msg.content)
+    m = re.search(r"\{.*\}", raw, re.S)
+    data = json.loads(m.group(0)) if m else {}
+    return {k: " ".join(str(data.get(k) or "").split()) for k in ("camera", "light") if data.get(k)}
+
+
 LANG_NAMES = {"es": "Spanish (Mexico)", "en": "English", "pt": "Portuguese (Brazil)", "fr": "French"}
 
 COPY = """Write short advertising copy in {language} for this product: {description} ({noun}){brand}.

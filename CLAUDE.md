@@ -49,7 +49,13 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 - **Modo fiel** (`fidelity.default_mode: composite`, por toma `mode:`): `cutout.py` recorta la foto real
   (rembg/colorkey con flood-fill desde el borde, caché por hash; `VIDIOS_CUTOUT_METHOD` lo sobrescribe), la IA genera
   solo una escena VACÍA (`settings.default_scene_model`, t2i, sin enviar fotos del producto) y `composite.py` pega el
-  producto pixel exacto + sombras/reflejo (`composite:` en settings, `light_match` 0 por defecto). QC con `media="composite"`.
+  producto pixel exacto + integración (`composite:` en settings): `clean_alpha`/`defringe`, `harmonize` (exposición/WB
+  global en lineal, 0 = exacto), `light_wrap`, grano igualado, `ground_line` (envolvente convexa inferior → puntos de
+  contacto reales en perspectiva) para oclusión + sombra bajo el producto, `cast_shadow` según `light_from`.
+  `cutout.photo_view` (Claude o `hero_view` en YAML, caché `output/cutouts/view-*.json`) pone cámara y luz de la foto
+  en el prompt de escena (`fidelity.match_camera`). Aviso si `upscale > max_upscale`. QC con `media="composite"`.
+- **Física por toma**: perfiles con `physics` (materiales, siempre) y `physics_motion` (solo tomas con `motion: true`;
+  fotos nunca), vía `prompts.physics_for`; `prompts.look_of` une camera_look + grade.
 - **Editable**: `layers.py` → `editable/<nombre>/` con `editor.html` autocontenido, PSD (pytoshop, zip), SVG con texto vivo,
   `capas/`, `doc.json` (`editable.formats`). `images.edit_image` (CLI `editar`): fiel = regenera escena con
   "Edit request" acumulado; generada = edición IA con la imagen actual como primera ref. `images.recompose` (CLI
@@ -65,7 +71,7 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel]"
-pytest                                  # 45 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 50 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
@@ -89,7 +95,8 @@ Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $
    Studio Image), confirmar nombres de campos (`image_urls`, `aspect_ratio`, `resolution`, `num_images`) y precios.
    El mismo path sirve para `keyframes.model_path`. Igual para los modelos de escena del modo fiel
    (`seedream-4.5-t2i`, `soul-2`): sin verificar.
-4c. Revisar con fotos reales el recorte (rembg) y que la escena vacía deje libre el `product_box`; si la IA dibuja un
+4c. Revisado con fotos reales (moto en garaje, taza) sobre escenas de prueba, no con escenas reales de Higgsfield.
+   Falta confirmar con escenas generadas: que respeten cámara/luz del prompt, y calibrar `harmonize`/sombras. Revisar el recorte (rembg) y que la escena vacía deje libre el `product_box`; si la IA dibuja un
    producto propio ahí, endurecer `build_scene_prompt` o ajustar `product_box`.
 4b. Revisar visualmente los primeros diseños reales: que los fondos respeten el espacio libre del `layout` y que
    las cajas de texto de `config/designs/` no tapen el producto; ajustar `box`/`layout` si hace falta.

@@ -770,7 +770,7 @@ def test_cutout_colorkey_and_rejects_unseparable(tmp_path):
 def test_composite_keeps_product_pixels_exact(tmp_path):
     from PIL import Image
 
-    from vidios.composite import compose, flatten
+    from vidios.composite import EXACT, compose, flatten
 
     photo = tmp_path / "p.png"
     _png(photo, color=(180, 20, 40))
@@ -778,7 +778,7 @@ def test_composite_keeps_product_pixels_exact(tmp_path):
 
     product = Image.open(cut_out(photo, tmp_path / "c", method="colorkey")).convert("RGBA")
     scene = Image.new("RGB", (1000, 1250), (20, 24, 30))
-    layers = compose(scene, product, [0.2, 0.2, 0.6, 0.6], {"light_match": 0.0, "reflection": True})
+    layers = compose(scene, product, [0.2, 0.2, 0.6, 0.6], {**EXACT, "reflection": True})
     names = [l.name for l in layers]
     assert names[0] == "fondo" and names[-1] == "producto" and "sombra" in names and "reflejo" in names
     prod = layers[-1]
@@ -888,3 +888,99 @@ def test_cli_editar_and_recomponer(monkeypatch, tmp_path):
     assert cli.main(["editar", "lata", "fondo-post-feed", "fondo de mármol blanco"]) == 0
     assert len(fake.submits) == n + 1 and "mármol" in fake.submits[-1][1]["prompt"]
     assert cli.main(["editar", "lata", "zz", "x"]) == 1                 # clear error, no crash
+
+
+
+def test_realism_contacts_follow_perspective_and_shadows_ground_it():
+    """A bike shot from above touches the floor at two heights: both wheels must get contact shadow."""
+    from PIL import Image, ImageDraw
+
+    from vidios.composite import compose, flatten, ground_line
+
+    prod = Image.new("RGBA", (600, 360), (0, 0, 0, 0))
+    d = ImageDraw.Draw(prod)
+    d.ellipse((20, 140, 200, 320), fill=(30, 30, 30, 255))      # rear wheel, higher in the image (farther away)
+    d.ellipse((400, 170, 590, 360), fill=(30, 30, 30, 255))     # front wheel, lower (closer)
+    d.polygon([(110, 200), (500, 230), (450, 120), (150, 110)], fill=(200, 20, 20, 255))
+    g = ground_line(prod.getchannel("A"), (0, 0, 600, 360))
+    xs = sorted(round(c[0]) for c in g["contacts"])
+    assert len(xs) == 2 and abs(xs[0] - 110) < 25 and abs(xs[1] - 495) < 25
+    scene = Image.new("RGB", (1000, 800), (200, 200, 205))
+    layers = compose(scene, prod, [0.1, 0.3, 0.8, 0.6], {"grain": 0})
+    names = [l.name for l in layers]
+    assert {"sombra", "oclusion", "sombra-proyectada"} <= set(names)
+    flat = flatten(scene.size, layers)
+    for cx, cy in layers[-1].meta["contacts"]:
+        assert sum(flat.getpixel((cx, cy + 3))) < sum((200, 200, 205)) - 60    # dark right under each wheel
+
+
+def test_harmonize_is_global_and_keeps_detail():
+    from PIL import Image, ImageDraw
+
+    from vidios.composite import harmonize
+
+    prod = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    d = ImageDraw.Draw(prod)
+    d.rectangle((20, 20, 180, 180), fill=(230, 180, 120, 255))     # warm studio-lit product
+    d.rectangle((60, 80, 140, 120), fill=(250, 250, 250, 255))     # white label
+    d.text((70, 92), "NOIR", fill=(10, 10, 10, 255))
+    night = Image.new("RGB", (300, 300), (25, 35, 70))
+    out = harmonize(prod, night, 0.5)
+    body, label = out.getpixel((30, 30)), out.getpixel((62, 82))
+    ink = min((out.getpixel((x, y)) for x in range(66, 136) for y in range(86, 116)), key=sum)
+    assert body[2] / body[0] > 120 / 230                            # cooler, like the blue-hour light
+    assert label[0] < 255 and label[0] > body[0] and ink[0] < 60    # label still the brightest, text still legible
+    assert out.getchannel("A").tobytes() == prod.getchannel("A").tobytes()   # silhouette untouched
+    assert harmonize(prod, night, 0).tobytes() == prod.tobytes()
+
+
+def test_clean_cutout_and_defringe():
+    from PIL import Image, ImageDraw
+
+    from vidios.composite import clean_alpha, defringe
+
+    prod = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
+    d = ImageDraw.Draw(prod)
+    d.ellipse((50, 50, 250, 250), fill=(200, 30, 30, 255))
+    d.rectangle((270, 10, 285, 25), fill=(90, 120, 60, 255))       # leftover blob of the old background
+    for r in range(3):                                            # brown halo from the old wooden table
+        d.ellipse((50 - r - 1, 50 - r - 1, 250 + r + 1, 250 + r + 1), outline=(110, 70, 30, 120))
+    d.ellipse((50, 50, 250, 250), fill=(200, 30, 30, 255))
+    cleaned = clean_alpha(prod)
+    assert cleaned.getchannel("A").getpixel((277, 17)) == 0 and cleaned.getchannel("A").getpixel((150, 150)) == 255
+    fixed = defringe(cleaned, 3)
+    assert fixed.getpixel((150, 150)) == prod.getpixel((150, 150))      # opaque product pixels never change
+    edge = fixed.getpixel((48, 150))
+    assert edge[0] > 150 and edge[3] == cleaned.getpixel((48, 150))[3]  # halo now takes the product's color
+
+
+def test_scene_prompt_matches_camera_and_light(project_dir):
+    from vidios.cutout import photo_view
+
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba")
+    view = photo_view(p, log=lambda s: None)                    # no Claude: heuristic light side, cached
+    assert view.get("light", "").startswith("main light from")
+    assert list((p.dir / "output" / "cutouts").glob("view-*.json"))
+    p.vehicle["hero_view"] = {"camera": "eye level, straight-on, 85mm", "light": "soft key from the left"}
+    view = photo_view(p, log=lambda s: None)
+    job = {"id": "01-hero", "product_box": [0.2, 0.2, 0.6, 0.6], "view": view}
+    model_key, model_cfg = prompts.scene_model(p)
+    text = prompts.build_scene_prompt(p, job, "", "", model_cfg)
+    assert "eye level, straight-on, 85mm" in text and "soft key from the left" in text and "EMPTY scene" in text
+
+
+def test_motion_physics_only_in_moving_shots(project_dir):
+    """A static shot must not inherit drift/splash/lean physics (contradictions cause AI artifacts)."""
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba")
+    shots = {s["id"]: s for s in p.shots()}
+    still = prompts.build_prompt(p, shots["02-macro-textura"], "", 3)
+    moving = prompts.build_prompt(p, shots["04-interaccion"], "", 3)
+    assert "spray" not in still.split("Physics:")[1].split("Realism:")[0] and "mist from the spray" in moving
+    assert "precision rich" not in still and ". " in still.split("Look:")[1].split("Physics:")[0]
+    img = prompts.build_image_prompt(p, {"id": "x", "scene": "on a table"}, "", 1)
+    assert "mist from the spray" not in img                                     # photos are stills
+    for name in ("moto", "carro", "racer", "bebida", "perfume", "calzado", "reloj", "producto"):
+        prof = cfg.load_named("subjects", name)
+        assert prof.get("physics_motion"), name                                 # every dynamic profile is split

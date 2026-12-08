@@ -139,3 +139,49 @@ def product_cutout(project) -> Path:
     method = os.getenv("VIDIOS_CUTOUT_METHOD") or cfg.get("method", "auto")
     return cut_out(hero_reference(project), project.dir / "output" / "cutouts",
                    method, cfg.get("model", "isnet-general-use"))
+
+
+def _light_side_of(cutout_path: Path) -> str:
+    """Which side of the product is brighter in the photo → where its key light came from."""
+    from PIL import Image, ImageStat
+
+    img = Image.open(cutout_path).convert("RGBA")
+    a = img.getchannel("A").point(lambda v: 255 if v > 200 else 0)
+    l = img.convert("L")
+    w = img.width
+    left = ImageStat.Stat(l.crop((0, 0, int(w * 0.4), img.height)), a.crop((0, 0, int(w * 0.4), img.height)))
+    right = ImageStat.Stat(l.crop((int(w * 0.6), 0, w, img.height)), a.crop((int(w * 0.6), 0, w, img.height)))
+    if not left.count[0] or not right.count[0] or abs(left.mean[0] - right.mean[0]) < 8:
+        return "the front"
+    return "the left" if left.mean[0] > right.mean[0] else "the right"
+
+
+def photo_view(project, client=None, log=print) -> dict:
+    """How the hero photo was shot (camera + key light), so the AI scene is shot to match it.
+
+    Order: subject.hero_view in YAML → cached Claude description → heuristic (light side from the cut-out)."""
+    import json
+
+    manual = project.vehicle.get("hero_view") or {}
+    if manual.get("camera") and manual.get("light"):
+        return dict(manual)
+    ref = hero_reference(project)
+    cache = project.dir / "output" / "cutouts" / f"view-{file_sha256(ref)[:10]}.json"
+    if cache.exists():
+        return {**json.loads(cache.read_text(encoding="utf-8")), **manual}
+    view: dict = {}
+    model = (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5")
+    try:
+        from .director import describe_view
+
+        view = describe_view(ref, model, client)
+        log(f"  📷 cámara de tu foto: {view.get('camera', '?')} · luz: {view.get('light', '?')}")
+    except Exception:
+        try:
+            view = {"light": f"main light from {_light_side_of(product_cutout(project))}"}
+        except Exception:
+            view = {}
+    if view:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(view, ensure_ascii=False), encoding="utf-8")
+    return {**view, **manual}
