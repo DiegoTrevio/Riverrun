@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vidios · Imágenes promocionales</title>
+<style>
+:root{--bg:#0d0f12;--panel:#15181d;--line:#262b33;--text:#eef0f3;--muted:#9aa3ae;--accent:#f2c230;--ok:#3ecf8e;--bad:#ff6b6b;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;padding:12px 18px;background:rgba(13,15,18,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.02em}
+header h1 span{color:var(--accent)}
+select,input,textarea{background:#0f1216;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:inherit;width:100%}
+input[type=color]{padding:2px;height:38px;width:52px;cursor:pointer}
+input[type=checkbox]{width:auto;accent-color:var(--accent)}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+button{background:var(--accent);color:#111;border:0;border-radius:9px;padding:10px 14px;font-weight:600;font-size:14px;font-family:inherit;cursor:pointer;white-space:nowrap}
+button.sec{background:#232830;color:var(--text)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.chip{font-size:12px;padding:4px 9px;border-radius:99px;background:#1d2128;color:var(--muted)}
+.chip.ok{color:var(--ok)}.chip.bad{color:var(--bad)}
+.grow{flex:1}
+main{display:grid;grid-template-columns:minmax(300px,400px) 1fr;gap:18px;padding:18px;max-width:1500px;margin:0 auto}
+section{min-width:0}
+@media (min-width:861px){#right{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 92px);overflow:auto;padding-right:4px}}
+@media (max-width:860px){main{grid-template-columns:minmax(0,1fr);padding:12px}.row{flex-wrap:wrap}.row>button{flex:1 1 150px;white-space:normal}
+  .fmt small{white-space:normal;text-align:right;max-width:40%}header{padding:10px 12px}header .chip{font-size:11px}#proj{max-width:none!important;flex:1 1 160px}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.panel h2{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+.hint{color:var(--muted);font-size:12px;margin:6px 0 0}
+.row{display:flex;gap:10px;align-items:end}
+.row>*{flex:1}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.thumbs img{width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.group{margin-top:12px}
+.group h3{font-size:12px;color:var(--muted);margin:0 0 6px;font-weight:600}
+.fmt{display:flex;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:9px;margin:0 0 6px;cursor:pointer;color:var(--text);font-size:14px}
+.fmt:hover{border-color:#3a414c}
+.fmt b{font-weight:600}.fmt small{color:var(--muted);margin-left:auto;white-space:nowrap}
+.actions{position:sticky;bottom:0}
+.cost{font-size:13px;color:var(--muted);margin-bottom:10px}
+.cost strong{color:var(--text);font-size:18px}
+#log{background:#0a0c0f;border:1px solid var(--line);border-radius:9px;padding:10px;max-height:220px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;display:none;margin-top:10px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{background:#1d2128;color:var(--muted)}
+.tabs button.on{background:#2c323b;color:var(--text)}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column}
+.card .img{background:#0a0c0f;display:flex;align-items:center;justify-content:center;aspect-ratio:4/5;cursor:zoom-in}
+.card img{max-width:100%;max-height:100%;display:block}
+.card .meta{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.card .name{font-weight:600}
+.card .btns{display:flex;flex-wrap:wrap;gap:6px}
+.card .btns a,.card .btns button{font-size:12px;padding:7px 9px;border-radius:7px;background:#232830;color:var(--text);text-decoration:none;font-weight:500}
+.card .btns .main{background:var(--accent);color:#111}
+.tag{font-size:11px;color:var(--ok)}
+.empty{border:2px dashed var(--line);border-radius:var(--r);padding:40px 20px;text-align:center;color:var(--muted)}
+.drop{border:2px dashed #3a414c;border-radius:var(--r);padding:26px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.over{border-color:var(--accent);color:var(--text)}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;max-width:520px;width:92vw;padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h3{margin:0 0 8px}
+#zoom{max-width:96vw;width:auto;padding:8px;background:#000}
+#zoom img{max-width:92vw;max-height:86vh;display:block}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#232830;padding:10px 16px;border-radius:10px;border:1px solid var(--line);display:none;z-index:20;max-width:90vw}
+.slides{display:none}.slides.on{display:block}
+</style>
+</head>
+<body>
+<header>
+  <h1>Vid<span>ios</span></h1>
+  <select id="proj" style="max-width:260px" aria-label="Producto"></select>
+  <button class="sec" id="newBtn">+ Nuevo producto</button>
+  <div class="grow"></div>
+  <span class="chip" id="stHf">Higgsfield</span>
+  <span class="chip" id="stCl">Claude</span>
+</header>
+
+<main>
+  <section id="left">
+    <div class="panel">
+      <h2>Producto</h2>
+      <div id="prodInfo" class="hint"></div>
+      <div class="thumbs" id="thumbs"></div>
+      <div id="variantRow" style="display:none"><label>Estilo (variante)</label><select id="variant"></select></div>
+    </div>
+
+    <div class="panel">
+      <h2>Marca</h2>
+      <label for="bName">Nombre de la marca</label><input id="bName" placeholder="Ej. Motos Rayadas">
+      <div class="row">
+        <div><label for="logo">Logo (PNG transparente)</label><input type="file" id="logo" accept=".png,.jpg,.jpeg,.webp"></div>
+        <div style="flex:0 0 auto"><label for="cPrimary">Principal</label><input type="color" id="cPrimary" value="#ffffff"></div>
+        <div style="flex:0 0 auto"><label for="cAccent">Acento</label><input type="color" id="cAccent" value="#e63946"></div>
+      </div>
+      <p class="hint">Principal = botón. Acento = sello de descuento y etiqueta.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Textos</h2>
+      <p class="hint">Escribe lo que quieras que diga. Si dejas título, subtítulo o botón vacíos, Claude los escribe (nunca inventa precios).</p>
+      <label for="tTitle">Título</label><input id="tTitle" maxlength="80">
+      <label for="tSubtitle">Subtítulo</label><input id="tSubtitle" maxlength="160">
+      <div class="row"><div><label for="tCta">Botón</label><input id="tCta" maxlength="30" placeholder="Compra ahora"></div>
+        <div><label for="tPrice">Precio</label><input id="tPrice" maxlength="30" placeholder="$899 MXN"></div></div>
+      <div class="row"><div><label for="tBefore">Precio antes (oferta)</label><input id="tBefore" maxlength="30" placeholder="$1,199"></div>
+        <div><label for="tDiscount">Descuento</label><input id="tDiscount" maxlength="12" placeholder="auto · 30% · 2x1"></div></div>
+      <label for="tDeadline">Vigencia de la oferta</label><input id="tDeadline" maxlength="40" placeholder="31 de diciembre">
+      <div class="slides" id="slidesBox">
+        <label for="s1t">Carrusel · beneficio 1 (vacío = lo escribe Claude)</label>
+        <input id="s1t" placeholder="Título" maxlength="60"><input id="s1s" placeholder="Texto" maxlength="140" style="margin-top:6px">
+        <label for="s2t">Carrusel · beneficio 2</label>
+        <input id="s2t" placeholder="Título" maxlength="60"><input id="s2s" placeholder="Texto" maxlength="140" style="margin-top:6px">
+      </div>
+      <p class="hint" id="saved"></p>
+    </div>
+
+    <div class="panel">
+      <h2>Formatos</h2>
+      <label class="fmt"><input type="checkbox" id="fPhotos"><span><b>Fotos de producto</b><br><span class="hint">héroe, detalle, lifestyle, catálogo…</span></span><small>7 fotos</small></label>
+      <div id="formats"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Modelos de Higgsfield</h2>
+      <p class="hint">Higgsfield genera todos los fondos y fotos. Tu producto real se pega encima pixel por pixel y el texto se escribe con tipografía real, para que nada salga deformado ni mal escrito.</p>
+      <label for="mScene">Fondos y escenas (formatos y fotos fieles)</label><select id="mScene"></select>
+      <label for="mPhoto">Fotos con el producto en uso (en la mano, en el pie…)</label><select id="mPhoto"></select>
+      <p class="hint" id="mNote"></p>
+    </div>
+
+    <div class="panel actions">
+      <div class="cost" id="cost">Elige formatos para ver el costo.</div>
+      <div class="row">
+        <button id="genBtn">Generar con Higgsfield</button>
+        <button class="sec" id="retextBtn" title="Vuelve a componer los textos sobre los fondos ya generados">Actualizar textos (gratis)</button>
+      </div>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <section id="right">
+    <div class="tabs"><button class="on" data-tab="designs">Diseños</button><button data-tab="images">Fotos</button></div>
+    <div class="gallery" id="gallery"></div>
+  </section>
+</main>
+
+<dialog id="dNew">
+  <h3>Nuevo producto</h3>
+  <p class="hint">Sube 1 a 6 fotos del mismo producto. La mejor: foto grande con fondo liso. Claude detecta qué es.</p>
+  <div class="drop" id="drop">Arrastra tus fotos aquí o toca para elegirlas<input type="file" id="files" multiple accept="image/*,.heic,.heif" hidden></div>
+  <div class="thumbs" id="newThumbs"></div>
+  <label for="newName">Nombre (opcional, minúsculas y guiones)</label><input id="newName" placeholder="ej. termo-negro">
+  <label for="newType">Tipo</label><select id="newType"><option value="">Detectar automáticamente</option></select>
+  <div class="row" style="margin-top:14px"><button class="sec" id="newCancel">Cancelar</button><button id="newCreate">Crear</button></div>
+</dialog>
+
+<dialog id="dEdit">
+  <h3>Editar con palabras</h3>
+  <p class="hint" id="editHint"></p>
+  <textarea id="editText" rows="3" placeholder="Ej. fondo de mármol blanco con luz suave de mañana"></textarea>
+  <div class="row" style="margin-top:12px"><button class="sec" id="editCancel">Cancelar</button><button id="editGo">Editar</button></div>
+</dialog>
+
+<dialog id="dConfirm">
+  <h3>Confirmar gasto en Higgsfield</h3>
+  <p id="confirmText"></p>
+  <div class="row"><button class="sec" id="confirmNo">Cancelar</button><button id="confirmYes">Sí, generar</button></div>
+</dialog>
+
+<dialog id="zoom"><img alt=""></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = {opts: null, status: null, project: null, detail: null, tab: 'designs', saveTimer: null, est: null};
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  const isJson = (r.headers.get('content-type') || '').includes('json');
+  const data = isJson ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && (data.error || data.detail)) || ('Error ' + r.status));
+  return data;
+}
+const jsonOpts = (method, body) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+const enc = encodeURIComponent;
+function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
+function el(tag, attrs = {}, ...kids) { const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined) e.setAttribute(k, v); }
+  for (const k of kids) e.append(k); return e; }   // append() of strings = text nodes: user text is never parsed as HTML
+const variant = () => $('#variant').value || null;
+const models = () => ({modelo_escena: $('#mScene').value || null, modelo_foto: $('#mPhoto').value || null});
+
+async function boot() {
+  [S.opts, S.status] = await Promise.all([api('/api/opciones'), api('/api/estado')]);
+  $('#stHf').textContent = S.status.higgsfield ? 'Higgsfield ✓' : 'Higgsfield: falta llave'; $('#stHf').className = 'chip ' + (S.status.higgsfield ? 'ok' : 'bad');
+  $('#stCl').textContent = S.status.claude ? 'Claude ✓' : 'Claude: sin llave (textos genéricos)'; $('#stCl').className = 'chip ' + (S.status.claude ? 'ok' : 'bad');
+  for (const [k, v] of Object.entries(S.opts.subjects)) $('#newType').append(el('option', {value: k}, v));
+  fillModels(); renderFormats();
+  await loadProjects();
+}
+
+function fillModels() {
+  const put = (sel, list, def) => { sel.innerHTML = '';
+    for (const m of list) sel.append(el('option', {value: m.id}, `${m.label.split(' · ')[0]} · ~$${m.usd.toFixed(m.usd < 0.01 ? 4 : 2)}/img${m.verified ? '' : ' · sin verificar'}`));
+    if (def && list.some(m => m.id === def)) sel.value = def; };
+  put($('#mScene'), S.opts.scene_models, S.opts.default_scene_model);
+  put($('#mPhoto'), S.opts.photo_models, S.opts.default_photo_model);
+  const note = () => { const all = [...S.opts.scene_models, ...S.opts.photo_models];
+    const pick = [$('#mScene').value, $('#mPhoto').value].map(id => all.find(m => m.id === id)).filter(Boolean);
+    $('#mNote').textContent = pick.some(m => !m.verified) ? 'Algún modelo aún no está verificado en tu consola de Higgsfield: si su ruta está mal, Vidios te dice qué corregir y no cobra.' : ''; };
+  ['#mScene', '#mPhoto'].forEach(s => $(s).addEventListener('change', () => { note(); estimate(); })); note();
+}
+
+function renderFormats() {
+  const box = $('#formats'); box.innerHTML = ''; const groups = {};
+  for (const t of S.opts.templates) (groups[t.group] = groups[t.group] || []).push(t);
+  for (const g of ['Redes', 'Promoción', 'Anuncios']) { if (!groups[g]) continue;
+    const wrap = el('div', {class: 'group'}, el('h3', {}, g));
+    for (const t of groups[g]) {
+      const cb = el('input', {type: 'checkbox', value: t.id, class: 'fmtcb'});
+      if (S.opts.default_templates.includes(t.id)) cb.checked = true;
+      cb.addEventListener('change', onFormats);
+      const size = t.size ? `${t.size[0]}×${t.size[1]}` : '';
+      wrap.append(el('label', {class: 'fmt'}, cb, el('b', {}, t.label), el('small', {}, t.slides > 1 ? `${t.slides} láminas · ${size}` : size)));
+    }
+    box.append(wrap); }
+  $('#fPhotos').addEventListener('change', onFormats);
+  onFormats(false);
+}
+const chosen = () => [...document.querySelectorAll('.fmtcb:checked')].map(c => c.value);
+function onFormats(now = true) { $('#slidesBox').classList.toggle('on', chosen().includes('carrusel')); if (now !== false) estimate(); }
+
+async function loadProjects(select) {
+  const list = await api('/api/proyectos'); const sel = $('#proj'); sel.innerHTML = '';
+  if (!list.length) { sel.append(el('option', {value: ''}, 'Sin productos')); showEmpty(); return; }
+  for (const p of list) sel.append(el('option', {value: p.name}, `${p.name} · ${p.type}`));
+  sel.value = select || (S.project && list.some(p => p.name === S.project) ? S.project : list[0].name);
+  await openProject(sel.value);
+}
+function showEmpty() { S.project = null; S.detail = null; const g = $('#gallery'); g.innerHTML = '';
+  g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'}, 'Empieza con “+ Nuevo producto”: sube fotos de tu producto y aquí aparecerán tus imágenes promocionales.'));
+  $('#prodInfo').textContent = 'Aún no hay productos.'; $('#genBtn').disabled = true; $('#retextBtn').disabled = true; }
+
+async function openProject(name, v = '') {
+  S.project = name; $('#retextBtn').disabled = false;
+  S.detail = await api(`/api/proyectos/${enc(name)}?variante=${enc(v)}`);
+  fillForm(S.detail); renderGallery(); estimate();
+}
+
+function fillForm(d) {
+  $('#prodInfo').textContent = `${d.noun} · ${d.photos.length} foto(s) · gastado en Higgsfield (imágenes): $${d.spent.toFixed(2)} USD`;
+  const th = $('#thumbs'); th.innerHTML = ''; for (const u of d.photos) th.append(el('img', {src: u, alt: 'foto del producto'}));
+  const vr = $('#variantRow'), vs = $('#variant'); vs.innerHTML = '';
+  if (d.variants.length) { vr.style.display = 'block'; for (const x of d.variants) vs.append(el('option', {value: x}, x)); vs.value = d.variant || d.variants[0]; }
+  else vr.style.display = 'none';
+  const b = d.brand || {}, c = d.copy || {}, col = b.colors || {};
+  $('#bName').value = b.name || ''; $('#cPrimary').value = col.primary || '#ffffff'; $('#cAccent').value = col.accent || '#e63946';
+  $('#tTitle').value = c.title || ''; $('#tSubtitle').value = c.subtitle || ''; $('#tCta').value = c.cta || ''; $('#tPrice').value = c.price || '';
+  $('#tBefore').value = c.price_before || ''; $('#tDiscount').value = c.discount || ''; $('#tDeadline').value = c.deadline || '';
+  const sl = c.slides || [];
+  [['#s1t', '#s1s', 1], ['#s2t', '#s2s', 2]].forEach(([t, s, i]) => { $(t).value = (sl[i] || {}).title || ''; $(s).value = (sl[i] || {}).subtitle || ''; });
+  $('#saved').textContent = '';
+}
+
+function formBody() {
+  const slides = [{}, {title: $('#s1t').value, subtitle: $('#s1s').value}, {title: $('#s2t').value, subtitle: $('#s2s').value}, {}];
+  return {brand: {name: $('#bName').value, colors: {primary: $('#cPrimary').value, accent: $('#cAccent').value}},
+          copy: {title: $('#tTitle').value, subtitle: $('#tSubtitle').value, cta: $('#tCta').value, price: $('#tPrice').value,
+                 price_before: $('#tBefore').value, discount: $('#tDiscount').value, deadline: $('#tDeadline').value, slides}};
+}
+function scheduleSave() { if (!S.project) return; $('#saved').textContent = 'Guardando…'; clearTimeout(S.saveTimer); S.saveTimer = setTimeout(save, 600); }
+async function save() { if (!S.project) return; clearTimeout(S.saveTimer);
+  try { await api(`/api/proyectos/${enc(S.project)}`, jsonOpts('PUT', formBody()));
+    $('#saved').textContent = 'Guardado ✓ · toca “Actualizar textos” para verlo en los diseños'; }
+  catch (e) { $('#saved').textContent = 'No se guardó: ' + e.message; } }
+document.querySelectorAll('#left input:not([type=file]):not([type=checkbox])').forEach(i => i.addEventListener('input', scheduleSave));
+
+$('#logo').addEventListener('change', async e => { const f = e.target.files[0]; if (!f || !S.project) return;
+  const fd = new FormData(); fd.append('logo', f);
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}/logo`, {method: 'POST', body: fd}); toast('Logo guardado ✓ · toca “Actualizar textos”'); }
+  catch (err) { toast(err.message); } e.target.value = ''; });
+
+$('#proj').addEventListener('change', e => e.target.value && openProject(e.target.value));
+$('#variant').addEventListener('change', e => openProject(S.project, e.target.value));
+
+let estTimer = null;
+function estimate() { clearTimeout(estTimer); estTimer = setTimeout(doEstimate, 250); }
+async function doEstimate() {
+  if (!S.project) return;
+  const body = {plantillas: chosen(), fotos: $('#fPhotos').checked, variante: variant(), ...models()};
+  if (!body.plantillas.length && !body.fotos) { $('#cost').textContent = 'Elige al menos un formato.'; $('#genBtn').disabled = true; return; }
+  try { const e = await api(`/api/proyectos/${enc(S.project)}/estimar`, jsonOpts('POST', body)); S.est = e;
+    $('#genBtn').disabled = !S.status.higgsfield || !e.jobs.length;
+    const c = $('#cost'); c.innerHTML = '';
+    if (e.jobs.length) c.append(el('strong', {}, `~$${e.usd.toFixed(2)} USD`), ` en Higgsfield · ${e.jobs.length} imagen(es) nueva(s) · máx. $${e.worst_usd.toFixed(2)} si el control de calidad repite alguna`);
+    else c.append(el('strong', {}, '$0'), ' · ya están generadas: usa “Actualizar textos (gratis)” o “Editar con palabras”');
+    if (!S.status.higgsfield) c.append(el('br'), el('span', {style: 'color:var(--bad)'}, 'Agrega HF_API_KEY_ID y HF_API_KEY_SECRET a tu archivo .env para generar.')); }
+  catch (err) { $('#cost').textContent = err.message; }
+}
+
+function confirmSpend(text) { return new Promise(res => { $('#confirmText').textContent = text; const d = $('#dConfirm'); d.showModal();
+  $('#confirmYes').onclick = () => { d.close(); res(true); }; $('#confirmNo').onclick = () => { d.close(); res(false); }; }); }
+
+$('#genBtn').addEventListener('click', async () => {
+  await save(); await doEstimate();
+  const e = S.est; if (!e || !e.jobs.length) return;
+  if (!(await confirmSpend(`Higgsfield generará ${e.jobs.length} imagen(es) por ~$${e.usd.toFixed(2)} USD de tu saldo (máximo $${e.worst_usd.toFixed(2)} si el control de calidad repite alguna). Tu producto real se respeta pixel por pixel.`))) return;
+  runJob(`/api/proyectos/${enc(S.project)}/generar`, {plantillas: chosen(), fotos: $('#fPhotos').checked, variante: variant(), ...models()});
+});
+$('#retextBtn').addEventListener('click', async () => { await save();
+  runJob(`/api/proyectos/${enc(S.project)}/textos`, {plantillas: chosen(), variante: variant()}); });
+
+async function runJob(url, body) {
+  const log = $('#log'); log.style.display = 'block'; log.textContent = ''; setBusy(true);
+  try { const {job} = await api(url, jsonOpts('POST', body)); await pollJob(job); }
+  catch (e) { log.textContent += '✗ ' + e.message + '\n'; toast(e.message); }
+  setBusy(false);
+}
+async function pollJob(id) {
+  let from = 0; const log = $('#log');
+  for (;;) { const j = await api(`/api/trabajos/${id}?desde=${from}`);
+    if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
+    if (j.status !== 'running') { toast(j.status === 'done' ? 'Listo ✓' : 'Hubo un error: revisa el registro');
+      await openProject(S.project, variant() || '');
+      if (j.status === 'done') { if (innerWidth <= 860) $('#right').scrollIntoView({behavior: 'smooth'}); else $('#right').scrollTop = 0; }
+      return; }
+    await new Promise(r => setTimeout(r, 1500)); }
+}
+function setBusy(b) { ['#genBtn', '#retextBtn', '#newBtn'].forEach(s => $(s).disabled = b); if (!b) estimate(); }
+
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); S.tab = b.dataset.tab; renderGallery(); }));
+
+function renderGallery() {
+  const g = $('#gallery'); g.innerHTML = ''; const d = S.detail; if (!d) return;
+  const items = S.tab === 'designs' ? d.designs : d.images.filter(i => !i.background);
+  if (!items.length) { g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'},
+    S.tab === 'designs' ? 'Todavía no hay diseños. Elige formatos a la izquierda y toca “Generar con Higgsfield”.' : 'Todavía no hay fotos. Marca “Fotos de producto” y genera.')); return; }
+  for (const it of items) g.append(card(it));
+}
+function card(it) {
+  const isDesign = S.tab === 'designs'; const label = isDesign ? prettyDesign(it.id) : it.name;
+  const box = el('div', {class: 'img', onclick: () => { $('#zoom img').src = it.png; $('#zoom').showModal(); }}, el('img', {src: it.png, alt: label, loading: 'lazy'}));
+  const btns = el('div', {class: 'btns'});
+  btns.append(el('a', {href: it.png, download: '', class: 'main'}, 'PNG'));
+  if (it.jpg) btns.append(el('a', {href: it.jpg, download: ''}, 'JPG'));
+  if (it.editor) btns.append(el('a', {href: it.editor, target: '_blank', rel: 'noopener'}, 'Editor'));
+  if (it.psd) btns.append(el('a', {href: it.psd, download: ''}, 'PSD'));
+  if (it.svg) btns.append(el('a', {href: it.svg, download: ''}, 'SVG'));
+  const target = isDesign ? 'fondo-' + it.id.replace(/-\d\d$/, '') : it.id;
+  btns.append(el('button', {onclick: () => openEdit(target, label)}, 'Editar con palabras'));
+  const meta = el('div', {class: 'meta'}, el('div', {class: 'name'}, label));
+  if (it.faithful) meta.append(el('div', {class: 'tag'}, '✓ producto real (pixel exacto)'));
+  meta.append(btns);
+  return el('div', {class: 'card'}, box, meta);
+}
+function prettyDesign(id) { const m = id.match(/^(.*)-(\d\d)$/); const base = m && S.opts.templates.some(t => t.id === m[1]) ? m[1] : id;
+  const t = S.opts.templates.find(x => x.id === base); return (t ? t.label : base) + (base !== id ? ` · lámina ${+m[2]}` : ''); }
+
+let editTarget = null;
+function openEdit(target, label) { editTarget = target; $('#editText').value = '';
+  $('#editHint').textContent = target.startsWith('fondo-')
+    ? `Higgsfield rehace la escena de “${label}”. Tu producto no se toca y los textos se vuelven a componer. Cuesta una imagen; la versión anterior se conserva.`
+    : `Higgsfield rehace “${label}”. Cuesta una imagen; la versión anterior se conserva.`;
+  $('#dEdit').showModal(); $('#editText').focus(); }
+$('#editCancel').onclick = () => $('#dEdit').close();
+$('#editGo').onclick = () => { const txt = $('#editText').value.trim(); if (!txt) return; $('#dEdit').close();
+  runJob(`/api/proyectos/${enc(S.project)}/editar`, {imagen: editTarget, instruccion: txt, variante: variant(), ...models()}); };
+$('#zoom').addEventListener('click', () => $('#zoom').close());
+
+let newFiles = [];
+$('#newBtn').onclick = () => { newFiles = []; $('#newThumbs').innerHTML = ''; $('#newName').value = ''; $('#newType').value = ''; $('#dNew').showModal(); };
+$('#newCancel').onclick = () => $('#dNew').close();
+$('#drop').onclick = () => $('#files').click();
+$('#files').onchange = e => addFiles(e.target.files);
+['dragover', 'dragenter'].forEach(ev => $('#drop').addEventListener(ev, e => { e.preventDefault(); $('#drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => $('#drop').addEventListener(ev, e => { e.preventDefault(); $('#drop').classList.remove('over'); }));
+$('#drop').addEventListener('drop', e => addFiles(e.dataTransfer.files));
+function addFiles(list) { for (const f of list) { if (newFiles.length >= 6) break; newFiles.push(f);
+  $('#newThumbs').append(el('img', {src: URL.createObjectURL(f), alt: f.name})); } }
+$('#newCreate').onclick = async () => {
+  if (!newFiles.length) { toast('Sube al menos una foto'); return; }
+  const fd = new FormData(); newFiles.forEach(f => fd.append('fotos', f));
+  fd.append('nombre', $('#newName').value.trim()); fd.append('tipo', $('#newType').value);
+  $('#newCreate').disabled = true; $('#newCreate').textContent = 'Creando…';
+  try { const r = await api('/api/proyectos', {method: 'POST', body: fd}); $('#dNew').close(); toast(r.log.slice(-1)[0] || 'Producto creado'); await loadProjects(r.name); }
+  catch (e) { toast(e.message); }
+  $('#newCreate').disabled = false; $('#newCreate').textContent = 'Crear';
+};
+
+boot().catch(e => toast('No pude cargar la app: ' + e.message, 8000));
+</script>
+</body>
+</html>

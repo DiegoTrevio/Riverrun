@@ -984,3 +984,154 @@ def test_motion_physics_only_in_moving_shots(project_dir):
     for name in ("moto", "carro", "racer", "bebida", "perfume", "calzado", "reloj", "producto"):
         prof = cfg.load_named("subjects", name)
         assert prof.get("physics_motion"), name                                 # every dynamic profile is split
+
+
+# ---------- formatos promocionales nuevos ----------
+
+def test_discount_text_never_invents():
+    from vidios.design import discount_text
+
+    assert discount_text({"price": "$89,900", "price_before": "$109,900"}) == "-18%"
+    assert discount_text({"price": "$1.299,00", "price_before": "$1.999,00"}) == "-35%"
+    assert discount_text({"discount": "30"}) == "-30%" and discount_text({"discount": "2x1"}) == "2x1"
+    assert discount_text({"price": "$99"}) == "" and discount_text({"price": "$120", "price_before": "$100"}) == ""
+
+
+def test_offer_carousel_and_ads_render(project_dir):
+    from PIL import Image
+
+    from vidios.design import render_designs
+    from vidios.images import generate_images
+
+    _product_project(project_dir, "perfume", copy={"title": "Noir", "subtitle": "Ámbar y vainilla.", "cta": "Compra",
+                                                   "price": "$899", "price_before": "$1,199", "deadline": "31 dic",
+                                                   "slides": [{}, {"title": "Notas de ámbar", "subtitle": "Cálido."}]})
+    p = cfg.load_project("prueba")
+    names = ["oferta", "carrusel", "ad-cuadrado", "google-rectangulo"]
+    fake = FakeHiggsfield()
+    generate_images(p, make_client(fake), designs=names, include_set=False, log=lambda s: None, sleep=lambda s: None)
+    assert len(fake.submits) == 4                                  # carousel = ONE background for its 4 slides
+    out = {o.stem: o for o in render_designs(p, names, log=lambda s: None)}
+    assert set(out) == {"oferta", "carrusel-01", "carrusel-02", "carrusel-03", "carrusel-04", "ad-cuadrado",
+                        "google-rectangulo"}
+    assert Image.open(out["ad-cuadrado"]).size == (1080, 1080) and Image.open(out["google-rectangulo"]).size == (300, 250)
+    doc = json.loads((out["oferta"].parent / "editable" / "oferta" / "doc.json").read_text())
+    texts = {t["kind"]: t for t in doc["texts"]}
+    assert texts["discount"]["text"] == "-25%" and texts["discount"]["button"]["shape"] == "circle"
+    assert texts["price_before"]["strike"] and texts["deadline"]["text"] == "Válido hasta 31 dic"
+    assert texts["tag"]["text"] == "OFERTA"
+    svg = (out["oferta"].parent / "editable" / "oferta" / "oferta.svg").read_text()
+    assert 'text-decoration="line-through"' in svg
+    s2 = json.loads((out["carrusel-02"].parent / "editable" / "carrusel-02" / "doc.json").read_text())
+    assert {t["kind"]: t["text"] for t in s2["texts"]}["title"] == "Notas de ámbar"   # your slide text wins
+    s3 = json.loads((out["carrusel-03"].parent / "editable" / "carrusel-03" / "doc.json").read_text())
+    assert {t["kind"]: t["text"] for t in s3["texts"]}["title"] == "Hecho para tu día"  # safe fallback, no Claude
+
+
+# ---------- app web ----------
+
+def _app(monkeypatch, tmp_path, fake=None):
+    from fastapi.testclient import TestClient
+
+    import vidios.images as im
+    import vidios.pipeline as pl
+    from vidios import webapp
+
+    monkeypatch.setattr(cfg, "PROJECTS_DIR", tmp_path / "projects")
+    import vidios.cli as cli
+
+    monkeypatch.setattr(cli, "PROJECTS_DIR", tmp_path / "projects")
+    (tmp_path / "projects").mkdir(exist_ok=True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    fake = fake or FakeHiggsfield()
+    monkeypatch.setattr(webapp, "_client", lambda: make_client(fake))
+    monkeypatch.setattr(pl.time, "sleep", lambda s: None)
+    monkeypatch.setattr(im.time, "sleep", lambda s: None)
+    return TestClient(webapp.create_app()), fake
+
+
+def _wait(client, job_id, timeout=60):
+    import threading
+    import time as _t
+
+    deadline = _t.monotonic() + timeout          # time.sleep is patched to a no-op in these tests: use the clock
+    while _t.monotonic() < deadline:
+        j = client.get(f"/api/trabajos/{job_id}").json()
+        if j["status"] != "running":
+            return j
+        threading.Event().wait(0.05)
+    raise AssertionError("el trabajo no terminó")
+
+
+def test_webapp_end_to_end(monkeypatch, tmp_path):
+    client, fake = _app(monkeypatch, tmp_path)
+    monkeypatch.setenv("HF_API_KEY_ID", "id")
+    monkeypatch.setenv("HF_API_KEY_SECRET", "secret")
+    assert client.get("/").status_code == 200 and "Vidios" in client.get("/").text
+    st = client.get("/api/estado").json()
+    assert st == {"higgsfield": True, "claude": False}                     # booleans only, never the keys
+    opts = client.get("/api/opciones").json()
+    ids = {t["id"] for t in opts["templates"]}
+    assert {"oferta", "carrusel", "ad-cuadrado", "google-rectangulo", "post-feed"} <= ids
+    assert {m["id"] for m in opts["scene_models"]} == {"seedream-4.5-t2i", "soul-2"}
+    assert "marketing-studio-image" in {m["id"] for m in opts["photo_models"]}
+
+    photo = tmp_path / "bote.png"
+    _png(photo, color=(30, 60, 160))
+    r = client.post("/api/proyectos", files=[("fotos", ("bote.png", photo.read_bytes(), "image/png"))],
+                    data={"nombre": "termo", "tipo": "producto"})
+    assert r.status_code == 200 and r.json()["name"] == "termo"
+    assert client.post("/api/proyectos", files=[("fotos", ("x.txt", b"hola", "text/plain"))]).status_code == 400
+
+    body = {"brand": {"name": "Termos MTY", "colors": {"primary": "#F2C230", "accent": "#E63946", "text": "nope"}},
+            "copy": {"title": "Frío 24 horas", "subtitle": "Acero doble pared.", "cta": "Compra",
+                     "price": "$499", "price_before": "$699"}}
+    d = client.put("/api/proyectos/termo", json=body).json()
+    assert d["brand"]["colors"]["primary"] == "#F2C230" and d["brand"]["colors"].get("text") != "nope"  # bad hex ignored
+    saved = yaml.safe_load((tmp_path / "projects" / "termo" / "project.yaml").read_text())
+    assert saved["copy"]["price_before"] == "$699" and saved["subject"]["type"] == "producto"    # rest untouched
+
+    choice = {"plantillas": ["oferta", "carrusel"], "fotos": False}
+    est = client.post("/api/proyectos/termo/estimar", json=choice).json()
+    cheap = client.post("/api/proyectos/termo/estimar", json={**choice, "modelo_escena": "soul-2"}).json()
+    assert est["usd"] == pytest.approx(0.08) and cheap["usd"] == pytest.approx(0.01) and len(est["jobs"]) == 2
+    assert client.post("/api/proyectos/termo/estimar", json={**choice, "modelo_escena": "nano-banana-pro-edit"}).status_code == 400
+
+    job = _wait(client, client.post("/api/proyectos/termo/generar", json={**choice, "modelo_escena": "soul-2"}).json()["job"])
+    assert job["status"] == "done", job["log"]
+    assert all(u.endswith("/higgsfield-ai/soul/v2") for u, _ in fake.submits) and len(fake.submits) == 2
+    d = client.get("/api/proyectos/termo").json()
+    assert {x["id"] for x in d["designs"]} == {"oferta", "carrusel-01", "carrusel-02", "carrusel-03", "carrusel-04"}
+    first = d["designs"][0]
+    assert client.get(first["png"]).status_code == 200 and client.get(first["editor"]).status_code == 200
+    assert client.post("/api/proyectos/termo/estimar", json=choice).json()["usd"] == 0      # never charged twice
+
+    n = len(fake.submits)
+    client.put("/api/proyectos/termo", json={"copy": {"title": "Nuevo título"}})
+    job = _wait(client, client.post("/api/proyectos/termo/textos", json=choice).json()["job"])
+    assert job["status"] == "done" and len(fake.submits) == n                              # re-typesetting is free
+    oferta = tmp_path / "projects" / "termo" / "output" / "designs" / "editable" / "oferta" / "doc.json"
+    assert {t["kind"]: t["text"] for t in json.loads(oferta.read_text())["texts"]}["title"] == "Nuevo título"
+
+    job = _wait(client, client.post("/api/proyectos/termo/editar",
+                                    json={"imagen": "fondo-oferta", "instruccion": "mármol blanco"}).json()["job"])
+    assert job["status"] == "done", job["log"] and len(fake.submits) == n + 1
+    assert "mármol blanco" in fake.submits[-1][1]["prompt"]
+
+
+def test_webapp_security_and_errors(monkeypatch, tmp_path):
+    client, _ = _app(monkeypatch, tmp_path)
+    for var in ("HF_API_KEY_ID", "HF_API_KEY_SECRET", "HF_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    photo = tmp_path / "p.png"
+    _png(photo)
+    client.post("/api/proyectos", files=[("fotos", ("p.png", photo.read_bytes(), "image/png"))], data={"nombre": "x1"})
+    (tmp_path / "projects" / "x1" / ".env").write_text("HF_KEY=secreto")
+    assert client.get("/archivos/x1/.env").status_code == 404                      # only output/refs/brand
+    assert client.get("/archivos/x1/project.yaml").status_code == 404
+    assert client.get("/archivos/x1/refs/../../x1/.env").status_code == 404
+    assert client.get("/api/proyectos/..%2Fetc").status_code in (400, 404)
+    r = client.post("/api/proyectos/x1/generar", json={"plantillas": ["oferta"]})
+    assert r.status_code == 400 and "HF_API_KEY_ID" in r.json()["error"]            # clear message without keys
+    assert client.post("/api/proyectos/x1/generar", json={"plantillas": ["inventada"]}).status_code == 400
+    assert client.get("/api/proyectos/no-existe").status_code == 404

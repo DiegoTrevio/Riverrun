@@ -142,6 +142,57 @@ def describe_view(path: Path, model: str, client=None) -> dict:
     return {k: " ".join(str(data.get(k) or "").split()) for k in ("camera", "light") if data.get(k)}
 
 
+SLIDES = """Write the middle slides of an Instagram carousel in {language} for this product: {description} ({noun}){brand}.
+Write exactly {n} slides; each one shows ONE concrete benefit or detail that is visible or certain from the
+description (materials, design, use). Rules per slide: title max 5 words, text max 16 words.
+No emojis, no hashtags, no prices, no numbers you don't know, no claims like "the best".
+Reply with ONLY JSON: {{"slides": [{{"title": "...", "subtitle": "..."}}]}}"""
+
+FALLBACK_SLIDES = {
+    "es": [{"title": "Cada detalle cuenta", "subtitle": "Materiales y acabados pensados para durar."},
+           {"title": "Hecho para tu día", "subtitle": "Se adapta a lo que haces, sin complicaciones."},
+           {"title": "Diseño que se nota", "subtitle": "Líneas limpias que hablan por sí solas."}],
+    "en": [{"title": "Every detail matters", "subtitle": "Materials and finishes made to last."},
+           {"title": "Made for your day", "subtitle": "Fits what you do, no fuss."},
+           {"title": "Design you can see", "subtitle": "Clean lines that speak for themselves."}],
+}
+
+
+def write_slides(description: str, noun: str, n: int, language: str = "es", model: str = "claude-sonnet-5-5",
+                 brand_name: str = "", client=None) -> list[dict]:
+    """Benefit slides for a carousel (cached by the caller). Falls back to safe generic text without Claude."""
+    import json
+    import re
+
+    def fallback() -> list[dict]:
+        base = FALLBACK_SLIDES.get(language, FALLBACK_SLIDES["es"])
+        return [dict(base[i % len(base)]) for i in range(n)]
+
+    if n <= 0:
+        return []
+    try:
+        if client is None:
+            if not os.getenv("ANTHROPIC_API_KEY"):
+                return fallback()
+            import anthropic
+
+            client = anthropic.Anthropic()
+        prompt = SLIDES.format(language=LANG_NAMES.get(language, language), description=description or noun,
+                               noun=noun, n=n, brand=f" by {brand_name}" if brand_name else "")
+        msg = client.messages.create(model=model, max_tokens=500, messages=[{"role": "user", "content": prompt}])
+        raw = "".join(getattr(b, "text", "") for b in msg.content)
+        m = re.search(r"\{.*\}", raw, re.S)
+        slides = (json.loads(m.group(0)) if m else {}).get("slides") or []
+    except Exception:
+        return fallback()
+    out = []
+    for i in range(n):
+        sl = slides[i] if i < len(slides) and isinstance(slides[i], dict) else fallback()[i]
+        out.append({"title": " ".join(str(sl.get("title", "")).split()[:5]),
+                    "subtitle": " ".join(str(sl.get("subtitle", "")).split()[:16])})
+    return out
+
+
 LANG_NAMES = {"es": "Spanish (Mexico)", "en": "English", "pt": "Portuguese (Brazil)", "fr": "French"}
 
 COPY = """Write short advertising copy in {language} for this product: {description} ({noun}){brand}.

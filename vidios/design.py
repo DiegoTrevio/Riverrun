@@ -25,7 +25,45 @@ REGULAR_FONTS = [
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
-DEFAULT_COLORS = {"text": "#FFFFFF", "muted": "#D5D9DF", "primary": "#FFFFFF", "on_primary": "#0B0B0C"}
+DEFAULT_COLORS = {"text": "#FFFFFF", "muted": "#D5D9DF", "primary": "#FFFFFF", "on_primary": "#0B0B0C",
+                  "accent": "#E63946", "on_accent": "#FFFFFF"}
+BADGE_KINDS = {"cta", "discount", "tag"}          # drawn as a filled shape with text inside (button / seal / label)
+
+
+def _number(text: str) -> float | None:
+    """'$1,299.00 MXN' → 1299.0 (None if there is no number)."""
+    import re
+
+    m = re.search(r"\d[\d.,]*", str(text or ""))
+    if not m:
+        return None
+    raw = m.group(0)
+    if raw.count(",") and raw.count("."):
+        raw = raw.replace(",", "") if raw.rfind(".") > raw.rfind(",") else raw.replace(".", "").replace(",", ".")
+    elif raw.count(",") == 1 and len(raw.split(",")[1]) != 3:
+        raw = raw.replace(",", ".")
+    else:
+        raw = raw.replace(",", "")
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def discount_text(copy: dict) -> str:
+    """User's discount ('30', '30%', '-30%', '2x1') or computed from price_before → price. Never invented."""
+    given = str(copy.get("discount") or "").strip()
+    if given:
+        if given.replace(".", "").isdigit():
+            return f"-{given}%"
+        if given.endswith("%") and not given.startswith("-") and given[:-1].replace(".", "").isdigit():
+            return f"-{given}"
+        return given
+    now, before = _number(copy.get("price")), _number(copy.get("price_before"))
+    if now and before and before > now:
+        pct = round((1 - now / before) * 100)
+        return f"-{pct}%" if pct >= 1 else ""
+    return ""
 
 
 class DesignError(RuntimeError):
@@ -244,38 +282,55 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             continue
 
         raw = {"brand": brand.get("name", ""), "title": copy.get("title", ""), "subtitle": copy.get("subtitle", ""),
-               "cta": copy.get("cta", ""), "price": copy.get("price", "")}.get(kind, el.get("text", ""))
+               "cta": copy.get("cta", ""), "price": copy.get("price", ""),
+               "price_before": copy.get("price_before", ""), "discount": discount_text(copy),
+               "deadline": (el.get("prefix", "") + " " + str(copy["deadline"])).strip() if copy.get("deadline") else "",
+               "tag": copy.get("tag") or el.get("text", "")}.get(kind, el.get("text", ""))
         raw = " ".join(str(raw or "").split())
         if not raw:
             continue
         text = raw.upper() if el.get("upper") else raw
-        bold = el.get("weight") == "bold" or kind in ("cta", "title", "price")
+        bold = el.get("weight") == "bold" or kind in ("cta", "title", "price", "discount", "tag")
         font_path = _font_path(brand, bold)
         start = int(float(el.get("size", 0.04)) * H)
         tid = f"{kind}-{idx}"
         meta = {"id": tid, "kind": kind, "text": raw, "box": [x, y, bw, bh], "size": start, "bold": bold,
-                "align": align, "upper": bool(el.get("upper"))}
+                "align": align, "upper": bool(el.get("upper")), "strike": kind == "price_before" or bool(el.get("strike"))}
 
-        if kind == "cta":
-            fg, bg = _rgb(colors["on_primary"]), _rgb(colors["primary"])
-            if contrast(fg, bg) < 4.5:  # never ship an unreadable button
+        if kind in BADGE_KINDS or el.get("shape"):
+            shape = el.get("shape") or ("circle" if kind == "discount" else "pill")
+            role = el.get("bg") or ("accent" if kind in ("discount", "tag") else "primary")
+            bg = _rgb(colors.get(role, role))
+            fg = _rgb(colors.get(f"on_{role}", "#FFFFFF" if _luminance(bg) < 0.4 else "#000000"))
+            if contrast(fg, bg) < 4.5:  # never ship an unreadable button / seal
                 fg = (0, 0, 0) if _luminance(bg) > 0.4 else (255, 255, 255)
-            font, lines, lh = fit_text(probe, text, font_path, int(bw * 0.8), int(bh * 0.6), start)
-            tw = max(probe.textlength(ln, font=font) for ln in lines)
-            btn_w = min(bw, int(tw + bh * 1.1))
+            if shape == "circle":
+                dia = min(bw, bh)
+                font, lines, lh = fit_text(probe, text, font_path, int(dia * 0.7), int(dia * 0.55), start)
+                btn_w, btn_h = dia, dia
+            else:
+                font, lines, lh = fit_text(probe, text, font_path, int(bw * 0.8), int(bh * 0.6), start)
+                tw = max(probe.textlength(ln, font=font) for ln in lines)
+                btn_w, btn_h = min(bw, int(tw + bh * 1.1)), bh
             bx = x if align == "left" else x + bw - btn_w if align == "right" else x + (bw - btn_w) // 2
-            btn = Image.new("RGBA", (btn_w, bh), (0, 0, 0, 0))
+            by = y + (bh - btn_h) // 2
+            btn = Image.new("RGBA", (btn_w, btn_h), (0, 0, 0, 0))
             d = ImageDraw.Draw(btn)
-            d.rounded_rectangle((0, 0, btn_w - 1, bh - 1), radius=bh // 2, fill=bg)
-            ty, placed = (bh - lh * len(lines)) // 2, []
+            if shape == "circle":
+                d.ellipse((0, 0, btn_w - 1, btn_h - 1), fill=bg)
+            else:
+                d.rounded_rectangle((0, 0, btn_w - 1, btn_h - 1), radius=btn_h // 2, fill=bg)
+            bh_draw = btn_h
+            ty, placed = (bh_draw - lh * len(lines)) // 2, []
             for ln in lines:
                 lx = (btn_w - d.textlength(ln, font=font)) / 2
                 d.text((lx, ty), ln, font=font, fill=fg)
-                placed.append((bx + lx, y + ty, ln))
+                placed.append((bx + lx, by + ty, ln))
                 ty += lh
-            layers.append(Layer(f"botón: {raw}"[:60], btn, bx, y, "button"))
+            label = {"cta": "botón", "discount": "descuento", "tag": "etiqueta"}.get(kind, kind)
+            layers.append(Layer(f"{label}: {raw}"[:60], btn, bx, by, "button"))
             texts.append({**meta, "color": _hex(fg), "used_size": font.size, "placed": placed,
-                          "button": {"rect": [bx, y, btn_w, bh], "bg": _hex(bg), "fg": _hex(fg)}})
+                          "button": {"rect": [bx, by, btn_w, btn_h], "bg": _hex(bg), "fg": _hex(fg), "shape": shape}})
             continue
 
         fg = _color(colors, el.get("color"))
@@ -309,6 +364,10 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
         td = ImageDraw.Draw(txt)
         for lx, ly, ln in placed:
             td.text((lx, ly), ln, font=font, fill=fg + (255,))
+            if meta["strike"]:                       # old price: a clean line through the middle of the digits
+                l, t_, r, b = td.textbbox((lx, ly), ln, font=font)
+                mid = (t_ + b) / 2
+                td.line((l - 2, mid, r + 2, mid), fill=fg + (255,), width=max(2, font.size // 12))
         bbox = txt.getchannel("A").getbbox()
         if bbox:
             layers.append(Layer(f"texto: {raw}"[:60], txt.crop(bbox), bbox[0], bbox[1], "text"))
@@ -337,7 +396,8 @@ def resolve_copy(project: Project, state=None, client=None) -> dict:
     """Project copy wins; missing title/subtitle/cta are written by Claude once and cached."""
     from .director import write_copy
 
-    given = {k: str(v) for k, v in (project.data.get("copy") or {}).items() if v not in (None, "")}
+    given = {k: (v if isinstance(v, (list, dict)) else str(v))
+             for k, v in (project.data.get("copy") or {}).items() if v not in (None, "", [])}
     if all(given.get(k) for k in ("title", "subtitle", "cta")):
         return given
     cached = (state.data.get("copy_auto") if state else None) or {}
@@ -353,6 +413,42 @@ def resolve_copy(project: Project, state=None, client=None) -> dict:
             state.data["copy_auto"] = cached
             state.save()
     return {**cached, **given}
+
+
+def resolve_slides(project: Project, state, copy: dict, slides: list[dict], client=None) -> list[dict]:
+    """Copy for each carousel slide. Yours (copy.slides) wins; the cover uses the main title/subtitle, the closing
+    slide the title + price + CTA, and Claude writes the benefit slides in between (cached)."""
+    from . import prompts
+    from .director import write_slides
+
+    n = len(slides)
+    given = list(copy.get("slides") or [])
+    middle = [i for i, sl in enumerate(slides) if sl.get("role", "beneficio") == "beneficio"]
+    key = f"slides_auto_{len(middle)}"
+    auto = (state.data.get(key) if state is not None else None) or []
+    missing = [i for i in middle if i >= len(given) or not (given[i] or {}).get("title")]
+    if missing and len(auto) < len(middle):
+        lang = copy.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
+        desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
+        auto = write_slides(desc, prompts.noun_of(project), len(middle), lang,
+                            (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"),
+                            (project.data.get("brand") or {}).get("name", ""), client=client)
+        if state is not None:
+            state.data[key] = auto
+            state.save()
+    out = []
+    for i, sl in enumerate(slides):
+        role = sl.get("role", "beneficio")
+        mine = {k: v for k, v in (given[i] if i < len(given) and isinstance(given[i], dict) else {}).items() if v}
+        if role == "portada":
+            base = {"title": copy.get("title", ""), "subtitle": copy.get("subtitle", "")}
+        elif role == "cierre":
+            base = {"title": copy.get("title", ""), "subtitle": ""}
+        else:
+            j = middle.index(i)
+            base = auto[j] if j < len(auto) else {}
+        out.append({**base, **mine})
+    return out
 
 
 def render_designs(project: Project, names: list[str] | None = None, log=print, client=None) -> list[Path]:
@@ -383,6 +479,18 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
             bg = selected_image(project, f"fondo-{name}") or selected_image(project, "01-hero")
         if not bg:
             raise DesignError(f"No hay fondo para '{name}': corre primero 'imagenes' (o 'disenos', que lo genera)")
+        if tpl.get("slides"):
+            slide_copy = resolve_slides(project, state, copy, tpl["slides"], client)
+            for i, sl in enumerate(tpl["slides"]):
+                sub = {**tpl, **{k: v for k, v in sl.items() if k != "background"}}
+                sub["background"] = {**(tpl.get("background") or {}), **(sl.get("background") or {})}
+                show = product if sub["background"].get("product_box") else None
+                path = render_design(sub, bg, {**copy, **slide_copy[i]}, brand,
+                                     project.output_dir / "designs" / f"{name}-{i + 1:02d}", show, composite_cfg(project, tpl))
+                out.append(path)
+            log(f"  🖼  {name} → {len(tpl['slides'])} láminas ({tpl['size'][0]}x{tpl['size'][1]}) · "
+                f"editables en designs/editable/{name}-NN/")
+            continue
         path = render_design(tpl, bg, copy, brand, project.output_dir / "designs" / name, product,
                              composite_cfg(project, tpl))
         log(f"  🖼  diseño {name} → {path.name} ({tpl['size'][0]}x{tpl['size'][1]}) · editable en designs/editable/{name}/")

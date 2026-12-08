@@ -84,13 +84,15 @@ def export_svg(path: Path, size: tuple[int, int], layers: list[Layer], texts: li
         weight = "bold" if t.get("bold") else "normal"
         if t.get("button"):
             bx, by, bw, bh = t["button"]["rect"]
-            out.append(f'<rect id="{t["id"]}-boton" x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="{bh / 2}" '
+            rx = min(bw, bh) / 2
+            out.append(f'<rect id="{t["id"]}-boton" x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="{rx}" '
                        f'fill="{t["button"]["bg"]}"/>')
         color = t["button"]["fg"] if t.get("button") else t["color"]
         out.append(f'<g id="{t["id"]}">')
         for (lx, ly, line) in t.get("placed", []):
             out.append(f'<text x="{lx:.1f}" y="{ly + t["used_size"] * 0.82:.1f}" font-family="{fam}" '
-                       f'font-weight="{weight}" font-size="{t["used_size"]}" fill="{color}">{html.escape(line)}</text>')
+                       f'font-weight="{weight}" font-size="{t["used_size"]}" fill="{color}"'
+                       f'{" text-decoration=\"line-through\"" if t.get("strike") else ""}>{html.escape(line)}</text>')
         out.append("</g>")
     out.append("</svg>")
     path.write_text("\n".join(out), encoding="utf-8")
@@ -161,6 +163,11 @@ function draw() {
     else ctx.drawImage(imgs[l.name], l.x, l.y, l.w, l.h); }
   for (const t of DOC.texts) { if (t.hidden) continue; let text = t.text.trim(); if (!text) continue; if (t.upper) text = text.toUpperCase();
     const [x, y, w, h] = t.box;
+    if (t.button && t.button.shape === 'circle') { const d = Math.min(w, h); const r = fit(t, text, d * 0.7, d * 0.55, t.size);
+      ctx.font = font(t, r.px); const cx = t.align === 'left' ? x + d / 2 : t.align === 'right' ? x + w - d / 2 : x + w / 2, cy = y + h / 2;
+      ctx.fillStyle = t.button.bg; ctx.beginPath(); ctx.arc(cx, cy, d / 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = t.button.fg; ctx.textBaseline = 'top'; let ty = cy - r.lh * r.lines.length / 2 + r.px * 0.12;
+      for (const ln of r.lines) { ctx.fillText(ln, cx - ctx.measureText(ln).width / 2, ty); ty += r.lh; } continue; }
     if (t.button) { const r = fit(t, text, w * 0.8, h * 0.6, t.size); ctx.font = font(t, r.px);
       const tw = Math.max(...r.lines.map(l => ctx.measureText(l).width)); const bw = Math.min(w, tw + h * 1.1);
       const bx = t.align === 'left' ? x : t.align === 'right' ? x + w - bw : x + (w - bw) / 2;
@@ -171,7 +178,9 @@ function draw() {
     let ty = y; for (const ln of r.lines) { const lw = ctx.measureText(ln).width;
       const lx = t.align === 'left' ? x : t.align === 'right' ? x + w - lw : x + (w - lw) / 2;
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = r.px / 7; ctx.shadowOffsetY = r.px / 20;
-      ctx.fillStyle = t.color; ctx.fillText(ln, lx, ty); ctx.restore(); ty += r.lh; } } }
+      ctx.fillStyle = t.color; ctx.fillText(ln, lx, ty);
+      if (t.strike) { ctx.shadowColor = 'transparent'; ctx.fillRect(lx - 2, ty + r.px * 0.52, lw + 4, Math.max(2, r.px / 12)); }
+      ctx.restore(); ty += r.lh; } } }
 function pt(e) { const r = c.getBoundingClientRect(); return {x: (e.clientX - r.left) * c.width / r.width, y: (e.clientY - r.top) * c.height / r.height}; }
 let drag = null;
 c.addEventListener('pointerdown', e => { if (!prod) return; const p = pt(e);
@@ -206,7 +215,8 @@ document.getElementById('json').onclick = () => { const data = {name: DOC.name, 
   a.download = `${DOC.name}-cambios.json`; a.click(); };
 </script></body></html>"""
 
-LABELS = {"title": "Título", "subtitle": "Subtítulo", "cta": "Botón", "price": "Precio", "brand": "Marca"}
+LABELS = {"title": "Título", "subtitle": "Subtítulo", "cta": "Botón", "price": "Precio", "brand": "Marca",
+          "price_before": "Precio antes", "discount": "Descuento", "deadline": "Vigencia", "tag": "Etiqueta"}
 
 
 def export_editor(path: Path, name: str, size: tuple[int, int], layers: list[Layer], texts: list[dict], fonts: dict) -> Path:
@@ -217,7 +227,8 @@ def export_editor(path: Path, name: str, size: tuple[int, int], layers: list[Lay
     ]
     doc_texts = [{"id": t["id"], "label": LABELS.get(t["kind"], t["kind"]), "text": t["text"], "box": t["box"],
                   "size": t["size"], "color": t["color"], "bold": t.get("bold", False), "align": t.get("align", "left"),
-                  "upper": t.get("upper", False), "button": t.get("button")} for t in texts]
+                  "upper": t.get("upper", False), "strike": t.get("strike", False), "button": t.get("button")}
+                 for t in texts]
     doc = json.dumps({"name": name, "size": list(size), "layers": doc_layers, "texts": doc_texts}).replace("</", "<\\/")
     page = (EDITOR.replace("__TITLE__", html.escape(name)).replace("__FONTS__", _font_faces(fonts))
             .replace("__DOC__", doc))

@@ -19,7 +19,12 @@ fiel = [                          # modo fiel: recorte exacto del producto + arc
     "onnxruntime>=1.17",
     "pytoshop>=1.2",               # PSD con capas
 ]
-dev = ["pytest>=8"]
+app = [                           # app web local: python -m vidios app
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "python-multipart>=0.0.9",
+]
+dev = ["pytest>=8", "fastapi>=0.110", "python-multipart>=0.0.9"]
 
 [project.scripts]
 vidios = "vidios.cli:main"
@@ -30,6 +35,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["vidios"]
+
+[tool.setuptools.package-data]
+vidios = ["web/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

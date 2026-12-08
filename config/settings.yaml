@@ -88,6 +88,7 @@ budget:
 #   te dice exactamente qué revisar. Los nombres de campos se ajustan aquí, sin tocar código.
 image_models:
   nano-banana-pro-edit:
+    uses: [foto]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
     label: "Nano Banana Pro · edición con referencias (máxima fidelidad y detalle)"
     path: google/nano-banana-pro/edit          # ← confirmar en la consola
     verified: false
@@ -102,6 +103,7 @@ image_models:
     defaults: {}
     price_per_image_usd: 0.10                 # aproximado; confirma en la consola
   seedream-4.5-edit:
+    uses: [foto]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
     label: "Seedream 4.5 · edición con referencias (barato, fotorrealista)"
     path: bytedance/seedream/v4.5/edit         # ← confirmar en la consola
     verified: false
@@ -116,6 +118,7 @@ image_models:
     defaults: {}
     price_per_image_usd: 0.04
   marketing-studio-image:
+    uses: [foto]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
     label: "Marketing Studio Image · fotos de producto de Higgsfield (el más barato publicado)"
     path: higgsfield-ai/marketing-studio/image # ← confirmar en la consola
     verified: false
@@ -128,6 +131,7 @@ image_models:
     price_per_image_usd: 0.0059               # tarifa mínima publicada por Higgsfield
   # Modelos de texto→imagen para ESCENAS VACÍAS del modo fiel (no reciben tus fotos: el producto real se compone después)
   seedream-4.5-t2i:
+    uses: [escena]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
     label: "Seedream 4.5 · texto a imagen (escenas fotorrealistas)"
     path: bytedance/seedream/v4.5/text-to-image   # ← confirmar en la consola
     verified: false
@@ -141,6 +145,7 @@ image_models:
     defaults: {}
     price_per_image_usd: 0.04
   soul-2:
+    uses: [escena]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
     label: "Higgsfield Soul 2 · texto a imagen (el más barato publicado)"
     path: higgsfield-ai/soul/v2                    # ← confirmar en la consola
     verified: false

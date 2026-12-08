@@ -34,6 +34,13 @@ def imageset(project: Project) -> dict:
     return load_named("imagesets", name, project.dir)
 
 
+def all_design_names(project: Project) -> list[str]:
+    """Every design template (config + project), so editing/recomposing also sees oferta, carrusel, ads…"""
+    from .config import list_named
+
+    return list_named("designs", project.dir)
+
+
 def design_names(project: Project, override: list[str] | None = None) -> list[str]:
     if override is not None:
         return override
@@ -179,7 +186,7 @@ def generate_images(
     include_set: bool = True,
     redo: bool = False,
     log: Log = print,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
     qc_client: Any = None,
     budget: float | None = None,
     max_retries: int | None = None,
@@ -332,7 +339,7 @@ def generate_images(
             if pending:
                 if time.monotonic() > deadline:
                     raise HiggsfieldError(f"Timeout: {len(pending)} imágenes siguen en proceso; vuelve a correr el comando.")
-                sleep(every)
+                (sleep or time.sleep)(every)
 
         retry_jobs = []
         try:
@@ -377,7 +384,7 @@ def recompose(project: Project, only: list[str] | None = None, log: Log = print)
     shadows or light). No API calls."""
     state = images_state(project)
     count = 0
-    for job in image_jobs(project, only):
+    for job in image_jobs(project, only, all_design_names(project)):
         if job_mode(project, job) != "composite":
             continue
         for t in state.shot(job["id"])["takes"]:
@@ -400,7 +407,7 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     """
     from .pipeline import _upload_cached
 
-    jobs = {j["id"]: j for j in image_jobs(project)}
+    jobs = {j["id"]: j for j in image_jobs(project, None, all_design_names(project))}
     jid = next((i for i in jobs if job_id in (i, i.split("-")[0])), None)
     if not jid:
         raise HiggsfieldError(f"No existe la imagen '{job_id}'. Opciones: {', '.join(jobs)}")

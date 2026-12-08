@@ -60,6 +60,16 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `capas/`, `doc.json` (`editable.formats`). `images.edit_image` (CLI `editar`): fiel = regenera escena con
   "Edit request" acumulado; generada = edición IA con la imagen actual como primera ref. `images.recompose` (CLI
   `imagenes --recomponer`) es gratis.
+- **App web** (`vidios/webapp.py` + `vidios/web/index.html`, CLI `app`, extra `[app]` FastAPI): solo 127.0.0.1;
+  llaves en `.env` del servidor (la página solo ve booleanos en `/api/estado`). Endpoints `/api/proyectos` (crear con
+  `cli.create_project`, leer, PUT solo `brand`/`copy`, logo), `/estimar` (solo lo que falta), `/generar`, `/textos`
+  (gratis), `/editar`; trabajos en hilo, uno por proyecto, log por polling `/api/trabajos/{id}`; `/archivos/` solo
+  sirve `output|refs|brand`. Modelos de Higgsfield por corrida (`modelo_escena`/`modelo_foto`, filtrados por
+  `image_models.*.uses: [escena|foto]`).
+- **Plantillas promo**: `oferta` (kinds `tag`, `discount` = sello circular calculado con `design.discount_text`,
+  `price_before` tachado, `deadline` con `prefix`), `carrusel` (`slides:` con `role: portada|beneficio|cierre`, un
+  solo fondo; `design.resolve_slides` + `director.write_slides` con caché `slides_auto_N`), `ad-cuadrado`,
+  `google-rectangulo`. Colores `accent`/`on_accent`. `images.all_design_names` para editar/recomponer cualquiera.
 - `vidios/cli.py`: comandos en español `crear` (fotos → proyecto; Claude clasifica el tipo con
   `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
   imagenes, disenos, estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`,
@@ -70,8 +80,8 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 
 ## Comandos
 ```bash
-pip install -e ".[dev,director,fiel]"
-pytest                                  # 50 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pip install -e ".[dev,director,fiel,app]"
+pytest                                  # 54 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
@@ -100,6 +110,7 @@ Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $
    producto propio ahí, endurecer `build_scene_prompt` o ajustar `product_box`.
 4b. Revisar visualmente los primeros diseños reales: que los fondos respeten el espacio libre del `layout` y que
    las cajas de texto de `config/designs/` no tapen el producto; ajustar `box`/`layout` si hace falta.
+4d. App: probada en navegador con Higgsfield simulado; falta la primera corrida real desde la app.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield
    (`https://mcp.higgsfield.ai/mcp`, créditos del plan, sin API key); integración con Viralize para publicar.
 

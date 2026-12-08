@@ -108,22 +108,23 @@ def _collect_images(items: list[str]) -> list[Path]:
     return files
 
 
-def cmd_crear(a):
-    """Images in -> ready project out (and optionally the whole campaign generated)."""
-    files = _collect_images(a.imagenes)
+def create_project(files: list[Path], name: str | None = None, kind: str | None = None, description: str = "",
+                   n_variants: int = 3, style: str | None = None, shotlist: str | None = None,
+                   model: str | None = None, log=print) -> str:
+    """Photos in → ready project out (Claude detects the type if possible). Used by `crear` and the web app."""
     subjects = _subjects()
     settings = load_yaml(CONFIG_DIR / "settings.yaml")
     director = settings.get("director") or {}
-    kind, description, noun = a.tipo, a.descripcion or "", ""
+    description, noun = description or "", ""
     if not kind or not description:
         if os.getenv("ANTHROPIC_API_KEY") and director.get("enabled", True):
             from .director import classify_subject
             from .media import prepare_reference
 
-            tmp = PROJECTS_DIR / ".tmp_classify"
+            tmp = PROJECTS_DIR / f".tmp_classify_{os.getpid()}"
             try:
                 ready = [prepare_reference(f, tmp)[0] for f in files[:6]]
-                print("🎬 Claude está identificando tu producto…")
+                log("🎬 Claude está identificando tu producto…")
                 found = classify_subject(ready, {k: v.get("label", k) for k, v in subjects.items()},
                                          director.get("model", "claude-sonnet-5-5"))
             finally:
@@ -131,32 +132,40 @@ def cmd_crear(a):
             kind = kind or found["type"]
             description = description or found["description"]
             noun = found.get("noun", "")
-            print(f"  → tipo: {kind} · {description}")
+            log(f"  → tipo: {kind} · {description}")
         else:
             kind = kind or "producto"
-            print("  (sin ANTHROPIC_API_KEY uso el perfil genérico 'producto'; puedes forzar otro con --tipo)")
+            log("  (sin ANTHROPIC_API_KEY uso el perfil genérico 'producto'; puedes forzar otro tipo)")
     if kind not in subjects:
         raise ConfigError(f"Tipo '{kind}' no existe. Opciones: {', '.join(subjects)}")
     profile = subjects[kind]
 
-    name = a.nombre or _slug(f"{noun or kind}-{datetime.now():%Y%m%d-%H%M%S}")
+    name = name or _slug(f"{noun or kind}-{datetime.now():%Y%m%d-%H%M%S}")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", name):
+        raise ConfigError("El nombre solo puede tener minúsculas, números, - y _")
     pdir = PROJECTS_DIR / name
     if pdir.exists():
-        raise ConfigError(f"Ya existe {pdir}; usa --nombre")
+        raise ConfigError(f"Ya existe el proyecto '{name}'; usa otro nombre")
     (pdir / "refs").mkdir(parents=True)
     for i, f in enumerate(files, 1):
-        shutil.copy2(f, pdir / "refs" / f"{i:02d}-{_slug(f.stem)}{f.suffix.lower()}")
+        shutil.copy2(f, pdir / "refs" / f"{i:02d}-{_slug(f.stem) or 'foto'}{f.suffix.lower()}")
 
-    shotlist = a.tomas or profile.get("default_shotlist") or "producto-5-tomas"
-    style = a.estilo or (profile.get("campaign_styles") or ["noche-azul"])[0]
-    variants = _auto_variants(profile, a.variantes, shotlist) if a.variantes > 1 else None
-    data = project_template(name, kind, style, shotlist, a.modelo or settings["default_model"], description, variants)
+    shotlist = shotlist or profile.get("default_shotlist") or "producto-5-tomas"
+    style = style or (profile.get("campaign_styles") or ["noche-azul"])[0]
+    variants = _auto_variants(profile, n_variants, shotlist) if n_variants > 1 else None
+    data = project_template(name, kind, style, shotlist, model or settings["default_model"], description, variants)
     if noun and noun.lower() != str(profile.get("noun", "")).lower() and profile.get("category") == "product":
         data["subject"]["noun"] = noun  # e.g. "thermos" instead of the generic "product"
     _write_project(pdir, data, HEADER)
-    print(f"✓ Proyecto listo: {_rel(pdir)} ({len(files)} foto(s), tipo {kind}, "
-          f"{len(variants) if variants else 1} comercial(es))")
+    log(f"✓ Proyecto listo: {_rel(pdir)} ({len(files)} foto(s), tipo {kind}, "
+        f"{len(variants) if variants else 1} comercial(es))")
+    return name
 
+
+def cmd_crear(a):
+    """Images in -> ready project out (and optionally the whole campaign generated)."""
+    files = _collect_images(a.imagenes)
+    name = create_project(files, a.nombre, a.tipo, a.descripcion or "", a.variantes, a.estilo, a.tomas, a.modelo)
     if a.generar:
         a.proyecto = name
         cmd_campana(a)
@@ -384,6 +393,20 @@ def cmd_editar(a):
     print(f"✓ Listo: {take.get('file')}")
     if take.get("editable"):
         print(f"  Editable (PSD, SVG, editor.html): {take['editable']}")
+
+
+def cmd_app(a):
+    try:
+        from .webapp import serve
+    except ImportError as exc:
+        raise ConfigError(f"Falta instalar la app: pip install -e \".[app]\" ({exc})") from exc
+    try:
+        import fastapi  # noqa: F401
+        import multipart  # noqa: F401
+        import uvicorn  # noqa: F401
+    except ImportError as exc:
+        raise ConfigError('Falta instalar la app: pip install -e ".[app]"') from exc
+    serve(a.puerto, not a.sin_abrir)
 
 
 def cmd_disenos(a):
@@ -619,6 +642,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sin-qc", dest="sin_qc", action="store_true")
     s.add_argument("--presupuesto-imagenes", dest="presupuesto_imagenes", type=float)
     s.set_defaults(fn=cmd_editar)
+
+    s = sub.add_parser("app", help="abrir la app web: imágenes promocionales con botones (http://127.0.0.1:8765)")
+    s.add_argument("--puerto", type=int, default=8765)
+    s.add_argument("--sin-abrir", dest="sin_abrir", action="store_true", help="no abrir el navegador")
+    s.set_defaults(fn=cmd_app)
 
     s = sub.add_parser("lote", help="campaña de varios proyectos seguidos")
     s.add_argument("proyectos", nargs="*")

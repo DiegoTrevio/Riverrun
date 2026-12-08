@@ -27,7 +27,7 @@ Si solo quieres una parte, usa `--que imagenes,disenos` o `--que videos`.
 ```bash
 git clone https://github.com/DiegoTrevio/Vidios.git && cd Vidios
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -e ".[director]"
+pip install -e ".[director,fiel,app]"
 cp .env.example .env                                    # y pega tus llaves
 ```
 
@@ -37,6 +37,29 @@ Necesitas **ffmpeg** (`brew install ffmpeg` · `winget install ffmpeg`) y dos ll
   calidad. Sin esta llave funciona igual, pero sin detección automática ni revisión.
 
 ## 2. Uso
+
+### La app (imágenes promocionales con botones)
+
+```bash
+python -m vidios app        # abre http://127.0.0.1:8765 en tu navegador
+```
+
+1. **+ Nuevo producto**: subes 1 a 6 fotos y Claude detecta qué es.
+2. Pones tu marca (nombre, logo, colores) y los textos: título, precio, precio antes, vigencia… Si dejas título,
+   subtítulo o botón vacíos, Claude los escribe sin inventar precios.
+3. Eliges los formatos:
+   - **Redes**: post 4:5, historia 9:16, carrusel de 4 láminas;
+   - **Promoción**: oferta con sello de % (se calcula solo), precio anterior tachado y vigencia;
+   - **Anuncios**: cuadrado 1:1 para Meta y Google, banner 1.91:1, Google Display 300×250.
+4. Eliges los modelos de Higgsfield. La app muestra cuánto costará y pide confirmación antes de gastar.
+5. **Generar con Higgsfield**. En la galería descargas PNG, JPG, PSD o SVG, abres el editor, o tocas
+   **Editar con palabras** ("fondo de mármol blanco"), que conserva la versión anterior.
+6. ¿Cambiaste textos, colores o logo? **Actualizar textos (gratis)** vuelve a componer sin llamar a Higgsfield. Lo
+   que ya está generado nunca se cobra dos veces.
+
+Higgsfield genera todos los fondos, escenas y fotos. Tu producto real se pega encima pixel por pixel y el texto se
+escribe con tipografía real, para que nada salga deformado ni mal escrito. La app corre solo en tu computadora: tus
+llaves se quedan en `.env` y la página nunca las ve.
 
 ### Lo más fácil: de fotos a campaña
 
@@ -117,7 +140,12 @@ muñeca sobre un escritorio de piel", la bebida "en la barra con hielo y condens
 neutro listo para Shopify o Amazon. Claude revisa cada foto contra tus originales y, si algo cambió (la etiqueta,
 la forma o el color), la repite con la corrección.
 
-**Diseños** (`disenos`): los modelos de IA todavía escriben mal las letras, así que aquí **la IA solo hace la foto**
+**Diseños** (`disenos`, o la app): plantillas en `config/designs/`: `post-feed`, `historia`, `banner`, `oferta`,
+`carrusel`, `ad-cuadrado` y `google-rectangulo`. Cada una es un YAML que puedes copiar y ajustar (cajas de texto,
+colores, `slides:` del carrusel). Textos extra en `copy:`: `price_before`, `discount` ("30%", "2x1" o vacío para
+calcularlo), `deadline`, `tag` y `slides: [{title, subtitle}]`.
+
+ los modelos de IA todavía escriben mal las letras, así que aquí **la IA solo hace la foto**
 y deja vacío el espacio donde va el texto. El texto lo compone Vidios con tipografía real:
 - sale tal cual lo escribiste (acentos, ñ, precios), y si es largo se ajusta solo a su caja;
 - se garantiza que se lea (contraste mínimo WCAG 4.5:1, con un velo suave si el fondo es claro);

@@ -1,0 +1,485 @@
+"""Vidios web app: promotional images and designs from the browser.
+
+Runs only on your computer (127.0.0.1). Higgsfield/Claude keys are read from .env on the server and never reach the
+page. Long jobs (generate, edit, re-typeset) run in a background thread; the page polls their log.
+
+    python -m vidios app            # http://127.0.0.1:8765
+"""
+
+
+import re
+import shutil
+import tempfile
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import config as cfg
+from . import prompts
+
+WEB_DIR = Path(__file__).parent / "web"
+SERVABLE = ("output", "refs", "brand")          # only these folders of a project can be downloaded
+
+# ----------------------------------------------------------------------------- jobs
+
+
+class AppError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def friendly(exc: Exception) -> str:
+    text = str(exc) or exc.__class__.__name__
+    return text if len(text) < 600 else text[:600] + "…"
+
+
+class Jobs:
+    """Background jobs with a log. One running job per project (two runs must not write the same state)."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, dict] = {}
+        self.busy: dict[str, str] = {}
+        self.lock = threading.Lock()
+
+    def start(self, project: str, kind: str, fn, *args) -> dict:
+        with self.lock:
+            running = self.busy.get(project)
+            if running and self.items[running]["status"] == "running":
+                raise AppError(409, "Ya hay un trabajo corriendo en este proyecto; espera a que termine.")
+            job = {"id": uuid.uuid4().hex[:12], "project": project, "kind": kind, "status": "running",
+                   "log": [], "result": None, "started": time.time()}
+            self.items[job["id"]] = job
+            self.busy[project] = job["id"]
+
+        def run() -> None:
+            try:
+                job["result"] = fn(job["log"].append, *args)
+                job["status"] = "done"
+            except Exception as exc:  # shown to the user, never crashes the server
+                job["log"].append(f"✗ {friendly(exc)}")
+                job["trace"] = traceback.format_exc(limit=4)
+                job["status"] = "error"
+
+        threading.Thread(target=run, daemon=True).start()
+        return job
+
+
+# ----------------------------------------------------------------------------- project helpers
+
+
+def _project_dir(name: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", name or ""):
+        raise AppError(400, "Nombre de proyecto inválido")
+    pdir = cfg.PROJECTS_DIR / name
+    if not (pdir / "project.yaml").exists():
+        raise AppError(404, f"No existe el proyecto '{name}'")
+    return pdir
+
+
+def _load(name: str, variant: str | None = None, models: dict | None = None):
+    """Load a project; models = {"scene": key, "photo": key} picks the Higgsfield models for this run only."""
+    _project_dir(name)
+    try:
+        p = cfg.load_project(name, None, variant or None)
+    except cfg.ConfigError as exc:
+        raise AppError(400, str(exc)) from exc
+    available = p.settings.get("image_models") or {}
+    for field, key, use in (("scene_model", (models or {}).get("scene"), "escena"),
+                            ("image_model", (models or {}).get("photo"), "foto")):
+        if key:
+            if key not in available or use not in (available[key].get("uses") or []):
+                raise AppError(400, f"Modelo de Higgsfield no válido para {use}: {key}")
+            p.data[field] = key
+    return p
+
+
+def _models(b: dict) -> dict:
+    return {"scene": b.get("modelo_escena") or None, "photo": b.get("modelo_foto") or None}
+
+
+def _url(project, path: Path) -> str:
+    rel = path.resolve().relative_to(project.dir.resolve()).as_posix()
+    return f"/archivos/{project.name}/{rel}?v={int(path.stat().st_mtime)}"
+
+
+def _group(name: str) -> str:
+    if name.startswith(("ad-", "google-")) or name == "banner":
+        return "Anuncios"
+    if name == "oferta":
+        return "Promoción"
+    return "Redes"
+
+
+def templates() -> list[dict]:
+    out = []
+    for name in sorted(cfg.list_named("designs")):
+        tpl = cfg.load_named("designs", name)
+        out.append({"id": name, "label": tpl.get("label", name), "size": tpl.get("size"),
+                    "slides": len(tpl.get("slides") or []) or 1, "group": _group(name)})
+    return out
+
+
+def options() -> dict:
+    settings = cfg.load_yaml(cfg.CONFIG_DIR / "settings.yaml")
+    subjects = {k: cfg.load_named("subjects", k).get("label", k) for k in cfg.list_named("subjects")}
+    models = settings.get("image_models") or {}
+
+    def pick(use: str) -> list[dict]:
+        return [{"id": k, "label": v.get("label", k), "usd": float(v.get("price_per_image_usd", 0)),
+                 "verified": bool(v.get("verified"))} for k, v in models.items() if use in (v.get("uses") or [])]
+
+    return {"subjects": subjects, "templates": templates(),
+            "scene_models": pick("escena"), "photo_models": pick("foto"),
+            "default_scene_model": settings.get("default_scene_model"),
+            "default_photo_model": settings.get("default_image_model"),
+            "default_templates": (settings.get("designs") or {}).get("templates", []),
+            "images_max_usd": float((settings.get("images") or {}).get("max_usd", 5))}
+
+
+def status() -> dict:
+    import os
+
+    from .higgsfield import HiggsfieldError, credentials_from_env
+
+    try:
+        credentials_from_env()
+        hf = True
+    except HiggsfieldError:
+        hf = False
+    return {"higgsfield": hf, "claude": bool(os.getenv("ANTHROPIC_API_KEY"))}   # booleans only, never the keys
+
+
+def list_projects() -> list[dict]:
+    out = []
+    root = cfg.PROJECTS_DIR
+    for pdir in sorted(root.iterdir() if root.exists() else [], key=lambda p: p.stat().st_mtime, reverse=True):
+        if pdir.name.startswith(".") or not (pdir / "project.yaml").exists():
+            continue
+        try:
+            p = cfg.load_project(pdir.name)
+        except Exception:
+            continue
+        thumb = next(iter(p.references), None)
+        out.append({"name": p.name, "type": p.subject_type, "photos": len(p.references),
+                    "variants": cfg.variant_names(p.data), "thumb": _url(p, thumb) if thumb else None})
+    return out
+
+
+def project_detail(name: str, variant: str | None = None) -> dict:
+    from .images import all_design_names, image_jobs, images_state, selected_take
+
+    p = _load(name, variant)
+    state = images_state(p)
+    ddir = p.output_dir / "designs"
+    designs = []
+    for png in sorted(ddir.glob("*.png")) if ddir.exists() else []:
+        ed = ddir / "editable" / png.stem
+
+        def opt(f: Path) -> str | None:
+            return _url(p, f) if f.exists() else None
+
+        designs.append({"id": png.stem, "png": _url(p, png), "jpg": opt(png.with_suffix(".jpg")),
+                        "editor": opt(ed / "editor.html"), "psd": opt(ed / f"{png.stem}.psd"),
+                        "svg": opt(ed / f"{png.stem}.svg")})
+    images = []
+    for job in image_jobs(p, None, all_design_names(p), True):
+        take = selected_take(p, job["id"])
+        if not take or not take.get("file") or not (p.dir / take["file"]).exists():
+            continue
+        ed = p.dir / take["editable"] if take.get("editable") else None
+        images.append({"id": job["id"], "name": job.get("name", job["id"]), "png": _url(p, p.dir / take["file"]),
+                       "editor": _url(p, ed / "editor.html") if ed and (ed / "editor.html").exists() else None,
+                       "faithful": bool(take.get("composite")), "edits": take.get("edits") or [],
+                       "background": job["id"].startswith("fondo-")})
+    return {"name": p.name, "variant": p.variant, "variants": cfg.variant_names(p.data), "type": p.subject_type,
+            "noun": prompts.noun_of(p), "photos": [_url(p, r) for r in p.references],
+            "brand": p.data.get("brand") or {}, "copy": p.data.get("copy") or {},
+            "spent": round(state.spent, 4), "designs": designs, "images": images}
+
+
+def _is_hex(val: Any) -> bool:
+    return isinstance(val, str) and bool(re.fullmatch(r"#[0-9a-fA-F]{6}", val))
+
+
+def save_project(name: str, body: dict) -> dict:
+    """Update only brand and copy in project.yaml; every other key stays as it was."""
+    from .cli import HEADER, _write_project
+
+    pdir = _project_dir(name)
+    data = yaml.safe_load((pdir / "project.yaml").read_text(encoding="utf-8")) or {}
+    given_brand = body.get("brand") or {}
+    brand = {**(data.get("brand") or {})}
+    if "name" in given_brand:
+        brand["name"] = str(given_brand["name"] or "").strip()
+    colors = {**(brand.get("colors") or {})}
+    for key, val in (given_brand.get("colors") or {}).items():
+        if key in ("primary", "on_primary", "accent", "on_accent", "text", "muted") and _is_hex(val):
+            colors[key] = val
+    brand["colors"] = colors
+    data["brand"] = brand
+    given_copy = body.get("copy") or {}
+    copy = {**(data.get("copy") or {})}
+    for key in ("title", "subtitle", "cta", "price", "price_before", "discount", "deadline", "tag", "language"):
+        if key in given_copy:
+            copy[key] = str(given_copy[key] or "").strip()
+    if "slides" in given_copy:
+        copy["slides"] = [{"title": str(s.get("title", "")).strip(), "subtitle": str(s.get("subtitle", "")).strip()}
+                          for s in given_copy["slides"] or [] if isinstance(s, dict)]
+    data["copy"] = copy
+    _write_project(pdir, data, HEADER)
+    return project_detail(name)
+
+
+def _check_templates(designs: list[str]) -> None:
+    bad = [d for d in designs if d not in set(cfg.list_named("designs"))]
+    if bad:
+        raise AppError(400, f"Plantilla desconocida: {', '.join(bad)}")
+
+
+def estimate(name: str, variant: str | None, designs: list[str], photos: bool, models: dict | None = None) -> dict:
+    """Cost of what is still missing: images already generated are never charged again."""
+    from .images import image_jobs, images_state, job_mode
+
+    p = _load(name, variant, models)
+    _check_templates(designs)
+    state = images_state(p)
+    _, gen = prompts.image_model(p)
+    _, scene = prompts.scene_model(p)
+    todo, total = [], 0.0
+    for j in image_jobs(p, None, designs, photos):
+        if any(t.get("status") == "completed" for t in state.shot(j["id"])["takes"]):
+            continue
+        todo.append(j["id"])
+        total += float((scene if job_mode(p, j) == "composite" else gen).get("price_per_image_usd", 0))
+    retries = int((p.settings.get("qc") or {}).get("max_retries", 1))
+    return {"jobs": todo, "usd": round(total, 2), "worst_usd": round(total * (1 + retries), 2),
+            "spent": round(state.spent, 2)}
+
+
+# ----------------------------------------------------------------------------- job bodies (run in a thread)
+
+
+def _client():
+    from .higgsfield import HiggsfieldClient
+
+    return HiggsfieldClient()
+
+
+def job_generate(log, name: str, variant: str | None, designs: list[str], photos: bool, budget: float | None,
+                 models: dict | None = None):
+    from .design import render_designs
+    from .images import generate_images
+
+    p = _load(name, variant, models)
+    log(f"▶ Higgsfield: escenas con {p.data.get('scene_model') or p.settings.get('default_scene_model')}, "
+        f"fotos con {p.data.get('image_model') or p.settings.get('default_image_model')}")
+    client = _client()
+    try:
+        generate_images(p, client, designs=designs, include_set=photos, budget=budget, log=log)
+    finally:
+        client.close()
+    paths = render_designs(p, designs, log=log) if designs else []
+    log(f"✓ Listo: {len(paths)} diseño(s)")
+    return {"designs": len(paths)}
+
+
+def _has_background(p, design: str) -> bool:
+    from .images import selected_image
+
+    return bool(selected_image(p, f"fondo-{design}") or selected_image(p, "01-hero"))
+
+
+def job_retext(log, name: str, variant: str | None, designs: list[str]):
+    """Free: re-typeset designs (new texts, colors, logo) over the backgrounds already generated."""
+    from .design import render_designs
+    from .images import recompose
+
+    p = _load(name, variant)
+    recompose(p, log=log)
+    have = [d for d in designs if _has_background(p, d)]
+    paths = render_designs(p, have, log=log) if have else []
+    missing = sorted(set(designs) - set(have))
+    if missing:
+        log(f"ⓘ Sin fondo todavía (genéralos primero): {', '.join(missing)}")
+    log(f"✓ {len(paths)} diseño(s) actualizados sin costo")
+    return {"designs": len(paths)}
+
+
+def job_edit(log, name: str, variant: str | None, image: str, instruction: str, models: dict | None = None):
+    from .design import render_designs
+    from .images import edit_image
+
+    p = _load(name, variant, models)
+    client = _client()
+    try:
+        take = edit_image(p, client, image, instruction, log=log)
+    finally:
+        client.close()
+    if image.startswith("fondo-"):
+        render_designs(p, [image[len("fondo-"):]], log=log)
+    return {"file": take.get("file")}
+
+
+# ----------------------------------------------------------------------------- app
+
+
+def create_app():
+    from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
+    app = FastAPI(title="Vidios", docs_url=None, redoc_url=None, openapi_url=None)
+    jobs = Jobs()
+    app.state.jobs = jobs
+
+    @app.exception_handler(AppError)
+    async def _app_error(_: Request, exc: AppError):
+        return JSONResponse({"error": exc.message}, status_code=exc.status)
+
+    @app.exception_handler(cfg.ConfigError)
+    async def _cfg_error(_: Request, exc: Exception):
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return (WEB_DIR / "index.html").read_text(encoding="utf-8")
+
+    @app.get("/api/estado")
+    def api_status():
+        return status()
+
+    @app.get("/api/opciones")
+    def api_options():
+        return options()
+
+    @app.get("/api/proyectos")
+    def api_projects():
+        return list_projects()
+
+    @app.post("/api/proyectos")
+    def api_create(fotos: list[UploadFile] = File(...), nombre: str = Form(""), tipo: str = Form("")):
+        from .cli import create_project
+
+        tmp = Path(tempfile.mkdtemp(prefix="vidios_up_"))
+        try:
+            files = []
+            for i, up in enumerate(fotos):
+                ext = Path(up.filename or "").suffix.lower()
+                if ext not in cfg.IMAGE_EXTS:
+                    raise AppError(400, f"{up.filename}: no es una imagen (jpg, png, webp, heic)")
+                stem = re.sub(r"[^\w-]+", "-", Path(up.filename or "").stem)[:40].strip("-") or "foto"
+                (tmp / f"{i:02d}").mkdir()
+                dest = tmp / f"{i:02d}" / f"{stem}{ext}"       # keep the original name; one folder each avoids clashes
+                with dest.open("wb") as fh:
+                    shutil.copyfileobj(up.file, fh)
+                files.append(dest)
+            if not files:
+                raise AppError(400, "Sube al menos una foto")
+            logs: list[str] = []
+            name = create_project(files, nombre.strip().lower() or None, tipo.strip() or None, "",
+                                  n_variants=1, log=logs.append)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return {"name": name, "log": logs}
+
+    @app.get("/api/proyectos/{name}")
+    def api_project(name: str, variante: str = ""):
+        return project_detail(name, variante or None)
+
+    @app.put("/api/proyectos/{name}")
+    async def api_save(name: str, request: Request):
+        return save_project(name, await request.json())
+
+    @app.post("/api/proyectos/{name}/logo")
+    def api_logo(name: str, logo: UploadFile = File(...)):
+        from .cli import HEADER, _write_project
+
+        pdir = _project_dir(name)
+        ext = Path(logo.filename or "").suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise AppError(400, "El logo debe ser PNG (ideal, con fondo transparente), JPG o WEBP")
+        (pdir / "brand").mkdir(exist_ok=True)
+        for old in (pdir / "brand").glob("logo.*"):
+            old.unlink()
+        with (pdir / "brand" / f"logo{ext}").open("wb") as fh:
+            shutil.copyfileobj(logo.file, fh)
+        data = yaml.safe_load((pdir / "project.yaml").read_text(encoding="utf-8")) or {}
+        data.setdefault("brand", {})["logo"] = f"brand/logo{ext}"
+        _write_project(pdir, data, HEADER)
+        return project_detail(name)
+
+    @app.post("/api/proyectos/{name}/estimar")
+    async def api_estimate(name: str, request: Request):
+        b = await request.json()
+        return estimate(name, b.get("variante"), list(b.get("plantillas") or []), bool(b.get("fotos")), _models(b))
+
+    @app.post("/api/proyectos/{name}/generar")
+    async def api_generate(name: str, request: Request):
+        b = await request.json()
+        designs, photos = list(b.get("plantillas") or []), bool(b.get("fotos"))
+        _check_templates(designs)
+        if not designs and not photos:
+            raise AppError(400, "Elige al menos un formato o las fotos de producto")
+        if not status()["higgsfield"]:
+            raise AppError(400, "Faltan las llaves de Higgsfield en el archivo .env (HF_API_KEY_ID y HF_API_KEY_SECRET)")
+        _load(name, b.get("variante"), _models(b))
+        budget = b.get("presupuesto")
+        job = jobs.start(name, "generar", job_generate, name, b.get("variante"), designs, photos,
+                         float(budget) if budget not in (None, "") else None, _models(b))
+        return {"job": job["id"]}
+
+    @app.post("/api/proyectos/{name}/textos")
+    async def api_retext(name: str, request: Request):
+        b = await request.json()
+        designs = list(b.get("plantillas") or [])
+        _check_templates(designs)
+        _load(name, b.get("variante"))
+        return {"job": jobs.start(name, "textos", job_retext, name, b.get("variante"), designs)["id"]}
+
+    @app.post("/api/proyectos/{name}/editar")
+    async def api_edit(name: str, request: Request):
+        b = await request.json()
+        image, instruction = str(b.get("imagen") or ""), str(b.get("instruccion") or "").strip()
+        if not image or not instruction:
+            raise AppError(400, "Indica la imagen y qué cambiar")
+        if not status()["higgsfield"]:
+            raise AppError(400, "Faltan las llaves de Higgsfield en el archivo .env")
+        _load(name, b.get("variante"), _models(b))
+        return {"job": jobs.start(name, "editar", job_edit, name, b.get("variante"), image, instruction,
+                                  _models(b))["id"]}
+
+    @app.get("/api/trabajos/{job_id}")
+    def api_job(job_id: str, desde: int = 0):
+        job = jobs.items.get(job_id)
+        if not job:
+            raise HTTPException(404, "Trabajo no encontrado")
+        return {"status": job["status"], "log": job["log"][desde:], "total": len(job["log"]),
+                "result": job["result"], "kind": job["kind"]}
+
+    @app.get("/archivos/{name}/{path:path}")
+    def api_file(name: str, path: str):
+        pdir = _project_dir(name).resolve()
+        target = (pdir / path).resolve()
+        if (not target.is_file() or not target.is_relative_to(pdir)
+                or target.relative_to(pdir).parts[0] not in SERVABLE):
+            raise HTTPException(404, "Archivo no encontrado")
+        return FileResponse(target, headers={"Cache-Control": "no-store"})
+
+    return app
+
+
+def serve(port: int = 8765, open_browser: bool = False) -> None:
+    import uvicorn
+
+    url = f"http://127.0.0.1:{port}"
+    print(f"Vidios corriendo en {url}  (Ctrl+C para detener; solo accesible desde esta computadora)")
+    if open_browser:
+        import webbrowser
+
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")
