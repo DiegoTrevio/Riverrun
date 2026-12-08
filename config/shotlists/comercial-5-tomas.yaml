@@ -1,0 +1,74 @@
+# Comercial corto de 5 tomas (~25 s), estructura del video de referencia.
+# Cada toma: UNA acción clara + UN movimiento de cámara. Eso es lo que más realismo da.
+# "action" puede variar por tipo de vehículo (moto / carro / racer); "default" se usa si no hay uno específico.
+label: Comercial cinematográfico 5 tomas
+shots:
+  - id: "01-dron-drift"
+    name: Dron siguiendo el derrape
+    duration: 5
+    camera: >-
+      high aerial drone shot, three-quarter top-down angle, the drone smoothly tracks and slowly orbits the
+      vehicle, steady gimbal movement
+    action:
+      default: >-
+        the vehicle drifts in a wide controlled arc at speed, rear sliding out, a thick trail of dust and
+        gravel spraying from the rear tires and hanging in the air
+      moto: >-
+        the motorcycle carves a fast wide turn leaning deep into the corner, the rear tire sliding slightly and
+        kicking up a long plume of dust
+      racer: >-
+        the race car takes a fast sweeping corner at the limit, tires on the edge of grip, a light haze of dust
+        and tire smoke trailing behind
+
+  - id: "02-macro-rueda"
+    name: Macro de la rueda a ras de suelo
+    duration: 5
+    camera: >-
+      extreme low-angle close-up at ground level, the camera is static and the front wheel rolls past the lens,
+      very shallow depth of field
+    action:
+      default: >-
+        the front wheel rolls through the frame toward camera, gravel and small stones flicking off the tire
+        tread, dust swirling around the rim
+      racer: >-
+        the front slick tire and brake disc pass the lens at high speed, rubber marbles flicking off the tire,
+        brake disc glowing faintly
+
+  - id: "03-tracking-lateral"
+    name: Tracking lateral a velocidad
+    duration: 5
+    camera: >-
+      side tracking shot from a camera car moving at the same speed, lens at wheel height, background streaking
+      with motion blur, slight natural camera vibration
+    action:
+      default: >-
+        the vehicle accelerates hard alongside the camera, wheels spinning with realistic motion blur, body
+        squatting slightly under acceleration
+      moto: >-
+        the motorcycle accelerates hard alongside the camera, rider tucked behind the windscreen, front wheel
+        lifting just slightly off the ground
+
+  - id: "04-detalle-faro"
+    name: Detalle de faros y líneas
+    duration: 5
+    camera: >-
+      slow dolly push-in on the front lights and bodywork lines, close-up, rack focus from the headlight to the
+      body surface
+    action:
+      default: >-
+        the vehicle sits idle, headlights switching on, light reflections slowly gliding across the paint and
+        glass, mist drifting past in the foreground
+
+  - id: "05-hero-final"
+    name: Toma heroica final
+    duration: 5
+    camera: >-
+      low-angle front three-quarter hero shot, the camera slowly cranes up and stops, leaving clean empty space
+      in the upper part of the frame
+    action:
+      default: >-
+        the vehicle drives into frame and comes to a smooth confident stop facing camera, the dust it raised
+        slowly settling around it
+      moto: >-
+        the motorcycle rolls into frame and stops, the rider puts one foot down, dust slowly settling around the
+        bike

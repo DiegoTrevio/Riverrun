@@ -1,0 +1,14 @@
+label: Atardecer dorado en carretera
+environment: >-
+  a winding mountain road with fresh dark asphalt and painted lines, desert canyon walls and scattered shrubs
+  on both sides, long empty road to the horizon
+environment_overrides:
+  racer: >-
+    a sunlit racetrack in a desert valley, grandstands far in the background, heat rising from the asphalt
+light: >-
+  golden hour with the sun low on the horizon, warm backlight creating lens flares and a glowing rim on the
+  vehicle, long soft shadows, dust particles catching the light
+camera_look: >-
+  shot on RED V-Raptor with vintage anamorphic lenses, natural flares, shallow depth of field, fine grain
+grade: >-
+  warm amber and orange highlights with teal shadows, rich contrast, high-end car commercial look

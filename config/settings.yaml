@@ -1,0 +1,89 @@
+# Configuración global de Vidios.
+# Todo lo de aquí se puede sobrescribir por proyecto en projects/<nombre>/project.yaml
+
+# Modelo de video que se usa si el proyecto no dice otro.
+default_model: seedance-2.5-ref
+
+# Cómo se citan las fotos de referencia dentro del prompt.
+# {n} se reemplaza por 1, 2, 3... en el orden en que se suben las fotos.
+reference_syntax: "@Image{n}"
+
+# Catálogo de modelos de video de Higgsfield.
+# Para agregar uno nuevo: búscalo en https://console.higgsfield.ai, copia su "path"
+# y describe aquí sus campos. No hace falta tocar código.
+models:
+  seedance-2.5-ref:
+    label: "Seedance 2.5 · referencia a video (recomendado para máxima fidelidad)"
+    path: bytedance/seedance-2.5/reference-to-video
+    refs_field: image_urls       # dónde van las fotos del vehículo
+    max_refs: 30
+    min_duration: 4
+    max_duration: 30
+    aspect_ratios: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"]
+    resolutions: ["480p", "720p", "1080p"]
+    prompt_max_chars: 4000
+    # Cómo se llaman los campos genéricos en este modelo:
+    fields:
+      duration: duration
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      audio: generate_audio      # true/false
+    defaults:
+      bitrate_mode: high
+    price_per_second_usd: 0.0738 # aproximado, confirma en la consola
+
+  kling-o3-ref:
+    label: "Kling O3 · referencia a video (alternativa)"
+    path: kling-video/o3/image-reference
+    refs_field: image_urls
+    first_frame_field: first_frame_url   # si generas fotograma clave, se usa como primer cuadro
+    max_refs: 7
+    min_duration: 3
+    max_duration: 15
+    aspect_ratios: ["16:9", "9:16", "1:1"]
+    resolutions: []                      # Kling usa "mode" en vez de resolución
+    prompt_max_chars: 2500
+    fields:
+      duration: duration
+      aspect_ratio: aspect_ratio
+      audio: sound                       # "on"/"off"
+    audio_values: ["on", "off"]
+    defaults:
+      mode: pro                          # std | pro | 4k
+    price_per_second_usd: 0.112          # aproximado, confirma en la consola
+
+# Paso opcional: generar primero un fotograma clave (imagen fija) por toma y
+# usarlo como guía extra del video. Sube la fidelidad, pero cuesta una imagen más por toma.
+# Pon aquí el path de un modelo de edición de imagen con referencias de tu consola
+# (por ejemplo un modelo "edit" de Nano Banana, Seedream o Soul).
+keyframes:
+  enabled: false
+  model_path: ""          # <- copia el path desde console.higgsfield.ai
+  refs_field: image_urls
+  fields:
+    aspect_ratio: aspect_ratio
+  defaults: {}
+  price_per_image_usd: 0.04
+
+# Director con Claude (opcional): mira tus fotos y escribe una descripción
+# exacta del vehículo para el prompt. Necesita ANTHROPIC_API_KEY.
+director:
+  enabled: true
+  model: claude-sonnet-5-5
+
+# Espera de cada generación
+polling:
+  every_seconds: 6
+  timeout_seconds: 2400
+
+# Bloque que se agrega a TODAS las tomas para empujar realismo.
+realism: >-
+  Photorealistic live-action footage shot on a real cinema camera, not CGI, not a render, not a video game.
+  Real-world physics: correct weight and inertia, suspension compressing and rebounding, tires deforming at
+  the contact patch, wheels rotating in the direction of travel at a speed that matches the ground speed,
+  natural motion blur, true reflections of the environment on paint, glass and chrome.
+
+constraints: >-
+  Keep the vehicle identical to the reference images in every frame: same body shape, proportions, color,
+  finish, wheels, lights and details. No morphing, no warping, no extra or missing wheels, no melting
+  geometry, no added logos, no text, no watermarks, no people unless described.

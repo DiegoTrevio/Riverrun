@@ -1,0 +1,163 @@
+"""Turns (vehicle + style + shot + project overrides) into a director-style prompt and a model payload.
+
+Prompt order follows what video models obey best:
+  references -> subject -> action -> camera -> environment/light -> look -> physics -> realism -> constraints
+One action and one camera move per shot.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .config import Project
+
+
+def _clean(text: str | None) -> str:
+    return " ".join(str(text or "").split())
+
+
+def pick_for_type(value: Any, vehicle_type: str) -> str:
+    """Values like `action` can be a string or a dict keyed by vehicle type with a 'default'."""
+    if isinstance(value, dict):
+        return _clean(value.get(vehicle_type) or value.get("default") or "")
+    return _clean(value)
+
+
+def reference_tags(project: Project, count: int, start: int = 1) -> list[str]:
+    syntax = project.settings.get("reference_syntax", "@Image{n}")
+    return [syntax.format(n=i) for i in range(start, start + count)]
+
+
+def environment_for(project: Project) -> str:
+    style = project.style
+    overrides = style.get("environment_overrides") or {}
+    return _clean(overrides.get(project.vehicle_type) or style.get("environment"))
+
+
+def subject_line(project: Project, description: str) -> str:
+    v = project.vehicle
+    noun = v.get("noun", "vehicle")
+    desc = _clean(description)
+    subject = f"{desc} ({noun})" if desc and noun.lower() not in desc.lower() else (desc or noun)
+    line = f"The hero subject is the exact {subject} shown in the reference images."
+    if v.get("rider"):
+        rider = _clean(v.get("rider_description")) or "a rider in full protective gear and a helmet"
+        line += f" It is ridden by {rider}."
+    return line
+
+
+def build_prompt(project: Project, shot: dict, description: str, n_refs: int, has_keyframe: bool = False) -> str:
+    vtype = project.vehicle_type
+    style = project.style
+    settings = project.settings
+
+    if has_keyframe:
+        kf_tag = reference_tags(project, 1)[0]
+        tags = reference_tags(project, n_refs, start=2)
+        refs = (
+            f"{kf_tag} is the opening frame and composition of this shot. "
+            f"{', '.join(tags)} show the exact vehicle from several angles; match it precisely."
+        )
+    else:
+        tags = reference_tags(project, n_refs)
+        refs = f"Use {', '.join(tags)} as the exact visual reference for the vehicle; match it precisely."
+
+    # (label, text, priority) — lower priority is dropped first if the prompt is too long for the model
+    sections: list[tuple[str, str, int]] = [
+        ("", refs, 9),
+        ("", subject_line(project, description), 9),
+        ("Action", pick_for_type(shot.get("action"), vtype), 9),
+        ("Camera", pick_for_type(shot.get("camera"), vtype), 9),
+        ("Setting", environment_for(project), 8),
+        ("Lighting", _clean(style.get("light")), 7),
+        ("Look", _clean(f"{style.get('camera_look', '')} {style.get('grade', '')}"), 4),
+        ("Physics", _clean(project.vehicle.get("physics")), 6),
+        ("Realism", _clean(settings.get("realism")), 5),
+    ]
+    if project.fmt.get("audio") and project.vehicle.get("sound"):
+        sections.append(("Sound", _clean(project.vehicle.get("sound")), 2))
+    extra = _clean(f"{project.data.get('extra_prompt') or ''} {shot.get('extra') or ''}")
+    if extra:
+        sections.append(("Notes", extra, 8))
+    sections.append(("Constraints", _clean(settings.get("constraints")), 8))
+
+    limit = int(project.model.get("prompt_max_chars", 4000))
+
+    def sentence(text: str) -> str:
+        return text if text.endswith((".", "!", "?")) else text + "."
+
+    def render(parts):
+        return " ".join(sentence(f"{label}: {text}" if label else text) for label, text, _ in parts if text)
+
+    parts = list(sections)
+    prompt = render(parts)
+    while len(prompt) > limit:
+        droppable = [p for p in parts if p[2] < 9]
+        if not droppable:
+            return prompt[:limit]
+        parts.remove(min(droppable, key=lambda p: p[2]))
+        prompt = render(parts)
+    return prompt
+
+
+def build_payload(project: Project, shot: dict, prompt: str, ref_urls: list[str], keyframe_url: str | None = None) -> dict:
+    m = project.model
+    fields = m.get("fields") or {}
+    fmt = project.fmt
+    payload: dict[str, Any] = {"prompt": prompt}
+
+    refs = ([keyframe_url] if keyframe_url else []) + list(ref_urls)
+    refs = refs[: int(m.get("max_refs", len(refs) or 1))]
+    if refs:
+        payload[m.get("refs_field", "image_urls")] = refs
+    if keyframe_url and m.get("first_frame_field"):
+        payload[m["first_frame_field"]] = keyframe_url
+
+    duration = int(shot.get("duration", 5))
+    duration = max(int(m.get("min_duration", duration)), min(int(m.get("max_duration", duration)), duration))
+    if fields.get("duration"):
+        payload[fields["duration"]] = duration
+    if fields.get("aspect_ratio"):
+        payload[fields["aspect_ratio"]] = fmt["aspect_ratio"]
+    if fields.get("resolution") and fmt.get("resolution"):
+        payload[fields["resolution"]] = fmt["resolution"]
+    if fields.get("audio"):
+        on = bool(fmt.get("audio", True))
+        values = m.get("audio_values")
+        payload[fields["audio"]] = (values[0] if on else values[1]) if values else on
+
+    payload.update(m.get("defaults") or {})
+    payload.update(project.data.get("model_args") or {})   # project-wide raw overrides
+    payload.update(shot.get("model_args") or {})           # per-shot raw overrides
+    return payload
+
+
+def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs: int) -> str:
+    """Still-image prompt for the optional keyframe step: the first frame of the shot."""
+    vtype = project.vehicle_type
+    style = project.style
+    tags = reference_tags(project, n_refs)
+    return " ".join(
+        [
+            f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the vehicle; keep its "
+            "shape, color, wheels, lights and every detail identical.",
+            subject_line(project, description),
+            f"Moment: the first frame of this shot, {pick_for_type(shot.get('action'), vtype)}.",
+            f"Framing: {pick_for_type(shot.get('camera'), vtype)}.",
+            f"Setting: {environment_for(project)}.",
+            f"Lighting: {_clean(style.get('light'))}.",
+            f"Look: {_clean(style.get('camera_look'))} {_clean(style.get('grade'))}.",
+            "Real photograph, no CGI, no text, no logos added, no watermark.",
+        ]
+    )
+
+
+def estimate_cost(project: Project, takes: int | None = None) -> float:
+    takes = takes or int(project.data.get("takes", 1))
+    price = float(project.model.get("price_per_second_usd", 0))
+    shots = project.shots()
+    total = sum(int(s.get("duration", 5)) for s in shots) * price * takes
+    kf = project.settings.get("keyframes") or {}
+    if kf.get("enabled"):
+        total += len(shots) * float(kf.get("price_per_image_usd", 0)) * takes
+    return round(total, 2)

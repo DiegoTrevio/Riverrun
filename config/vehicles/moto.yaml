@@ -1,0 +1,13 @@
+# Perfil de vehículo: motocicleta
+noun: motorcycle
+# Física específica que hace que una moto se vea real
+physics: >-
+  Two-wheel dynamics: the bike leans into corners with the rider's knee close to the ground, front fork
+  compresses under braking, rear shock squats on acceleration, chain and sprocket visibly moving, both tires
+  keep contact with the road, slight wobble of the handlebars at speed, heat shimmer above the exhaust.
+sound: deep motorcycle engine roar, gear shifts, exhaust pops on deceleration, tire hum on asphalt
+# Si en el proyecto pones vehicle.rider: true, se describe al piloto así
+# (puedes cambiarlo en el proyecto con vehicle.rider_description)
+rider_description: >-
+  a rider in a full black leather racing suit and a dark visor helmet, body tucked and moving naturally with
+  the bike

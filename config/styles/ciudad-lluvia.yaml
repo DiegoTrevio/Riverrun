@@ -1,0 +1,16 @@
+label: Ciudad de noche con lluvia
+environment: >-
+  an empty downtown street at night after heavy rain, wet asphalt mirroring neon signs and street lights,
+  puddles, steam rising from manholes, glass towers in the background
+environment_overrides:
+  racer: >-
+    a closed street circuit at night through a downtown district, wet asphalt, barriers and catch fences,
+    city lights reflecting on the track
+light: >-
+  mixed practical lighting from neon signs in magenta and cyan, sodium street lamps, glossy reflections on
+  the bodywork, light rain falling and catching the headlights
+camera_look: >-
+  shot on Sony Venice 2 with spherical prime lenses, shallow depth of field, rain droplets in the foreground,
+  subtle grain
+grade: >-
+  moody cyberpunk night grade, deep blacks, saturated neon accents, crisp contrast

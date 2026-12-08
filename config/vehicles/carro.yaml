@@ -1,0 +1,8 @@
+# Perfil de vehículo: auto de calle / deportivo
+noun: car
+physics: >-
+  Four-wheel dynamics: weight transfer under braking and acceleration, subtle body roll in turns, front
+  wheels steering into the drift while the rear steps out, tires throwing dust or smoke from the contact
+  patch, brake calipers visible through spinning rims, environment reflections sliding across the paint.
+sound: engine growl, turbo whistle, tire screech, gravel crunching under the tires
+rider_description: ""

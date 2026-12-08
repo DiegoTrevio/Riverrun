@@ -1,0 +1,9 @@
+# Perfil de vehículo: auto de carreras (GT, prototipo o monoplaza)
+noun: race car
+physics: >-
+  Race-car dynamics: very low ride height, stiff suspension with minimal body roll, aerodynamic downforce
+  pressing the car into the track, slick tires with visible heat, sparks from the floor skid blocks over
+  bumps and curbs, brake discs glowing orange under heavy braking, heat haze behind the exhaust, air
+  turbulence lifting dust and rubber marbles behind the car.
+sound: high-revving race engine scream, sequential gear shifts with crackles, wind rush, tires on curbs
+rider_description: ""
