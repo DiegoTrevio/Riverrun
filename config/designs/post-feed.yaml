@@ -5,6 +5,7 @@ label: Post de feed 4:5
 size: [1080, 1350]
 background:
   aspect_ratio: "4:5"
+  product_box: [0.22, 0.42, 0.56, 0.42]   # modo fiel: aquí se coloca tu producto real (abajo al centro)
   layout: >-
     the {noun} placed in the lower half of the frame, the upper 40% of the image is clean, dark, empty negative
     space with no objects, for a headline

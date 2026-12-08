@@ -126,12 +126,45 @@ y deja vacío el espacio donde va el texto. El texto lo compone Vidios con tipog
 
 Cambiar el texto, los colores o el logo cuesta **$0**: `disenos <p> --sin-generar` recompone sobre los fondos ya generados.
 
+### Producto 100 % fiel (modo fiel, activado por defecto)
+
+La IA puede cambiar sin querer una etiqueta, un logo o una proporción. Para evitarlo, en las fotos héroe, de catálogo
+y de ambiente, y en los fondos de los diseños, **la IA nunca dibuja tu producto**:
+1. Vidios recorta tu foto real (quita el fondo con `rembg`, o por color si el fondo es liso).
+2. La IA genera solo la **escena vacía**, dejando libre el lugar del producto (`product_box`).
+3. Vidios pega tu producto **pixel por pixel**, con sombra de contacto, sombra suave y reflejo si el piso brilla.
+
+Las tomas donde el producto tiene que estar en una pose que tu foto no muestra (en el pie, en la mano, cenital) siguen
+generándose con IA, pero con un QC más estricto (`images.qc_floors`). Para pasar una toma a modo fiel, agrégale
+`mode: composite` y su `product_box` en `config/imagesets/`; para desactivarlo, usa `fidelity.default_mode: generate`.
+Para el mejor recorte, sube una foto con fondo liso o un PNG transparente, y marca cuál usar con `hero_ref:`.
+
+### Editar fácil
+
+Cada foto fiel y cada diseño trae una carpeta `editable/` con:
+- **`editor.html`**: ábrelo en el navegador, arrastra o escala el producto, cambia textos, tamaños y colores, apaga
+  capas y descarga PNG o JPG. Funciona sin internet.
+- **`.psd`** con capas (fondo, sombras, producto, textos), para Photoshop o Photopea.
+- **`.svg`** con el texto real y editable, para Figma, Illustrator o Canva.
+- `capas/` en PNG y `doc.json` con las posiciones.
+
+Editar con palabras: `python -m vidios editar <p> 01 "fondo de mármol blanco con luz de mañana"`. En las fotos fieles
+solo se vuelve a hacer la escena, así que el producto no puede cambiar. Las ediciones se acumulan, y el take anterior
+sigue disponible con `elegir --imagenes`. Si editas un `fondo-<plantilla>`, el diseño se rehace solo.
+
+Si cambias la foto del producto, su `product_box` o las sombras, puedes recomponer todo gratis, sin llamar a la API:
+`python -m vidios imagenes <p> --recomponer`.
+
+Instalación del modo fiel: `pip install -e ".[fiel]"`. Sin `rembg`, Vidios recorta por color, lo que funciona con
+fondos lisos.
+
 ⚠ **Antes de la primera corrida**: los paths de los modelos de imagen no están en la documentación pública de
 Higgsfield. Abre <https://console.higgsfield.ai>, entra al API Playground del modelo (Nano Banana Pro, Seedream 4.5 o
-Marketing Studio Image), copia su path en `config/settings.yaml → image_models` y pon `verified: true`. Si el path
+Marketing Studio Image, y los de escena Seedream 4.5 text-to-image y Soul 2), copia su path en
+`config/settings.yaml → image_models` y pon `verified: true`. Si el path
 está mal, Vidios te avisa exactamente qué corregir y no cobra nada.
 
-Costo aproximado por variante: 6 fotos + 3 fondos ≈ $0.90 con Nano Banana Pro, o ≈ $0.36 con Seedream 4.5.
+Costo aproximado por variante: 7 fotos + 3 fondos ≈ $0.64 (las 6 escenas fieles ≈ $0.04 cada una y 4 fotos generadas con Nano Banana Pro ≈ $0.10).
 
 ## 5. Reglas para que se vea 100 % real
 

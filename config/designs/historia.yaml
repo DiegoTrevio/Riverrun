@@ -3,6 +3,7 @@ label: Historia 9:16
 size: [1080, 1920]
 background:
   aspect_ratio: "9:16"
+  product_box: [0.2, 0.4, 0.6, 0.31]      # modo fiel: tu producto real entre 40% y 71% de la altura
   layout: >-
     the {noun} placed in the middle of the frame between 40% and 70% of the height, the top third of the image is
     clean, dark, empty negative space with no objects, for a headline, and the bottom quarter is a calm dark surface

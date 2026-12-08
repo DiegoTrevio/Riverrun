@@ -18,9 +18,22 @@ needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg no instalado")
 
 
 def _png(path, color=(200, 0, 0), size=(800, 600)):
-    from PIL import Image
+    """Synthetic product photo: a bottle with a label on a plain light studio background."""
+    from PIL import Image, ImageDraw
 
-    Image.new("RGB", size, color).save(path)
+    w, h = size
+    img = Image.new("RGB", size, (236, 236, 238))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((w * 0.38, h * 0.3, w * 0.62, h * 0.88), radius=int(w * 0.04), fill=color)
+    d.rectangle((w * 0.46, h * 0.16, w * 0.54, h * 0.3), fill=(212, 175, 55))
+    d.rectangle((w * 0.41, h * 0.5, w * 0.59, h * 0.66), fill=(250, 248, 240))
+    d.text((w * 0.43, h * 0.56), "NOIR", fill=(20, 20, 20))
+    img.save(path)
+
+
+@pytest.fixture(autouse=True)
+def _fast_cutout(monkeypatch):
+    monkeypatch.setenv("VIDIOS_CUTOUT_METHOD", "colorkey")   # deterministic, no model download in tests
 
 
 @pytest.fixture(scope="session")
@@ -221,7 +234,7 @@ class FakeHiggsfield:
             body = json.loads(request.content)
             rid = f"req{len(self.submits) + 1}"
             self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"]),
-                                  "image": url.endswith(("/edit", "/image"))}
+                                  "image": url.endswith(("/edit", "/image", "-image", "/v2"))}
             self.submits.append((url, body))
             return httpx.Response(200, json={"status": "queued", "request_id": rid})
         return httpx.Response(404, text=url)
@@ -611,21 +624,25 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     qc = FakeClaude(reviews)
     logs = []
     generate_images(p, make_client(fake), log=logs.append, sleep=lambda s: None, qc_client=qc)
-    paths = [u for u, _ in fake.submits]
-    assert all(u.endswith("/google/nano-banana-pro/edit") for u in paths)
-    assert len(fake.submits) == 10                    # 9 images + 1 guided retry
-    retry = fake.submits[-1][1]["prompt"]
+    scenes = [b for u, b in fake.submits if u.endswith("/bytedance/seedream/v4.5/text-to-image")]
+    edits = [b for u, b in fake.submits if u.endswith("/google/nano-banana-pro/edit")]
+    # 01, 06, 07 + 3 design backgrounds are faithful (empty scene, NO product photos sent); 02-05 are generated
+    assert len(edits) == 4 and all(len(b["image_urls"]) == 3 for b in edits)
+    assert len(scenes) == 7 and all("image_urls" not in b for b in scenes)   # 6 + 1 guided retry of 01
+    assert all("EMPTY scene" in b["prompt"] and "no perfume bottle" in b["prompt"] for b in scenes)
+    retry = scenes[-1]["prompt"]
     assert "Important fix: keep exactly two round wheels" in retry
-    assert "GENERATED commercial photograph" in _text_of(qc.seen[0])
-    bodies = {b["prompt"][:0] + str(i): b for i, (_, b) in enumerate(fake.submits)}
-    ratios = [b["aspect_ratio"] for _, b in fake.submits[:9]]
+    assert "REAL product photo composited" in _text_of(qc.seen[0])          # 01 is reviewed as a composite
+    assert any("GENERATED commercial photograph" in _text_of(c) for c in qc.seen)
+    ratios = [b["aspect_ratio"] for _, b in fake.submits[:10]]
     assert ratios.count("1:1") == 2 and "16:9" in ratios and "9:16" in ratios
     st = images_state(p)
-    assert st.spent == pytest.approx(10 * 0.10)
-    assert len(selected_images(p)) == 6 and all(x.suffix == ".png" for x in selected_images(p))
+    assert st.spent == pytest.approx(7 * 0.04 + 4 * 0.10)
+    picks = selected_images(p)
+    assert len(picks) == 7 and all(x.suffix == ".png" for x in picks)
     # resume: nothing re-submitted
     generate_images(p, make_client(fake), log=logs.append, sleep=lambda s: None, qc_client=qc)
-    assert len(fake.submits) == 10
+    assert len(fake.submits) == 11
     # images budget stops spending
     _product_project(project_dir, "perfume", name="otro")
     p2 = cfg.load_project("prueba", None)
@@ -633,7 +650,7 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     (p2.output_dir / "state.json").unlink()
     logs2 = []
     generate_images(p2, make_client(fake2), log=logs2.append, sleep=lambda s: None, budget=0.25, designs=[])
-    assert len(fake2.submits) == 2 and any("Tope de presupuesto" in l for l in logs2)
+    assert len(fake2.submits) == 3 and any("Tope de presupuesto" in l for l in logs2)   # 0.04 + 0.10 + 0.10
 
 
 def test_unverified_image_path_gives_actionable_error(project_dir):
@@ -641,11 +658,12 @@ def test_unverified_image_path_gives_actionable_error(project_dir):
 
     _product_project(project_dir, "reloj")
     p = cfg.load_project("prueba")
-    fake = FakeHiggsfield(missing_paths=("/google/nano-banana-pro/edit",))
+    fake = FakeHiggsfield(missing_paths=("/google/nano-banana-pro/edit", "/bytedance/seedream/v4.5/text-to-image"))
     logs = []
-    st = generate_images(p, make_client(fake), only=["01"], designs=[], log=logs.append, sleep=lambda s: None)
-    err = st.take("01-hero", 1)["error"]
-    assert "404" in err and "console.higgsfield.ai" in err and "verified: true" in err
+    st = generate_images(p, make_client(fake), only=["01", "02"], designs=[], log=logs.append, sleep=lambda s: None)
+    for jid, model in (("01-hero", "seedream-4.5-t2i"), ("02-detalle", "nano-banana-pro-edit")):
+        err = st.take(jid, 1)["error"]
+        assert "404" in err and "console.higgsfield.ai" in err and "verified: true" in err and model in err
     assert st.spent == 0
 
 
@@ -719,9 +737,154 @@ def test_cli_crear_generates_images_and_designs(monkeypatch, tmp_path):
                      "--que", "imagenes,disenos", "-s"]) == 0
     root = tmp_path / "projects" / "lata" / "output" / "variants"
     assert len(list(root.glob("*/designs/*.png"))) == 6           # 3 designs x 2 variants
-    assert len(list(root.glob("*/images/0*_t1.png"))) == 12        # 6 photos x 2 variants
+    assert len(list(root.glob("*/images/0*_t1.png"))) == 14        # 7 photos x 2 variants
+    assert len(list(root.glob("*/images/editable/*/editor.html"))) == 2 * (3 + 3)   # faithful photos + backgrounds
+    assert len(list(root.glob("*/designs/editable/*/editor.html"))) == 6
     assert not any("/reference-to-video" in u for u, _ in fake.submits)  # no video spend when not asked
     n = len(fake.submits)
     assert cli.main(["disenos", "lata", "--variante", "v1-noche-azul", "--sin-generar", "-s"]) == 0
     assert len(fake.submits) == n                                   # re-typesetting is free
     assert cli.main(["campana", "lata", "--que", "pelis"]) == 1     # clear error for bad --que
+
+
+# ---------- fidelidad del producto y edición ----------
+
+def test_cutout_colorkey_and_rejects_unseparable(tmp_path):
+    from PIL import Image
+
+    from vidios.cutout import CutoutError, cut_out
+
+    photo = tmp_path / "bote.png"
+    _png(photo, color=(180, 20, 40))
+    out = Image.open(cut_out(photo, tmp_path / "c", method="colorkey"))
+    assert out.mode == "RGBA" and out.width < 800 and out.height < 600       # cropped to the product
+    alpha = out.getchannel("A")
+    assert alpha.getpixel((out.width // 2, out.height // 2)) == 255           # bottle body kept
+    assert alpha.getpixel((0, 0)) < 40                                        # studio background removed
+    flat = tmp_path / "liso.png"
+    Image.new("RGB", (400, 300), (40, 40, 200)).save(flat)
+    with pytest.raises(CutoutError):
+        cut_out(flat, tmp_path / "c", method="colorkey")
+
+
+def test_composite_keeps_product_pixels_exact(tmp_path):
+    from PIL import Image
+
+    from vidios.composite import compose, flatten
+
+    photo = tmp_path / "p.png"
+    _png(photo, color=(180, 20, 40))
+    from vidios.cutout import cut_out
+
+    product = Image.open(cut_out(photo, tmp_path / "c", method="colorkey")).convert("RGBA")
+    scene = Image.new("RGB", (1000, 1250), (20, 24, 30))
+    layers = compose(scene, product, [0.2, 0.2, 0.6, 0.6], {"light_match": 0.0, "reflection": True})
+    names = [l.name for l in layers]
+    assert names[0] == "fondo" and names[-1] == "producto" and "sombra" in names and "reflejo" in names
+    prod = layers[-1]
+    flat = flatten(scene.size, layers)
+    x, y, w, h = prod.meta["rect"]
+    a = prod.image.getchannel("A")
+    checked = 0
+    for py in range(0, h, 7):
+        for px in range(0, w, 7):
+            if a.getpixel((px, py)) == 255:
+                assert flat.getpixel((x + px, y + py)) == prod.image.getpixel((px, py))[:3]
+                checked += 1
+    assert checked > 200
+    # product body colour is the photo's, not repainted
+    assert prod.image.getpixel((w // 2, int(h * 0.8)))[:3] == pytest.approx((180, 20, 40), abs=6)
+
+
+def test_editable_exports_have_layers_text_and_editor(tmp_path):
+    from PIL import Image
+
+    from vidios.composite import Layer
+    from vidios.layers import export_editable
+
+    layers = [Layer("fondo", Image.new("RGBA", (300, 400), (10, 10, 10, 255)), 0, 0, "image"),
+              Layer("producto", Image.new("RGBA", (100, 150), (200, 0, 0, 255)), 100, 120, "product",
+                    {"rect": [100, 120, 100, 150]})]
+    texts = [{"id": "titulo", "kind": "title", "text": "Noir & Oro <2026>", "color": "#FFFFFF", "size": 48,
+              "used_size": 40, "bold": True, "placed": [(20, 30, "Noir & Oro <2026>")], "box": [20, 30, 260, 60]}]
+    out = export_editable(tmp_path / "ed", "post", (300, 400), layers, texts)
+    doc = json.loads((tmp_path / "ed" / "doc.json").read_text())
+    assert [l["name"] for l in doc["layers"]] == ["fondo", "producto"] and doc["texts"][0]["text"] == "Noir & Oro <2026>"
+    assert (tmp_path / "ed" / "capas" / "01-producto.png").exists()
+    svg = out["svg"].read_text()
+    assert "<text" in svg and "Noir &amp; Oro &lt;2026&gt;" in svg                # live, escaped text
+    html = out["editor"].read_text()
+    assert "<canvas" in html and "producto" in html and "Noir" in html
+    assert "<script src=" not in html                                          # self-contained, works offline
+    pytoshop = pytest.importorskip("pytoshop")
+    with open(out["psd"], "rb") as fh:
+        psd = pytoshop.PsdFile.read(fh)
+    names = {r.name for r in psd.layer_and_mask_info.layer_info.layer_records}
+    assert {"fondo", "producto"} <= names                                      # real Photoshop layers
+
+
+def test_faithful_design_uses_real_product_and_recompose_is_free(project_dir):
+    from vidios.design import render_designs
+    from vidios.images import generate_images, images_state, recompose, selected_take
+
+    _product_project(project_dir, "perfume", copy={"title": "Noir", "subtitle": "Ámbar.", "cta": "Compra"})
+    p = cfg.load_project("prueba")
+    fake = FakeHiggsfield()
+    generate_images(p, make_client(fake), include_set=False, log=lambda s: None, sleep=lambda s: None)
+    take = selected_take(p, "fondo-post-feed")
+    assert take["composite"] and (p.dir / take["scene_file"]).exists()
+    out = render_designs(p, ["post-feed"], log=lambda s: None)
+    ed = out[0].parent / "editable" / "post-feed"
+    doc = json.loads((ed / "doc.json").read_text())
+    kinds = [l["kind"] for l in doc["layers"]]
+    assert "product" in kinds and {t["kind"] for t in doc["texts"]} >= {"title", "cta"}
+    n, spent = len(fake.submits), images_state(p).spent
+    assert recompose(p, log=lambda s: None) == 3                     # 3 backgrounds re-composited
+    assert len(fake.submits) == n and images_state(p).spent == spent
+
+
+def test_edit_image_faithful_and_generated(project_dir):
+    from vidios.images import edit_image, generate_images, images_state, selected_take
+
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba")
+    fake = FakeHiggsfield()
+    generate_images(p, make_client(fake), only=["01", "02"], designs=[], log=lambda s: None, sleep=lambda s: None)
+    client = make_client(fake)
+    import vidios.higgsfield as hf
+
+    t = edit_image(p, client, "01", "white marble floor", log=lambda s: None)
+    url, body = fake.submits[-1]
+    assert url.endswith("/text-to-image") and "image_urls" not in body           # product never sent to the AI
+    assert "white marble floor" in body["prompt"] and t["composite"] and t["take"] == 2
+    t2 = edit_image(p, client, "01", "add morning fog", log=lambda s: None)
+    assert "white marble floor; add morning fog" in fake.submits[-1][1]["prompt"]  # edits accumulate
+    ss = images_state(p).shot("01-hero")
+    assert ss["selected"] == 3 and ss["manual"] and t2["edits"] == ["white marble floor", "add morning fog"]
+    edit_image(p, client, "02", "make the label sharper", log=lambda s: None)
+    url, body = fake.submits[-1]
+    assert url.endswith("/google/nano-banana-pro/edit") and len(body["image_urls"]) == 4   # current + 3 refs
+    assert "Edit the FIRST image" in body["prompt"] and selected_take(p, "02-detalle")["take"] == 2
+    with pytest.raises(hf.HiggsfieldError):
+        edit_image(p, client, "99", "x", log=lambda s: None)
+
+
+def test_cli_editar_and_recomponer(monkeypatch, tmp_path):
+    cli, photos = _cli(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    fake = FakeHiggsfield()
+    import vidios.higgsfield as hf
+    import vidios.images as im
+    import vidios.pipeline as pl
+
+    monkeypatch.setattr(hf, "HiggsfieldClient", lambda *a, **k: make_client(fake))
+    monkeypatch.setattr(pl.time, "sleep", lambda s: None)
+    monkeypatch.setattr(im.time, "sleep", lambda s: None)
+    assert cli.main(["crear", str(photos), "--nombre", "lata", "--tipo", "bebida", "--variantes", "1", "--generar",
+                     "--que", "imagenes,disenos", "-s"]) == 0
+    n = len(fake.submits)
+    assert cli.main(["imagenes", "lata", "--recomponer"]) == 0
+    assert len(fake.submits) == n                                       # free
+    assert cli.main(["editar", "lata", "fondo-post-feed", "fondo de mármol blanco"]) == 0
+    assert len(fake.submits) == n + 1 and "mármol" in fake.submits[-1][1]["prompt"]
+    assert cli.main(["editar", "lata", "zz", "x"]) == 1                 # clear error, no crash

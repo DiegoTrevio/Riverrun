@@ -44,7 +44,7 @@ def background_shot(project: Project, template_name: str, template: dict) -> dic
     """Image job for a design background: the hero scene, recomposed to leave the template's empty space."""
     base = next((s for s in imageset(project).get("shots", []) if s.get("id") == "01-hero"), None) or {}
     bg = template.get("background") or {}
-    return {
+    job = {
         "id": f"fondo-{template_name}",
         "name": f"Fondo para {template.get('label', template_name)}",
         "aspect_ratio": bg.get("aspect_ratio", "4:5"),
@@ -53,6 +53,56 @@ def background_shot(project: Project, template_name: str, template: dict) -> dic
         "layout": bg.get("layout", ""),
         "role": "background",
     }
+    if bg.get("product_box"):
+        job.update(product_box=bg["product_box"], anchor=bg.get("anchor", "bottom"),
+                   empty_scene=bg.get("empty_scene") or base.get("empty_scene"))
+    if bg.get("mode"):
+        job["mode"] = bg["mode"]
+    return job
+
+
+def job_mode(project: Project, job: dict) -> str:
+    """composite (real product, pixel-exact) needs a product_box; otherwise the model redraws the product."""
+    mode = job.get("mode") or (project.settings.get("fidelity") or {}).get("default_mode", "composite")
+    return "composite" if mode == "composite" and job.get("product_box") else "generate"
+
+
+def composite_cfg(project: Project, job_or_template: dict | None = None) -> dict:
+    cfg = dict(project.settings.get("composite") or {})
+    if cfg.get("reflection", "auto") == "auto":
+        style = project.style
+        if job_or_template and job_or_template.get("style_override"):
+            style = load_named("styles", job_or_template["style_override"], project.dir)
+        cfg["reflection"] = bool(style.get("floor_reflection"))
+    cfg.update((job_or_template or {}).get("composite") or {})
+    return cfg
+
+
+def selected_take(project: Project, job_id: str) -> dict | None:
+    ss = images_state(project).tier_data()["shots"].get(job_id)
+    if not ss:
+        return None
+    done = [t for t in ss["takes"] if t.get("file") and (project.dir / t["file"]).exists()]
+    return next((x for x in done if x["take"] == ss.get("selected", 1)), None) or (done[0] if done else None)
+
+
+def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path) -> Path:
+    """Composite the REAL product cut-out into the scene → flat PNG + editable files (editor/PSD/SVG/layers)."""
+    from PIL import Image
+
+    from .composite import compose, flatten
+    from .cutout import product_cutout
+    from .layers import export_editable
+
+    scene = Image.open(scene_path).convert("RGB")
+    product = Image.open(product_cutout(project)).convert("RGBA")
+    layers = compose(scene, product, job["product_box"], composite_cfg(project, job), job.get("anchor", "bottom"))
+    flat = flatten(scene.size, layers)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    flat.save(out_path)
+    formats = (project.settings.get("editable") or {}).get("formats")
+    export_editable(out_path.parent / "editable" / out_path.stem, out_path.stem, scene.size, layers, formats=formats)
+    return out_path
 
 
 def image_jobs(project: Project, only: list[str] | None = None, designs: list[str] | None = None,
@@ -88,13 +138,16 @@ def _review(project: Project, state: State, job: dict, n: int, description: str,
 
     qc = project.settings.get("qc") or {}
     t = state.take(job["id"], n) or {}
+    composite = bool(t.get("scene_file"))
+    floors = None if composite else (project.settings.get("images") or {}).get("qc_floors")
     try:
         text = f"{prompts.pick(project, job.get('framing'))}. {prompts.pick(project, job.get('scene'))}"
         if job.get("layout"):
             text += f". Layout: {prompts.fill(job['layout'], project)}"
         result = review_take([project.dir / t["file"]], ref_paths, description, text,
                              qc.get("model", "claude-sonnet-5-5"), float(qc.get("min_score", 7)),
-                             client=qc_client, noun=prompts.noun_of(project), media="image")
+                             client=qc_client, noun=prompts.noun_of(project),
+                             media="composite" if composite else "image", floors=floors)
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {job['id']} take {n}: {exc}")
         return None
@@ -127,21 +180,36 @@ def generate_images(
     max_retries: int | None = None,
 ) -> State:
     state = images_state(project)
-    model_key, model_cfg = prompts.image_model(project)
     jobs = image_jobs(project, only, designs, include_set)
     if not jobs:
         raise HiggsfieldError("No hay imágenes que generar (revisa el set de imágenes, --solo o los diseños)")
+    gen_key, gen_cfg = prompts.image_model(project)
+    modes = {j["id"]: job_mode(project, j) for j in jobs}
+    scene_key, scene_cfg = prompts.scene_model(project) if "composite" in modes.values() else (gen_key, gen_cfg)
     poll = project.settings.get("polling") or {}
     qc_cfg = project.settings.get("qc") or {}
     qc_on = _qc_on(project, qc_client)
     retries_allowed = (int(qc_cfg.get("max_retries", 0)) if max_retries is None else max_retries) if qc_on else 0
     limit = float(budget if budget is not None else (project.settings.get("images") or {}).get("max_usd", 1e9))
-    unit = float(model_cfg.get("price_per_image_usd", 0))
 
-    log(f"▶ {project.name} [imágenes] {len(jobs)} imagen(es) con {model_key} · ~${unit * len(jobs):.2f} · "
-        f"tope ${limit:.2f} (gastado ${state.spent:.2f})")
-    if not model_cfg.get("verified"):
-        log(f"  ⓘ el path '{model_cfg.get('path')}' de {model_key} aún no está verificado en tu consola")
+    def model_for(job):
+        return (scene_key, scene_cfg) if modes[job["id"]] == "composite" else (gen_key, gen_cfg)
+
+    est = sum(float(model_for(j)[1].get("price_per_image_usd", 0)) for j in jobs)
+    n_fiel = sum(1 for m in modes.values() if m == "composite")
+    log(f"▶ {project.name} [imágenes] {len(jobs)} imagen(es): {n_fiel} fieles (producto real) con {scene_key} + "
+        f"{len(jobs) - n_fiel} generadas con {gen_key} · ~${est:.2f} · tope ${limit:.2f} (gastado ${state.spent:.2f})")
+    for key, cfg in {model_for(j)[0]: model_for(j)[1] for j in jobs}.items():
+        if not cfg.get("verified"):
+            log(f"  ⓘ el path '{cfg.get('path')}' de {key} aún no está verificado en tu consola")
+    if n_fiel:
+        from .cutout import CutoutError, product_cutout
+
+        try:
+            cut = product_cutout(project)
+            log(f"  ✂ producto recortado de tu foto: {cut.name}")
+        except CutoutError as exc:
+            raise HiggsfieldError(f"Modo fiel: {exc}") from exc
     ref_urls, ref_paths = upload_references(project, client, state, log)
     description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = str(time.time()) if redo else ""
@@ -152,11 +220,17 @@ def generate_images(
         state.save()
 
     def submit(job: dict, n: int, fix_hint: str = "") -> tuple[str, int, str] | None:
+        model_key, model_cfg = model_for(job)
+        unit = float(model_cfg.get("price_per_image_usd", 0))
         _check_budget(state, unit, limit)
-        prompt = prompts.build_image_prompt(project, job, description, len(ref_urls), job.get("layout", ""),
-                                            fix_hint, model_cfg)
         aspect = job.get("aspect_ratio") or project.fmt.get("aspect_ratio", "4:5")
-        payload = prompts.build_image_payload(project, model_cfg, prompt, ref_urls, aspect)
+        if modes[job["id"]] == "composite":   # empty scene only: the product never goes to the model
+            prompt = prompts.build_scene_prompt(project, job, job.get("layout", ""), fix_hint, model_cfg)
+            payload = prompts.build_image_payload(project, model_cfg, prompt, [], aspect)
+        else:
+            prompt = prompts.build_image_prompt(project, job, description, len(ref_urls), job.get("layout", ""),
+                                                fix_hint, model_cfg)
+            payload = prompts.build_image_payload(project, model_cfg, prompt, ref_urls, aspect)
         try:
             sub = client.submit(model_cfg["path"], payload, _idem_key(project, TIER, job["id"], n, payload, nonce))
         except HiggsfieldError as exc:
@@ -212,14 +286,28 @@ def generate_images(
                     if not urls:
                         state.set_take(jid, n, status="failed", error="completado sin URL de imagen")
                         continue
-                    dest = project.output_dir / "images" / f"{jid}_t{n}{_ext_from_url(urls[0])}"
+                    fiel = modes[jid] == "composite"
+                    suffix = "_escena" if fiel else ""
+                    dest = project.output_dir / "images" / f"{jid}_t{n}{suffix}{_ext_from_url(urls[0])}"
                     try:
                         client.download(urls[0], dest)
                     except HiggsfieldError as exc:
                         state.set_take(jid, n, url=urls[0], error=f"descarga: {exc}")
                         continue
-                    state.set_take(jid, n, url=urls[0], file=str(dest.relative_to(project.dir)))
-                    log(f"  ✓ {jid} take {n} lista")
+                    if fiel:
+                        try:
+                            final = compose_take(project, by_id[jid], dest, project.output_dir / "images" / f"{jid}_t{n}.png")
+                        except Exception as exc:
+                            state.set_take(jid, n, url=urls[0], error=f"composición: {exc}")
+                            log(f"  ✗ {jid} take {n}: no se pudo componer el producto ({exc})")
+                            continue
+                        state.set_take(jid, n, url=urls[0], scene_file=str(dest.relative_to(project.dir)),
+                                       file=str(final.relative_to(project.dir)), composite=True,
+                                       editable=str((final.parent / "editable" / final.stem).relative_to(project.dir)))
+                        log(f"  ✓ {jid} take {n} lista (producto real, editable)")
+                    else:
+                        state.set_take(jid, n, url=urls[0], file=str(dest.relative_to(project.dir)))
+                        log(f"  ✓ {jid} take {n} lista")
                     if qc_on:
                         _review(project, state, by_id[jid], n, description, ref_paths, qc_client, log)
                 elif st in BAD:
@@ -270,6 +358,99 @@ def generate_images(
     if missing:
         log(f"⚠ Sin imagen aprobada: {', '.join(missing)}. Revisa 'estado --imagenes' o agrega images_shots.<id>.extra")
     return state
+
+
+def recompose(project: Project, only: list[str] | None = None, log: Log = print) -> int:
+    """Free: re-composite the real product into already generated scenes (after changing the photo, product_box,
+    shadows or light). No API calls."""
+    state = images_state(project)
+    count = 0
+    for job in image_jobs(project, only):
+        if job_mode(project, job) != "composite":
+            continue
+        for t in state.shot(job["id"])["takes"]:
+            if t.get("scene_file") and (project.dir / t["scene_file"]).exists():
+                out = project.dir / t["file"] if t.get("file") else project.output_dir / "images" / f"{job['id']}_t{t['take']}.png"
+                compose_take(project, job, project.dir / t["scene_file"], out)
+                state.set_take(job["id"], t["take"], file=str(out.relative_to(project.dir)), composite=True)
+                count += 1
+    log(f"  ✓ {count} imagen(es) recompuesta(s) sin costo")
+    return count
+
+
+def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruction: str, log: Log = print,
+               qc_client: Any = None, budget: float | None = None) -> dict:
+    """Edit an image with words, keeping the product intact. Creates a new take and selects it.
+
+    Faithful images: only the EMPTY scene is regenerated with the instruction, then the real product is composited
+    again (the product cannot change). Generated images: true AI edit of the current image with the product photos
+    as references.
+    """
+    from .pipeline import _upload_cached
+
+    jobs = {j["id"]: j for j in image_jobs(project)}
+    jid = next((i for i in jobs if job_id in (i, i.split("-")[0])), None)
+    if not jid:
+        raise HiggsfieldError(f"No existe la imagen '{job_id}'. Opciones: {', '.join(jobs)}")
+    job = dict(jobs[jid])
+    state = images_state(project)
+    current = selected_take(project, jid)
+    fiel = job_mode(project, job) == "composite"
+    poll = project.settings.get("polling") or {}
+    limit = float(budget if budget is not None else (project.settings.get("images") or {}).get("max_usd", 1e9))
+    n = max((t["take"] for t in state.shot(jid)["takes"]), default=0) + 1
+    aspect = job.get("aspect_ratio") or project.fmt.get("aspect_ratio", "4:5")
+
+    if fiel:
+        model_key, model_cfg = prompts.scene_model(project)
+        prev_edits = (current or {}).get("edits") or []
+        job["edit"] = "; ".join([*prev_edits, instruction])
+        prompt = prompts.build_scene_prompt(project, job, job.get("layout", ""), "", model_cfg)
+        payload = prompts.build_image_payload(project, model_cfg, prompt, [], aspect)
+        edits = [*prev_edits, instruction]
+    else:
+        if not current:
+            raise HiggsfieldError(f"Primero genera la imagen {jid} (python -m vidios imagenes … --solo {jid})")
+        model_key, model_cfg = prompts.image_model(project)
+        ref_urls, _ = upload_references(project, client, state, log)
+        cur_url = _upload_cached(client, state, project.dir / current["file"])
+        noun = prompts.noun_of(project)
+        prompt = (f"Edit the FIRST image: {instruction}. Keep everything else in the first image unchanged. The {noun} "
+                  f"must stay exactly identical to the reference photos (the other images): same shape, proportions, "
+                  "colors, materials, labels, logos and printed text. Photorealistic, no added text or watermarks.")
+        payload = prompts.build_image_payload(project, model_cfg, prompt, [cur_url, *ref_urls], aspect)
+        edits = [*((current or {}).get("edits") or []), instruction]
+
+    unit = float(model_cfg.get("price_per_image_usd", 0))
+    _check_budget(state, unit, limit)
+    sub = client.submit(model_cfg["path"], payload, _idem_key(project, TIER, jid, n, payload, instruction))
+    state.charge(jid, n, unit, "edit")
+    state.set_take(jid, n, request_id=sub.request_id, status="queued", prompt=prompt, model=model_key, edits=edits)
+    log(f"  ✎ editando {jid} (take {n}): {instruction}")
+    data = client.wait(sub.request_id, timeout=poll.get("timeout_seconds", 2400), poll_every=poll.get("every_seconds", 6))
+    urls = extract_output_urls(data)
+    if not urls:
+        raise HiggsfieldError("La edición terminó sin imagen")
+    if fiel:
+        scene = project.output_dir / "images" / f"{jid}_t{n}_escena{_ext_from_url(urls[0])}"
+        client.download(urls[0], scene)
+        final = compose_take(project, job, scene, project.output_dir / "images" / f"{jid}_t{n}.png")
+        state.set_take(jid, n, status="completed", url=urls[0], scene_file=str(scene.relative_to(project.dir)),
+                       file=str(final.relative_to(project.dir)), composite=True,
+                       editable=str((final.parent / "editable" / final.stem).relative_to(project.dir)))
+    else:
+        final = project.output_dir / "images" / f"{jid}_t{n}{_ext_from_url(urls[0])}"
+        client.download(urls[0], final)
+        state.set_take(jid, n, status="completed", url=urls[0], file=str(final.relative_to(project.dir)))
+    ss = state.shot(jid)
+    ss["selected"], ss["manual"] = n, True
+    state.save()
+    if _qc_on(project, qc_client):
+        _, ref_paths = upload_references(project, client, state, lambda s: None)
+        _review(project, state, job, n, project.vehicle.get("description") or
+                (state.data.get("description") or {}).get("text", ""), ref_paths, qc_client, log)
+    log(f"  ✓ {jid} editada → {final.relative_to(project.dir)} (el take anterior sigue disponible con 'elegir')")
+    return state.take(jid, n)
 
 
 def selected_image(project: Project, job_id: str) -> Path | None:

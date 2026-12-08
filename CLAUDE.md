@@ -46,6 +46,14 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   La IA nunca escribe texto: Pillow compone `copy` (título/subtítulo/CTA/precio) con auto-ajuste, contraste
   WCAG ≥4.5 (velo difuminado), sombra suave, logo/colores/fuente de `brand`. Copy faltante → `director.write_copy`
   (cacheado en state `copy_auto`, límites de palabras, sin precios inventados).
+- **Modo fiel** (`fidelity.default_mode: composite`, por toma `mode:`): `cutout.py` recorta la foto real
+  (rembg/colorkey con flood-fill desde el borde, caché por hash; `VIDIOS_CUTOUT_METHOD` lo sobrescribe), la IA genera
+  solo una escena VACÍA (`settings.default_scene_model`, t2i, sin enviar fotos del producto) y `composite.py` pega el
+  producto pixel exacto + sombras/reflejo (`composite:` en settings, `light_match` 0 por defecto). QC con `media="composite"`.
+- **Editable**: `layers.py` → `editable/<nombre>/` con `editor.html` autocontenido, PSD (pytoshop, zip), SVG con texto vivo,
+  `capas/`, `doc.json` (`editable.formats`). `images.edit_image` (CLI `editar`): fiel = regenera escena con
+  "Edit request" acumulado; generada = edición IA con la imagen actual como primera ref. `images.recompose` (CLI
+  `imagenes --recomponer`) es gratis.
 - `vidios/cli.py`: comandos en español `crear` (fotos → proyecto; Claude clasifica el tipo con
   `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
   imagenes, disenos, estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`,
@@ -56,8 +64,8 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 
 ## Comandos
 ```bash
-pip install -e ".[dev,director]"
-pytest                                  # 39 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pip install -e ".[dev,director,fiel]"
+pytest                                  # 45 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
@@ -79,7 +87,10 @@ Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $
 4. **Paths de modelos de imagen sin verificar** (`settings.image_models.*.path`, `verified: false`): no están en
    la doc pública; copiarlos del API Playground de la consola (Nano Banana Pro edit, Seedream 4.5 edit, Marketing
    Studio Image), confirmar nombres de campos (`image_urls`, `aspect_ratio`, `resolution`, `num_images`) y precios.
-   El mismo path sirve para `keyframes.model_path`.
+   El mismo path sirve para `keyframes.model_path`. Igual para los modelos de escena del modo fiel
+   (`seedream-4.5-t2i`, `soul-2`): sin verificar.
+4c. Revisar con fotos reales el recorte (rembg) y que la escena vacía deje libre el `product_box`; si la IA dibuja un
+   producto propio ahí, endurecer `build_scene_prompt` o ajustar `product_box`.
 4b. Revisar visualmente los primeros diseños reales: que los fondos respeten el espacio libre del `layout` y que
    las cajas de texto de `config/designs/` no tapen el producto; ajustar `box`/`layout` si hace falta.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield

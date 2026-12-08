@@ -34,6 +34,14 @@ MEDIA = {
         "follows": "the composition, scene and empty space for text match what the photo was supposed to show",
         "prompt": "image prompt",
     },
+    "composite": {
+        "intro": ("The next {n} image(s) show the REAL product photo composited into an AI-generated scene. The product "
+                  "pixels are the original photo; judge how believably it is integrated."),
+        "realism": ("the product looks physically present in the scene: correct scale for the setting, it rests on a "
+                    "surface (not floating or cut into objects), matching perspective, light direction and shadows"),
+        "follows": "the scene matches what was asked and leaves the requested empty space; no duplicate product in the scene",
+        "prompt": "scene prompt (describe only how to change the empty scene: surface height, perspective, light)",
+    },
 }
 
 INSTRUCTION = """The first {n_refs} image(s) are REFERENCE photos of the real {noun}: {description}
@@ -62,7 +70,7 @@ def parse_json(text: str) -> dict:
     return json.loads(match.group(0))
 
 
-def score(review: dict, min_score: float) -> dict:
+def score(review: dict, min_score: float, floors: dict | None = None) -> dict:
     """Combine sub-scores into one score and a pass/fail with hard floors on fidelity and artifacts."""
     vals = {}
     for k in WEIGHTS:
@@ -71,7 +79,7 @@ def score(review: dict, min_score: float) -> dict:
         except (TypeError, ValueError):
             vals[k] = 0.0
     total = round(sum(vals[k] * w for k, w in WEIGHTS.items()), 1)
-    floors_ok = all(vals[k] >= v for k, v in HARD_FLOORS.items())
+    floors_ok = all(vals[k] >= float(v) for k, v in {**HARD_FLOORS, **(floors or {})}.items() if k in vals)
     return {
         **vals,
         "score": total,
@@ -92,6 +100,7 @@ def review_take(
     max_refs: int = 3,
     noun: str = "product",
     media: str = "video",
+    floors: dict | None = None,
 ) -> dict:
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
@@ -116,4 +125,4 @@ def review_take(
         messages=[{"role": "user", "content": [*refs, *frame_blocks, {"type": "text", "text": text}]}],
     )
     raw = "".join(getattr(b, "text", "") for b in msg.content)
-    return score(parse_json(raw), min_score)
+    return score(parse_json(raw), min_score, floors)

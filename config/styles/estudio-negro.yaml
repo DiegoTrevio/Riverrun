@@ -1,5 +1,6 @@
 # Estudio negro premium: el look clásico de comercial de producto de lujo (mismo tono oscuro y cinematográfico).
 label: Estudio negro premium
+floor_reflection: true     # en modo fiel, el producto se refleja en el piso brillante
 environment: >-
   an infinite black studio with a glossy black floor, a low dark pedestal, faint haze in the air
 environment_overrides:

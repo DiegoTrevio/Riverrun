@@ -350,5 +350,53 @@ def _closest_ratio(wanted: str, options: list[str]) -> str:
     return min(options, key=lambda o: abs(_ratio(o) - target))
 
 
+def scene_model(project: Project) -> tuple[str, dict]:
+    """Model for EMPTY scenes in faithful mode (text-to-image; the real product is composited afterwards)."""
+    key = project.data.get("scene_model") or project.settings.get("default_scene_model")
+    return image_model(project, key)
+
+
+def _placement_text(box: list[float] | None, anchor: str = "bottom") -> str:
+    if not box:
+        return "the center of the frame"
+    x, y, w, h = box
+    cx, bottom = round((x + w / 2) * 100), round((y + h) * 100)
+    if anchor == "center":
+        return f"an area centered at {cx}% from the left and {round((y + h / 2) * 100)}% from the top"
+    return (f"a flat surface whose front edge is at about {bottom}% of the frame height, centered at {cx}% from "
+            f"the left, with empty space above it up to {round(y * 100)}% of the height")
+
+
+def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: str = "",
+                       model_cfg: dict | None = None) -> str:
+    """Prompt for an EMPTY scene: same style/lighting as everything else, with clear room where the real product goes."""
+    p = _with_style(project, job.get("style_override"))
+    noun = noun_of(p)
+    default_empty = ("an empty pedestal or surface prepared for a product shot, nothing standing on it"
+                     if p.category == "product" else "an empty stretch of ground where a vehicle will be placed")
+    empty = pick(p, job.get("empty_scene")) or default_empty
+    parts = [
+        "Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
+        "a real camera, not CGI.",
+        f"Scene: {empty}.",
+        f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
+        f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
+        f"a {noun}.",
+        f"Composition: {pick(p, job.get('framing'))}." if job.get("framing") else "",
+        f"Layout: {fill(_clean(layout), p)}." if layout else "",
+        f"Setting: {environment_for(p)}.",
+        f"Lighting: {style_value(p, 'light')}.",
+        f"Look: {_clean(p.style.get('camera_look'))} {_clean(p.style.get('grade'))}.",
+        f"Notes: {_clean(job.get('extra'))}." if job.get("extra") else "",
+        f"Edit request: {_clean(job.get('edit'))}." if job.get("edit") else "",
+        f"Important fix: {_clean(fix_hint)}." if fix_hint else "",
+        f"Constraints: no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, "
+        "no logos, no watermarks; a believable real location with natural perspective.",
+    ]
+    prompt = " ".join(x for x in parts if x)
+    limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
+    return prompt[:limit]
+
+
 def image_cost(model_cfg: dict, count: int) -> float:
     return round(float(model_cfg.get("price_per_image_usd", 0)) * count, 4)

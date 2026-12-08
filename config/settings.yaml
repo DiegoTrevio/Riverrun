@@ -126,12 +126,63 @@ image_models:
       aspect_ratio: aspect_ratio
     defaults: {}
     price_per_image_usd: 0.0059               # tarifa mínima publicada por Higgsfield
+  # Modelos de texto→imagen para ESCENAS VACÍAS del modo fiel (no reciben tus fotos: el producto real se compone después)
+  seedream-4.5-t2i:
+    label: "Seedream 4.5 · texto a imagen (escenas fotorrealistas)"
+    path: bytedance/seedream/v4.5/text-to-image   # ← confirmar en la consola
+    verified: false
+    refs_field: image_urls
+    max_refs: 0
+    aspect_ratios: ["1:1", "4:5", "3:4", "2:3", "9:16", "16:9", "21:9", "4:3", "3:2"]
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    resolutions: ["2K", "4K"]
+    defaults: {}
+    price_per_image_usd: 0.04
+  soul-2:
+    label: "Higgsfield Soul 2 · texto a imagen (el más barato publicado)"
+    path: higgsfield-ai/soul/v2                    # ← confirmar en la consola
+    verified: false
+    refs_field: image_urls
+    max_refs: 0
+    aspect_ratios: ["1:1", "4:5", "3:4", "9:16", "16:9", "2:3", "3:2"]
+    fields:
+      aspect_ratio: aspect_ratio
+    defaults: {}
+    price_per_image_usd: 0.0032                    # tarifa mínima publicada por Higgsfield
 default_image_model: nano-banana-pro-edit
+default_scene_model: seedream-4.5-t2i
+
+# ─────────────────────────── FIDELIDAD DEL PRODUCTO ───────────────────────────
+# composite = MODO FIEL: tu producto real se recorta de tu foto y se compone en una escena generada por IA.
+#             Los pixeles del producto son los tuyos: etiquetas, letras, logos y colores 100 % exactos.
+# generate  = la IA redibuja el producto a partir de tus fotos (permite poses imposibles, como un tenis puesto,
+#             pero puede alterar detalles finos; el QC es más estricto).
+# Cada foto del set dice su modo (mode:) y su lugar (product_box:); aquí se decide el modo por defecto.
+fidelity:
+  default_mode: composite
+
+cutout:
+  method: auto                # auto | rembg | colorkey | alpha (PNG ya transparente)
+  model: isnet-general-use    # modelo local de rembg (se descarga una vez); u2netp = rápido y ligero
+
+composite:
+  light_match: 0.0            # 0 = pixeles exactos · 0.1-0.3 ajusta solo el brillo hacia la escena (nunca el tono)
+  shadow_opacity: 0.55        # sombra de contacto bajo el producto
+  ambient_shadow: 0.3         # sombra suave alrededor
+  reflection: auto            # auto = sí en estilos con piso brillante (floor_reflection: true) · true · false
+  reflection_opacity: 0.22
+
+editable:
+  formats: [capas, psd, svg, editor]   # editor = editor.html (mover producto, cambiar textos/colores, exportar)
 
 images:
   imageset: fotos-producto   # config/imagesets/<nombre>.yaml
   resolution: 2K             # 1K más barato · 4K para impresión
   max_usd: 5                 # tope de gasto en imágenes por proyecto/variante
+  # Fotos en modo generate (la IA redibuja el producto): exigir más fidelidad que en video
+  qc_floors: {vehicle_match: 8, artifacts: 6}
 
 designs:
   # plantillas de config/designs/ que se generan por defecto (post de feed, historia, banner)

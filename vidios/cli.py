@@ -349,11 +349,41 @@ def _images(a, project, include_set: bool, designs: list[str] | None) -> None:
 
 def cmd_imagenes(a):
     project = _load(a)
+    if getattr(a, "recomponer", False):
+        from .design import render_designs
+        from .images import recompose
+
+        recompose(project, _split(getattr(a, "solo", None)))
+        paths = render_designs(project)
+        print(f"✓ Recompuesto sin costo; {len(paths)} diseño(s) actualizados")
+        return
     _images(a, project, include_set=True, designs=[])
     from .images import selected_images
 
     picks = selected_images(project)
     print(f"✓ {len(picks)} imagen(es) en {_rel(project.output_dir / 'images')}")
+
+
+def cmd_editar(a):
+    """Edit an image with words; the real product never changes in faithful images."""
+    from .design import render_designs
+    from .higgsfield import HiggsfieldClient
+    from .images import edit_image
+
+    project = _load(a)
+    if getattr(a, "sin_qc", False):
+        project.settings.setdefault("qc", {})["enabled"] = False
+    client = HiggsfieldClient()
+    try:
+        take = edit_image(project, client, a.imagen, a.instruccion,
+                          budget=getattr(a, "presupuesto_imagenes", None))
+    finally:
+        client.close()
+    if a.imagen.startswith("fondo-"):
+        render_designs(project, [a.imagen[len("fondo-"):]])
+    print(f"✓ Listo: {take.get('file')}")
+    if take.get("editable"):
+        print(f"  Editable (PSD, SVG, editor.html): {take['editable']}")
 
 
 def cmd_disenos(a):
@@ -565,6 +595,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("imagenes", help="fotos de producto con IA (héroe, detalle, lifestyle, interacción, cenital, catálogo)")
     s.add_argument("proyecto")
     s.add_argument("--solo", help="ids de imágenes separados por coma, p. ej. 01,03")
+    s.add_argument("--recomponer", action="store_true",
+                   help="gratis: volver a pegar el producto real en las escenas ya generadas y rehacer diseños")
     add_variante(s)
     add_gen_flags(s)
     s.set_defaults(fn=cmd_imagenes, tomas_ids=None)
@@ -577,6 +609,16 @@ def build_parser() -> argparse.ArgumentParser:
     add_variante(s)
     add_gen_flags(s)
     s.set_defaults(fn=cmd_disenos, tomas_ids=None, solo=None)
+
+    s = sub.add_parser("editar", help='editar una imagen con palabras: editar <p> 01 "fondo de mármol blanco"')
+    s.add_argument("proyecto")
+    s.add_argument("imagen", help="id de la imagen (01, 03-lifestyle, fondo-post-feed…)")
+    s.add_argument("instruccion", help="qué cambiar, en español o inglés")
+    s.add_argument("--variante", default=None)
+    s.add_argument("--calidad", default=None)
+    s.add_argument("--sin-qc", dest="sin_qc", action="store_true")
+    s.add_argument("--presupuesto-imagenes", dest="presupuesto_imagenes", type=float)
+    s.set_defaults(fn=cmd_editar)
 
     s = sub.add_parser("lote", help="campaña de varios proyectos seguidos")
     s.add_argument("proyectos", nargs="*")

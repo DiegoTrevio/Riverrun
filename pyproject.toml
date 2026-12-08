@@ -1,7 +1,7 @@
 [project]
 name = "vidios"
 version = "0.1.0"
-description = "Comerciales de vehículos ultra realistas (moto, carro, racer) con la API de Higgsfield"
+description = "Comerciales, fotos y diseños ultra realistas de cualquier producto o vehículo con la API de Higgsfield"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -14,6 +14,11 @@ dependencies = [
 
 [project.optional-dependencies]
 director = ["anthropic>=0.40"]   # director (descripción del vehículo) + control de calidad automático
+fiel = [                          # modo fiel: recorte exacto del producto + archivos editables
+    "rembg>=2.0.50",
+    "onnxruntime>=1.17",
+    "pytoshop>=1.2",               # PSD con capas
+]
 dev = ["pytest>=8"]
 
 [project.scripts]

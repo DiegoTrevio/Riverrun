@@ -3,6 +3,7 @@ label: Banner 1.91:1
 size: [1200, 628]
 background:
   aspect_ratio: "16:9"
+  product_box: [0.6, 0.12, 0.33, 0.78]    # modo fiel: tu producto real en el tercio derecho
   layout: >-
     the {noun} placed in the right third of the frame, the left half of the image is clean, dark, empty negative
     space with no objects, for text
