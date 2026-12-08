@@ -5,6 +5,9 @@ label: Comercial cinematográfico 5 tomas (vehículos)
 category: vehicle
 shots:
   - id: "01-dron-drift"
+    keyframe_box: [0.3, 0.56, 0.4, 0.2]   # modo económico: dónde va tu producto en el primer cuadro
+    keyframe_anchor: bottom
+    keyframe_framing: "a wide high drone view of the location with the vehicle small in the lower middle"
     motion: true   # usa physics_motion del perfil
     name: Dron siguiendo el derrape
     duration: 5
@@ -24,6 +27,12 @@ shots:
 
   - id: "02-macro-rueda"
 
+    keyframe_box: [-0.45, -0.05, 1.9, 1.15]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: center
+
+    keyframe_framing: "an extreme close-up: the vehicle fills and overflows the frame"
+
     motion: true
     name: Macro de la rueda a ras de suelo
     duration: 5
@@ -39,6 +48,12 @@ shots:
         brake disc glowing faintly
 
   - id: "03-tracking-lateral"
+
+    keyframe_box: [0.04, 0.42, 0.92, 0.42]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: bottom
+
+    keyframe_framing: "a low side view at wheel height"
 
     motion: true
     name: Tracking lateral a velocidad
@@ -56,6 +71,12 @@ shots:
 
   - id: "04-detalle-faro"
 
+    keyframe_box: [-0.25, 0.08, 1.5, 0.95]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: center
+
+    keyframe_framing: "a tight close-up on the front of the vehicle"
+
     motion: false
     name: Detalle de faros y líneas
     duration: 5
@@ -68,6 +89,12 @@ shots:
         glass, mist drifting past in the foreground
 
   - id: "05-hero-final"
+
+    keyframe_box: [0.08, 0.38, 0.84, 0.46]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: bottom
+
+    keyframe_framing: "a low-angle front hero view with empty space above"
 
     motion: false   # entra despacio y se detiene: sin física de curvas/derrape
     name: Toma heroica final

@@ -387,6 +387,50 @@ def generate_images(
     return state
 
 
+def shot_keyframe(project: Project, client: HiggsfieldClient, state, shot: dict, n: int, log: Log = print,
+                  limit: float | None = None) -> str:
+    """Faithful first frame for a video shot: cheap EMPTY scene + the REAL product composited pixel-exact.
+
+    Used by image-to-video models (economico tier): the product is exact from frame one, so a cheap video model
+    only has to add motion. Returns the uploaded URL of the frame."""
+    from .pipeline import _check_budget
+
+    kf = project.settings.get("keyframes") or {}
+    model_key, mcfg = prompts.scene_model(project)
+    job = {"id": f"kf-{shot['id']}", "product_box": shot.get("keyframe_box") or kf.get("default_box") or [0.15, 0.36, 0.7, 0.5],
+           "anchor": shot.get("keyframe_anchor", "bottom"),
+           "framing": shot.get("keyframe_framing") or f"the opening frame of this shot ({prompts.pick(project, shot.get('camera'))})",
+           "empty_scene": shot.get("empty_scene"), "composite": shot.get("composite")}
+    if (project.settings.get("fidelity") or {}).get("match_camera", True):
+        from .cutout import photo_view
+
+        view = photo_view(project, None, log)
+        if view:
+            job["view"] = view
+    prompt = prompts.build_scene_prompt(project, job, "", "", mcfg)
+    payload = prompts.build_image_payload(project, mcfg, prompt, [], project.fmt.get("aspect_ratio", "9:16"))
+    prompts.validate_payload(model_key, mcfg, payload)
+    price = float(mcfg.get("price_per_image_usd", 0))
+    if limit is not None:
+        _check_budget(state, price, limit)
+    poll = project.settings.get("polling") or {}
+    log(f"  🖼  primer cuadro fiel {shot['id']} (take {n}): escena con {model_key} + tu producto real")
+    sub = client.submit(mcfg["path"], payload, _idem_key(project, project.tier, shot["id"] + ":kf", n, payload))
+    state.charge(shot["id"], n, price, "keyframe")
+    data = client.wait(sub.request_id, timeout=poll.get("timeout_seconds", 2400), poll_every=poll.get("every_seconds", 6))
+    urls = extract_output_urls(data)
+    if not urls:
+        raise HiggsfieldError(f"La escena del primer cuadro de {shot['id']} terminó sin imagen")
+    folder = project.output_dir / project.tier / "keyframes"
+    scene = folder / f"{shot['id']}_t{n}_escena{_ext_from_url(urls[0])}"
+    client.download(urls[0], scene)
+    frame = compose_take(project, job, scene, folder / f"{shot['id']}_t{n}.png", log)
+    url = client.upload_file(frame)
+    state.set_take(shot["id"], n, keyframe_url=url, keyframe_file=str(frame.relative_to(project.dir)),
+                   keyframe_scene=str(scene.relative_to(project.dir)))
+    return url
+
+
 def recompose(project: Project, only: list[str] | None = None, log: Log = print) -> int:
     """Free: re-composite the real product into already generated scenes (after changing the photo, product_box,
     shadows or light). No API calls."""

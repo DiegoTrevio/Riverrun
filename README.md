@@ -92,13 +92,39 @@ Opciones de `crear`: `--variantes 5` (cuántos comerciales), `--tipo reloj` (for
 **Fotos**: 1–6, del mismo producto, desde varios ángulos, nítidas y con luz pareja. Sirven JPG, PNG, WebP y HEIC del iPhone.
 Mientras más ángulos le des, más fiel sale.
 
+### Producir barato: el nivel `economico`
+
+```bash
+python -m vidios generar <proyecto> --calidad economico     # ≈ $1.60 por comercial de 5 tomas
+```
+
+Cada toma arranca de un **primer cuadro fiel**: Higgsfield genera una escena vacía barata (Soul Cinema) y Vidios
+pega encima tu producto real, pixel por pixel, con sus sombras. Después un modelo barato de **imagen a video** solo le
+pone movimiento:
+- **Hailuo 2.3**, el más barato (768p, tomas de 6 o 10 s). Es el que trae `economico` por defecto.
+- **Wan 3.0** (480p–1080p, 2–30 s).
+- **Kling 2.5 Turbo** (5 o 10 s).
+
+Para cambiar de modelo, edita `tiers.economico.model` en `config/settings.yaml`. Como el producto ya viene exacto en el
+primer cuadro, no hace falta Seedance para que salga fiel. Si el control de calidad repite una toma, reutiliza ese
+mismo cuadro, así que solo vuelves a pagar el video.
+
+Más formas de ahorrar:
+- Prueba un estilo nuevo en `borrador` o `economico` antes de pagar `final`.
+- Deja `takes: 1` y `qc.max_retries: 1`. Cada reintento cuesta una toma completa.
+- Usa tomas de 4–6 s: el precio es por segundo.
+- Higgsfield tiene descuentos por tiempo limitado en la API: revisa https://higgsfield.ai/higgsfield-api.
+
 ### Costos aproximados (5 tomas × 5 s por comercial)
 
-| Calidad | Por comercial | Campaña de 3 |
-|---|---|---|
-| borrador (480p, sin audio) | ~$1.85 | ~$5.50 |
-| final (720p) — default | ~$4.30 | ~$12.90 |
-| hd (1080p) | ~$9.85 | ~$29.55 |
+Precios de la API de Higgsfield a diciembre de 2026 (Seedance 2.5: desde $0.118/s en 480p y ≈ $0.26/s en 720p):
+
+| Calidad | Modelo | Por comercial | Campaña de 3 |
+|---|---|---|---|
+| **economico** | Hailuo 2.3 + primer cuadro fiel | **~$1.60** | **~$4.80** |
+| borrador (480p, sin audio) | Seedance 2.5 | ~$3.05 | ~$9.20 |
+| final (720p), el default | Seedance 2.5 | ~$7.15 | ~$21.45 |
+| hd (1080p) | Seedance 2.5 | ~$16.40 | ~$49.20 |
 
 Los reintentos del control de calidad se suman solo si una toma falla. `plan` te dice el costo exacto antes de gastar.
 Una receta barata es explorar en `--calidad borrador`, quedarte con lo que te guste y luego generar en final: la versión

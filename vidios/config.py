@@ -209,17 +209,18 @@ def load_project(name_or_path: str, tier: str | None = None, variant: str | None
         "shotlists", data.get("shotlist") or vehicle.get("default_shotlist") or "comercial-5-tomas", pdir
     )
 
-    model_key = data.get("model") or settings.get("default_model")
-    models = settings.get("models") or {}
-    if model_key not in models:
-        raise ConfigError(f"Modelo '{model_key}' no está en settings.models. Opciones: {', '.join(models)}")
-
     refs = find_references(pdir, vsec.get("references") or ["refs/*"])
 
     tier = tier or data.get("tier") or settings.get("default_tier") or "final"
     tiers = settings.get("tiers") or {}
     if tiers and tier not in tiers:
         raise ConfigError(f"Calidad '{tier}' no existe. Opciones: {', '.join(tiers)}")
+
+    # a tier may force its own model (e.g. economico = cheap image-to-video); otherwise the project's choice
+    model_key = (tiers.get(tier) or {}).get("model") or data.get("model") or settings.get("default_model")
+    models = settings.get("models") or {}
+    if model_key not in models:
+        raise ConfigError(f"Modelo '{model_key}' no está en settings.models. Opciones: {', '.join(models)}")
 
     return Project(
         tier=tier,
@@ -245,7 +246,7 @@ def validate_project(project: Project) -> list[str]:
         problems.append(
             "No hay fotos de referencia. Pon 1–6 fotos del producto/vehículo en refs/ (varios ángulos, buena luz)."
         )
-    elif len(project.references) > m.get("max_refs", 99):
+    elif m.get("input") != "image" and len(project.references) > m.get("max_refs", 99):
         problems.append(f"{len(project.references)} fotos > máximo {m['max_refs']} para {project.model_key}")
     fmt = project.fmt
     if m.get("aspect_ratios") and fmt["aspect_ratio"] not in m["aspect_ratios"]:
@@ -254,6 +255,8 @@ def validate_project(project: Project) -> list[str]:
         problems.append(f"resolución {fmt['resolution']} no soportada por {project.model_key}: {m['resolutions']}")
     for shot in project.shots():
         d = int(shot.get("duration", 5))
+        if m.get("durations"):
+            continue                                     # fixed values (e.g. 6 | 10 s): the closest one is used
         if not m.get("min_duration", 0) <= d <= m.get("max_duration", 999):
             problems.append(
                 f"Toma {shot['id']}: {d}s fuera de rango {m.get('min_duration')}–{m.get('max_duration')}s"

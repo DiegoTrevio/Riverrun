@@ -6,6 +6,8 @@ label: Comercial de producto 5 tomas
 category: product
 shots:
   - id: "01-revelacion"
+    keyframe_box: [0.2, 0.3, 0.6, 0.55]   # modo económico: dónde va tu producto en el primer cuadro
+    keyframe_anchor: bottom
     motion: false   # usa physics_motion del perfil
     name: Revelación desde la oscuridad
     duration: 5
@@ -17,6 +19,12 @@ shots:
         rolling across the surface around it and revealing its silhouette
 
   - id: "02-macro-textura"
+
+    keyframe_box: [-0.35, -0.12, 1.7, 1.3]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: center
+
+    keyframe_framing: "an extreme macro close-up, the product overflows the frame"
 
     motion: false
     name: Macro de materiales y detalles
@@ -33,6 +41,10 @@ shots:
 
   - id: "03-orbita"
 
+    keyframe_box: [0.22, 0.3, 0.56, 0.52]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: bottom
+
     motion: false
     name: Órbita alrededor del producto
     duration: 5
@@ -45,6 +57,10 @@ shots:
 
   - id: "04-interaccion"
 
+    keyframe_box: [0.2, 0.3, 0.6, 0.52]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: bottom
+
     motion: true
     name: Interacción con un elemento (cámara lenta)
     duration: 5
@@ -55,6 +71,12 @@ shots:
         {interaction}
 
   - id: "05-hero-final"
+
+    keyframe_box: [0.22, 0.34, 0.56, 0.5]   # modo económico: dónde va tu producto en el primer cuadro
+
+    keyframe_anchor: bottom
+
+    keyframe_framing: "a low-angle front hero view with empty space above"
 
     motion: false
     name: Toma heroica final

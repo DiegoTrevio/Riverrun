@@ -225,13 +225,23 @@ def _idem_key(project: Project, tier: str, sid: str, n: int, payload: dict, nonc
 
 def make_keyframe(project, client, state, shot, n, description, ref_urls, log, redo, limit) -> str | None:
     kf = project.settings.get("keyframes") or {}
-    if not kf.get("enabled"):
+    if not prompts.first_frame_needed(project):
         return None
-    if not kf.get("model_path"):
-        raise HiggsfieldError("keyframes.enabled es true pero falta keyframes.model_path en settings")
     existing = state.take(shot["id"], n) or {}
     if existing.get("keyframe_url") and not redo:
         return existing["keyframe_url"]
+    if not redo and kf.get("reuse_on_retry", True):
+        # QC retries are almost always about motion, not the frame: reuse the shot's first frame (no new spend)
+        prev = next((t for t in reversed(state.shot(shot["id"])["takes"]) if t.get("keyframe_url")), None)
+        if prev:
+            state.set_take(shot["id"], n, keyframe_url=prev["keyframe_url"], keyframe_file=prev.get("keyframe_file"))
+            return prev["keyframe_url"]
+    if kf.get("mode", "composite") == "composite" or project.model.get("input") == "image":
+        from .images import shot_keyframe
+
+        return shot_keyframe(project, client, state, shot, n, log, limit)   # real product, pixel-exact
+    if not kf.get("model_path"):
+        raise HiggsfieldError("keyframes.mode: generate necesita keyframes.model_path en settings")
     payload = {"prompt": prompts.build_keyframe_prompt(project, shot, description, len(ref_urls))}
     payload[kf.get("refs_field", "image_urls")] = ref_urls
     fields = kf.get("fields") or {}
@@ -339,6 +349,15 @@ def generate(
     if (qc_cfg.get("enabled")) and not qc_on:
         log("  ⚠ control de calidad apagado: define ANTHROPIC_API_KEY para revisar y reintentar automáticamente")
 
+    if prompts.first_frame_needed(project) and (
+            (project.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
+            or project.model.get("input") == "image"):
+        from .cutout import CutoutError, product_cutout
+
+        try:   # fail before spending: every first frame needs the real product cut out of your photo
+            log(f"  ✂ producto recortado de tu foto para los primeros cuadros: {product_cutout(project).name}")
+        except CutoutError as exc:
+            raise HiggsfieldError(f"Modo económico/fiel: {exc}") from exc
     ref_urls, ref_paths = upload_references(project, client, state, log)
     description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = _now() if redo else ""
@@ -350,8 +369,9 @@ def generate(
         _check_budget(state, cost, limit)
         try:
             keyframe_url = make_keyframe(project, client, state, shot, n, description, ref_urls, log, redo, limit)
-            draft = approved_draft_url(project, state, sid, client)
-            vids = [draft] if draft else shot_video_refs(project, client, state, shot)
+            takes_video = bool(project.model.get("video_refs_field"))
+            draft = approved_draft_url(project, state, sid, client) if takes_video else None
+            vids = ([draft] if draft else shot_video_refs(project, client, state, shot)) if takes_video else []
         except BudgetExceeded:
             raise
         except HiggsfieldError as exc:  # a broken input only sinks this shot, never the whole run

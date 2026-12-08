@@ -1171,12 +1171,19 @@ def test_every_payload_matches_documented_schema(project_dir):
                     continue
                 payload = prompts.build_image_payload(p, mcfg, prompt, use_refs, job.get("aspect_ratio") or "4:5")
                 prompts.validate_payload(key, mcfg, payload)          # raises with a clear message if not
-        for tier in ("borrador", "final", "hd"):
+        for tier in p.settings["tiers"]:
             pv = cfg.load_project("prueba", tier)
+            kf = "https://cdn.test/frame.png" if prompts.first_frame_needed(pv) else None
             for shot in pv.shots():
-                prompt = prompts.build_prompt(pv, shot, "a bottle", 3)
-                payload = prompts.build_payload(pv, shot, prompt, refs, [])
+                prompt = prompts.build_prompt(pv, shot, "a bottle", 3, has_keyframe=bool(kf))
+                payload = prompts.build_payload(pv, shot, prompt, refs, kf)
                 prompts.validate_payload(pv.model_key, pv.model, payload)
+        for key in ("wan-3-i2v", "kling-2.5-turbo-i2v"):                 # the other cheap models too
+            pv = cfg.load_project("prueba", "economico")
+            pv.model_key, pv.model = key, pv.settings["models"][key]
+            for shot in pv.shots():
+                payload = prompts.build_payload(pv, shot, prompts.build_prompt(pv, shot, "", 0, True), refs, "https://cdn.test/f.png")
+                prompts.validate_payload(key, pv.model, payload)
 
 
 def test_validate_payload_catches_mistakes_before_spending():
@@ -1287,3 +1294,32 @@ def test_webapp_revisar_button(monkeypatch, tmp_path):
     assert job["status"] == "done" and job["result"]["blocking"] >= 1
     log = client.get(f"/api/trabajos/{job_id}").json()["log"]
     assert any("HF_API_KEY_ID" in line for line in log) and any("Todo listo" in l or "corregir" in l for l in log)
+
+
+
+# ---------- modo económico: producto real + imagen a video barata ----------
+
+def test_economico_tier_uses_faithful_first_frame_and_cheap_model(project_dir, tiny_mp4):
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba", "economico")
+    assert p.model_key == "hailuo-2.3-i2v" and prompts.first_frame_needed(p)
+    final = cfg.load_project("prueba", "final")
+    assert prompts.estimate_cost(p) < prompts.estimate_cost(final) / 3          # several times cheaper
+    fake = FakeHiggsfield(video_bytes=tiny_mp4)
+    qc = FakeClaude([BAD] + [GOOD] * 20)                                         # first take of 01 fails QC once
+    generate(p, make_client(fake), only=["01", "02"], log=lambda s: None, sleep=lambda s: None, qc_client=qc)
+    scenes = [(u, b) for u, b in fake.submits if u.endswith("/higgsfield-ai/soul/cinema")]
+    videos = [(u, b) for u, b in fake.submits if u.endswith("/minimax/hailuo-2.3/standard/image-to-video")]
+    assert len(scenes) == 2                                   # one faithful first frame per shot, reused on retry
+    assert all("image_urls" not in b and "EMPTY scene" in b["prompt"] for _, b in scenes)
+    assert len(videos) == 3                                   # 2 shots + 1 QC retry
+    for _, b in videos:
+        assert set(b) <= {"prompt", "duration", "image_url", "prompt_optimizer"}
+        assert b["image_url"].startswith("https://cdn.test/ref") and b["duration"] == 6
+        assert "Animate the provided opening frame" in b["prompt"] and "@Image" not in b["prompt"]
+    assert videos[0][1]["image_url"] == videos[2][1]["image_url"]        # retry reused the same first frame
+    st = load_state(p, "economico")
+    frame = st.take("01-revelacion", 1)["keyframe_file"]
+    assert (p.dir / frame).exists() and (p.dir / frame).parent.name == "keyframes"
+    assert prompts.shot_duration({"durations": [6, 10]}, {"duration": 8}) == 6
+    assert prompts.shot_duration({"durations": [6, 10]}, {"duration": 9}) == 10

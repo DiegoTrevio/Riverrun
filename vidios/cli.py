@@ -243,7 +243,9 @@ def cmd_plan(a):
     print(f"Descripción: {description or '(vacía: usa --describir o escribe subject.description)'}\n")
     for shot in project.shots():
         prompt = prompts.build_prompt(project, shot, description, n, n_videos=len(shot.get("video_refs") or []))
-        print(f"── {shot['id']} · {shot.get('name', '')} · {shot.get('duration', 5)}s · ~${prompts.shot_cost(project, shot):.2f}")
+        print(f"── {shot['id']} · {shot.get('name', '')} · {prompts.shot_duration(project.model, shot)}s · "
+              f"~${prompts.shot_cost(project, shot):.2f}"
+              + (f" + primer cuadro fiel ~${prompts.keyframe_cost(project):.2f}" if prompts.first_frame_needed(project) else ""))
         print(prompt)
         if a.payload:
             payload = prompts.build_payload(project, shot, prompt, [f"<foto{i + 1}>" for i in range(n)])

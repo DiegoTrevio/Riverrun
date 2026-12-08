@@ -69,7 +69,8 @@ def subject_line(project: Project, description: str) -> str:
     noun = noun_of(project)
     desc = _clean(description)
     subject = f"{desc} ({noun})" if desc and noun.lower() not in desc.lower() else (desc or noun)
-    line = f"The hero subject is the exact {subject} shown in the reference images."
+    where = "opening frame" if project.model.get("input") == "image" else "reference images"
+    line = f"The hero subject is the exact {subject} shown in the {where}."
     if v.get("rider"):
         rider = _clean(v.get("rider_description")) or "a rider in full protective gear and a helmet"
         line += f" It is ridden by {rider}."
@@ -117,7 +118,12 @@ def build_prompt(
     settings = project.settings
     noun = noun_of(project)
 
-    if has_keyframe:
+    if project.model.get("input") == "image":
+        # image-to-video: the model only sees the opening frame (the REAL product already composited in it)
+        refs = (f"Animate the provided opening frame. The {noun} in it is the real product: keep its exact shape, "
+                "proportions, colors, materials, labels and printed text in every frame; never redesign, replace "
+                "or duplicate it.")
+    elif has_keyframe:
         kf_tag = reference_tags(project, 1)[0]
         tags = reference_tags(project, n_refs, start=2)
         refs = (
@@ -205,8 +211,7 @@ def build_payload(
     if keyframe_url and m.get("first_frame_field"):
         payload[m["first_frame_field"]] = keyframe_url
 
-    duration = int(shot.get("duration", 5))
-    duration = max(int(m.get("min_duration", duration)), min(int(m.get("max_duration", duration)), duration))
+    duration = shot_duration(m, shot)
     if fields.get("duration"):
         payload[fields["duration"]] = duration
     if fields.get("aspect_ratio"):
@@ -243,21 +248,38 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
     )
 
 
-def shot_cost(project: Project, shot: dict) -> float:
-    m = project.model
+def shot_duration(model: dict, shot: dict) -> int:
+    """The shot's duration as the model allows it: a fixed list (Hailuo 6|10) → closest value; a range → clamped."""
     d = int(shot.get("duration", 5))
-    d = max(int(m.get("min_duration", d)), min(int(m.get("max_duration", d)), d))
-    return d * project.price_per_second
+    allowed = [int(x) for x in model.get("durations") or []]
+    if allowed:
+        return min(allowed, key=lambda a: (abs(a - d), a))
+    return max(int(model.get("min_duration", d)), min(int(model.get("max_duration", d)), d))
+
+
+def first_frame_needed(project: Project) -> bool:
+    """Image-to-video models always start from a keyframe; reference models only if keyframes are enabled."""
+    return project.model.get("input") == "image" or bool((project.settings.get("keyframes") or {}).get("enabled"))
+
+
+def keyframe_cost(project: Project) -> float:
+    kf = project.settings.get("keyframes") or {}
+    if kf.get("mode", "composite") == "composite":
+        return float(scene_model(project)[1].get("price_per_image_usd", 0))
+    return float(kf.get("price_per_image_usd", 0))
+
+
+def shot_cost(project: Project, shot: dict) -> float:
+    return shot_duration(project.model, shot) * project.price_per_second
 
 
 def estimate_cost(project: Project, takes: int | None = None, shots: list[dict] | None = None) -> float:
-    """Cost of one pass (no QC retries)."""
+    """Cost of one pass (no QC retries), including the first frames of image-to-video shots."""
     takes = takes or project.takes
     shots = shots if shots is not None else project.shots()
     total = sum(shot_cost(project, s) for s in shots) * takes
-    kf = project.settings.get("keyframes") or {}
-    if kf.get("enabled"):
-        total += len(shots) * float(kf.get("price_per_image_usd", 0)) * takes
+    if first_frame_needed(project):
+        total += len(shots) * keyframe_cost(project) * takes
     return round(total, 2)
 
 
@@ -391,6 +413,8 @@ def validate_payload(model_key: str, model_cfg: dict, payload: dict) -> None:
     limit = model_cfg.get("prompt_max_chars")
     if limit and len(str(payload.get("prompt", ""))) > int(limit):
         problems.append(f"prompt de {len(payload['prompt'])} caracteres (máximo {limit})")
+    if model_cfg.get("input") == "image" and not payload.get(model_cfg.get("first_frame_field", "image_url")):
+        problems.append("falta el primer cuadro (modelo de imagen a video)")
     refs = payload.get(model_cfg.get("refs_field", "image_urls")) or []
     if len(refs) < int(model_cfg.get("min_refs", 0)):
         problems.append(f"necesita al menos {model_cfg['min_refs']} foto(s) de referencia")
@@ -403,7 +427,10 @@ def validate_payload(model_key: str, model_cfg: dict, payload: dict) -> None:
         if f and f in payload and opts and str(payload[f]) not in opts:
             problems.append(f"{f}={payload[f]} no es válido (opciones: {', '.join(opts)})")
     dur_field = fields.get("duration")
-    if dur_field and dur_field in payload:
+    if dur_field and dur_field in payload and model_cfg.get("durations"):
+        if int(payload[dur_field]) not in [int(x) for x in model_cfg["durations"]]:
+            problems.append(f"duración {payload[dur_field]} s no permitida (solo {model_cfg['durations']})")
+    elif dur_field and dur_field in payload:
         lo, hi = model_cfg.get("min_duration"), model_cfg.get("max_duration")
         if (lo is not None and payload[dur_field] < lo) or (hi is not None and payload[dur_field] > hi):
             problems.append(f"duración {payload[dur_field]} s fuera de rango ({lo}–{hi} s)")

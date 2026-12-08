@@ -173,12 +173,14 @@ def check_project(r: Report, name: str) -> None:
             except cfg.ConfigError as exc:
                 bad += 1
                 r.add(BAD, f"{job['id']}: {exc}")
-        for tier in ("borrador", "final", "hd"):
+        for tier in (pv.settings.get("tiers") or {"final": {}}):
             pt = cfg.load_project(name, tier, variant)
+            kf = "https://example.com/first-frame.png" if prompts.first_frame_needed(pt) else None
             for shot in pt.shots():
                 try:
-                    prompt = prompts.build_prompt(pt, shot, "the product", len(fake_refs))
-                    prompts.validate_payload(pt.model_key, pt.model, prompts.build_payload(pt, shot, prompt, fake_refs, []))
+                    prompt = prompts.build_prompt(pt, shot, "the product", len(fake_refs), has_keyframe=bool(kf))
+                    prompts.validate_payload(pt.model_key, pt.model,
+                                             prompts.build_payload(pt, shot, prompt, fake_refs, kf))
                 except cfg.ConfigError as exc:
                     bad += 1
                     r.add(BAD, f"{shot['id']} ({tier}): {exc}")

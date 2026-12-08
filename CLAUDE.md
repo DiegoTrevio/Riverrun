@@ -81,21 +81,27 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 60 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 61 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
 ```
 
-Costos (Higgsfield, aprox.): Seedance 2.5 publica $0.0738/s como tarifa mínima; en créditos 480p:720p:1080p ≈
-24:56:128, de ahí `price_per_second_usd` por resolución. Seedance 2.0 cuesta ~$0.93/s en la API: no usarlo.
-Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $9.85 hd por pasada.
+Costos (Higgsfield API, dic 2026): Seedance 2.5 "desde $0.118/s" (480p, open.higgsfield.ai/pricing); 720p/1080p con
+la proporción 24:56:128 → 0.275 / 0.63. Comercial 5×5 s ≈ $3.05 borrador / $7.15 final / $16.40 hd.
+**Nivel `economico`** (`tiers.economico.model`, default `hailuo-2.3-i2v` $0.0467/s, 6|10 s; alternativas `wan-3-i2v`,
+`kling-2.5-turbo-i2v`): modelos con `input: image` + `first_frame_field`; cada toma arranca de un primer cuadro fiel
+(`images.shot_keyframe`: escena vacía con el modelo de escena + producto real con `compose_take`, subido) ≈ $1.60 por
+comercial. `keyframes.mode: composite`, `keyframe_box/anchor/framing` por toma, `reuse_on_retry`.
+`prompts.shot_duration` ajusta a `durations` fijas; `first_frame_needed`/`keyframe_cost` entran en el estimado.
 
 ## Pendiente / sin verificar (prioridad)
 1. **Nunca se ha corrido contra la API real.** Primera corrida: 1 toma, 1 take (`generar <p> --tomas 01 --takes 1`)
    y revisar la respuesta real. Si un campo no coincide, corregir en `config/settings.yaml` (no en código).
 2. La sintaxis `@Image1` en el prompt de Seedance 2.5 en Higgsfield no está documentada; es `reference_syntax`
    en settings. Confirmar en el API Playground de la consola.
+2b. Modo económico: probar con video real que Hailuo/Wan mantengan el producto del primer cuadro sin deformarlo
+   y elegir el default; precios de Wan 720p/1080p y Soul Cinema son estimados.
 3. Los precios en `price_per_second_usd` son aproximados: después de la primera corrida real, compara el saldo
    descontado en la consola con `ledger` de state.json y ajusta.
 3b. Calibrar el QC con videos reales: si rechaza tomas buenas o aprueba malas, ajustar `qc.min_score` y los

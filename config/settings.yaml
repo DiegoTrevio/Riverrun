@@ -33,9 +33,9 @@ models:
     # esquema documentado (additionalProperties: false): cualquier otro campo se rechaza
     allowed_fields: [prompt, duration, image_urls, video_urls, audio_urls, resolution, aspect_ratio, bitrate_mode,
                      generate_audio]
-    # USD por segundo de video generado, por resolución. Aproximados: Higgsfield publica $0.0738/s como
-    # tarifa mínima y en créditos 480p:720p:1080p ≈ 24:56:128. Confirma en la consola y ajusta.
-    price_per_second_usd: {480p: 0.0738, 720p: 0.172, 1080p: 0.394}
+    # USD por segundo. open.higgsfield.ai/pricing (dic 2026) publica "desde $0.118/s" en 480p; 720p y 1080p salen
+    # de la proporción de créditos 24:56:128 (≈ $0.26/s a 720p, lo mismo que se reportó el 5-dic-2026).
+    price_per_second_usd: {480p: 0.118, 720p: 0.275, 1080p: 0.63}
 
   kling-o3-ref:
     label: "Kling O3 · referencia a video (alternativa si Seedance deforma el producto)"
@@ -59,7 +59,61 @@ models:
                      aspect_ratio, shot_type, multi_shots, multi_prompt]                          # std | pro | 4k
     price_per_second_usd: 0.112          # aproximado (Kling 3.0 publicado); confirma en la consola
 
-# Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio y takes.
+  # ── Modo ECONÓMICO: imagen a video. La toma arranca de un cuadro con TU PRODUCTO REAL pegado pixel exacto en una
+  #    escena barata (ver keyframes.mode: composite), así el producto sale fiel sin pagar Seedance.
+  #    input: image = el modelo no recibe tus fotos, solo ese primer cuadro (first_frame_field).
+  hailuo-2.3-i2v:
+    label: "MiniMax Hailuo 2.3 · imagen a video (el más barato; 768p fijo, 6 o 10 s)"
+    path: minimax/hailuo-2.3/standard/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    durations: [6, 10]              # solo estos valores: cada toma se ajusta al más cercano
+    aspect_ratios: []               # sigue la proporción del primer cuadro
+    resolutions: []                 # 768p fijo
+    fields:
+      duration: duration
+    defaults:
+      prompt_optimizer: false       # que no reescriba nuestro prompt (una acción + un movimiento)
+    allowed_fields: [prompt, duration, image_url, prompt_optimizer]
+    price_per_second_usd: 0.0467    # precio de lista publicado (con descuento llegó a $0.0117/s)
+  wan-3-i2v:
+    label: "Wan 3.0 · imagen a video (barato, 480p–1080p, 2–30 s)"
+    path: alibaba/wan-3.0/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    min_duration: 2
+    max_duration: 30
+    aspect_ratios: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    resolutions: ["480p", "720p", "1080p"]
+    fields:
+      duration: duration
+      resolution: resolution
+      aspect_ratio: aspect_ratio
+      audio: generate_audio
+    defaults: {}
+    allowed_fields: [prompt, image_url, end_image_url, duration, resolution, aspect_ratio, generate_audio,
+                     enable_thinking, seed]
+    # publicado "desde $0.038/s"; 720p/1080p estimados con la misma proporción que Seedance (confírmalos)
+    price_per_second_usd: {480p: 0.038, 720p: 0.089, 1080p: 0.2}
+  kling-2.5-turbo-i2v:
+    label: "Kling 2.5 Turbo Pro · imagen a video (barato, 5 o 10 s)"
+    path: kling-video/v2.5-turbo/pro/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    durations: [5, 10]
+    aspect_ratios: []
+    resolutions: []
+    fields:
+      duration: duration
+    defaults:
+      negative_prompt: "morphing, warping, melting, deformed product, extra parts, text, watermark"
+    allowed_fields: [prompt, image_url, duration, cfg_scale, negative_prompt]
+    price_per_second_usd: 0.042     # precio de lista publicado
+
+# Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio, takes y modelo (model:).
 #   borrador: barato para explorar un vehículo/estilo nuevo (≈1/5 del costo de 1080p)
 #   final:    entrega estándar para Reels/TikTok
 #   hd:       1080p para clientes o tomas héroe
@@ -67,6 +121,9 @@ tiers:
   borrador: {resolution: 480p, audio: false, takes: 1}
   final:    {resolution: 720p, audio: true, takes: 1}
   hd:       {resolution: 1080p, audio: true, takes: 1}
+  # económico: tu producto real pegado en una escena barata + imagen a video con un modelo barato.
+  # Un comercial de 5 tomas ≈ $1.5 (vs ≈ $7 en final con Seedance). Cambia "model" por wan-3-i2v o kling-2.5-turbo-i2v.
+  economico: {model: hailuo-2.3-i2v, resolution: 720p, audio: false, takes: 1}
 default_tier: final
 
 # Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
@@ -234,7 +291,12 @@ designs:
 
 # Paso opcional: fotograma clave (imagen fija) por toma antes del video.
 keyframes:
-  enabled: false
+  enabled: false          # true = fotograma clave también con modelos de referencias (Seedance/Kling O3)
+  # composite = el primer cuadro es TU PRODUCTO REAL pegado en una escena vacía (barata) · generate = la IA lo dibuja.
+  # Los modelos de imagen a video (input: image) siempre usan composite.
+  mode: composite
+  default_box: [0.15, 0.36, 0.7, 0.5]   # dónde va el producto si la toma no define keyframe_box
+  reuse_on_retry: true    # si el control de calidad repite una toma, reutiliza su primer cuadro (no se paga otra escena)
   model_path: marketing-studio/image   # edición con referencias (ver image_models)
   refs_field: image_urls
   fields:
