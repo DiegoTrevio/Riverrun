@@ -17,6 +17,6 @@ elements:
   - {kind: logo2,       box: [0.6, 0.07, 0.32, 0.06],   align: right}
   - {kind: price_label, box: [0.54, 0.275, 0.42, 0.03], size: 0.022, align: left, color: text, font: regular, upper: true}
   - {kind: price,       box: [0.54, 0.305, 0.42, 0.06], size: 0.05, align: left, color: text, font: bold}
-  - {kind: line,        points: [[0.75, 0.375], [0.75, 0.45]], color: text, width: 0.0025}
+  - {kind: line,        from: price, to: product, color: text, width: 0.0025}   # sale del precio y llega a la moto
   - {kind: model,       box: [0.05, 0.84, 0.9, 0.11],   size: 0.1, align: center, color: text, font: wide, upper: true,
      outline: 0.035}

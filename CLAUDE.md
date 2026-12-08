@@ -78,6 +78,12 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `logos` (brand.partner_logos), `logo2`, `line`, y textos `model|tagline|legal|footer|price_label` o `field:`.
   `background.user_photo` (p. ej. `brand/fachada.*`) usa una foto real y salta la generación. Nombres de capa
   seguros (`layers._file_safe`).
+- **Personalización**: `design.design_template` = YAML (proyecto gana) + `design_overrides.<plantilla>`
+  (`apply_design_overrides`: style, layout, product_scale/shift desde el piso, title_font/color, hide, elements).
+  `background_id` cambia solo con style/layout (escena nueva; la anterior queda y se usa mientras tanto);
+  `design_of_background` mapea id→plantilla. App: botón Ajustar (`_clean_overrides` valida). Robustez: placa
+  automática de logo con poco contraste (`_plated`), `fit: width` pasa a 2 líneas si quedaría chico (`min_fill`),
+  `///` solo en la primera línea, `line` con `from: price, to: product`.
 - `vidios/cli.py`: comandos en español `crear` (fotos → proyecto; Claude clasifica el tipo con
   `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
   imagenes, disenos, estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`,
@@ -89,7 +95,7 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 64 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 66 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)

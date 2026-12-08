@@ -214,6 +214,30 @@ Cómo se evita cualquier error:
 
 Marca: `brand.logo` (tu logo), `brand.logo2` (la marca de la moto o el distribuidor) y `brand.partner_logos` (financieras). Todo se configura en la app o en `project.yaml`.
 
+### Personalizar cada formato sin tocar código
+
+En la app, cada formato tiene un botón **Ajustar**. En `project.yaml` es `design_overrides`:
+
+```yaml
+design_overrides:
+  poster-pista:
+    style: neon-rojo          # otra escena: genera un fondo nuevo y guarda el anterior
+    product_scale: 1.15       # producto más grande o más chico (gratis)
+    product_shift: [0, -0.04] # súbelo o bájalo (gratis)
+    title_font: wide          # display · wide · italic · bold · o la ruta de tu .ttf
+    title_color: accent       # cualquier color de tu marca o #RRGGBB
+    hide: [tagline]           # quita elementos
+    elements: {price: {color: accent}}   # cualquier ajuste de un elemento
+```
+
+Para cambios grandes, copia la plantilla a `projects/<p>/designs/<nombre>.yaml` y edítala; esa copia gana.
+
+Las plantillas se adaptan solas:
+- **Textos largos:** se ajustan al espacio, y el nombre largo del modelo pasa a dos líneas.
+- **Logos poco visibles:** si un logo no contrasta con el fondo, se le pone una placa detrás.
+- **Línea indicadora:** sale del precio y llega al producto, sea cual sea su tamaño.
+- **Datos faltantes:** si falta un dato, ese elemento no aparece.
+
 ### Producto 100 % fiel (modo fiel, activado por defecto)
 
 La IA puede cambiar sin querer una etiqueta, un logo o una proporción. Para evitarlo, en las fotos héroe, de catálogo

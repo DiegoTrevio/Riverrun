@@ -143,11 +143,15 @@ def image_jobs(project: Project, only: list[str] | None = None, designs: list[st
             merged = {**shot, **(overrides.get(shot["id"]) or {})}
             if not merged.get("skip"):
                 jobs.append(merged)
+    from .design import background_id, design_template
+
     for name in design_names(project, designs):
-        tpl = load_named("designs", name, project.dir)
+        tpl = design_template(project, name)
         if user_background(project, tpl):
             continue                      # your own photo is the background: nothing to generate, nothing to pay
-        jobs.append(background_shot(project, name, tpl))
+        job = background_shot(project, name, tpl)
+        job["id"] = background_id(project, name)
+        jobs.append(job)
     if only:
         jobs = [j for j in jobs if j["id"] in only or j["id"].split("-")[0] in only]
     return jobs
@@ -480,6 +484,11 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     from .pipeline import _upload_cached
 
     jobs = {j["id"]: j for j in image_jobs(project, None, all_design_names(project))}
+    from .design import background_id, design_of_background
+
+    alias = design_of_background(project, job_id)
+    if alias:                                   # 'fondo-<plantilla>' always means its current scene
+        job_id = background_id(project, alias)
     jid = next((i for i in jobs if job_id in (i, i.split("-")[0])), None)
     if not jid:
         raise HiggsfieldError(f"No existe la imagen '{job_id}'. Opciones: {', '.join(jobs)}")

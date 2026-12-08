@@ -1430,3 +1430,71 @@ def test_webapp_moto_fields_and_brand_assets(monkeypatch, tmp_path):
     assert groups["poster-pista"] == "Redes" and groups["financiamiento"] == "Promoción"
     est = client.post("/api/proyectos/moto1/estimar", json={"plantillas": ["agencia"], "fotos": False}).json()
     assert est["usd"] == 0 and est["jobs"] == []                                  # storefront photo: free
+
+
+# ---------- personalización por proyecto ----------
+
+def test_design_overrides_and_scene_ids(project_dir):
+    from vidios.design import apply_design_overrides, background_id, design_template, render_designs
+    from vidios.images import generate_images, image_jobs
+
+    tpl = cfg.load_named("designs", "poster-pista")
+    t2 = apply_design_overrides(tpl, {"product_scale": 0.5, "product_shift": [0, -0.05], "hide": ["tagline"],
+                                      "title_font": "wide", "title_color": "accent"})
+    x, y, w, h = tpl["background"]["product_box"]
+    nx, ny, nw, nh = t2["background"]["product_box"]
+    assert nw == pytest.approx(w * 0.5, abs=1e-3) and ny + nh == pytest.approx(y + h - 0.05, abs=1e-3)   # floor kept
+    assert nx + nw / 2 == pytest.approx(x + w / 2, abs=1e-3)
+    assert not any(e["kind"] == "tagline" for e in t2["elements"])
+    model = next(e for e in t2["elements"] if e["kind"] == "model")
+    assert model["font"] == "wide" and model["color"] == "accent" and model["effect"] == "grunge"
+    assert tpl["background"]["product_box"] == [x, y, w, h]                       # the template file is untouched
+
+    _product_project(project_dir, "moto", copy={"model": "250SR", "tagline": "Play"})
+    p = cfg.load_project("prueba")
+    fake = FakeHiggsfield()
+    generate_images(p, make_client(fake), designs=["poster-pista"], include_set=False, log=lambda s: None, sleep=lambda s: None)
+    assert len(fake.submits) == 1 and background_id(p, "poster-pista") == "fondo-poster-pista"
+    # moving / resizing the product: same scene, free
+    p.data["design_overrides"] = {"poster-pista": {"product_scale": 0.8}}
+    assert background_id(p, "poster-pista") == "fondo-poster-pista"
+    generate_images(p, make_client(fake), designs=["poster-pista"], include_set=False, log=lambda s: None, sleep=lambda s: None)
+    assert len(fake.submits) == 1
+    render_designs(p, ["poster-pista"], log=lambda s: None)
+    # another scene: a new background is generated, rendering keeps the old one until then
+    p.data["design_overrides"] = {"poster-pista": {"style": "neon-rojo"}}
+    new_id = background_id(p, "poster-pista")
+    assert new_id.startswith("fondo-poster-pista-") and new_id in {j["id"] for j in image_jobs(p, None, ["poster-pista"], False)}
+    assert render_designs(p, ["poster-pista"], log=lambda s: None)                 # falls back to the old scene
+    generate_images(p, make_client(fake), designs=["poster-pista"], include_set=False, log=lambda s: None, sleep=lambda s: None)
+    assert len(fake.submits) == 2 and "neon" in fake.submits[-1][1]["prompt"]
+    p.data["design_overrides"] = {}                                              # back to the original: free
+    generate_images(p, make_client(fake), designs=["poster-pista"], include_set=False, log=lambda s: None, sleep=lambda s: None)
+    assert len(fake.submits) == 2
+    p.data["design_overrides"] = {"poster-pista": {"style": "neon-rojo"}}
+    from vidios.images import edit_image
+
+    edit_image(p, make_client(fake), "fondo-poster-pista", "más neblina", log=lambda s: None)   # alias → current scene
+    assert "más neblina" in fake.submits[-1][1]["prompt"] and "neon" in fake.submits[-1][1]["prompt"]
+
+
+def test_webapp_tune_saves_only_safe_overrides(monkeypatch, tmp_path):
+    client, _ = _app(monkeypatch, tmp_path)
+    photo = tmp_path / "m.png"
+    _png(photo)
+    client.post("/api/proyectos", files=[("fotos", ("m.png", photo.read_bytes(), "image/png"))], data={"nombre": "m2"})
+    opts = client.get("/api/opciones").json()
+    poster = next(t for t in opts["templates"] if t["id"] == "poster-pista")
+    assert poster["style"] == "pista-lluvia" and {"model", "tagline"} <= {k["id"] for k in poster["kinds"]}
+    assert "neon-rojo" in opts["styles"] and "display" in opts["title_fonts"]
+    body = {"design_overrides": {"poster-pista": {"style": "neon-rojo", "title_font": "wide", "title_color": "#FF0000",
+                                                  "product_scale": 9, "product_shift": [0, 3], "hide": ["tagline", "<script>"],
+                                                  "elements": {"model": {"font": "/etc/passwd"}}},
+                                 "no-existe": {"style": "neon-rojo"}}}
+    d = client.put("/api/proyectos/m2", json=body).json()
+    ov = d["design_overrides"]
+    assert set(ov) == {"poster-pista"}
+    assert ov["poster-pista"] == {"style": "neon-rojo", "title_font": "wide", "title_color": "#FF0000",
+                                  "product_scale": 1.6, "product_shift": [0, 0.2], "hide": ["tagline"]}
+    d = client.put("/api/proyectos/m2", json={"design_overrides": {"poster-pista": {}}}).json()
+    assert d["design_overrides"] == {}                                            # "como la plantilla"

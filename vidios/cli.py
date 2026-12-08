@@ -390,8 +390,11 @@ def cmd_editar(a):
                           budget=getattr(a, "presupuesto_imagenes", None))
     finally:
         client.close()
-    if a.imagen.startswith("fondo-"):
-        render_designs(project, [a.imagen[len("fondo-"):]])
+    from .design import design_of_background
+
+    name = design_of_background(project, a.imagen)
+    if name:
+        render_designs(project, [name])
     print(f"✓ Listo: {take.get('file')}")
     if take.get("editable"):
         print(f"  Editable (PSD, SVG, editor.html): {take['editable']}")

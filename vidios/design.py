@@ -323,9 +323,15 @@ def _art_text(W: int, H: int, el: dict, text: str, font_path: str, start: int, c
                 size = int(size * min(grow, 1.25))
             else:
                 size = max(12, int(size * 0.94))
-        font, lines = ImageFont.truetype(font_path, size), [text]
-        l, t, r, b = font.getbbox(text)
-        lh, top_trim = b - t, t
+        one = ImageFont.truetype(font_path, size)
+        l, t, r, b = one.getbbox(text)
+        if (b - t) < bh * float(el.get("min_fill", 0.5)) and " " in text.strip():
+            # a long name would be tiny on one line: wrap it and fill the box height instead
+            font, lines, lh = fit_text(probe, text, font_path, bw, int(bh * 1.25), int(bh * 0.75), line_gap=0.98)
+            top_trim = font.getbbox(lines[0])[1]
+        else:
+            font, lines = one, [text]
+            lh, top_trim = b - t, t
     if marks:
         mark_font = ImageFont.truetype(named_font({}, "italic", True), font.size)
         mark_w = probe.textlength(marks + " ", font=mark_font)
@@ -337,10 +343,11 @@ def _art_text(W: int, H: int, el: dict, text: str, font_path: str, start: int, c
     accents = Image.new("L", (W, H), 0)
     gd, ad = ImageDraw.Draw(glyphs), ImageDraw.Draw(accents)
     placed, ty = [], y - top_trim
-    for ln in lines:
-        lw = probe.textlength(ln, font=font) + (probe.textlength(marks + " ", font=mark_font) if marks else 0)
+    for i, ln in enumerate(lines):
+        lead = marks and i == 0                      # "///" only before the first line
+        lw = probe.textlength(ln, font=font) + (probe.textlength(marks + " ", font=mark_font) if lead else 0)
         lx = x if align == "left" else x + bw - lw if align == "right" else x + (bw - lw) / 2
-        if marks:
+        if lead:
             ad.text((lx, ty), marks, font=mark_font, fill=255)
             lx += probe.textlength(marks + " ", font=mark_font)
         gd.text((lx, ty), ln, font=font, fill=255)
@@ -468,14 +475,47 @@ def _offer_box(W: int, H: int, el: dict, copy: dict, brand: dict, colors: dict, 
     return canvas.rotate(float(el.get("rotate", -3)), resample=Image.BICUBIC, center=(x + bw / 2, y + bh / 2))
 
 
-def _logo_row(W: int, H: int, el: dict, paths: list[str]):
+def _logo_luma(logo) -> float:
+    from PIL import ImageStat
+
+    a = logo.getchannel("A")
+    if not a.getbbox():
+        return 0.5
+    return _luminance(tuple(ImageStat.Stat(logo.convert("RGB"), a.point(lambda v: 255 if v > 128 else 0)).mean[:3]))
+
+
+def _plated(logo, behind, mode: str = "auto"):
+    """Put a soft plate behind a logo that wouldn't be readable on this part of the scene (white logo on a light
+    backdrop, black logo at night). mode: auto | always | never."""
+    from PIL import Image, ImageDraw, ImageStat
+
+    if mode == "never" or behind is None:
+        return logo
+    ll = _logo_luma(logo)
+    bl = _luminance(tuple(ImageStat.Stat(behind.convert("RGB")).mean[:3]))
+    if mode != "always" and (max(ll, bl) + 0.05) / (min(ll, bl) + 0.05) >= 2.2:
+        return logo
+    pad = max(6, int(logo.height * 0.22))
+    tone = (14, 15, 18, 225) if ll > 0.4 else (255, 255, 255, 235)
+    plate = Image.new("RGBA", (logo.width + 2 * pad, logo.height + 2 * pad), (0, 0, 0, 0))
+    ImageDraw.Draw(plate).rounded_rectangle((0, 0, plate.width - 1, plate.height - 1), radius=pad, fill=tone)
+    plate.alpha_composite(logo, (pad, pad))
+    return plate
+
+
+def _logo_row(W: int, H: int, el: dict, paths: list[str], behind=None):
     from PIL import Image
 
     x, y, bw, bh = (round(v * d) for v, d in zip(el["box"], (W, H, W, H)))
     logos = []
+    region = behind.crop((x, y, x + bw, y + bh)) if behind is not None else None
     for pth in paths:
         if pth and Path(pth).exists():
             im = Image.open(pth).convert("RGBA")
+            bb = im.getchannel("A").getbbox()
+            im = im.crop(bb) if bb else im
+            im.thumbnail((bw, bh), Image.LANCZOS)
+            im = _plated(im, region, el.get("plate", "auto"))
             im.thumbnail((bw, bh), Image.LANCZOS)
             logos.append(im)
     if not logos:
@@ -491,10 +531,23 @@ def _logo_row(W: int, H: int, el: dict, paths: list[str]):
     return canvas
 
 
-def _line(W: int, H: int, el: dict, colors: dict):
+def _line(W: int, H: int, el: dict, colors: dict, anchors: dict | None = None):
     from PIL import Image, ImageDraw
 
-    pts = [(px * W, py * H) for px, py in el.get("points") or []]
+    anchors = anchors or {}
+    if el.get("from"):
+        src, dst = anchors.get(el["from"]), anchors.get(el.get("to", "product"))
+        if not src or not dst:
+            return None                               # no price (or no product): no pointer floating in the air
+        sx = (src[0] + src[2]) / 2
+        sy = src[3] + H * 0.012
+        ex = min(max(sx, dst[0] + (dst[2] - dst[0]) * 0.1), dst[0] + (dst[2] - dst[0]) * 0.9)
+        ey = dst[1] + (dst[3] - dst[1]) * float(el.get("depth", 0.12))
+        if ey <= sy + H * 0.02:
+            return None
+        pts = [(sx, sy), (sx, ey)] if abs(ex - sx) < 2 else [(sx, sy), (sx, (sy + ey) / 2), (ex, ey)]
+    else:
+        pts = [(px * W, py * H) for px, py in el.get("points") or []]
     if len(pts) < 2:
         return None
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -542,12 +595,19 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             layers.append(lay)
 
     box = (template.get("background") or {}).get("product_box")
+    prod_layers: list = []
     if product is not None and box:
         prod_layers = compose(scene, Image.open(product).convert("RGBA"), box, comp_cfg,
                               (template.get("background") or {}).get("anchor", "bottom"))
         layers += prod_layers[1:]                       # skip compose's own "fondo"
 
     texts: list[dict] = []
+    anchors: dict = {}
+    if product is not None and box and prod_layers[-1].meta.get("rect"):
+        px_, py_, pw_, ph_ = prod_layers[-1].meta["rect"]
+        # the visible top of the product (its silhouette), so a pointer lands on it, not on empty air
+        alpha = prod_layers[-1].image.getchannel("A").getbbox() or (0, 0, pw_, ph_)
+        anchors["product"] = (px_ + alpha[0], py_ + alpha[1], px_ + alpha[2], py_ + alpha[3])
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     for idx, el in enumerate(template.get("elements", [])):
         kind = el["kind"]
@@ -560,9 +620,9 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             elif kind == "offer_box":
                 art = _offer_box(W, H, el, copy, brand, colors, probe)
             elif kind == "logos":
-                art = _logo_row(W, H, el, list(brand.get("partner_logos") or []))
+                art = _logo_row(W, H, el, list(brand.get("partner_logos") or []), flatten((W, H), layers))
             elif kind == "logo2":
-                art = _logo_row(W, H, {**el, "box": el["box"]}, [brand.get("logo2")])
+                art = _logo_row(W, H, {**el, "box": el["box"]}, [brand.get("logo2")], flatten((W, H), layers))
                 if art is not None and align != "left":       # right/center alignment for a single logo
                     bb = art.getchannel("A").getbbox()
                     shift = (x + bw - bb[2]) if align == "right" else (x + (bw - (bb[2] - bb[0])) // 2 - bb[0])
@@ -570,7 +630,7 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
                     moved.alpha_composite(art.crop(bb), (bb[0] + shift, bb[1]))
                     art = moved
             else:
-                art = _line(W, H, el, colors)
+                art = _line(W, H, el, colors, anchors)
             label = {"specs": "especificaciones", "offer_box": "financiamiento", "logos": "logos aliados",
                      "line": "línea", "logo2": "logo distribuidor"}[kind]
             lay = _art_layer(label, art, "logo" if kind in ("logos", "logo2") else "art")
@@ -588,6 +648,10 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             if not logo_path or not Path(logo_path).exists():
                 continue
             logo = Image.open(logo_path).convert("RGBA")
+            bb = logo.getchannel("A").getbbox()
+            logo = logo.crop(bb) if bb else logo
+            logo.thumbnail((bw, bh), Image.LANCZOS)
+            logo = _plated(logo, flatten((W, H), layers).crop((x, y, x + bw, y + bh)), el.get("plate", "auto"))
             logo.thumbnail((bw, bh), Image.LANCZOS)
             lx = x if align == "left" else x + bw - logo.width if align == "right" else x + (bw - logo.width) // 2
             layers.append(Layer("logo", logo, lx, y + (bh - logo.height) // 2, "logo"))
@@ -707,6 +771,8 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
         if bbox:
             layers.append(Layer(f"texto: {raw}"[:60], txt.crop(bbox), bbox[0], bbox[1], "text"))
         texts.append({**meta, "color": _hex(fg), "used_size": font.size, "placed": placed})
+        anchors[kind] = (min(p[0] for p in placed), placed[0][1],
+                         max(p[0] + probe.textlength(p[2], font=font) for p in placed), placed[-1][1] + lh)
 
     flat = flatten((W, H), layers)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -786,6 +852,103 @@ def resolve_slides(project: Project, state, copy: dict, slides: list[dict], clie
     return out
 
 
+TITLE_KINDS = ("model", "title")
+SCENE_FIELDS = ("style", "layout")          # changing these needs a new AI scene; moving the product does not
+
+
+def apply_design_overrides(tpl: dict, ov: dict | None) -> dict:
+    """Per-project tweaks without copying the template (project.yaml → design_overrides.<template>):
+
+        style: neon-rojo            # another scene (generates a new background; the old one is kept)
+        layout: "..."               # where the empty space goes in the scene (also a new background)
+        product_scale: 1.15         # bigger/smaller product (free: recomposed on the same scene)
+        product_shift: [0, -0.04]   # move it (fractions of width/height; free)
+        title_font: wide            # display | wide | italic | bold | regular | a .ttf path
+        title_color: accent         # any brand color role or #RRGGBB
+        hide: [tagline, logo2]      # element kinds to leave out
+        elements: {price: {color: accent}}   # any element setting, by kind
+    """
+    import copy as _copy
+
+    t = _copy.deepcopy(tpl)
+    ov = ov or {}
+    if ov.get("style"):
+        t["style_override"] = ov["style"]
+    bg = dict(t.get("background") or {})
+    if ov.get("layout"):
+        bg["layout"] = ov["layout"]
+    box = bg.get("product_box")
+    if box and (ov.get("product_scale") or ov.get("product_shift")):
+        x, y, w, h = box
+        k = max(0.4, min(2.0, float(ov.get("product_scale") or 1)))
+        dx, dy = (list(ov.get("product_shift") or [0, 0]) + [0, 0])[:2]
+        cx, bottom = x + w / 2, y + h                     # scale around the floor contact (bottom center)
+        w2, h2 = w * k, h * k
+        bg["product_box"] = [round(cx - w2 / 2 + float(dx), 4), round(bottom - h2 + float(dy), 4), round(w2, 4), round(h2, 4)]
+    t["background"] = bg
+    hide = set(ov.get("hide") or [])
+    patches = dict(ov.get("elements") or {})
+    for kind in TITLE_KINDS:
+        extra = {}
+        if ov.get("title_font"):
+            extra["font"] = ov["title_font"]
+        if ov.get("title_color"):
+            extra["color"] = ov["title_color"]
+        if extra:
+            patches[kind] = {**extra, **(patches.get(kind) or {})}
+
+    def patch(elements):
+        out = []
+        for el in elements or []:
+            if el.get("kind") in hide:
+                continue
+            p_ = patches.get(el.get("kind"))
+            el = {**el, **p_} if p_ else el
+            if el.get("effect") in ("none", None) and "effect" in el:
+                el.pop("effect")
+            out.append(el)
+        return out
+
+    t["elements"] = patch(t.get("elements"))
+    if t.get("slides"):
+        t["slides"] = [{**sl, "elements": patch(sl.get("elements"))} for sl in t["slides"]]
+    return t
+
+
+def design_overrides(project: Project, name: str) -> dict:
+    return dict((project.data.get("design_overrides") or {}).get(name) or {})
+
+
+def design_template(project: Project, name: str) -> dict:
+    """The template as this project sees it (its own YAML if it has one, plus design_overrides)."""
+    return apply_design_overrides(load_named("designs", name, project.dir), design_overrides(project, name))
+
+
+def background_id(project: Project, name: str) -> str:
+    """Image-job id of a design background. A scene change (style/layout) gets its own id, so the new scene is
+    generated while the old one stays available (switching back costs nothing)."""
+    import hashlib
+    import json as _json
+
+    ov = design_overrides(project, name)
+    key = {k: ov[k] for k in SCENE_FIELDS if ov.get(k)}
+    if not key:
+        return f"fondo-{name}"
+    return f"fondo-{name}-{hashlib.sha1(_json.dumps(key, sort_keys=True).encode()).hexdigest()[:6]}"
+
+
+def design_of_background(project: Project, image_id: str) -> str | None:
+    """'fondo-poster-pista' or its scene-specific id 'fondo-poster-pista-1a2b3c' → 'poster-pista'."""
+    if not image_id.startswith("fondo-"):
+        return None
+    from .images import all_design_names
+
+    for name in sorted(all_design_names(project), key=len, reverse=True):
+        if image_id in (f"fondo-{name}", background_id(project, name)):
+            return name
+    return None
+
+
 def render_designs(project: Project, names: list[str] | None = None, log=print, client=None) -> list[Path]:
     from .images import design_names, images_state, selected_image
 
@@ -807,8 +970,12 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
 
     out = []
     for name in names:
-        tpl = load_named("designs", name, project.dir)
-        take = selected_take(project, f"fondo-{name}")
+        tpl = design_template(project, name)
+        bid = background_id(project, name)
+        take = selected_take(project, bid)
+        if not take and bid != f"fondo-{name}":     # new scene not generated yet: keep using the previous one
+            bid = f"fondo-{name}"
+            take = selected_take(project, bid)
         product = None
         own = user_background(project, tpl)
         if own:
@@ -822,7 +989,7 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
 
             bg, product = project.dir / take["scene_file"], product_cutout(project)
         else:
-            bg = selected_image(project, f"fondo-{name}") or selected_image(project, "01-hero")
+            bg = selected_image(project, bid) or selected_image(project, "01-hero")
         if not bg:
             raise DesignError(f"No hay fondo para '{name}': corre primero 'imagenes' (o 'disenos', que lo genera)")
         if tpl.get("slides"):

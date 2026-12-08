@@ -118,13 +118,32 @@ def _group(name: str, tpl: dict | None = None) -> str:
     return "Redes"
 
 
+KIND_LABELS = {"logo": "Tu logo", "logo2": "Segundo logo", "logos": "Logos de financieras", "brand": "Nombre de marca",
+               "title": "Título / frase", "model": "Modelo", "subtitle": "Subtítulo", "cta": "Botón",
+               "price": "Precio", "price_before": "Precio antes", "price_label": "Etiqueta del precio",
+               "discount": "Sello de descuento", "tag": "Etiqueta", "deadline": "Vigencia", "tagline": "Frase corta",
+               "specs": "Especificaciones", "offer_box": "Sello de financiamiento", "legal": "Letra pequeña",
+               "footer": "Sucursales", "line": "Línea indicadora", "text": "Textos fijos"}
+
+
+def _kinds(tpl: dict) -> list[dict]:
+    seen = []
+    for el in list(tpl.get("elements") or []) + [e for sl in tpl.get("slides") or [] for e in sl.get("elements") or []]:
+        k = el.get("kind")
+        if k and k not in [x["id"] for x in seen]:
+            seen.append({"id": k, "label": KIND_LABELS.get(k, k)})
+    return seen
+
+
 def templates() -> list[dict]:
     out = []
     for name in sorted(cfg.list_named("designs")):
         tpl = cfg.load_named("designs", name)
         out.append({"id": name, "label": tpl.get("label", name), "size": tpl.get("size"),
                     "slides": len(tpl.get("slides") or []) or 1, "group": _group(name, tpl),
-                    "own_photo": bool((tpl.get("background") or {}).get("user_photo"))})
+                    "own_photo": bool((tpl.get("background") or {}).get("user_photo")),
+                    "style": tpl.get("style_override") or "", "kinds": _kinds(tpl),
+                    "has_product": bool((tpl.get("background") or {}).get("product_box"))})
     return out
 
 
@@ -137,7 +156,10 @@ def options() -> dict:
         return [{"id": k, "label": v.get("label", k), "usd": float(v.get("price_per_image_usd", 0)),
                  "verified": bool(v.get("verified"))} for k, v in models.items() if use in (v.get("uses") or [])]
 
-    return {"subjects": subjects, "templates": templates(),
+    styles = {k: cfg.load_named("styles", k).get("label", k) for k in cfg.list_named("styles")}
+    return {"subjects": subjects, "templates": templates(), "styles": styles,
+            "title_fonts": {"display": "Póster condensada (Anton)", "wide": "Ancha gruesa (Archivo Black)",
+                            "italic": "Itálica deportiva (Barlow)", "bold": "Limpia (Barlow Bold)"},
             "scene_models": pick("escena"), "photo_models": pick("foto"),
             "default_scene_model": settings.get("default_scene_model"),
             "default_photo_model": settings.get("default_image_model"),
@@ -187,7 +209,12 @@ def project_detail(name: str, variant: str | None = None) -> dict:
         def opt(f: Path) -> str | None:
             return _url(p, f) if f.exists() else None
 
-        designs.append({"id": png.stem, "png": _url(p, png), "jpg": opt(png.with_suffix(".jpg")),
+        from .design import background_id
+
+        base = next((n for n in sorted(cfg.list_named("designs", p.dir), key=len, reverse=True)
+                     if png.stem == n or re.fullmatch(rf"{re.escape(n)}-\d\d", png.stem)), png.stem)
+        designs.append({"id": png.stem, "template": base, "background": background_id(p, base),
+                        "png": _url(p, png), "jpg": opt(png.with_suffix(".jpg")),
                         "editor": opt(ed / "editor.html"), "psd": opt(ed / f"{png.stem}.psd"),
                         "svg": opt(ed / f"{png.stem}.svg")})
     images = []
@@ -204,6 +231,7 @@ def project_detail(name: str, variant: str | None = None) -> dict:
             "noun": prompts.noun_of(p), "photos": [_url(p, r) for r in p.references],
             "brand": p.data.get("brand") or {}, "copy": p.data.get("copy") or {},
             "assets": {k: _url(p, f) for k, f in _brand_files(p).items()},
+            "design_overrides": p.data.get("design_overrides") or {},
             "spent": round(state.spent, 4), "designs": designs, "images": images}
 
 
@@ -253,8 +281,44 @@ def save_project(name: str, body: dict) -> dict:
         copy["slides"] = [{"title": str(s.get("title", "")).strip(), "subtitle": str(s.get("subtitle", "")).strip()}
                           for s in given_copy["slides"] or [] if isinstance(s, dict)]
     data["copy"] = copy
+    if "design_overrides" in body:
+        data["design_overrides"] = _clean_overrides(body.get("design_overrides") or {}, data.get("design_overrides") or {})
     _write_project(pdir, data, HEADER)
     return project_detail(name)
+
+
+def _clean_overrides(given: dict, current: dict) -> dict:
+    """Only known, safe settings get into project.yaml (the page can't write arbitrary template keys)."""
+    styles, designs = set(cfg.list_named("styles")), set(cfg.list_named("designs"))
+    out = {k: v for k, v in current.items() if k in designs}
+    for name, ov in given.items():
+        if name not in designs or not isinstance(ov, dict):
+            continue
+        clean: dict = {}
+        if ov.get("style") in styles:
+            clean["style"] = ov["style"]
+        if ov.get("title_font") in ("display", "wide", "italic", "bold", "regular"):
+            clean["title_font"] = ov["title_font"]
+        tc = ov.get("title_color")
+        if tc in ("text", "accent", "primary", "dark", "muted") or _is_hex(tc):
+            clean["title_color"] = tc
+        try:
+            scale = float(ov.get("product_scale") or 1)
+            if abs(scale - 1) > 0.005:
+                clean["product_scale"] = round(min(1.6, max(0.6, scale)), 3)
+            dy = float((ov.get("product_shift") or [0, 0])[1])
+            if abs(dy) > 0.001:
+                clean["product_shift"] = [0, round(min(0.2, max(-0.2, dy)), 3)]
+        except (TypeError, ValueError, IndexError):
+            pass
+        hide = [k for k in ov.get("hide") or [] if isinstance(k, str) and k in KIND_LABELS]
+        if hide:
+            clean["hide"] = hide
+        if clean:
+            out[name] = clean
+        else:
+            out.pop(name, None)
+    return out
 
 
 def _check_templates(designs: list[str]) -> None:
@@ -315,7 +379,9 @@ def _has_background(p, design: str) -> bool:
 
     if user_background(p, cfg.load_named("designs", design, p.dir)):
         return True                                     # your own storefront photo
-    return bool(selected_image(p, f"fondo-{design}") or selected_image(p, "01-hero"))
+    from .design import background_id
+
+    return bool(selected_image(p, background_id(p, design)) or selected_image(p, "01-hero"))
 
 
 def job_retext(log, name: str, variant: str | None, designs: list[str]):
@@ -344,8 +410,11 @@ def job_edit(log, name: str, variant: str | None, image: str, instruction: str, 
         take = edit_image(p, client, image, instruction, log=log)
     finally:
         client.close()
-    if image.startswith("fondo-"):
-        render_designs(p, [image[len("fondo-"):]], log=log)
+    from .design import design_of_background
+
+    name = design_of_background(p, image)
+    if name:
+        render_designs(p, [name], log=log)
     return {"file": take.get("file")}
 
 

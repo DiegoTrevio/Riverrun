@@ -182,6 +182,20 @@ dialog h3{margin:0 0 8px}
   <div class="row" style="margin-top:12px"><button class="sec" id="editCancel">Cancelar</button><button id="editGo">Editar</button></div>
 </dialog>
 
+<dialog id="dTune">
+  <h3 id="tuneTitle">Ajustar formato</h3>
+  <p class="hint">Mover o escalar el producto y cambiar textos es gratis. Cambiar la escena genera un fondo nuevo (el anterior se guarda).</p>
+  <label for="tuStyle">Escena</label><select id="tuStyle"></select>
+  <div class="row"><div><label for="tuFont">Letra del título</label><select id="tuFont"></select></div>
+    <div><label for="tuColor">Color del título</label><select id="tuColor">
+      <option value="">La de la plantilla</option><option value="text">Blanco</option><option value="dark">Oscuro</option>
+      <option value="accent">Color de acento</option><option value="primary">Color principal</option></select></div></div>
+  <div id="tuProduct"><label for="tuScale">Tamaño del producto: <span id="tuScaleV"></span></label><input type="range" id="tuScale" min="60" max="160" step="5">
+    <label for="tuShift">Altura del producto: <span id="tuShiftV"></span></label><input type="range" id="tuShift" min="-20" max="20" step="1"></div>
+  <label>Mostrar</label><div id="tuKinds" style="display:grid;grid-template-columns:1fr 1fr;gap:4px"></div>
+  <div class="row" style="margin-top:14px"><button class="sec" id="tuReset">Como la plantilla</button><button class="sec" id="tuCancel">Cancelar</button><button id="tuSave">Guardar</button></div>
+</dialog>
+
 <dialog id="dConfirm">
   <h3>Confirmar gasto en Higgsfield</h3>
   <p id="confirmText"></p>
@@ -242,7 +256,9 @@ function renderFormats() {
       if (S.opts.default_templates.includes(t.id)) cb.checked = true;
       cb.addEventListener('change', onFormats);
       const size = t.size ? `${t.size[0]}×${t.size[1]}` : '';
-      wrap.append(el('label', {class: 'fmt'}, cb, el('b', {}, t.label), el('small', {}, t.slides > 1 ? `${t.slides} láminas · ${size}` : size)));
+      const gear = el('button', {class: 'sec', style: 'padding:6px 9px;font-size:12px;margin-left:8px', title: 'Ajustar este formato',
+        onclick: e => { e.preventDefault(); e.stopPropagation(); openTune(t); }}, 'Ajustar');
+      wrap.append(el('label', {class: 'fmt'}, cb, el('b', {}, t.label), el('small', {}, t.slides > 1 ? `${t.slides} láminas · ${size}` : size), gear));
     }
     box.append(wrap); }
   $('#fPhotos').addEventListener('change', onFormats);
@@ -396,7 +412,7 @@ function card(it) {
   if (it.editor) btns.append(el('a', {href: it.editor, target: '_blank', rel: 'noopener'}, 'Editor'));
   if (it.psd) btns.append(el('a', {href: it.psd, download: ''}, 'PSD'));
   if (it.svg) btns.append(el('a', {href: it.svg, download: ''}, 'SVG'));
-  const target = isDesign ? 'fondo-' + it.id.replace(/-\d\d$/, '') : it.id;
+  const target = isDesign ? (it.background || 'fondo-' + it.id.replace(/-\d\d$/, '')) : it.id;
   btns.append(el('button', {onclick: () => openEdit(target, label)}, 'Editar con palabras'));
   const meta = el('div', {class: 'meta'}, el('div', {class: 'name'}, label));
   if (it.faithful) meta.append(el('div', {class: 'tag'}, '✓ producto real (pixel exacto)'));
@@ -419,6 +435,46 @@ $('#checkBtn').addEventListener('click', async () => {
   catch (e) { toast(e.message); }
   setBusy(false);
 });
+
+let tuneT = null;
+function openTune(t) {
+  if (!S.project) { toast('Primero crea o elige un producto'); return; }
+  tuneT = t; const ov = (S.detail.design_overrides || {})[t.id] || {};
+  $('#tuneTitle').textContent = 'Ajustar: ' + t.label;
+  const st = $('#tuStyle'); st.innerHTML = '';
+  st.append(el('option', {value: ''}, 'La de la plantilla' + (t.style ? ` (${S.opts.styles[t.style] || t.style})` : '')));
+  for (const [k, v] of Object.entries(S.opts.styles)) st.append(el('option', {value: k}, v));
+  st.value = ov.style || '';
+  const f = $('#tuFont'); f.innerHTML = ''; f.append(el('option', {value: ''}, 'La de la plantilla'));
+  for (const [k, v] of Object.entries(S.opts.title_fonts)) f.append(el('option', {value: k}, v));
+  f.value = ov.title_font || ''; $('#tuColor').value = ['text', 'dark', 'accent', 'primary'].includes(ov.title_color) ? ov.title_color : '';
+  $('#tuProduct').style.display = t.has_product ? 'block' : 'none';
+  $('#tuScale').value = Math.round((ov.product_scale || 1) * 100); $('#tuShift').value = Math.round(((ov.product_shift || [0, 0])[1] || 0) * -100);
+  const showV = () => { $('#tuScaleV').textContent = $('#tuScale').value + '%'; const v = +$('#tuShift').value; $('#tuShiftV').textContent = v === 0 ? 'igual' : (v > 0 ? `+${v}% más arriba` : `${-v}% más abajo`); };
+  $('#tuScale').oninput = showV; $('#tuShift').oninput = showV; showV();
+  const box = $('#tuKinds'); box.innerHTML = ''; const hidden = new Set(ov.hide || []);
+  for (const k of t.kinds) { const cb = el('input', {type: 'checkbox', value: k.id}); cb.checked = !hidden.has(k.id);
+    box.append(el('label', {class: 'fmt', style: 'margin:0;padding:6px 8px;font-size:13px'}, cb, k.label)); }
+  $('#dTune').showModal();
+}
+async function saveTune(reset) {
+  const t = tuneT, ov = {};
+  if (!reset) {
+    if ($('#tuStyle').value) ov.style = $('#tuStyle').value;
+    if ($('#tuFont').value) ov.title_font = $('#tuFont').value;
+    if ($('#tuColor').value) ov.title_color = $('#tuColor').value;
+    ov.product_scale = +$('#tuScale').value / 100; ov.product_shift = [0, -(+$('#tuShift').value) / 100];
+    ov.hide = [...document.querySelectorAll('#tuKinds input')].filter(c => !c.checked).map(c => c.value);
+  }
+  const prevStyle = ((S.detail.design_overrides || {})[t.id] || {}).style || '';
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}`, jsonOpts('PUT', {...formBody(), design_overrides: {[t.id]: ov}}));
+    $('#dTune').close();
+    const cb = document.querySelector(`input.fmtcb[value="${t.id}"]`); if (cb) cb.checked = true;
+    if ((ov.style || '') !== prevStyle) { toast('Escena nueva: toca “Generar con Higgsfield” para crear su fondo'); estimate(); }
+    else { estimate(); runJob(`/api/proyectos/${enc(S.project)}/textos`, {plantillas: [t.id], variante: variant()}); }
+  } catch (e) { toast(e.message); }
+}
+$('#tuSave').onclick = () => saveTune(false); $('#tuReset').onclick = () => saveTune(true); $('#tuCancel').onclick = () => $('#dTune').close();
 
 let editTarget = null;
 function openEdit(target, label) { editTarget = target; $('#editText').value = '';
