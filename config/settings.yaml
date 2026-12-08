@@ -1,28 +1,28 @@
 # Configuración global de Vidios.
-# Todo lo de aquí se puede sobrescribir por proyecto en projects/<nombre>/project.yaml
+# Todo lo de aquí se puede sobrescribir por proyecto en projects/<nombre>/project.yaml (clave settings:)
 
 # Modelo de video que se usa si el proyecto no dice otro.
 default_model: seedance-2.5-ref
 
-# Cómo se citan las fotos de referencia dentro del prompt.
-# {n} se reemplaza por 1, 2, 3... en el orden en que se suben las fotos.
+# Cómo se citan las referencias dentro del prompt. {n} = 1, 2, 3… en el orden en que se envían.
 reference_syntax: "@Image{n}"
+video_reference_syntax: "@Video{n}"
 
 # Catálogo de modelos de video de Higgsfield.
-# Para agregar uno nuevo: búscalo en https://console.higgsfield.ai, copia su "path"
-# y describe aquí sus campos. No hace falta tocar código.
+# Para agregar uno nuevo: búscalo en https://console.higgsfield.ai, copia su "path" y describe sus campos.
 models:
   seedance-2.5-ref:
-    label: "Seedance 2.5 · referencia a video (recomendado para máxima fidelidad)"
+    label: "Seedance 2.5 · referencia a video (recomendado: fiel y el más barato por segundo)"
     path: bytedance/seedance-2.5/reference-to-video
-    refs_field: image_urls       # dónde van las fotos del vehículo
+    refs_field: image_urls       # fotos del vehículo
+    video_refs_field: video_urls # videos de referencia de movimiento / borrador aprobado
     max_refs: 30
+    max_video_refs: 10
     min_duration: 4
     max_duration: 30
     aspect_ratios: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"]
     resolutions: ["480p", "720p", "1080p"]
     prompt_max_chars: 4000
-    # Cómo se llaman los campos genéricos en este modelo:
     fields:
       duration: duration
       aspect_ratio: aspect_ratio
@@ -30,13 +30,15 @@ models:
       audio: generate_audio      # true/false
     defaults:
       bitrate_mode: high
-    price_per_second_usd: 0.0738 # aproximado, confirma en la consola
+    # USD por segundo de video generado, por resolución. Aproximados: Higgsfield publica $0.0738/s como
+    # tarifa mínima y en créditos 480p:720p:1080p ≈ 24:56:128. Confirma en la consola y ajusta.
+    price_per_second_usd: {480p: 0.0738, 720p: 0.172, 1080p: 0.394}
 
   kling-o3-ref:
-    label: "Kling O3 · referencia a video (alternativa)"
+    label: "Kling O3 · referencia a video (alternativa si Seedance deforma el vehículo)"
     path: kling-video/o3/image-reference
     refs_field: image_urls
-    first_frame_field: first_frame_url   # si generas fotograma clave, se usa como primer cuadro
+    first_frame_field: first_frame_url
     max_refs: 7
     min_duration: 3
     max_duration: 15
@@ -50,28 +52,55 @@ models:
     audio_values: ["on", "off"]
     defaults:
       mode: pro                          # std | pro | 4k
-    price_per_second_usd: 0.112          # aproximado, confirma en la consola
+    price_per_second_usd: 0.112          # aproximado (Kling 3.0 publicado); confirma en la consola
 
-# Paso opcional: generar primero un fotograma clave (imagen fija) por toma y
-# usarlo como guía extra del video. Sube la fidelidad, pero cuesta una imagen más por toma.
-# Pon aquí el path de un modelo de edición de imagen con referencias de tu consola
-# (por ejemplo un modelo "edit" de Nano Banana, Seedream o Soul).
+# Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio y takes.
+#   borrador: barato para explorar un vehículo/estilo nuevo (≈1/5 del costo de 1080p)
+#   final:    entrega estándar para Reels/TikTok
+#   hd:       1080p para clientes o tomas héroe
+tiers:
+  borrador: {resolution: 480p, audio: false, takes: 1}
+  final:    {resolution: 720p, audio: true, takes: 1}
+  hd:       {resolution: 1080p, audio: true, takes: 1}
+default_tier: final
+
+# Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
+# movimiento (video_urls) para que el resultado se parezca a lo que aprobaste. Requiere modelo con video_refs_field.
+use_draft_as_reference: true
+
+# Control de calidad automático con Claude: revisa cuadros de cada take contra tus fotos, califica fidelidad,
+# deformaciones y realismo; reintenta automáticamente las tomas que no pasan y elige el mejor take.
+qc:
+  enabled: true
+  model: claude-sonnet-5-5
+  min_score: 7           # 0-10; debajo de esto la toma se reintenta
+  max_retries: 2         # reintentos automáticos por toma (cada uno cuesta una generación)
+  frames: 4              # cuadros que se revisan por take
+
+# Tope de gasto en USD por proyecto y nivel (estimado con price_per_second_usd). Se detiene antes de pasarse.
+budget:
+  max_usd: 15
+
+# Paso opcional: fotograma clave (imagen fija) por toma antes del video.
 keyframes:
   enabled: false
-  model_path: ""          # <- copia el path desde console.higgsfield.ai
+  model_path: ""          # <- copia el path de un modelo de edición de imagen con referencias
   refs_field: image_urls
   fields:
     aspect_ratio: aspect_ratio
   defaults: {}
   price_per_image_usd: 0.04
 
-# Director con Claude (opcional): mira tus fotos y escribe una descripción
-# exacta del vehículo para el prompt. Necesita ANTHROPIC_API_KEY.
+# Director con Claude: mira tus fotos y escribe una descripción exacta del vehículo. Necesita ANTHROPIC_API_KEY.
 director:
   enabled: true
   model: claude-sonnet-5-5
 
-# Espera de cada generación
+# Fotos de referencia: se convierten automáticamente a JPEG (HEIC del iPhone, archivos enormes, etc.)
+references:
+  max_side_px: 2048
+  min_side_px: 512        # avisa si una foto es más chica que esto
+
 polling:
   every_seconds: 6
   timeout_seconds: 2400

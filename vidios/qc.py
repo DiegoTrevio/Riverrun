@@ -1,0 +1,98 @@
+"""Automatic quality control: Claude compares frames of a generated take against the reference photos.
+
+Scores vehicle fidelity, AI artifacts (morphing, extra wheels, melted geometry, text), realism and whether
+the shot does what was asked. Returns a fix hint that the pipeline appends to the prompt on retry.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .director import _image_block
+
+SYSTEM = (
+    "You are a strict quality-control reviewer for photorealistic AI-generated vehicle commercials. "
+    "You compare generated video frames against reference photos of the real vehicle. Be critical: a client "
+    "will reject any clip where the vehicle changes shape, color, wheels or details, or that looks like CGI."
+)
+
+INSTRUCTION = """The first {n_refs} image(s) are REFERENCE photos of the real vehicle: {description}
+The next {n_frames} image(s) are FRAMES sampled in order from one generated clip.
+The clip was supposed to show: {shot}
+
+Score each from 0 to 10 (10 = perfect):
+- vehicle_match: same vehicle as the references in every frame (body shape, proportions, color/finish, wheels, lights, details)
+- artifacts: absence of AI artifacts (10 = none; penalize morphing between frames, extra/missing/warped wheels, melted or bent geometry, garbled text or logos, duplicated objects, broken rider anatomy)
+- realism: looks like real footage from a cinema camera, plausible physics, lighting and motion blur
+- follows_shot: the action and camera match what the clip was supposed to show
+
+Reply with ONLY a JSON object:
+{{"vehicle_match": n, "artifacts": n, "realism": n, "follows_shot": n,
+  "problems": ["short description of each visible problem"],
+  "fix_hint": "one short English instruction to add to the video prompt that would fix the worst problem, or empty string"}}"""
+
+WEIGHTS = {"vehicle_match": 0.4, "artifacts": 0.3, "realism": 0.2, "follows_shot": 0.1}
+HARD_FLOORS = {"vehicle_match": 6, "artifacts": 5}
+
+
+def parse_json(text: str) -> dict:
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        raise ValueError(f"QC sin JSON: {text[:200]}")
+    return json.loads(match.group(0))
+
+
+def score(review: dict, min_score: float) -> dict:
+    """Combine sub-scores into one score and a pass/fail with hard floors on fidelity and artifacts."""
+    vals = {}
+    for k in WEIGHTS:
+        try:
+            vals[k] = max(0.0, min(10.0, float(review.get(k, 0))))
+        except (TypeError, ValueError):
+            vals[k] = 0.0
+    total = round(sum(vals[k] * w for k, w in WEIGHTS.items()), 1)
+    floors_ok = all(vals[k] >= v for k, v in HARD_FLOORS.items())
+    return {
+        **vals,
+        "score": total,
+        "passed": bool(total >= min_score and floors_ok),
+        "problems": [str(p) for p in (review.get("problems") or [])][:6],
+        "fix_hint": str(review.get("fix_hint") or "").strip(),
+    }
+
+
+def review_take(
+    frames: list[Path],
+    references: list[Path],
+    description: str,
+    shot_text: str,
+    model: str,
+    min_score: float = 7,
+    client: Any = None,
+    max_refs: int = 3,
+) -> dict:
+    if client is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise RuntimeError("ANTHROPIC_API_KEY no está definida")
+        import anthropic
+
+        client = anthropic.Anthropic()
+    refs = [b for b in (_image_block(p) for p in references[:max_refs]) if b]
+    frame_blocks = [b for b in (_image_block(p) for p in frames) if b]
+    if not refs or not frame_blocks:
+        raise RuntimeError("QC: no pude leer fotos de referencia o cuadros del video")
+    text = INSTRUCTION.format(
+        n_refs=len(refs), n_frames=len(frame_blocks), description=description or "(see photos)", shot=shot_text
+    )
+    msg = client.messages.create(
+        model=model,
+        max_tokens=500,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": [*refs, *frame_blocks, {"type": "text", "text": text}]}],
+    )
+    raw = "".join(getattr(b, "text", "") for b in msg.content)
+    return score(parse_json(raw), min_score)

@@ -20,10 +20,10 @@ model: seedance-2.5-ref           # o kling-o3-ref (ver config/settings.yaml)
 
 format:
   aspect_ratio: "9:16"            # 9:16 Reels/TikTok · 16:9 YouTube · 1:1 feed
-  resolution: 1080p
-  audio: true                     # sonido de motor generado por el modelo
+  # resolución y audio los decide el nivel: --calidad borrador (480p) | final (720p) | hd (1080p)
 
-takes: 2                          # 2 variaciones por toma; luego eliges la mejor con 'elegir'
+# takes: 2                        # descomenta para forzar 2 variaciones por toma en todos los niveles
+#                                 # (normalmente no hace falta: el control de calidad reintenta solo lo que falla)
 
 # Texto que se agrega a todas las tomas (en inglés funciona mejor)
 extra_prompt: ""

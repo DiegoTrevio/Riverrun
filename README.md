@@ -4,11 +4,19 @@ Comerciales cinematográficos **ultra realistas** de cualquier vehículo (moto, 
 **API de Higgsfield**. Le das 3–6 fotos de tu vehículo y te devuelve un comercial vertical tipo
 "Videos Cinematográficos IA": dron siguiendo un derrape, macro de la rueda, tracking lateral, detalle y toma heroica.
 
+Pensado para producir **barato, constante y casi sin errores**:
+
+- **Control de calidad automático**: Claude revisa cada toma contra tus fotos (¿es el mismo vehículo? ¿se deforma?
+  ¿ruedas de más? ¿parece CGI?) y le pone calificación. Solo las tomas que fallan se vuelven a generar, con una
+  corrección específica en el prompt. Al final se queda solo con el mejor take de cada toma.
+- **Paga solo lo necesario**: tienes tres niveles de calidad (borrador 480p, final 720p, hd 1080p), un tope de presupuesto
+  por proyecto y un registro de cada centavo. Si algo se corta, retoma sin volver a cobrar.
+- **Robusto**: convierte solo las fotos HEIC del iPhone o muy pesadas, reintenta cuando la API responde con error 429/5xx,
+  y si una toma falla las demás siguen. En modo lote, un proyecto con error no detiene a los otros.
+
 ```
-fotos del vehículo ─► Claude describe el vehículo exacto (opcional)
-                   ─► (opcional) fotograma clave por toma
-                   ─► Seedance 2.5 / Kling O3 por referencias (Higgsfield API, todas las tomas en paralelo)
-                   ─► ffmpeg: 9:16, transiciones, motor + música, texto ─► final.mp4
+fotos ─► preparar (HEIC→JPG) ─► Claude describe el vehículo ─► Seedance 2.5 por referencias (todas las tomas en paralelo)
+      ─► QC con Claude ─► reintento guiado de lo que falló ─► mejor take por toma ─► ffmpeg ─► final.mp4
 ```
 
 ## 1. Instalación (una vez)
@@ -22,75 +30,85 @@ cp .env.example .env                                    # y pega tus llaves
 
 También necesitas **ffmpeg** (`brew install ffmpeg` · `winget install ffmpeg`).
 
-Llaves:
-- **Higgsfield API**: en <https://console.higgsfield.ai>. Es un saldo en dólares **separado** de tu plan de higgsfield.ai (mínimo $5).
-- **Anthropic** (opcional): Claude mira tus fotos y escribe la descripción exacta del vehículo, que es lo que más fidelidad da.
+- **Higgsfield API** (<https://console.higgsfield.ai>): saldo en dólares **separado** de tu plan (mínimo $5).
+- **Anthropic** (<https://console.anthropic.com>): activa la descripción del vehículo y el control de calidad.
+  Sin esta llave todo funciona, pero sin revisión ni reintentos automáticos.
 
 ## 2. Hacer un video
 
 ```bash
 python -m vidios nuevo ducati --tipo moto --estilo noche-azul
 # copia 3-6 fotos a projects/ducati/refs/  (frente 3/4, lateral, trasera, rueda; buena luz, sin filtros)
-python -m vidios plan ducati --describir     # ve los prompts y el costo SIN gastar
-python -m vidios todo ducati                 # genera + monta -> projects/ducati/output/final.mp4
+python -m vidios plan ducati --describir     # prompts, costo por toma y comparación por calidad, SIN gastar
+python -m vidios todo ducati                 # genera (720p) + QC + reintentos + monta -> output/final_….mp4
 ```
 
-Otros comandos:
+### Receta recomendada (calidad máxima al menor costo)
+
+| Situación | Comando | Costo aprox. (5 tomas × 5 s) |
+|---|---|---|
+| Vehículo o estilo **ya probado** | `todo <p>` (final 720p + QC) | ~$4.30 + reintentos solo si algo falla |
+| Vehículo o estilo **nuevo** | `generar <p> --calidad borrador` → revisar → `todo <p>` | ~$1.85 borrador + ~$4.30 final |
+| Cliente / toma héroe | `todo <p> --calidad hd` | ~$9.85 |
+
+Cuando ya existe un borrador aprobado, la versión final lo usa como **referencia de movimiento**, así que sale
+parecida a lo que aprobaste en vez de ser una tirada nueva al azar.
+Los precios son estimados (ver `config/settings.yaml`); `plan` siempre te dice cuánto costaría antes de gastar.
+
+### Comandos
 
 | Comando | Qué hace |
 |---|---|
-| `opciones` | lista tipos de vehículo, estilos, tomas y modelos |
+| `opciones` | lista tipos de vehículo, estilos, tomas, modelos y calidades |
+| `plan <p> [--calidad X]` | prompts y costo sin gastar |
 | `generar <p> --tomas 01,03` | genera solo esas tomas |
-| `generar <p> --takes 3` | 3 variaciones por toma |
-| `generar <p> --tomas 02 --rehacer` | vuelve a generar una toma que no te gustó |
-| `estado <p>` | ver cada toma y take (★ = el que se usa) |
-| `elegir <p> 02 3` | usar el take 3 de la toma 02 |
-| `montar <p>` | rearmar el video final (gratis, no llama a la API) |
+| `generar <p> --tomas 02 --rehacer` | vuelve a generar una toma desde cero |
+| `generar <p> --presupuesto 5` | tope de gasto para esta corrida |
+| `generar <p> --sin-qc` | sin revisión automática (más barato, más riesgo) |
+| `estado <p>` | cada toma/take con su calificación de QC y el gasto (★ = el que se usa) |
+| `elegir <p> 02 3` | usar a mano el take 3 de la toma 02 |
+| `montar <p>` | rearma el video con la mejor calidad disponible por toma (gratis, no usa la API) |
+| `lote --todos` | genera y monta todos los proyectos que tengan fotos |
 
-Si se corta la conexión o cierras la terminal, **vuelve a correr el mismo comando**: retoma lo que estaba en proceso
-y no vuelve a cobrar lo que ya terminó.
+Si se corta la conexión, **vuelve a correr el mismo comando**: retoma lo que estaba en proceso y no recobra.
 
 ## 3. Personalizar (todo es YAML, sin tocar código)
 
 | Quiero… | Edita |
 |---|---|
 | Cambiar tomas, duración, quitar/agregar tomas, notas por toma | `shots:` en `projects/<p>/project.yaml` |
+| Copiar el movimiento de cámara de un clip que me gusta | `shots.<id>.video_refs: ["clips/referencia.mp4"]` |
 | Otro look (luz, lugar, cámara, color) | `config/styles/*.yaml` (copia uno y cámbialo) |
 | Un tipo de vehículo nuevo (cuatrimoto, camión, jet ski…) | `config/vehicles/*.yaml` |
-| Una estructura distinta de comercial | `config/shotlists/*.yaml` |
-| Otro modelo de Higgsfield | `models:` en `config/settings.yaml` (copia el path desde la consola) |
-| Formato 16:9, 1:1, 720p | `format:` en el proyecto |
+| Otra estructura de comercial | `config/shotlists/*.yaml` |
+| Qué tan estricto es el QC, cuántos reintentos | `qc:` en `config/settings.yaml` |
+| Tope de gasto | `budget.max_usd` |
+| Resoluciones / audio de cada calidad | `tiers:` |
+| Otro modelo de Higgsfield | `models:` (copia el path desde la consola) |
 | Música, título, texto final, transición | `edit:` en el proyecto |
 
-Un proyecto también puede traer sus propios `styles/`, `vehicles/` o `shotlists/` dentro de su carpeta.
 Mira `projects/ejemplo-moto/project.yaml`, que usa todas las opciones.
 
 ## 4. Reglas para que se vea 100 % real
 
-1. **Fotos de referencia buenas** = vehículo fiel. Varios ángulos, nítidas, luz pareja, sin gente ni texto encima.
-2. **Una acción + un movimiento de cámara por toma.** Tomas de 4–6 s. Para un comercial largo, haz más tomas, no tomas más largas.
-3. **Física, no adjetivos.** "Polvo que sale de la llanta trasera" funciona; "épico, cinematográfico" no hace nada.
-4. **Genera 2–3 takes** por toma y quédate con el mejor (`--takes 2` + `elegir`).
-5. Los logos y el texto se ponen en la edición, no se le piden al modelo.
-6. Si una toma deforma el vehículo: usa `extra:` en esa toma, simplifica la acción o prueba `model: kling-o3-ref`.
+1. **Fotos buenas = vehículo fiel.** Varios ángulos, nítidas, luz pareja, sin gente ni texto encima.
+2. **Una acción + un movimiento de cámara por toma**, de 4–6 s. Para un comercial más largo, agrega tomas.
+3. **Física, no adjetivos.** "Polvo que sale de la llanta trasera" funciona; "épico" no hace nada.
+4. Los logos y el texto se ponen en el montaje, no se le piden al modelo.
+5. Si una toma falla el QC varias veces: revisa `estado`, escribe un `extra:` en esa toma, simplifica la acción
+   o cambia esa toma a `model: kling-o3-ref`.
 
-## 5. Fotograma clave (opcional, más control)
+## 5. Fotograma clave (opcional)
 
-En `config/settings.yaml` → `keyframes.enabled: true` y pon en `model_path` un modelo de **edición de imagen con
-referencias** de tu consola de Higgsfield. Cada toma genera primero una imagen fija perfecta y luego la anima.
-Cuesta una imagen extra por toma.
-
-## Costos aproximados
-
-`plan` te da el estimado antes de gastar. Como referencia, 5 tomas de 5 s en Seedance 2.5 ≈ $1.85 USD por take.
-Los precios en `settings.yaml` son aproximados; confirma en la consola.
+`keyframes.enabled: true` y `model_path` con un modelo de edición de imagen con referencias de tu consola.
+Cada toma genera primero una imagen fija y luego la anima. Cuesta una imagen extra por toma.
 
 ## Desarrollo
 
 ```bash
-pip install -e ".[dev,director]" && pytest
+pip install -e ".[dev,director]" && pytest      # 23 pruebas: API simulada, QC simulado y ffmpeg real
 ```
 
-Estructura: `vidios/higgsfield.py` (cliente API: uploads, submit, polling, reintentos, idempotencia) ·
-`prompts.py` (constructor de prompts/payloads) · `pipeline.py` (orquestación y estado) · `director.py` (Claude) ·
-`assemble.py` (ffmpeg) · `cli.py`.
+`vidios/higgsfield.py` cliente API · `prompts.py` prompts/payloads · `pipeline.py` orquestación, QC, reintentos,
+presupuesto y estado · `qc.py` revisión con Claude · `media.py` fotos y cuadros · `director.py` descripción ·
+`assemble.py` ffmpeg · `cli.py`.

@@ -13,7 +13,18 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
 PROJECTS_DIR = ROOT / "projects"
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif", ".bmp", ".tif", ".tiff"}
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm"}
+
+
+def price_per_second(model: dict, resolution: str | None) -> float:
+    """price_per_second_usd may be a number or a {resolution: price} map."""
+    price = model.get("price_per_second_usd", 0)
+    if isinstance(price, dict):
+        if resolution in price:
+            return float(price[resolution])
+        return float(max(price.values())) if price else 0.0  # unknown resolution: assume the worst
+    return float(price or 0)
 
 
 class ConfigError(ValueError):
@@ -69,6 +80,7 @@ class Project:
     model_key: str
     model: dict
     references: list[Path] = field(default_factory=list)
+    tier: str = "final"
 
     @property
     def name(self) -> str:
@@ -83,8 +95,25 @@ class Project:
         return self.dir / "output"
 
     @property
+    def tier_cfg(self) -> dict:
+        return (self.settings.get("tiers") or {}).get(self.tier) or {}
+
+    @property
     def fmt(self) -> dict:
-        return {"aspect_ratio": "9:16", "resolution": "1080p", "audio": True, **(self.data.get("format") or {})}
+        """Output format: defaults <- project format <- quality tier (resolution/audio)."""
+        fmt = {"aspect_ratio": "9:16", "resolution": "720p", "audio": True, **(self.data.get("format") or {})}
+        for key in ("resolution", "audio", "aspect_ratio"):
+            if key in self.tier_cfg:
+                fmt[key] = self.tier_cfg[key]
+        return fmt
+
+    @property
+    def takes(self) -> int:
+        return int(self.data.get("takes") or self.tier_cfg.get("takes") or 1)
+
+    @property
+    def price_per_second(self) -> float:
+        return price_per_second(self.model, self.fmt.get("resolution"))
 
     def shots(self) -> list[dict]:
         """Shot list with per-project overrides applied (and skipped shots removed)."""
@@ -126,7 +155,7 @@ def find_references(project_dir: Path, patterns: list[str]) -> list[Path]:
     return found
 
 
-def load_project(name_or_path: str) -> Project:
+def load_project(name_or_path: str, tier: str | None = None) -> Project:
     pdir = resolve_project_dir(name_or_path)
     pfile = pdir / "project.yaml"
     if not pfile.exists():
@@ -151,7 +180,13 @@ def load_project(name_or_path: str) -> Project:
 
     refs = find_references(pdir, vsec.get("references") or ["refs/*"])
 
+    tier = tier or data.get("tier") or settings.get("default_tier") or "final"
+    tiers = settings.get("tiers") or {}
+    if tiers and tier not in tiers:
+        raise ConfigError(f"Calidad '{tier}' no existe. Opciones: {', '.join(tiers)}")
+
     return Project(
+        tier=tier,
         dir=pdir,
         data=data,
         settings=settings,
@@ -200,8 +235,7 @@ def project_template(name: str, vtype: str, style: str, shotlist: str, model: st
         "style": style,
         "shotlist": shotlist,
         "model": model,
-        "format": {"aspect_ratio": "9:16", "resolution": "1080p", "audio": True},
-        "takes": 1,
+        "format": {"aspect_ratio": "9:16"},   # resolución/audio/takes los pone el nivel --calidad
         "extra_prompt": "",
         "shots": {},
         "edit": {

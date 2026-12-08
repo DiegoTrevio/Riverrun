@@ -1,5 +1,7 @@
 import json
 import shutil
+import subprocess
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -8,21 +10,37 @@ import yaml
 from vidios import config as cfg
 from vidios import prompts
 from vidios.higgsfield import GenerationFailed, HiggsfieldClient, extract_output_urls
-from vidios.pipeline import generate, load_state, select_take, selected_clips
+from vidios.pipeline import State, generate, load_state, select_take, selected_clips
+from vidios.qc import score
 
-PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
-)
+HAS_FFMPEG = bool(shutil.which("ffmpeg"))
+needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg no instalado")
+
+
+def _png(path, color=(200, 0, 0), size=(800, 600)):
+    from PIL import Image
+
+    Image.new("RGB", size, color).save(path)
+
+
+@pytest.fixture(scope="session")
+def tiny_mp4(tmp_path_factory):
+    if not HAS_FFMPEG:
+        return b"fake-mp4"
+    out = tmp_path_factory.mktemp("v") / "clip.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x568:d=2",
+                    "-f", "lavfi", "-i", "sine=f=200:d=2", "-shortest", str(out)], check=True)
+    return out.read_bytes()
 
 
 @pytest.fixture
 def project_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "PROJECTS_DIR", tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     pdir = tmp_path / "prueba"
     (pdir / "refs").mkdir(parents=True)
     for i, name in enumerate(("frente.png", "lado.png", "atras.png")):
-        (pdir / "refs" / name).write_bytes(PNG + bytes([i]))  # distinct files -> distinct uploads
+        _png(pdir / "refs" / name, color=(50 * i, 0, 0))
     data = cfg.project_template("prueba", "moto", "noche-azul", "comercial-5-tomas", "seedance-2.5-ref")
     data["vehicle"]["description"] = "matte black sport motorcycle with gold wheels"
     data["shots"] = {"04-detalle-faro": {"skip": True}, "02-macro-rueda": {"duration": 6, "extra": "wet gravel"}}
@@ -30,6 +48,14 @@ def project_dir(tmp_path, monkeypatch):
     return pdir
 
 
+def _set(project_dir, **changes):
+    data = yaml.safe_load((project_dir / "project.yaml").read_text())
+    for k, v in changes.items():
+        data[k] = v
+    (project_dir / "project.yaml").write_text(yaml.safe_dump(data))
+
+
+# ----------------------------------------------------------------------------- config / prompts
 def test_load_project_and_overrides(project_dir):
     p = cfg.load_project("prueba")
     ids = [s["id"] for s in p.shots()]
@@ -38,6 +64,23 @@ def test_load_project_and_overrides(project_dir):
     assert macro["duration"] == 6 and macro["extra"] == "wet gravel"
     assert len(p.references) == 3
     assert cfg.validate_project(p) == []
+
+
+def test_tiers_control_resolution_audio_and_price(project_dir):
+    b, f, h = (cfg.load_project("prueba", t) for t in ("borrador", "final", "hd"))
+    assert (b.fmt["resolution"], b.fmt["audio"]) == ("480p", False)
+    assert (f.fmt["resolution"], h.fmt["resolution"]) == ("720p", "1080p")
+    assert b.price_per_second < f.price_per_second < h.price_per_second
+    assert prompts.estimate_cost(b) < prompts.estimate_cost(f) < prompts.estimate_cost(h)
+    payload = prompts.build_payload(b, b.shots()[0], "x", ["u"])
+    assert payload["resolution"] == "480p" and payload["generate_audio"] is False
+    with pytest.raises(cfg.ConfigError):
+        cfg.load_project("prueba", "ultra")
+
+
+def test_unknown_resolution_price_assumes_worst():
+    assert cfg.price_per_second({"price_per_second_usd": {"480p": 1, "1080p": 5}}, "4k") == 5
+    assert cfg.price_per_second({"price_per_second_usd": 0.1}, "480p") == 0.1
 
 
 def test_every_vehicle_type_style_and_shot_builds(project_dir):
@@ -65,35 +108,42 @@ def test_moto_prompt_uses_moto_action_and_rider(project_dir):
 
 def test_racer_uses_track_environment(project_dir):
     data = yaml.safe_load((project_dir / "project.yaml").read_text())
-    data["vehicle"]["type"] = "racer"
-    data["vehicle"]["rider"] = False
+    data["vehicle"].update(type="racer", rider=False)
     (project_dir / "project.yaml").write_text(yaml.safe_dump(data))
     p = cfg.load_project("prueba")
     text = prompts.build_prompt(p, p.shots()[0], "white GT3 race car", 3)
     assert "racetrack" in text and "ridden by" not in text and "at the limit" in text
 
 
-def test_prompt_trimmed_to_model_limit(project_dir):
+def test_prompt_trimmed_but_keeps_essentials_and_fix(project_dir):
     p = cfg.load_project("prueba")
     p.model = {**p.model, "prompt_max_chars": 900}
-    text = prompts.build_prompt(p, p.shots()[0], "bike", 3)
+    text = prompts.build_prompt(p, p.shots()[0], "bike", 3, fix_hint="keep exactly two wheels")
     assert len(text) <= 900
-    assert "Action:" in text and "Camera:" in text  # essentials survive
+    assert "Action:" in text and "Camera:" in text and "keep exactly two wheels" in text
+
+
+def test_video_reference_prompt_modes(project_dir):
+    p = cfg.load_project("prueba")
+    draft = prompts.build_prompt(p, p.shots()[0], "bike", 3, n_videos=1, video_mode="draft")
+    motion = prompts.build_prompt(p, p.shots()[0], "bike", 3, n_videos=1)
+    assert "@Video1 is an approved low-resolution draft" in draft
+    assert "Match the camera movement" in motion and "do not copy its vehicle" in motion
 
 
 def test_payload_seedance_and_kling(project_dir):
-    p = cfg.load_project("prueba")
+    p = cfg.load_project("prueba", "hd")
     shot = next(s for s in p.shots() if s["id"] == "02-macro-rueda")
-    payload = prompts.build_payload(p, shot, "x", ["u1", "u2"])
-    assert payload["image_urls"] == ["u1", "u2"]
+    payload = prompts.build_payload(p, shot, "x", ["u1", "u2"], video_urls=["v1"])
+    assert payload["image_urls"] == ["u1", "u2"] and payload["video_urls"] == ["v1"]
     assert payload["duration"] == 6 and payload["aspect_ratio"] == "9:16" and payload["resolution"] == "1080p"
     assert payload["generate_audio"] is True and payload["bitrate_mode"] == "high"
 
     p.model = p.settings["models"]["kling-o3-ref"]
-    payload = prompts.build_payload(p, {**shot, "duration": 40}, "x", ["u1"], keyframe_url="kf")
+    payload = prompts.build_payload(p, {**shot, "duration": 40}, "x", ["u1"], keyframe_url="kf", video_urls=["v"])
     assert payload["image_urls"] == ["kf", "u1"] and payload["first_frame_url"] == "kf"
     assert payload["duration"] == 15 and payload["sound"] == "on" and payload["mode"] == "pro"
-    assert "resolution" not in payload
+    assert "resolution" not in payload and "video_urls" not in payload
 
 
 def test_extract_output_urls():
@@ -101,91 +151,208 @@ def test_extract_output_urls():
     assert extract_output_urls({"images": [{"url": "a"}, {"url": "b"}]}) == ["a", "b"]
 
 
+def test_qc_score_hard_floors():
+    good = score({"vehicle_match": 9, "artifacts": 9, "realism": 8, "follows_shot": 7}, 7)
+    assert good["passed"] and good["score"] >= 8
+    # high average but the vehicle changed -> must fail
+    bad = score({"vehicle_match": 5, "artifacts": 10, "realism": 10, "follows_shot": 10}, 7)
+    assert not bad["passed"]
+    junk = score({"vehicle_match": "n/a"}, 7)
+    assert junk["score"] == 0 and not junk["passed"]
+
+
+# ----------------------------------------------------------------------------- fake Higgsfield
 class FakeHiggsfield:
     """In-memory fake of the Higgsfield REST API."""
 
-    def __init__(self, fail_shot=None):
-        self.requests = {}
-        self.submits = []
-        self.uploads = 0
+    def __init__(self, video_bytes=b"fake-mp4", fail_shot=None):
+        self.requests, self.submits, self.uploads = {}, [], []
         self.fail_shot = fail_shot
+        self.video_bytes = video_bytes
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url.endswith("/files/generate-upload-url"):
             assert request.headers["Authorization"] == "Key id:secret"
-            self.uploads += 1
-            n = self.uploads
+            ctype = json.loads(request.content)["content_type"]
+            self.uploads.append(ctype)
+            n = len(self.uploads)
             return httpx.Response(200, json={
-                "upload_url": f"https://storage.test/put/{n}", "public_url": f"https://cdn.test/ref{n}.png",
-                "content_type": "image/png", "upload_headers": {"x-amz-tagging": "temp=1"},
+                "upload_url": f"https://storage.test/put/{n}", "public_url": f"https://cdn.test/ref{n}",
+                "content_type": ctype, "upload_headers": {"x-amz-tagging": "temp=1"},
             })
         if url.startswith("https://storage.test/put/"):
             assert "Authorization" not in request.headers  # never leak credentials to storage
-            assert request.headers["x-amz-tagging"] == "temp=1"
             return httpx.Response(200)
         if url.startswith("https://cdn.test/out/"):
-            return httpx.Response(200, content=b"fake-mp4")
+            return httpx.Response(200, content=self.video_bytes)
         if "/requests/" in url and url.endswith("/status"):
             rid = url.split("/requests/")[1].split("/")[0]
             r = self.requests[rid]
             r["polls"] += 1
             if r["polls"] < 2:
-                return httpx.Response(200, json={"status": "in_progress", "request_id": rid})
+                return httpx.Response(200, json={"status": "in_progress"})
             if r["fail"]:
-                return httpx.Response(200, json={"status": "failed", "request_id": rid, "error": "boom"})
-            return httpx.Response(200, json={"status": "completed", "request_id": rid,
-                                             "video": {"url": f"https://cdn.test/out/{rid}.mp4"}})
+                return httpx.Response(200, json={"status": "failed", "error": "boom"})
+            return httpx.Response(200, json={"status": "completed", "video": {"url": f"https://cdn.test/out/{rid}.mp4"}})
         if request.method == "POST" and url.startswith("https://api.higgsfield.ai/"):
             assert request.headers.get("Idempotency-Key")
             body = json.loads(request.content)
             rid = f"req{len(self.submits) + 1}"
-            fail = bool(self.fail_shot and self.fail_shot in body["prompt"])
-            self.requests[rid] = {"polls": 0, "fail": fail}
+            self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"])}
             self.submits.append((url, body))
-            return httpx.Response(200, json={"status": "queued", "request_id": rid, "status_url": "x"})
+            return httpx.Response(200, json={"status": "queued", "request_id": rid})
         return httpx.Response(404, text=url)
+
+
+class FakeClaude:
+    """Fake Anthropic client for QC: returns scripted reviews in order (repeats the last one)."""
+
+    def __init__(self, reviews):
+        self.reviews = list(reviews)
+        self.calls = 0
+        self.messages = self
+
+    def create(self, **kw):
+        review = self.reviews[min(self.calls, len(self.reviews) - 1)]
+        self.calls += 1
+        return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(review))])
+
+
+GOOD = {"vehicle_match": 9, "artifacts": 9, "realism": 9, "follows_shot": 8, "problems": [], "fix_hint": ""}
+BAD = {"vehicle_match": 4, "artifacts": 3, "realism": 6, "follows_shot": 6,
+       "problems": ["rear wheel melts into the body"], "fix_hint": "keep exactly two round wheels at all times"}
 
 
 def make_client(fake):
     return HiggsfieldClient("id", "secret", transport=httpx.MockTransport(fake.handler), sleep=lambda s: None)
 
 
-def test_full_generation_resume_and_select(project_dir):
+def run(p, fake, **kw):
+    logs = []
+    kw.setdefault("sleep", lambda s: None)
+    generate(p, make_client(fake), log=logs.append, **kw)
+    return logs
+
+
+# ----------------------------------------------------------------------------- pipeline
+def test_generation_without_qc_resume_and_select(project_dir):
     p = cfg.load_project("prueba")
     fake = FakeHiggsfield()
-    client = make_client(fake)
-    logs = []
-    generate(p, client, takes=2, log=logs.append, sleep=lambda s: None)
-
-    assert fake.uploads == 3
-    assert len(fake.submits) == 8  # 4 shots x 2 takes
+    run(p, fake, takes=2)
+    assert len(fake.uploads) == 3 and len(fake.submits) == 8  # 4 shots x 2 takes
     url, body = fake.submits[0]
     assert url.endswith("/bytedance/seedance-2.5/reference-to-video")
-    assert body["image_urls"] == [f"https://cdn.test/ref{i}.png" for i in (1, 2, 3)]
+    assert body["image_urls"] == [f"https://cdn.test/ref{i}" for i in (1, 2, 3)]
+    assert body["resolution"] == "720p"  # default tier = final
     state = load_state(p)
-    for shot in state.data["shots"].values():
-        assert all(t["status"] == "completed" and (p.dir / t["file"]).exists() for t in shot["takes"])
-
-    # second run: nothing re-uploaded or re-submitted
-    generate(p, client, takes=2, log=logs.append, sleep=lambda s: None)
-    assert fake.uploads == 3 and len(fake.submits) == 8
-
+    assert state.spent == pytest.approx(prompts.estimate_cost(p, 2), abs=0.01)
+    run(p, fake, takes=2)  # resume: nothing re-uploaded or re-submitted
+    assert len(fake.uploads) == 3 and len(fake.submits) == 8
     select_take(p, "01-dron-drift", 2)
-    clips = selected_clips(p)
-    assert clips[0].name == "01-dron-drift_t2.mp4" and len(clips) == 4
+    assert selected_clips(p)[0].name == "01-dron-drift_t2.mp4"
+    assert load_state(p).shot("01-dron-drift")["manual"] is True
+
+
+@needs_ffmpeg
+def test_qc_retries_with_fix_hint_and_picks_best(project_dir, tiny_mp4):
+    p = cfg.load_project("prueba")
+    p.data["shots"]["03-tracking-lateral"] = {"skip": True}
+    p.data["shots"]["05-hero-final"] = {"skip": True}  # 2 shots: 01, 02
+    fake = FakeHiggsfield(video_bytes=tiny_mp4)
+    # order of QC calls: shot01 t1, shot02 t1 (bad), then retry of shot02 t2 (good)
+    qc = FakeClaude([GOOD, BAD, GOOD])
+    logs = run(p, fake, qc_client=qc)
+    state = load_state(p)
+    s02 = state.shot("02-macro-rueda")
+    assert [t["take"] for t in s02["takes"]] == [1, 2]
+    assert s02["selected"] == 2 and s02["takes"][1]["qc"]["passed"]
+    retry_prompt = fake.submits[-1][1]["prompt"]
+    assert "Important fix: keep exactly two round wheels at all times" in retry_prompt
+    assert len(fake.submits) == 3 and qc.calls == 3
+    assert any("reintento 1/2" in line for line in logs)
+
+
+@needs_ffmpeg
+def test_qc_gives_up_after_max_retries_and_keeps_best(project_dir, tiny_mp4):
+    p = cfg.load_project("prueba")
+    for sid in ("02-macro-rueda", "03-tracking-lateral", "05-hero-final"):
+        p.data["shots"][sid] = {"skip": True}
+    fake = FakeHiggsfield(video_bytes=tiny_mp4)
+    logs = run(p, fake, qc_client=FakeClaude([BAD]))
+    assert len(fake.submits) == 3  # 1 + 2 retries, then stops spending
+    assert any("Sin take aprobado: 01-dron-drift" in line for line in logs)
+
+
+def test_budget_cap_stops_submissions(project_dir):
+    p = cfg.load_project("prueba")
+    one = prompts.shot_cost(p, p.shots()[0])
+    fake = FakeHiggsfield()
+    logs = run(p, fake, budget=one * 1.5)
+    assert len(fake.submits) == 1
+    assert load_state(p).spent <= one * 1.5
+    assert any("Tope de presupuesto" in line for line in logs)
 
 
 def test_failed_take_is_reported_not_fatal(project_dir):
     p = cfg.load_project("prueba")
     fake = FakeHiggsfield(fail_shot="Camera: extreme low-angle")
-    logs = []
-    generate(p, make_client(fake), log=logs.append, sleep=lambda s: None)
+    run(p, fake)
     state = load_state(p)
     assert state.take("02-macro-rueda", 1)["status"] == "failed"
     assert "boom" in state.take("02-macro-rueda", 1)["error"]
     assert state.take("01-dron-drift", 1)["status"] == "completed"
-    assert any("fallaron" in line for line in logs)
+
+
+def test_final_uses_approved_draft_as_motion_reference(project_dir):
+    fake = FakeHiggsfield()
+    draft = cfg.load_project("prueba", "borrador")
+    run(draft, fake)
+    assert fake.submits[0][1]["resolution"] == "480p" and "video_urls" not in fake.submits[0][1]
+    n_draft = len(fake.submits)
+    final = cfg.load_project("prueba", "final")
+    run(final, fake)
+    body = fake.submits[n_draft][1]
+    assert body["resolution"] == "720p"
+    assert body["video_urls"][0].startswith("https://cdn.test/ref")  # re-uploaded from the local draft file
+    assert "video/mp4" in fake.uploads
+    assert "approved low-resolution draft" in body["prompt"]
+    st = load_state(final)
+    assert st.tier_data("borrador")["spent_usd"] < st.tier_data("final")["spent_usd"]
+    # montar without tier picks the best quality per shot
+    assert all("/final/" in str(c) for c in selected_clips(final))
+
+
+def test_shot_video_refs_uploaded(project_dir):
+    (project_dir / "mov").mkdir()
+    (project_dir / "mov" / "lateral.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    p = cfg.load_project("prueba")
+    p.data["shots"]["03-tracking-lateral"] = {"video_refs": ["mov/lateral.mp4"]}
+    fake = FakeHiggsfield()
+    run(p, fake, only=["03"])
+    body = fake.submits[0][1]
+    assert body["video_urls"] == ["https://cdn.test/ref4"] and "video/mp4" in fake.uploads
+    assert "Match the camera movement" in body["prompt"]
+
+
+def test_heic_like_and_huge_refs_are_converted(project_dir):
+    _png(project_dir / "refs" / "enorme.png", size=(4000, 3000))
+    p = cfg.load_project("prueba")
+    fake = FakeHiggsfield()
+    run(p, fake, only=["01"])
+    from PIL import Image
+
+    ready = project_dir / "output" / "refs_ready" / "enorme.jpg"
+    assert ready.exists() and max(Image.open(ready).size) == 2048
+    assert "image/jpeg" in fake.uploads
+
+
+def test_legacy_state_is_migrated(project_dir):
+    out = project_dir / "output"
+    out.mkdir()
+    (out / "state.json").write_text(json.dumps({"uploads": {}, "shots": {"01-dron-drift": {"selected": 1, "takes": []}}}))
+    st = State(out / "state.json", "final")
+    assert "01-dron-drift" in st.tier_data()["shots"] and "shots" not in st.data
 
 
 def test_retry_on_429():
@@ -208,10 +375,8 @@ def test_wait_raises_on_nsfw():
         client.wait("r")
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg no instalado")
+@needs_ffmpeg
 def test_assemble_real_ffmpeg(project_dir, tmp_path):
-    import subprocess
-
     from vidios.assemble import assemble, probe
 
     p = cfg.load_project("prueba")

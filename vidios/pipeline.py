@@ -1,7 +1,11 @@
-"""Generation pipeline: uploads -> vehicle description -> (optional keyframes) -> video shots -> downloads.
+"""Generation pipeline.
 
-State lives in <project>/output/state.json so a run can be interrupted and resumed without paying twice:
-in-flight requests are re-polled instead of re-submitted, and finished takes are skipped.
+uploads -> vehicle description -> (optional keyframes) -> video takes -> download -> automatic QC
+-> guided retries for takes that fail QC -> automatic best-take selection.
+
+State lives in <project>/output/state.json, separated by quality tier (borrador / final / hd), so a run can be
+interrupted and resumed without paying twice: in-flight requests are re-polled instead of re-submitted,
+finished takes are skipped, and every submission is charged to a per-tier budget ledger.
 """
 
 from __future__ import annotations
@@ -12,26 +16,36 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import prompts
-from .config import Project
+from .config import VIDEO_EXTS, Project
 from .higgsfield import GenerationFailed, HiggsfieldClient, HiggsfieldError, extract_output_urls, file_sha256
 
 Log = Callable[[str], None]
-BAD = ("failed", "nsfw", "canceled", "cancelled")
+BAD = ("failed", "nsfw", "canceled", "cancelled", "error")
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+class BudgetExceeded(HiggsfieldError):
+    pass
+
+
+# ============================================================================ state
 class State:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, tier: str = "final"):
         self.path = path
-        self.data: dict = {"uploads": {}, "description": {}, "shots": {}}
+        self.tier = tier
+        self.data: dict = {"uploads": {}, "description": {}, "tiers": {}}
         if path.exists():
             self.data.update(json.loads(path.read_text(encoding="utf-8")))
+        if "shots" in self.data:  # migrate v0.1 layout (single tier at root)
+            legacy = self.data.pop("shots")
+            self.data.setdefault("tiers", {}).setdefault("final", {})["shots"] = legacy
+        self.data.setdefault("tiers", {})
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,11 +53,18 @@ class State:
         tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
 
-    def shot(self, sid: str) -> dict:
-        return self.data["shots"].setdefault(sid, {"selected": 1, "takes": []})
+    def tier_data(self, tier: str | None = None) -> dict:
+        t = self.data["tiers"].setdefault(tier or self.tier, {})
+        t.setdefault("shots", {})
+        t.setdefault("spent_usd", 0.0)
+        t.setdefault("ledger", [])
+        return t
 
-    def take(self, sid: str, n: int) -> dict | None:
-        return next((t for t in self.shot(sid)["takes"] if t["take"] == n), None)
+    def shot(self, sid: str, tier: str | None = None) -> dict:
+        return self.tier_data(tier)["shots"].setdefault(sid, {"selected": 1, "takes": []})
+
+    def take(self, sid: str, n: int, tier: str | None = None) -> dict | None:
+        return next((t for t in self.shot(sid, tier)["takes"] if t["take"] == n), None)
 
     def set_take(self, sid: str, n: int, **fields) -> dict:
         shot = self.shot(sid)
@@ -56,24 +77,100 @@ class State:
         self.save()
         return t
 
+    def charge(self, sid: str, n: int, usd: float, what: str = "video"):
+        td = self.tier_data()
+        td["spent_usd"] = round(float(td["spent_usd"]) + usd, 4)
+        td["ledger"].append({"shot": sid, "take": n, "usd": round(usd, 4), "what": what, "at": _now()})
+        self.save()
 
-def load_state(project: Project) -> State:
-    return State(project.output_dir / "state.json")
+    @property
+    def spent(self) -> float:
+        return float(self.tier_data()["spent_usd"])
 
 
-# --------------------------------------------------------------------------- steps
-def upload_references(project: Project, client: HiggsfieldClient, state: State, log: Log) -> list[str]:
-    urls = []
+def load_state(project: Project, tier: str | None = None) -> State:
+    return State(project.output_dir / "state.json", tier or project.tier)
+
+
+# ============================================================================ helpers
+def _budget_limit(project: Project, override: float | None) -> float:
+    if override is not None:
+        return float(override)
+    return float((project.settings.get("budget") or {}).get("max_usd", 1e9))
+
+
+def _check_budget(state: State, cost: float, limit: float):
+    if state.spent + cost > limit + 1e-9:
+        raise BudgetExceeded(
+            f"Tope de presupuesto: llevas ${state.spent:.2f} de ${limit:.2f} en '{state.tier}' y esta generación "
+            f"costaría ~${cost:.2f}. Sube budget.max_usd o usa --presupuesto."
+        )
+
+
+def _upload_cached(client: HiggsfieldClient, state: State, path: Path) -> str:
+    sha = file_sha256(path)
+    url = state.data["uploads"].get(sha)
+    if not url:
+        url = client.upload_file(path)
+        state.data["uploads"][sha] = url
+        state.save()
+    return url
+
+
+def upload_references(project: Project, client: HiggsfieldClient, state: State, log: Log) -> tuple[list[str], list[Path]]:
+    """Prepare (HEIC->JPEG, resize) and upload reference photos. Returns (urls, prepared local paths)."""
+    from .media import prepare_reference
+
+    rcfg = project.settings.get("references") or {}
+    urls, ready = [], []
     for path in project.references:
-        sha = file_sha256(path)
-        url = state.data["uploads"].get(sha)
-        if not url:
+        prepared, warnings = prepare_reference(
+            path, project.output_dir / "refs_ready", int(rcfg.get("max_side_px", 2048)), int(rcfg.get("min_side_px", 512))
+        )
+        for w in warnings:
+            log(f"  ⚠ {w}")
+        if file_sha256(prepared) not in state.data["uploads"]:
             log(f"  ↑ subiendo {path.name}")
-            url = client.upload_file(path)
-            state.data["uploads"][sha] = url
-            state.save()
-        urls.append(url)
+        urls.append(_upload_cached(client, state, prepared))
+        ready.append(prepared)
+    return urls, ready
+
+
+def shot_video_refs(project: Project, client: HiggsfieldClient, state: State, shot: dict) -> list[str]:
+    """Per-shot motion references (shots.<id>.video_refs): local clips or public URLs."""
+    refs = shot.get("video_refs") or []
+    if isinstance(refs, str):
+        refs = [refs]
+    urls = []
+    for ref in refs:
+        if str(ref).startswith(("http://", "https://")):
+            urls.append(str(ref))
+            continue
+        p = Path(ref) if Path(ref).is_absolute() else project.dir / ref
+        if not p.exists() or p.suffix.lower() not in VIDEO_EXTS:
+            raise HiggsfieldError(f"Toma {shot['id']}: referencia de video inválida {p}")
+        urls.append(_upload_cached(client, state, p))
     return urls
+
+
+def approved_draft_url(project: Project, state: State, sid: str, client: HiggsfieldClient | None = None) -> str | None:
+    if project.tier == "borrador" or not project.settings.get("use_draft_as_reference", True):
+        return None
+    if not project.model.get("video_refs_field"):
+        return None
+    if "borrador" not in (project.settings.get("tiers") or {}):
+        return None
+    shot = state.shot(sid, tier="borrador")
+    t = next((x for x in shot["takes"] if x["take"] == shot.get("selected") and x.get("url")), None)
+    if not t:
+        return None
+    qc = t.get("qc") or {}
+    if qc and not qc.get("passed") and not shot.get("manual"):
+        return None  # don't propagate a draft that failed QC unless you chose it yourself
+    local = project.dir / t["file"] if t.get("file") else None
+    if client is not None and local and local.exists():
+        return _upload_cached(client, state, local)  # output URLs can expire; our upload is fresh
+    return t["url"]
 
 
 def refs_fingerprint(project: Project) -> str:
@@ -83,7 +180,7 @@ def refs_fingerprint(project: Project) -> str:
     return h.hexdigest()[:16]
 
 
-def get_description(project: Project, state: State, log: Log, refresh: bool = False) -> str:
+def get_description(project: Project, state: State, log: Log, refresh: bool = False, ref_paths: list[Path] | None = None) -> str:
     manual = (project.vehicle.get("description") or "").strip()
     if manual:
         return manual
@@ -98,23 +195,20 @@ def get_description(project: Project, state: State, log: Log, refresh: bool = Fa
     from .director import describe_vehicle
 
     log("  🎬 Claude está describiendo el vehículo a partir de tus fotos…")
-    text = describe_vehicle(project.references, project.vehicle.get("noun", "vehicle"), director.get("model"))
+    text = describe_vehicle(ref_paths or project.references, project.vehicle.get("noun", "vehicle"), director.get("model"))
     state.data["description"] = {"refs_hash": fp, "text": text, "updated": _now()}
     state.save()
     log(f"  → {text}")
     return text
 
 
-def _idem_key(project: Project, sid: str, n: int, payload: dict, nonce: str = "") -> str:
+def _idem_key(project: Project, tier: str, sid: str, n: int, payload: dict, nonce: str = "") -> str:
     """Same inputs -> same key, so a crashed/retried submit is not charged twice."""
-    blob = json.dumps({"p": project.name, "s": sid, "t": n, "x": payload, "n": nonce}, sort_keys=True)
+    blob = json.dumps({"p": project.name, "q": tier, "s": sid, "t": n, "x": payload, "n": nonce}, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:40]
 
 
-def make_keyframe(
-    project: Project, client: HiggsfieldClient, state: State, shot: dict, n: int,
-    description: str, ref_urls: list[str], log: Log, redo: bool,
-) -> str | None:
+def make_keyframe(project, client, state, shot, n, description, ref_urls, log, redo, limit) -> str | None:
     kf = project.settings.get("keyframes") or {}
     if not kf.get("enabled"):
         return None
@@ -129,16 +223,17 @@ def make_keyframe(
     if fields.get("aspect_ratio"):
         payload[fields["aspect_ratio"]] = project.fmt["aspect_ratio"]
     payload.update(kf.get("defaults") or {})
+    cost = float(kf.get("price_per_image_usd", 0))
+    _check_budget(state, cost, limit)
     log(f"  🖼  fotograma clave {shot['id']} (take {n})")
     poll = project.settings.get("polling") or {}
-    sub = client.submit(kf["model_path"], payload, _idem_key(project, shot["id"] + ":kf", n, payload))
-    result = client.wait(
-        sub.request_id, timeout=poll.get("timeout_seconds", 2400), poll_every=poll.get("every_seconds", 6)
-    )
+    sub = client.submit(kf["model_path"], payload, _idem_key(project, project.tier, shot["id"] + ":kf", n, payload))
+    state.charge(shot["id"], n, cost, "keyframe")
+    result = client.wait(sub.request_id, timeout=poll.get("timeout_seconds", 2400), poll_every=poll.get("every_seconds", 6))
     urls = extract_output_urls(result)
     if not urls:
         raise HiggsfieldError(f"El fotograma clave no devolvió imagen: {result}")
-    dest = project.output_dir / "keyframes" / f"{shot['id']}_t{n}.png"
+    dest = project.output_dir / project.tier / "keyframes" / f"{shot['id']}_t{n}.png"
     client.download(urls[0], dest)
     state.set_take(shot["id"], n, keyframe_url=urls[0], keyframe_file=str(dest.relative_to(project.dir)))
     return urls[0]
@@ -151,6 +246,56 @@ def match_shots(project: Project, only: list[str] | None) -> list[dict]:
     return [s for s in shots if s["id"] in only or s["id"].split("-")[0] in only]
 
 
+def _qc_available(project: Project, qc_client: Any) -> bool:
+    qc = project.settings.get("qc") or {}
+    return bool(qc.get("enabled")) and (qc_client is not None or bool(os.getenv("ANTHROPIC_API_KEY")))
+
+
+def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, description: str,
+           ref_paths: list[Path], qc_client: Any, log: Log) -> dict | None:
+    from .media import extract_frames
+    from .qc import review_take
+
+    qc = project.settings.get("qc") or {}
+    t = state.take(sid, n) or {}
+    video = project.dir / t["file"]
+    try:
+        frames = extract_frames(video, project.output_dir / project.tier / "qc_frames", int(qc.get("frames", 4)))
+        shot_text = f"{prompts.pick_for_type(shot.get('action'), project.vehicle_type)}. Camera: " \
+                    f"{prompts.pick_for_type(shot.get('camera'), project.vehicle_type)}"
+        result = review_take(frames, ref_paths, description, shot_text, qc.get("model", "claude-sonnet-5-5"),
+                             float(qc.get("min_score", 7)), client=qc_client)
+    except Exception as exc:  # QC must never kill a run
+        log(f"  ⚠ QC no pudo revisar {sid} take {n}: {exc}")
+        return None
+    result["at"] = _now()
+    state.set_take(sid, n, qc=result)
+    mark = "✓" if result["passed"] else "✗"
+    probs = f" · {'; '.join(result['problems'][:2])}" if result["problems"] else ""
+    log(f"  {mark} QC {sid} take {n}: {result['score']}/10{probs}")
+    return result
+
+
+def best_take(shot_state: dict) -> dict | None:
+    done = [t for t in shot_state["takes"] if t.get("file")]
+    if not done:
+        return None
+    scored = [t for t in done if t.get("qc")]
+    if scored:
+        return max(scored, key=lambda t: (t["qc"].get("passed", False), t["qc"].get("score", 0)))
+    return done[0]
+
+
+def _shot_ok(shot_state: dict, qc_on: bool) -> bool:
+    done = [t for t in shot_state["takes"] if t.get("file")]
+    if not done:
+        return False
+    if not qc_on:
+        return True
+    return any((t.get("qc") or {}).get("passed") for t in done) or all(not t.get("qc") for t in done)
+
+
+# ============================================================================ main loop
 def generate(
     project: Project,
     client: HiggsfieldClient,
@@ -159,100 +304,210 @@ def generate(
     redo: bool = False,
     log: Log = print,
     sleep: Callable[[float], None] = time.sleep,
+    qc_client: Any = None,
+    budget: float | None = None,
+    max_retries: int | None = None,
 ) -> State:
     state = load_state(project)
-    takes = int(takes or project.data.get("takes", 1))
+    takes = int(takes or project.takes)
     poll = project.settings.get("polling") or {}
+    qc_cfg = project.settings.get("qc") or {}
+    qc_on = _qc_available(project, qc_client)
+    retries_allowed = int(qc_cfg.get("max_retries", 0) if max_retries is None else max_retries) if qc_on else 0
+    limit = _budget_limit(project, budget)
     shots = match_shots(project, only)
     if not shots:
         raise HiggsfieldError(f"Ninguna toma coincide con {only}")
 
-    log(f"▶ {project.name}: {len(shots)} tomas × {takes} take(s) con {project.model_key}")
-    ref_urls = upload_references(project, client, state, log)
-    description = get_description(project, state, log)
+    fmt = project.fmt
+    log(f"▶ {project.name} [{project.tier}: {fmt.get('resolution') or '-'}, audio {'sí' if fmt.get('audio') else 'no'}] "
+        f"{len(shots)} tomas × {takes} take(s) con {project.model_key} · tope ${limit:.2f} (gastado ${state.spent:.2f})")
+    if (qc_cfg.get("enabled")) and not qc_on:
+        log("  ⚠ control de calidad apagado: define ANTHROPIC_API_KEY para revisar y reintentar automáticamente")
+
+    ref_urls, ref_paths = upload_references(project, client, state, log)
+    description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = _now() if redo else ""
+    by_id = {s["id"]: s for s in shots}
 
-    # 1) submit everything that isn't done yet (Higgsfield renders them in parallel)
+    def submit(shot: dict, n: int, fix_hint: str = "") -> tuple[str, int, str] | None:
+        sid = shot["id"]
+        cost = prompts.shot_cost(project, shot)
+        _check_budget(state, cost, limit)
+        try:
+            keyframe_url = make_keyframe(project, client, state, shot, n, description, ref_urls, log, redo, limit)
+            draft = approved_draft_url(project, state, sid, client)
+            vids = [draft] if draft else shot_video_refs(project, client, state, shot)
+        except BudgetExceeded:
+            raise
+        except HiggsfieldError as exc:  # a broken input only sinks this shot, never the whole run
+            state.set_take(sid, n, status="error", error=str(exc), fix_hint=fix_hint)
+            log(f"  ✗ {sid} take {n}: {exc}")
+            return None
+        if vids and not project.model.get("video_refs_field"):
+            log(f"  ⚠ {project.model_key} no acepta referencias de video; se ignoran en {sid}")
+            vids = []
+        prompt = prompts.build_prompt(project, shot, description, len(ref_urls), has_keyframe=bool(keyframe_url),
+                                      n_videos=len(vids), video_mode="draft" if draft else "motion", fix_hint=fix_hint)
+        payload = prompts.build_payload(project, shot, prompt, ref_urls, keyframe_url, vids)
+        try:
+            sub = client.submit(project.model["path"], payload, _idem_key(project, project.tier, sid, n, payload, nonce))
+        except HiggsfieldError as exc:
+            state.set_take(sid, n, status="error", error=str(exc), prompt=prompt, fix_hint=fix_hint)
+            log(f"  ✗ no se pudo enviar {sid} take {n}: {exc}")
+            return None
+        state.charge(sid, n, cost)
+        state.set_take(sid, n, request_id=sub.request_id, status="queued", prompt=prompt, model=project.model_key,
+                       resolution=fmt.get("resolution"), file=None, url=None, error=None, qc=None, fix_hint=fix_hint,
+                       draft_ref=bool(draft))
+        log(f"  → enviado {sid} take {n}{' (con borrador aprobado)' if draft else ''}{' (corrigiendo)' if fix_hint else ''}")
+        return sid, n, sub.request_id
+
+    if redo:  # start these shots from scratch so old takes don't compete in auto-selection
+        for shot in shots:
+            state.tier_data()["shots"][shot["id"]] = {"selected": 1, "takes": []}
+        state.save()
+
+    # ---- round 0: base takes
     pending: list[tuple[str, int, str]] = []
-    for shot in shots:
-        for n in range(1, takes + 1):
-            t = state.take(shot["id"], n) or {}
-            if not redo and t.get("status") == "completed" and t.get("file"):
-                log(f"  ✓ {shot['id']} take {n} ya existe")
-                continue
-            if not redo and t.get("request_id") and t.get("status") not in ("completed", *BAD):
-                log(f"  ↻ retomando {shot['id']} take {n} ({t['request_id']})")
-                pending.append((shot["id"], n, t["request_id"]))
-                continue
-            keyframe_url = make_keyframe(project, client, state, shot, n, description, ref_urls, log, redo)
-            prompt = prompts.build_prompt(project, shot, description, len(ref_urls), has_keyframe=bool(keyframe_url))
-            payload = prompts.build_payload(project, shot, prompt, ref_urls, keyframe_url)
-            sub = client.submit(project.model["path"], payload, _idem_key(project, shot["id"], n, payload, nonce))
-            state.set_take(shot["id"], n, request_id=sub.request_id, status="queued", prompt=prompt,
-                           model=project.model_key, file=None, url=None, error=None)
-            log(f"  → enviado {shot['id']} take {n} ({sub.request_id})")
-            pending.append((shot["id"], n, sub.request_id))
+    try:
+        for shot in shots:
+            for n in range(1, takes + 1):
+                t = state.take(shot["id"], n) or {}
+                if not redo and t.get("status") == "completed" and t.get("file"):
+                    if qc_on and not t.get("qc") and (project.dir / t["file"]).exists():  # interrupted before QC
+                        run_qc(project, state, shot["id"], n, shot, description, ref_paths, qc_client, log)
+                    continue
+                if not redo and t.get("request_id") and t.get("status") not in ("completed", *BAD):
+                    log(f"  ↻ retomando {shot['id']} take {n}")
+                    pending.append((shot["id"], n, t["request_id"]))
+                    continue
+                job = submit(shot, n)
+                if job:
+                    pending.append(job)
+    except BudgetExceeded as exc:
+        log(f"  ⛔ {exc}")
 
-    # 2) poll all in-flight requests together
+    retries_used: dict[str, int] = {}
     deadline = time.monotonic() + float(poll.get("timeout_seconds", 2400))
     every = float(poll.get("every_seconds", 6))
-    failures = 0
-    while pending:
-        still = []
-        for sid, n, rid in pending:
-            data = client.status(rid)
-            st = str(data.get("status", "")).lower()
-            if st != (state.take(sid, n) or {}).get("status"):
-                state.set_take(sid, n, status=st)
-                log(f"  · {sid} take {n}: {st}")
-            if st == "completed":
-                urls = extract_output_urls(data)
-                if not urls:
-                    state.set_take(sid, n, status="failed", error="completado sin URL de video")
-                    failures += 1
-                    continue
-                dest = project.output_dir / "shots" / f"{sid}_t{n}.mp4"
-                client.download(urls[0], dest)
-                state.set_take(sid, n, url=urls[0], file=str(dest.relative_to(project.dir)))
-                log(f"  ✓ {sid} take {n} → {dest.relative_to(project.dir)}")
-            elif st in BAD:
-                err = str(GenerationFailed(rid, st, data))
-                state.set_take(sid, n, error=err)
-                log(f"  ✗ {err}")
-                failures += 1
-            else:
-                still.append((sid, n, rid))
-        pending = still
-        if pending:
-            if time.monotonic() > deadline:
-                raise HiggsfieldError(
-                    f"Timeout: {len(pending)} tomas siguen en proceso. Vuelve a correr 'generar' para retomarlas."
-                )
-            sleep(every)
 
-    if failures:
-        log(f"⚠ {failures} take(s) fallaron. Ajusta shots.<id>.extra y corre 'generar <proyecto> --tomas <id> --rehacer'.")
+    while True:
+        # ---- poll everything in flight
+        while pending:
+            still = []
+            for sid, n, rid in pending:
+                try:
+                    data = client.status(rid)
+                except HiggsfieldError as exc:
+                    log(f"  ⚠ estado de {sid} take {n} no disponible ({exc}); reintento")
+                    still.append((sid, n, rid))
+                    continue
+                st = str(data.get("status", "")).lower()
+                if st != (state.take(sid, n) or {}).get("status"):
+                    state.set_take(sid, n, status=st)
+                if st == "completed":
+                    urls = extract_output_urls(data)
+                    if not urls:
+                        state.set_take(sid, n, status="failed", error="completado sin URL de video")
+                        continue
+                    dest = project.output_dir / project.tier / "shots" / f"{sid}_t{n}.mp4"
+                    try:
+                        client.download(urls[0], dest)
+                    except HiggsfieldError as exc:
+                        state.set_take(sid, n, url=urls[0], error=f"descarga: {exc}")
+                        log(f"  ✗ {sid} take {n}: no se pudo descargar ({exc})")
+                        continue
+                    state.set_take(sid, n, url=urls[0], file=str(dest.relative_to(project.dir)))
+                    log(f"  ✓ {sid} take {n} listo")
+                    if qc_on:
+                        run_qc(project, state, sid, n, by_id[sid], description, ref_paths, qc_client, log)
+                elif st in BAD:
+                    err = str(GenerationFailed(rid, st, data))
+                    state.set_take(sid, n, error=err)
+                    log(f"  ✗ {err}")
+                else:
+                    still.append((sid, n, rid))
+            pending = still
+            if pending:
+                if time.monotonic() > deadline:
+                    raise HiggsfieldError(
+                        f"Timeout: {len(pending)} tomas siguen en proceso. Vuelve a correr el comando para retomarlas.")
+                sleep(every)
+
+        # ---- schedule guided retries for shots that still have no good take
+        retry_jobs = []
+        try:
+            for shot in shots:
+                sid = shot["id"]
+                ss = state.shot(sid)
+                if _shot_ok(ss, qc_on) or retries_used.get(sid, 0) >= retries_allowed:
+                    continue
+                failing = [t for t in ss["takes"] if t.get("qc")]
+                worst_fix = ""
+                if failing:
+                    last = max(failing, key=lambda t: t["take"])
+                    worst_fix = last["qc"].get("fix_hint", "")
+                prev_hint = next((t.get("fix_hint") for t in reversed(ss["takes"]) if t.get("fix_hint")), "")
+                # keep earlier fixes and add the newest one (deduplicated, bounded length)
+                hint = " ".join(dict.fromkeys(h for h in (prev_hint, worst_fix) if h))[-500:]
+                n_new = max((t["take"] for t in ss["takes"]), default=0) + 1
+                retries_used[sid] = retries_used.get(sid, 0) + 1
+                log(f"  ↺ reintento {retries_used[sid]}/{retries_allowed} de {sid}: {worst_fix or 'sin pista, nueva variación'}")
+                job = submit(shot, n_new, fix_hint=hint)
+                if job:
+                    retry_jobs.append(job)
+        except BudgetExceeded as exc:
+            log(f"  ⛔ {exc}")
+        if not retry_jobs:
+            break
+        pending = retry_jobs
+        deadline = time.monotonic() + float(poll.get("timeout_seconds", 2400))
+
+    # ---- choose best take per shot (unless you picked one by hand)
+    problems = []
+    for shot in shots:
+        ss = state.shot(shot["id"])
+        if ss.get("manual"):
+            continue
+        bt = best_take(ss)
+        if bt:
+            ss["selected"] = bt["take"]
+        if not _shot_ok(ss, qc_on):
+            problems.append(shot["id"])
+    state.save()
+
+    log(f"■ gastado en '{project.tier}': ${state.spent:.2f}")
+    if problems:
+        log(f"⚠ Sin take aprobado: {', '.join(problems)}. Revisa con 'estado', ajusta shots.<id>.extra o elige uno a mano.")
     return state
 
 
+# ============================================================================ selection / assembly input
 def select_take(project: Project, sid: str, n: int) -> None:
     state = load_state(project)
     t = state.take(sid, n)
     if not t or not t.get("file"):
-        raise HiggsfieldError(f"No existe un take {n} terminado para {sid}")
-    state.shot(sid)["selected"] = n
+        raise HiggsfieldError(f"No existe un take {n} terminado para {sid} en '{project.tier}'")
+    ss = state.shot(sid)
+    ss["selected"] = n
+    ss["manual"] = True
     state.save()
 
 
-def selected_clips(project: Project) -> list[Path]:
+def selected_clips(project: Project, tier: str | None = None) -> list[Path]:
+    """Selected take per shot. Without a tier, uses the best quality available for each shot."""
     state = load_state(project)
+    tiers = [tier] if tier else list(reversed(list((project.settings.get("tiers") or {"final": {}}).keys())))
     clips = []
     for shot in project.shots():
-        s = state.data["shots"].get(shot["id"])
-        if not s:
-            continue
-        done = [x for x in s["takes"] if x.get("file")]
-        t = next((x for x in done if x["take"] == s.get("selected", 1)), None) or (done[0] if done else None)
-        if t:
-            clips.append(project.dir / t["file"])
+        for tname in tiers:
+            ss = state.data["tiers"].get(tname, {}).get("shots", {}).get(shot["id"])
+            if not ss:
+                continue
+            done = [x for x in ss["takes"] if x.get("file") and (project.dir / x["file"]).exists()]
+            t = next((x for x in done if x["take"] == ss.get("selected", 1)), None) or (done[0] if done else None)
+            if t:
+                clips.append(project.dir / t["file"])
+                break
     return clips

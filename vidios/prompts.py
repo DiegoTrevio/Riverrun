@@ -46,7 +46,21 @@ def subject_line(project: Project, description: str) -> str:
     return line
 
 
-def build_prompt(project: Project, shot: dict, description: str, n_refs: int, has_keyframe: bool = False) -> str:
+def video_tags(project: Project, count: int) -> list[str]:
+    syntax = project.settings.get("video_reference_syntax", "@Video{n}")
+    return [syntax.format(n=i) for i in range(1, count + 1)]
+
+
+def build_prompt(
+    project: Project,
+    shot: dict,
+    description: str,
+    n_refs: int,
+    has_keyframe: bool = False,
+    n_videos: int = 0,
+    video_mode: str = "motion",   # "motion" = copy camera move of a reference clip; "draft" = re-render approved draft
+    fix_hint: str = "",
+) -> str:
     vtype = project.vehicle_type
     style = project.style
     settings = project.settings
@@ -61,6 +75,18 @@ def build_prompt(project: Project, shot: dict, description: str, n_refs: int, ha
     else:
         tags = reference_tags(project, n_refs)
         refs = f"Use {', '.join(tags)} as the exact visual reference for the vehicle; match it precisely."
+    if n_videos:
+        vt = ", ".join(video_tags(project, n_videos))
+        if video_mode == "draft":
+            refs += (
+                f" {vt} is an approved low-resolution draft of this exact shot: keep its camera movement, timing, "
+                "composition and action, and render it at full quality with finer detail."
+            )
+        else:
+            refs += (
+                f" Match the camera movement, framing and pacing of {vt}, but do not copy its vehicle, people, "
+                "text or logos."
+            )
 
     # (label, text, priority) — lower priority is dropped first if the prompt is too long for the model
     sections: list[tuple[str, str, int]] = [
@@ -79,6 +105,8 @@ def build_prompt(project: Project, shot: dict, description: str, n_refs: int, ha
     extra = _clean(f"{project.data.get('extra_prompt') or ''} {shot.get('extra') or ''}")
     if extra:
         sections.append(("Notes", extra, 8))
+    if fix_hint:
+        sections.append(("Important fix", _clean(fix_hint), 9))
     sections.append(("Constraints", _clean(settings.get("constraints")), 8))
 
     limit = int(project.model.get("prompt_max_chars", 4000))
@@ -100,7 +128,14 @@ def build_prompt(project: Project, shot: dict, description: str, n_refs: int, ha
     return prompt
 
 
-def build_payload(project: Project, shot: dict, prompt: str, ref_urls: list[str], keyframe_url: str | None = None) -> dict:
+def build_payload(
+    project: Project,
+    shot: dict,
+    prompt: str,
+    ref_urls: list[str],
+    keyframe_url: str | None = None,
+    video_urls: list[str] | None = None,
+) -> dict:
     m = project.model
     fields = m.get("fields") or {}
     fmt = project.fmt
@@ -110,6 +145,8 @@ def build_payload(project: Project, shot: dict, prompt: str, ref_urls: list[str]
     refs = refs[: int(m.get("max_refs", len(refs) or 1))]
     if refs:
         payload[m.get("refs_field", "image_urls")] = refs
+    if video_urls and m.get("video_refs_field"):
+        payload[m["video_refs_field"]] = list(video_urls)[: int(m.get("max_video_refs", len(video_urls)))]
     if keyframe_url and m.get("first_frame_field"):
         payload[m["first_frame_field"]] = keyframe_url
 
@@ -152,11 +189,18 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
     )
 
 
-def estimate_cost(project: Project, takes: int | None = None) -> float:
-    takes = takes or int(project.data.get("takes", 1))
-    price = float(project.model.get("price_per_second_usd", 0))
-    shots = project.shots()
-    total = sum(int(s.get("duration", 5)) for s in shots) * price * takes
+def shot_cost(project: Project, shot: dict) -> float:
+    m = project.model
+    d = int(shot.get("duration", 5))
+    d = max(int(m.get("min_duration", d)), min(int(m.get("max_duration", d)), d))
+    return d * project.price_per_second
+
+
+def estimate_cost(project: Project, takes: int | None = None, shots: list[dict] | None = None) -> float:
+    """Cost of one pass (no QC retries)."""
+    takes = takes or project.takes
+    shots = shots if shots is not None else project.shots()
+    total = sum(shot_cost(project, s) for s in shots) * takes
     kf = project.settings.get("keyframes") or {}
     if kf.get("enabled"):
         total += len(shots) * float(kf.get("price_per_image_usd", 0)) * takes

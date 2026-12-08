@@ -19,28 +19,42 @@ código, y que el vehículo salga idéntico a las fotos que da el usuario.
 - `vidios/prompts.py`: arma prompt (refs → sujeto → acción → cámara → lugar/luz → look → física → realismo →
   restricciones) y payload genérico mapeado por `settings.models.<m>.fields`. Recorta por prioridad si excede
   `prompt_max_chars`.
-- `vidios/pipeline.py`: orquesta; estado en `projects/<p>/output/state.json`; envía todas las tomas y luego
-  hace polling en conjunto; retomable sin recobrar.
+- `vidios/pipeline.py`: orquesta; estado en `projects/<p>/output/state.json` separado por nivel
+  (`tiers.borrador|final|hd`, con `spent_usd` y `ledger`); envía todas las tomas, polling en conjunto, QC de
+  cada take, reintentos guiados (`fix_hint` del QC → "Important fix:" en el prompt) hasta `qc.max_retries`,
+  selección automática del mejor take (respeta `manual` si el usuario eligió con `elegir`), tope
+  `budget.max_usd` (se cobra el estimado al enviar). En final/hd usa el borrador aprobado como `video_urls`.
+- `vidios/qc.py`: Claude compara cuadros vs fotos → vehicle_match/artifacts/realism/follows_shot, pisos duros en
+  fidelidad (≥6) y artefactos (≥5). Un error de QC nunca detiene la corrida.
+- `vidios/media.py`: HEIC/enormes → JPEG (`refs_ready/`), extracción de cuadros para QC.
 - `vidios/director.py`: Claude (visión) → descripción exacta del vehículo, cacheada por hash de fotos.
 - `vidios/assemble.py`: ffmpeg (normaliza tamaño/fps/audio, xfade, música, texto con `textfile`).
-- `vidios/cli.py`: comandos en español `nuevo, opciones, plan, generar, estado, elegir, montar, todo`.
+- `vidios/cli.py`: comandos en español `nuevo, opciones, plan, generar, estado, elegir, montar, todo, lote`;
+  flags `--calidad borrador|final|hd`, `--presupuesto`, `--sin-qc`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
 ## Comandos
 ```bash
 pip install -e ".[dev,director]"
-pytest                                  # 12 pruebas, API simulada + ffmpeg real
+pytest                                  # 23 pruebas, API y QC simulados + ffmpeg real
 python -m vidios plan ejemplo-moto      # ver prompts/costo sin gastar
-python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET en .env
+python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
 ```
+
+Costos (Higgsfield, aprox.): Seedance 2.5 publica $0.0738/s como tarifa mínima; en créditos 480p:720p:1080p ≈
+24:56:128, de ahí `price_per_second_usd` por resolución. Seedance 2.0 cuesta ~$0.93/s en la API: no usarlo.
+Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $9.85 hd por pasada.
 
 ## Pendiente / sin verificar (prioridad)
 1. **Nunca se ha corrido contra la API real.** Primera corrida: 1 toma, 1 take (`generar <p> --tomas 01 --takes 1`)
    y revisar la respuesta real. Si un campo no coincide, corregir en `config/settings.yaml` (no en código).
 2. La sintaxis `@Image1` en el prompt de Seedance 2.5 en Higgsfield no está documentada; es `reference_syntax`
    en settings. Confirmar en el API Playground de la consola.
-3. Los precios en `price_per_second_usd` son aproximados.
+3. Los precios en `price_per_second_usd` son aproximados: después de la primera corrida real, compara el saldo
+   descontado en la consola con `ledger` de state.json y ajusta.
+3b. Calibrar el QC con videos reales: si rechaza tomas buenas o aprueba malas, ajustar `qc.min_score` y los
+   pisos en `qc.py` (`HARD_FLOORS`). Verificar que la URL de un borrador (`video.url`) sea aceptada como `video_urls`.
 4. `keyframes.model_path` está vacío: falta el path de un modelo de edición de imagen con referencias de la consola.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield
    (`https://mcp.higgsfield.ai/mcp`, créditos del plan, sin API key); integración con Viralize para publicar.
