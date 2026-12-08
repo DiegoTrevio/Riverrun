@@ -110,3 +110,46 @@ def describe_vehicle(references: list[Path], noun: str, model: str) -> str:
     )
     text = "".join(getattr(b, "text", "") for b in msg.content).strip().strip("'\"")
     return " ".join(text.split())
+
+
+LANG_NAMES = {"es": "Spanish (Mexico)", "en": "English", "pt": "Portuguese (Brazil)", "fr": "French"}
+
+COPY = """Write short advertising copy in {language} for this product: {description} ({noun}){brand}.
+Rules: title max 6 words, punchy and premium; subtitle max 14 words with one concrete benefit; cta max 3 words.
+No emojis, no hashtags, no quotes, no prices, no invented claims (no "the best", no numbers you don't know).
+Reply with ONLY JSON: {{"title": "...", "subtitle": "...", "cta": "..."}}"""
+
+FALLBACK_COPY = {
+    "es": {"title": "Diseñado para destacar", "subtitle": "Calidad que se nota en cada detalle.", "cta": "Compra ahora"},
+    "en": {"title": "Made to stand out", "subtitle": "Quality you can see in every detail.", "cta": "Shop now"},
+}
+
+
+def write_copy(description: str, noun: str, language: str = "es", model: str = "claude-sonnet-5-5",
+               brand_name: str = "", client=None) -> dict:
+    """Headline / subtitle / CTA for designs. Falls back to neutral copy when Claude is unavailable."""
+    import json
+    import re
+
+    fallback = dict(FALLBACK_COPY.get(language, FALLBACK_COPY["es"]))
+    if client is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            return fallback
+        import anthropic
+
+        client = anthropic.Anthropic()
+    prompt = COPY.format(language=LANG_NAMES.get(language, language), description=description or noun, noun=noun,
+                         brand=f", brand {brand_name}" if brand_name else "")
+    try:
+        msg = client.messages.create(model=model, max_tokens=200,
+                                     messages=[{"role": "user", "content": prompt}])
+        raw = "".join(getattr(b, "text", "") for b in msg.content)
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+    except Exception:
+        return fallback
+    out = {}
+    for key, limit in (("title", 6), ("subtitle", 14), ("cta", 3)):
+        words = " ".join(str(data.get(key) or "").split()).strip("'\"").split()
+        out[key] = " ".join(words[:limit]) if words else fallback[key]
+    return out

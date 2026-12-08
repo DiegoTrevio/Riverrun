@@ -287,6 +287,20 @@ def project_template(
             "title": "",
             "outro_text": "",
         },
+        # Diseños (post/historia/banner): el texto se compone con tipografía real, nunca lo escribe la IA.
+        "brand": {
+            "name": "",          # aparece en el post de feed
+            "logo": "",          # p. ej. logo.png (PNG con fondo transparente, dentro de la carpeta del proyecto)
+            "colors": {"primary": "#FFFFFF", "on_primary": "#0B0B0C", "text": "#FFFFFF", "muted": "#D5D9DF"},
+            "font": "",          # .ttf/.otf de tu marca (opcional)
+        },
+        "copy": {                # vacío = Claude lo escribe a partir de tu producto
+            "title": "",
+            "subtitle": "",
+            "cta": "",
+            "price": "",         # p. ej. "$1,299 MXN" (nunca se inventa)
+            "language": "es",
+        },
     }
     if variants:
         data["variants"] = variants

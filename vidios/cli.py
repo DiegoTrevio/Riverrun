@@ -9,7 +9,9 @@
   elegir    escoge a mano qué take usar para una toma
   montar    arma el video final con ffmpeg
   todo      generar + montar
-  campana   todo, para cada variante del proyecto (varios comerciales distintos del mismo producto)
+  campana   cada variante: comercial + fotos de producto + diseños (elige con --que videos,imagenes,disenos)
+  imagenes  fotos de producto con IA adaptadas al producto (héroe, detalle, lifestyle, interacción, cenital, catálogo)
+  disenos   post / historia / banner con texto exacto sobre fondos generados con espacio libre
   lote      campaña de varios proyectos seguidos
 """
 
@@ -249,6 +251,19 @@ def cmd_plan(a):
     print("Comparación por calidad: " + " · ".join(
         f"{t} ~${prompts.estimate_cost(load_project(a.proyecto, t, project.variant)):.2f}"
         for t in (project.settings.get("tiers") or {})))
+    try:
+        from .images import design_names, image_jobs
+
+        model_key, model_cfg = prompts.image_model(project)
+        n_set, n_bg = len(image_jobs(project, designs=[])), len(design_names(project))
+        verified = "" if model_cfg.get("verified") else " (path sin verificar en consola)"
+        print(f"Imágenes: {n_set} fotos + {n_bg} fondos de diseño con {model_key}{verified} · "
+              f"~${prompts.image_cost(model_cfg, n_set + n_bg):.2f} USD")
+        if a.payload and n_set:
+            first = image_jobs(project, designs=[])[0]
+            print(f"  ej. {first['id']}: {prompts.build_image_prompt(project, first, description, n, model_cfg=model_cfg)}")
+    except ConfigError as exc:
+        print(f"Imágenes: {exc}")
     if problems:
         print("\n⚠ Revisa antes de generar:")
         for p in problems:
@@ -288,27 +303,101 @@ def cmd_generar(a, then_assemble: bool = False):
         _assemble(project, a.calidad)
 
 
+ALL_OUTPUTS = ("videos", "imagenes", "disenos")
+
+
+def _outputs(a, project=None) -> list[str]:
+    raw = getattr(a, "que", None)
+    if raw:
+        outs = [o.strip().lower().replace("ñ", "n") for o in raw.split(",") if o.strip()]
+    else:
+        outs = list(((project.settings if project else load_yaml(CONFIG_DIR / "settings.yaml")).get("outputs"))
+                    or ALL_OUTPUTS)
+    bad = [o for o in outs if o not in ALL_OUTPUTS]
+    if bad:
+        raise ConfigError(f"--que no reconoce {', '.join(bad)}. Usa: {', '.join(ALL_OUTPUTS)}")
+    return outs
+
+
+def _images(a, project, include_set: bool, designs: list[str] | None) -> None:
+    """Generate still images (product set and/or design backgrounds) with confirmation and budget."""
+    from .higgsfield import HiggsfieldClient
+    from .images import generate_images, image_jobs
+
+    if not project.references:
+        raise ConfigError(f"{project.name}: no hay fotos de referencia en refs/")
+    jobs = image_jobs(project, _split(getattr(a, "solo", None)), designs, include_set)
+    if not jobs:
+        return
+    model_key, model_cfg = prompts.image_model(project)
+    est = prompts.image_cost(model_cfg, len(jobs))
+    if not getattr(a, "si", False):
+        ans = input(f"{project.name} [imágenes]: {len(jobs)} imagen(es) con {model_key}, ~${est:.2f} USD "
+                    f"(+ reintentos solo si fallan el QC). ¿Continuar? [s/N] ")
+        if ans.strip().lower() not in ("s", "si", "sí", "y", "yes"):
+            raise ConfigError("Cancelado.")
+    if getattr(a, "sin_qc", False):
+        project.settings.setdefault("qc", {})["enabled"] = False
+    client = HiggsfieldClient()
+    try:
+        generate_images(project, client, only=_split(getattr(a, "solo", None)), designs=designs,
+                        include_set=include_set, redo=getattr(a, "rehacer", False),
+                        budget=getattr(a, "presupuesto_imagenes", None))
+    finally:
+        client.close()
+
+
+def cmd_imagenes(a):
+    project = _load(a)
+    _images(a, project, include_set=True, designs=[])
+    from .images import selected_images
+
+    picks = selected_images(project)
+    print(f"✓ {len(picks)} imagen(es) en {_rel(project.output_dir / 'images')}")
+
+
+def cmd_disenos(a):
+    from .design import render_designs
+
+    project = _load(a)
+    names = _split(getattr(a, "plantillas", None))
+    if not getattr(a, "sin_generar", False):
+        _images(a, project, include_set=False, designs=names)
+    paths = render_designs(project, names)
+    print(f"✓ {len(paths)} diseño(s) en {_rel(project.output_dir / 'designs')} (PNG + JPG)")
+
+
 def cmd_campana(a):
-    """Generate + assemble every variant (or the base project if it has none)."""
+    """Every variant: commercial video + product images + designs (choose with --que)."""
+    from .design import render_designs
+
     base = load_project(a.proyecto, getattr(a, "calidad", None))
     names = variant_names(base.data) or [None]
+    outs = _outputs(a, base)
     done, failed = [], []
     for v in names:
         project = load_project(a.proyecto, getattr(a, "calidad", None), v)
-        print(f"\n━━ {project.name} · estilo {project.data.get('style')} ━━")
+        print(f"\n━━ {project.name} · estilo {project.data.get('style')} · {', '.join(outs)} ━━")
         try:
-            _generate(a, project)
-            done.append(_assemble(project, getattr(a, "calidad", None)))
+            if "videos" in outs:
+                _generate(a, project)
+                done.append(_assemble(project, getattr(a, "calidad", None)))
+            if "imagenes" in outs:
+                _images(a, project, include_set=True, designs=[])
+                done.append(project.output_dir / "images")
+            if "disenos" in outs:
+                _images(a, project, include_set=False, designs=None)
+                done += render_designs(project)
         except (ConfigError, RuntimeError) as exc:  # one variant failing never sinks the others
             if str(exc) == "Cancelado.":
                 raise
             print(f"✗ {project.name}: {exc}", file=sys.stderr)
             failed.append(project.name)
-    print(f"\n✓ Campaña: {len(done)} comercial(es) listo(s){', con error: ' + ', '.join(failed) if failed else ''}")
+    print(f"\n✓ Campaña: {len(done)} entregable(s){', con error: ' + ', '.join(failed) if failed else ''}")
     for d in done:
-        print(f"  {d}")
+        print(f"  {_rel(Path(d))}")
     if not done:
-        raise ConfigError("Ningún comercial de la campaña se pudo terminar")
+        raise ConfigError("Ningún entregable de la campaña se pudo terminar")
 
 
 def cmd_lote(a):
@@ -338,9 +427,18 @@ def cmd_estado(a):
     names = [a.variante] if a.variante else (variant_names(base.data) or [None])
     for v in names:
         project = load_project(a.proyecto, a.calidad, v)
-        td = load_state(project).tier_data()
-        print(f"{project.name} [{project.tier}] · gastado ${td['spent_usd']:.2f}")
-        for shot in project.shots():
+        if getattr(a, "imagenes", False):
+            from .images import image_jobs, images_state
+
+            td = images_state(project).tier_data()
+            items = [j["id"] for j in image_jobs(project)]
+            print(f"{project.name} [imágenes] · gastado ${td['spent_usd']:.2f}")
+        else:
+            td = load_state(project).tier_data()
+            items = [s["id"] for s in project.shots()]
+            print(f"{project.name} [{project.tier}] · gastado ${td['spent_usd']:.2f}")
+        for sid in items:
+            shot = {"id": sid}
             s = td["shots"].get(shot["id"])
             if not s:
                 print(f"  {shot['id']:<22} sin generar")
@@ -357,6 +455,20 @@ def cmd_elegir(a):
     from .pipeline import select_take
 
     project = _load(a)
+    if getattr(a, "imagenes", False):
+        from .images import image_jobs, images_state
+
+        ids = [j["id"] for j in image_jobs(project)]
+        sid = next((i for i in ids if a.toma in (i, i.split("-")[0])), a.toma)
+        state = images_state(project)
+        t = state.take(sid, a.take)
+        if not t or not t.get("file"):
+            raise ConfigError(f"No existe un take {a.take} terminado para la imagen {sid}")
+        ss = state.shot(sid)
+        ss["selected"], ss["manual"] = a.take, True
+        state.save()
+        print(f"✓ imagen {sid}: usando take {a.take}")
+        return
     sid = next((s["id"] for s in project.shots() if a.toma in (s["id"], s["id"].split("-")[0])), a.toma)
     select_take(project, sid, a.take)
     print(f"✓ {sid}: usando take {a.take} en '{project.tier}'")
@@ -396,8 +508,12 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--presupuesto", type=float, help="tope de gasto en USD por comercial y calidad")
         s.add_argument("--sin-qc", dest="sin_qc", action="store_true", help="no revisar ni reintentar con Claude")
         s.add_argument("-s", "--si", action="store_true", help="no pedir confirmación de costo")
+        s.add_argument("--que", help="qué producir: videos,imagenes,disenos (default: los tres)")
+        s.add_argument("--presupuesto-imagenes", dest="presupuesto_imagenes", type=float,
+                       help="tope de gasto en USD para imágenes")
 
-    s = sub.add_parser("crear", help="fotos -> proyecto listo (Claude detecta qué es); --generar para producir ya")
+    s = sub.add_parser("crear", help="fotos -> proyecto listo (Claude detecta qué es); --generar produce videos, "
+                                     "imágenes y diseños")
     s.add_argument("imagenes", nargs="+", help="imágenes o carpetas con imágenes del producto/vehículo")
     s.add_argument("--nombre", help="nombre del proyecto (si no, se genera)")
     s.add_argument("--tipo", help="forzar perfil (ver 'opciones'); si no, Claude lo detecta")
@@ -441,10 +557,26 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             s.set_defaults(fn=cmd_generar)
 
-    s = sub.add_parser("campana", help="generar y montar TODAS las variantes (varios comerciales)")
+    s = sub.add_parser("campana", help="todas las variantes: videos + imágenes + diseños (elige con --que)")
     s.add_argument("proyecto")
     add_gen_flags(s)
     s.set_defaults(fn=cmd_campana, tomas_ids=None)
+
+    s = sub.add_parser("imagenes", help="fotos de producto con IA (héroe, detalle, lifestyle, interacción, cenital, catálogo)")
+    s.add_argument("proyecto")
+    s.add_argument("--solo", help="ids de imágenes separados por coma, p. ej. 01,03")
+    add_variante(s)
+    add_gen_flags(s)
+    s.set_defaults(fn=cmd_imagenes, tomas_ids=None)
+
+    s = sub.add_parser("disenos", help="diseños con texto correcto (post, historia, banner) sobre fondos generados")
+    s.add_argument("proyecto")
+    s.add_argument("--plantillas", help="plantillas separadas por coma (config/designs), p. ej. post-feed,banner")
+    s.add_argument("--sin-generar", dest="sin_generar", action="store_true",
+                   help="solo recomponer el texto sobre los fondos ya generados (gratis)")
+    add_variante(s)
+    add_gen_flags(s)
+    s.set_defaults(fn=cmd_disenos, tomas_ids=None, solo=None)
 
     s = sub.add_parser("lote", help="campaña de varios proyectos seguidos")
     s.add_argument("proyectos", nargs="*")
@@ -452,16 +584,18 @@ def build_parser() -> argparse.ArgumentParser:
     add_gen_flags(s)
     s.set_defaults(fn=cmd_lote, tomas_ids=None)
 
-    s = sub.add_parser("estado", help="estado, calificación y gasto de las tomas")
+    s = sub.add_parser("estado", help="estado, calificación y gasto de las tomas (o --imagenes)")
     s.add_argument("proyecto")
+    s.add_argument("--imagenes", action="store_true", help="ver imágenes y fondos de diseño en vez de videos")
     add_calidad(s)
     add_variante(s)
     s.set_defaults(fn=cmd_estado)
 
-    s = sub.add_parser("elegir", help="elegir a mano el take de una toma")
+    s = sub.add_parser("elegir", help="elegir a mano el take de una toma (o de una imagen con --imagenes)")
     s.add_argument("proyecto")
     s.add_argument("toma")
     s.add_argument("take", type=int)
+    s.add_argument("--imagenes", action="store_true", help="la toma es una imagen (p. ej. 03 o fondo-post-feed)")
     add_calidad(s)
     add_variante(s)
     s.set_defaults(fn=cmd_elegir)

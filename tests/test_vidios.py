@@ -167,10 +167,25 @@ def test_qc_score_hard_floors():
 class FakeHiggsfield:
     """In-memory fake of the Higgsfield REST API."""
 
-    def __init__(self, video_bytes=b"fake-mp4", fail_shot=None):
+    def __init__(self, video_bytes=b"fake-mp4", fail_shot=None, missing_paths=()):
         self.requests, self.submits, self.uploads = {}, [], []
         self.fail_shot = fail_shot
         self.video_bytes = video_bytes
+        self.missing_paths = tuple(missing_paths)   # model paths that answer 404 (unverified path)
+        self._png = None
+
+    def png_bytes(self):
+        if self._png is None:
+            from io import BytesIO
+
+            from PIL import Image, ImageDraw
+
+            img = Image.new("RGB", (1024, 1280), (18, 22, 30))
+            ImageDraw.Draw(img).ellipse((360, 620, 660, 1100), fill=(150, 90, 40))
+            buf = BytesIO()
+            img.save(buf, "PNG")
+            self._png = buf.getvalue()
+        return self._png
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -187,7 +202,7 @@ class FakeHiggsfield:
             assert "Authorization" not in request.headers  # never leak credentials to storage
             return httpx.Response(200)
         if url.startswith("https://cdn.test/out/"):
-            return httpx.Response(200, content=self.video_bytes)
+            return httpx.Response(200, content=self.png_bytes() if url.endswith(".png") else self.video_bytes)
         if "/requests/" in url and url.endswith("/status"):
             rid = url.split("/requests/")[1].split("/")[0]
             r = self.requests[rid]
@@ -196,12 +211,17 @@ class FakeHiggsfield:
                 return httpx.Response(200, json={"status": "in_progress"})
             if r["fail"]:
                 return httpx.Response(200, json={"status": "failed", "error": "boom"})
+            if r.get("image"):
+                return httpx.Response(200, json={"status": "completed", "images": [{"url": f"https://cdn.test/out/{rid}.png"}]})
             return httpx.Response(200, json={"status": "completed", "video": {"url": f"https://cdn.test/out/{rid}.mp4"}})
         if request.method == "POST" and url.startswith("https://api.higgsfield.ai/"):
             assert request.headers.get("Idempotency-Key")
+            if any(url.endswith(m) for m in self.missing_paths):
+                return httpx.Response(404, text="model not found")
             body = json.loads(request.content)
             rid = f"req{len(self.submits) + 1}"
-            self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"])}
+            self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"]),
+                                  "image": url.endswith(("/edit", "/image"))}
             self.submits.append((url, body))
             return httpx.Response(200, json={"status": "queued", "request_id": rid})
         return httpx.Response(404, text=url)
@@ -216,6 +236,7 @@ class FakeClaude:
         self.messages = self
 
     def create(self, **kw):
+        self.seen = getattr(self, "seen", []) + [kw]
         review = self.reviews[min(self.calls, len(self.reviews) - 1)]
         self.calls += 1
         return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(review))])
@@ -521,9 +542,186 @@ def test_end_to_end_photos_to_campaign(monkeypatch, tmp_path, tiny_mp4):
     monkeypatch.setattr(hf, "HiggsfieldClient", lambda *a, **k: make_client(fake))
     monkeypatch.setattr(pl.time, "sleep", lambda s: None)
     code = cli.main(["crear", str(photos), "--nombre", "camp", "--tipo", "bebida", "--variantes", "2",
-                     "--generar", "--calidad", "borrador", "-s"])
+                     "--generar", "--calidad", "borrador", "--que", "videos", "-s"])
     assert code == 0
     finals = sorted((tmp_path / "projects" / "camp" / "output" / "variants").glob("*/final_borrador.mp4"))
     assert len(finals) == 2
     assert len(fake.submits) == 10 and all(b["resolution"] == "480p" for _, b in fake.submits)
     assert len(fake.uploads) == 2
+
+
+# ----------------------------------------------------------------------------- images & designs
+def _text_of(call) -> str:
+    content = call["messages"][0]["content"]
+    if isinstance(content, str):
+        return content
+    return " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def test_image_prompts_adapt_to_every_subject(project_dir):
+    from vidios.images import image_jobs
+
+    for kind in cfg.list_named("subjects"):
+        _product_project(project_dir, kind, style="noche-azul")
+        p = cfg.load_project("prueba")
+        _, model_cfg = prompts.image_model(p)
+        jobs = image_jobs(p)
+        assert [j["id"] for j in jobs][:6] == ["01-hero", "02-detalle", "03-lifestyle", "04-interaccion",
+                                              "05-cenital", "06-catalogo"]
+        assert {"fondo-post-feed", "fondo-historia", "fondo-banner"} <= {j["id"] for j in jobs}
+        for job in jobs:
+            text = prompts.build_image_prompt(p, job, "item", 3, job.get("layout", ""), model_cfg=model_cfg)
+            assert "{" not in text and "}" not in text, (kind, job["id"])
+            assert "@Image1, @Image2, @Image3" in text and "no added text" in text
+            assert len(text) <= 3000
+    # category-specific scenes and the neutral catalog override
+    _product_project(project_dir, "calzado", style="noche-azul")
+    p = cfg.load_project("prueba")
+    jobs = {j["id"]: j for j in image_jobs(p)}
+    life = prompts.build_image_prompt(p, jobs["03-lifestyle"], "white sneaker", 2)
+    assert "worn on a foot mid-stride" in life and "volcanic" in life
+    cat = prompts.build_image_prompt(p, jobs["06-catalogo"], "white sneaker", 2)
+    assert "light-gray studio sweep" in cat and "volcanic" not in cat
+    bg = prompts.build_image_prompt(p, jobs["fondo-banner"], "white sneaker", 2, jobs["fondo-banner"]["layout"])
+    assert "right third of the frame" in bg and "left half of the image is clean" in bg
+
+
+def test_image_payload_mapping():
+    from types import SimpleNamespace as NS
+
+    p = NS(settings={"images": {"resolution": "2K"}}, data={"image_model_args": {"seed": 7}})
+    cfg_nb = {"refs_field": "image_urls", "max_refs": 2, "aspect_ratios": ["1:1", "4:5", "16:9"],
+              "fields": {"aspect_ratio": "aspect_ratio", "resolution": "resolution", "num_images": "num_images"},
+              "resolutions": ["1K", "4K"], "defaults": {"output_format": "png"}}
+    out = prompts.build_image_payload(p, cfg_nb, "x", ["a", "b", "c"], "9:16")
+    assert out["image_urls"] == ["a", "b"]           # max_refs respected
+    assert out["aspect_ratio"] == "4:5"              # closest supported ratio to 9:16
+    assert out["resolution"] == "1K"                 # unsupported 2K -> first allowed
+    assert out["num_images"] == 1 and out["output_format"] == "png" and out["seed"] == 7
+
+
+def test_generate_images_with_qc_retry_and_budget(project_dir):
+    from vidios.images import generate_images, images_state, selected_images
+
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba")
+    fake = FakeHiggsfield()
+    # first review fails for every image (one retry each), then everything passes
+    reviews = [BAD] + [GOOD] * 40
+    qc = FakeClaude(reviews)
+    logs = []
+    generate_images(p, make_client(fake), log=logs.append, sleep=lambda s: None, qc_client=qc)
+    paths = [u for u, _ in fake.submits]
+    assert all(u.endswith("/google/nano-banana-pro/edit") for u in paths)
+    assert len(fake.submits) == 10                    # 9 images + 1 guided retry
+    retry = fake.submits[-1][1]["prompt"]
+    assert "Important fix: keep exactly two round wheels" in retry
+    assert "GENERATED commercial photograph" in _text_of(qc.seen[0])
+    bodies = {b["prompt"][:0] + str(i): b for i, (_, b) in enumerate(fake.submits)}
+    ratios = [b["aspect_ratio"] for _, b in fake.submits[:9]]
+    assert ratios.count("1:1") == 2 and "16:9" in ratios and "9:16" in ratios
+    st = images_state(p)
+    assert st.spent == pytest.approx(10 * 0.10)
+    assert len(selected_images(p)) == 6 and all(x.suffix == ".png" for x in selected_images(p))
+    # resume: nothing re-submitted
+    generate_images(p, make_client(fake), log=logs.append, sleep=lambda s: None, qc_client=qc)
+    assert len(fake.submits) == 10
+    # images budget stops spending
+    _product_project(project_dir, "perfume", name="otro")
+    p2 = cfg.load_project("prueba", None)
+    fake2 = FakeHiggsfield()
+    (p2.output_dir / "state.json").unlink()
+    logs2 = []
+    generate_images(p2, make_client(fake2), log=logs2.append, sleep=lambda s: None, budget=0.25, designs=[])
+    assert len(fake2.submits) == 2 and any("Tope de presupuesto" in l for l in logs2)
+
+
+def test_unverified_image_path_gives_actionable_error(project_dir):
+    from vidios.images import generate_images
+
+    _product_project(project_dir, "reloj")
+    p = cfg.load_project("prueba")
+    fake = FakeHiggsfield(missing_paths=("/google/nano-banana-pro/edit",))
+    logs = []
+    st = generate_images(p, make_client(fake), only=["01"], designs=[], log=logs.append, sleep=lambda s: None)
+    err = st.take("01-hero", 1)["error"]
+    assert "404" in err and "console.higgsfield.ai" in err and "verified: true" in err
+    assert st.spent == 0
+
+
+def test_fit_text_and_contrast_guarantees():
+    from PIL import Image, ImageDraw
+
+    from vidios.design import _ensure_contrast, _font_path, contrast, fit_text
+
+    img = Image.new("RGB", (800, 600), (250, 250, 250))
+    draw = ImageDraw.Draw(img)
+    long = "Un título larguísimo que jamás cabría en una sola línea del diseño con letra enorme"
+    font, lines, lh = fit_text(draw, long, _font_path({}, True), 500, 160, 120)
+    assert len(lines) * lh <= 160 and all(draw.textlength(l, font=font) <= 500 for l in lines)
+    assert font.size < 120 and " ".join(lines) == long          # nothing dropped or altered
+    fixed = _ensure_contrast(img, (100, 100, 600, 260), (255, 255, 255))
+    from PIL import ImageStat
+
+    avg = tuple(int(v) for v in ImageStat.Stat(fixed.crop((100, 100, 600, 260))).mean[:3])
+    assert contrast(avg, (255, 255, 255)) >= 4.5
+
+
+def test_copy_resolution(project_dir):
+    from vidios.design import resolve_copy
+    from vidios.director import write_copy
+
+    _product_project(project_dir, "perfume", copy={"title": "Noir Absolu", "price": "$1,299 MXN"})
+    p = cfg.load_project("prueba")
+    claude = FakeClaude([{"title": "Una palabra dos tres cuatro cinco seis siete ocho", "subtitle": "Ámbar y vainilla.",
+                          "cta": "Compra ya"}])
+    out = resolve_copy(p, None, client=claude)
+    assert out["title"] == "Noir Absolu" and out["price"] == "$1,299 MXN"   # what you write always wins
+    assert out["subtitle"] == "Ámbar y vainilla." and out["cta"] == "Compra ya"
+    assert "Spanish" in _text_of(claude.seen[0]) and "no prices" in _text_of(claude.seen[0])
+    trimmed = write_copy("x", "bottle", "es", client=FakeClaude([{"title": "a b c d e f g h", "subtitle": "s", "cta": "c"}]))
+    assert trimmed["title"] == "a b c d e f"                                # hard word limits
+    import os
+
+    os.environ.pop("ANTHROPIC_API_KEY", None)
+    assert write_copy("x", "bottle", "es")["cta"] == "Compra ahora"         # safe fallback without Claude
+
+
+def test_render_designs_after_images(project_dir):
+    from PIL import Image
+
+    from vidios.design import render_designs
+    from vidios.images import generate_images
+
+    _product_project(project_dir, "bebida", copy={"title": "Frío de verdad", "subtitle": "Hecha para el calor de Monterrey.",
+                                                   "cta": "Pídela hoy", "price": "$39 MXN"},
+                     brand={"name": "Agua Ñ", "colors": {"primary": "#00A3FF", "on_primary": "#00A3FF"}})
+    p = cfg.load_project("prueba")
+    generate_images(p, make_client(FakeHiggsfield()), include_set=False, log=lambda s: None, sleep=lambda s: None)
+    out = render_designs(p, log=lambda s: None)
+    sizes = {o.stem: Image.open(o).size for o in out}
+    assert sizes == {"post-feed": (1080, 1350), "historia": (1080, 1920), "banner": (1200, 628)}
+    assert all(o.with_suffix(".jpg").exists() for o in out)
+
+
+def test_cli_crear_generates_images_and_designs(monkeypatch, tmp_path):
+    cli, photos = _cli(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    fake = FakeHiggsfield()
+    import vidios.higgsfield as hf
+    import vidios.images as im
+    import vidios.pipeline as pl
+
+    monkeypatch.setattr(hf, "HiggsfieldClient", lambda *a, **k: make_client(fake))
+    monkeypatch.setattr(pl.time, "sleep", lambda s: None)
+    monkeypatch.setattr(im.time, "sleep", lambda s: None)
+    assert cli.main(["crear", str(photos), "--nombre", "lata", "--tipo", "bebida", "--variantes", "2", "--generar",
+                     "--que", "imagenes,disenos", "-s"]) == 0
+    root = tmp_path / "projects" / "lata" / "output" / "variants"
+    assert len(list(root.glob("*/designs/*.png"))) == 6           # 3 designs x 2 variants
+    assert len(list(root.glob("*/images/0*_t1.png"))) == 12        # 6 photos x 2 variants
+    assert not any("/reference-to-video" in u for u, _ in fake.submits)  # no video spend when not asked
+    n = len(fake.submits)
+    assert cli.main(["disenos", "lata", "--variante", "v1-noche-azul", "--sin-generar", "-s"]) == 0
+    assert len(fake.submits) == n                                   # re-typesetting is free
+    assert cli.main(["campana", "lata", "--que", "pelis"]) == 1     # clear error for bad --que

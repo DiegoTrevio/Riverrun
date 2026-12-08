@@ -2,8 +2,9 @@
 
 Convierte **1 o varias fotos de cualquier producto** (tenis, reloj, perfume, botella, celular, termo… o una moto,
 carro o auto de carreras) en **comerciales cinematográficos ultra realistas** con la **API de Higgsfield**.
-No sale un solo video: sale una **campaña de varios comerciales del mismo estilo** (oscuro, dramático, premium),
-cada uno con su propio look.
+No sale un solo video: sale una **campaña completa del mismo estilo** (oscuro, dramático, premium): varios
+comerciales, **6 fotos de producto con IA** (héroe, detalle, lifestyle, interacción, cenital y catálogo) y
+**diseños listos para publicar** (post 4:5, historia 9:16 y banner) con el texto **escrito correctamente**.
 
 ```bash
 python -m vidios crear ~/Desktop/fotos-termo/ --generar
@@ -11,7 +12,8 @@ python -m vidios crear ~/Desktop/fotos-termo/ --generar
 
 Con eso, Claude identifica qué es el producto y lo describe. Luego se arman 3 comerciales (estudio negro, volcán
 hora azul, ciudad con lluvia…), se generan todas las tomas en paralelo, Claude revisa cada una contra tus fotos,
-se repite solo lo que salió mal y se montan los videos finales.
+se repite solo lo que salió mal y se montan los videos finales. Además salen las fotos de producto y los diseños.
+Si solo quieres una parte, usa `--que imagenes,disenos` o `--que videos`.
 
 - **Para cualquier producto**: hay perfiles de producto genérico, calzado, reloj/joyería, bebida, perfume/cosmético y tecnología,
   además de moto, carro y racer. Cada perfil sabe cómo se comporta su material con la luz y qué "interacción" luce más
@@ -72,11 +74,14 @@ final usa el borrador aprobado como referencia de movimiento.
 | `nuevo <nombre> --tipo calzado --variantes 3` | proyecto vacío eligiendo tú el tipo |
 | `opciones` | tipos de producto/vehículo, estilos, tomas, modelos, calidades |
 | `plan <p> [--variante X]` | prompts y costo sin gastar |
-| `campana <p>` | genera y monta todas las variantes |
+| `campana <p> [--que videos,imagenes,disenos]` | todas las variantes: videos + fotos + diseños |
+| `imagenes <p> [--solo 01,03]` | las 6 fotos de producto con IA |
+| `disenos <p> [--plantillas post-feed,banner]` | post / historia / banner con tu texto exacto |
+| `disenos <p> --sin-generar` | recompone el texto sobre los fondos ya hechos (gratis: cambia copy, colores, logo) |
 | `todo <p> [--variante X]` | genera y monta un comercial |
 | `generar <p> --tomas 01,03 [--rehacer]` | solo esas tomas |
-| `estado <p>` | cada toma con su calificación de QC y el gasto (★ = el que se usa) |
-| `elegir <p> 02 3 [--variante X]` | usar a mano el take 3 de la toma 02 |
+| `estado <p> [--imagenes]` | cada toma/imagen con su calificación de QC y el gasto (★ = el que se usa) |
+| `elegir <p> 02 3 [--imagenes]` | usar a mano el take 3 de la toma (o imagen) 02 |
 | `montar <p> [--variante X]` | rearma un video (gratis) |
 | `lote --todos` | campaña de todos los proyectos con fotos |
 | flags | `--calidad`, `--presupuesto 5`, `--sin-qc`, `-s` (sin confirmar) |
@@ -96,10 +101,39 @@ final usa el borrador aprobado como referencia de movimiento.
 | Rigor del QC, reintentos, presupuesto, calidades | `config/settings.yaml` (`qc`, `budget`, `tiers`) |
 | Otro modelo de Higgsfield | `models:` en settings (copia el path desde la consola) |
 | Música, título, texto final | `edit:` en el proyecto |
+| Texto de los diseños (título, subtítulo, botón, precio) | `copy:` en el proyecto (vacío = lo escribe Claude) |
+| Marca: nombre, logo, colores, tipografía | `brand:` en el proyecto |
+| Otras fotos de producto | `config/imagesets/` o `images_shots.<id>` en el proyecto (`extra`, `skip`, `aspect_ratio`) |
+| Nuevos formatos de diseño (flyer, portada, anuncio cuadrado…) | copia un archivo de `config/designs/` (tamaño, fondo con espacio libre, cajas de texto) |
+| Modelo de imagen | `image_models` / `default_image_model` en settings, o `image_model:` en el proyecto |
 
 Ejemplos completos: `projects/ejemplo-perfume/` (producto con 3 variantes) y `projects/ejemplo-moto/` (vehículo).
 
-## 4. Reglas para que se vea 100 % real
+## 4. Imágenes y diseños
+
+**Fotos de producto** (`imagenes`): se usan las mismas fotos de referencia, el mismo perfil y el mismo estilo que en los videos.
+Cada foto se adapta al tipo de producto: el tenis "en el pie, a media zancada en pavimento mojado", el reloj "en la
+muñeca sobre un escritorio de piel", la bebida "en la barra con hielo y condensación". La foto de catálogo usa fondo
+neutro listo para Shopify o Amazon. Claude revisa cada foto contra tus originales y, si algo cambió (la etiqueta,
+la forma o el color), la repite con la corrección.
+
+**Diseños** (`disenos`): los modelos de IA todavía escriben mal las letras, así que aquí **la IA solo hace la foto**
+y deja vacío el espacio donde va el texto. El texto lo compone Vidios con tipografía real:
+- sale tal cual lo escribiste (acentos, ñ, precios), y si es largo se ajusta solo a su caja;
+- se garantiza que se lea (contraste mínimo WCAG 4.5:1, con un velo suave si el fondo es claro);
+- lleva tu logo, tus colores y tu tipografía (`brand:`);
+- si no escribes el texto, Claude lo redacta en español sin inventar precios ni promesas.
+
+Cambiar el texto, los colores o el logo cuesta **$0**: `disenos <p> --sin-generar` recompone sobre los fondos ya generados.
+
+⚠ **Antes de la primera corrida**: los paths de los modelos de imagen no están en la documentación pública de
+Higgsfield. Abre <https://console.higgsfield.ai>, entra al API Playground del modelo (Nano Banana Pro, Seedream 4.5 o
+Marketing Studio Image), copia su path en `config/settings.yaml → image_models` y pon `verified: true`. Si el path
+está mal, Vidios te avisa exactamente qué corregir y no cobra nada.
+
+Costo aproximado por variante: 6 fotos + 3 fondos ≈ $0.90 con Nano Banana Pro, o ≈ $0.36 con Seedream 4.5.
+
+## 5. Reglas para que se vea 100 % real
 
 1. **Fotos buenas = producto fiel.** Varios ángulos, fondo limpio, sin dedos ni reflejos raros.
 2. **Una acción + un movimiento de cámara por toma**, de 4–6 s.
@@ -111,7 +145,7 @@ Ejemplos completos: `projects/ejemplo-perfume/` (producto con 3 variantes) y `pr
 ## Desarrollo
 
 ```bash
-pip install -e ".[dev,director]" && pytest      # 31 pruebas (API y Claude simulados, ffmpeg real, de fotos a campaña)
+pip install -e ".[dev,director]" && pytest      # 39 pruebas (API y Claude simulados, ffmpeg real, fotos → campaña completa)
 ```
 
 `vidios/higgsfield.py` cliente API · `prompts.py` prompts/payloads · `pipeline.py` orquestación, QC, reintentos,

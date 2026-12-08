@@ -45,3 +45,23 @@ edit:
   crossfade: 0.25
   title: ""
   outro_text: ""
+
+# ── Imágenes y diseños ──
+# python -m vidios imagenes ejemplo-perfume   → 6 fotos de producto (héroe, detalle, lifestyle, bruma, cenital, catálogo)
+# python -m vidios disenos ejemplo-perfume    → post 4:5, historia 9:16 y banner con el texto EXACTO de abajo
+# image_model: seedream-4.5-edit              # opcional: otro modelo de settings.image_models
+# designs: [post-feed, historia]              # opcional: solo algunas plantillas
+# images_shots:                               # personaliza fotos por id
+#   03-lifestyle: {extra: "on a hotel nightstand at night"}
+#   05-cenital: {skip: true}
+brand:
+  name: Maison Ejemplo
+  logo: ""                 # p. ej. logo.png en esta carpeta (PNG transparente)
+  colors: {primary: "#C9A45C", on_primary: "#111111", text: "#FFFFFF", muted: "#D5D9DF"}
+  font: ""
+copy:
+  title: ""                # vacío = Claude lo escribe; lo que pongas aquí sale tal cual
+  subtitle: ""
+  cta: ""
+  price: "$1,299 MXN"
+  language: es

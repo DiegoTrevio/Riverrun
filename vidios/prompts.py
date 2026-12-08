@@ -237,3 +237,118 @@ def estimate_cost(project: Project, takes: int | None = None, shots: list[dict] 
     if kf.get("enabled"):
         total += len(shots) * float(kf.get("price_per_image_usd", 0)) * takes
     return round(total, 2)
+
+
+# ============================================================================ still images
+def image_model(project: Project, key: str | None = None) -> tuple[str, dict]:
+    """Resolve the image model (project 'image_model' > settings default)."""
+    from .config import ConfigError
+
+    models = project.settings.get("image_models") or {}
+    key = key or project.data.get("image_model") or project.settings.get("default_image_model")
+    if key not in models:
+        raise ConfigError(f"Modelo de imagen '{key}' no está en settings.image_models. Opciones: {', '.join(models)}")
+    return key, models[key]
+
+
+def _with_style(project: Project, style_name: str | None) -> Project:
+    if not style_name:
+        return project
+    from dataclasses import replace
+
+    from .config import load_named
+
+    return replace(project, style=load_named("styles", style_name, project.dir))
+
+
+def build_image_prompt(
+    project: Project,
+    shot: dict,
+    description: str,
+    n_refs: int,
+    layout: str = "",
+    fix_hint: str = "",
+    model_cfg: dict | None = None,
+) -> str:
+    """Prompt for a photorealistic still: same subject/style system as the videos, photographed instead of filmed."""
+    p = _with_style(project, shot.get("style_override"))
+    noun = noun_of(p)
+    syntax = (model_cfg or {}).get("reference_syntax") or p.settings.get("reference_syntax", "@Image{n}")
+    tags = ", ".join(syntax.format(n=i) for i in range(1, n_refs + 1))
+    scene = pick(p, shot.get("scene"))
+    parts: list[tuple[str, str, int]] = [
+        ("", "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render.", 9),
+        ("", f"Use {tags} as the exact visual reference for the {noun}; reproduce it faithfully." if n_refs else "", 9),
+        ("", subject_line(p, description), 9),
+        ("Composition", pick(p, shot.get("framing")), 9),
+        ("Scene", scene, 9),
+        ("Layout", fill(_clean(layout), p), 9),
+        ("Setting", environment_for(p), 7),
+        ("Lighting", style_value(p, "light"), 7),
+        ("Look", _clean(f"{p.style.get('camera_look', '')} {p.style.get('grade', '')}"), 4),
+        ("Materials", _clean(p.vehicle.get("physics")), 5),
+        ("Notes", _clean(f"{p.data.get('extra_prompt') or ''} {shot.get('extra') or ''}"), 8),
+        ("Important fix", _clean(fix_hint), 9),
+    ]
+    extra_c = _clean(p.vehicle.get("extra_constraints"))
+    extra_c = extra_c[:1].upper() + extra_c[1:]
+    constraints = fill(_clean(
+        f"{p.settings.get('constraints') or ''} {extra_c} The image contains no added text, letters, captions or "
+        "watermarks beyond what is printed on the real product."), p)
+    parts.append(("Constraints", constraints, 8))
+
+    limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
+
+    def render(items):
+        out = []
+        for label, text, _ in items:
+            if text:
+                s = f"{label}: {text}" if label else text
+                out.append(s if s.endswith((".", "!", "?")) else s + ".")
+        return " ".join(out)
+
+    prompt = render(parts)
+    while len(prompt) > limit:
+        droppable = [x for x in parts if x[2] < 9 and x[1]]
+        if not droppable:
+            return prompt[:limit]
+        parts.remove(min(droppable, key=lambda x: x[2]))
+        prompt = render(parts)
+    return prompt
+
+
+def build_image_payload(project: Project, model_cfg: dict, prompt: str, ref_urls: list[str],
+                        aspect_ratio: str, resolution: str | None = None) -> dict:
+    fields = model_cfg.get("fields") or {}
+    payload: dict[str, Any] = {"prompt": prompt}
+    refs = list(ref_urls)[: int(model_cfg.get("max_refs", len(ref_urls) or 1))]
+    if refs:
+        payload[model_cfg.get("refs_field", "image_urls")] = refs
+    supported = model_cfg.get("aspect_ratios") or []
+    if fields.get("aspect_ratio"):
+        if supported and aspect_ratio not in supported:
+            aspect_ratio = _closest_ratio(aspect_ratio, supported)
+        payload[fields["aspect_ratio"]] = aspect_ratio
+    res = resolution or (project.settings.get("images") or {}).get("resolution")
+    if fields.get("resolution") and res:
+        allowed = model_cfg.get("resolutions") or []
+        payload[fields["resolution"]] = res if not allowed or res in allowed else allowed[0]
+    if fields.get("num_images"):
+        payload[fields["num_images"]] = 1
+    payload.update(model_cfg.get("defaults") or {})
+    payload.update(project.data.get("image_model_args") or {})
+    return payload
+
+
+def _ratio(r: str) -> float:
+    w, h = (float(x) for x in r.split(":"))
+    return w / h
+
+
+def _closest_ratio(wanted: str, options: list[str]) -> str:
+    target = _ratio(wanted)
+    return min(options, key=lambda o: abs(_ratio(o) - target))
+
+
+def image_cost(model_cfg: dict, count: int) -> float:
+    return round(float(model_cfg.get("price_per_image_usd", 0)) * count, 4)

@@ -21,20 +21,35 @@ SYSTEM = (
     "looks like CGI."
 )
 
+MEDIA = {
+    "video": {
+        "intro": "The next {n} image(s) are FRAMES sampled in order from one generated video clip.",
+        "realism": "looks like real footage from a cinema camera, plausible physics, lighting and motion blur",
+        "follows": "the action and camera match what the clip was supposed to show",
+        "prompt": "video prompt",
+    },
+    "image": {
+        "intro": "The next {n} image(s) are the GENERATED commercial photograph(s) to review.",
+        "realism": "looks like a real professional photograph (lighting, shadows, reflections, scale, materials)",
+        "follows": "the composition, scene and empty space for text match what the photo was supposed to show",
+        "prompt": "image prompt",
+    },
+}
+
 INSTRUCTION = """The first {n_refs} image(s) are REFERENCE photos of the real {noun}: {description}
-The next {n_frames} image(s) are FRAMES sampled in order from one generated clip.
-The clip was supposed to show: {shot}
+{intro}
+It was supposed to show: {shot}
 
 Score each from 0 to 10 (10 = perfect):
-- vehicle_match: the same {noun} as the references in every frame (shape, proportions, colors/finish, materials, labels/logos, wheels or parts, details)
-- artifacts: absence of AI artifacts (10 = none; penalize morphing between frames, extra/missing/warped parts or wheels, melted or bent geometry, garbled or changed text and logos, duplicated objects, broken human anatomy)
-- realism: looks like real footage from a cinema camera, plausible physics, lighting and motion blur
-- follows_shot: the action and camera match what the clip was supposed to show
+- vehicle_match: the same {noun} as the references in every image (shape, proportions, colors/finish, materials, labels/logos, wheels or parts, details)
+- artifacts: absence of AI artifacts (10 = none; penalize morphing, extra/missing/warped parts or wheels, melted or bent geometry, garbled, invented or changed text and logos, duplicated objects, broken human anatomy)
+- realism: {realism}
+- follows_shot: {follows}
 
 Reply with ONLY a JSON object:
 {{"vehicle_match": n, "artifacts": n, "realism": n, "follows_shot": n,
   "problems": ["short description of each visible problem"],
-  "fix_hint": "one short English instruction to add to the video prompt that would fix the worst problem, or empty string"}}"""
+  "fix_hint": "one short English instruction to add to the {prompt_kind} that would fix the worst problem, or empty string"}}"""
 
 WEIGHTS = {"vehicle_match": 0.4, "artifacts": 0.3, "realism": 0.2, "follows_shot": 0.1}
 HARD_FLOORS = {"vehicle_match": 6, "artifacts": 5}
@@ -76,6 +91,7 @@ def review_take(
     client: Any = None,
     max_refs: int = 3,
     noun: str = "product",
+    media: str = "video",
 ) -> dict:
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
@@ -87,9 +103,11 @@ def review_take(
     frame_blocks = [b for b in (_image_block(p) for p in frames) if b]
     if not refs or not frame_blocks:
         raise RuntimeError("QC: no pude leer fotos de referencia o cuadros del video")
+    m = MEDIA.get(media, MEDIA["video"])
     text = INSTRUCTION.format(
-        n_refs=len(refs), n_frames=len(frame_blocks), description=description or "(see photos)", shot=shot_text,
-        noun=noun,
+        n_refs=len(refs), description=description or "(see photos)", shot=shot_text, noun=noun,
+        intro=m["intro"].format(n=len(frame_blocks)), realism=m["realism"], follows=m["follows"],
+        prompt_kind=m["prompt"],
     )
     msg = client.messages.create(
         model=model,

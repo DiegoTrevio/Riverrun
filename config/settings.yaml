@@ -81,6 +81,63 @@ qc:
 budget:
   max_usd: 15
 
+# ─────────────────────────── IMÁGENES Y DISEÑOS ───────────────────────────
+# Modelos de imagen de Higgsfield que aceptan tus fotos como referencia (el producto sale igual).
+# ⚠ Los "path" NO están publicados en la documentación abierta: cópialos desde https://console.higgsfield.ai
+#   (API Playground de cada modelo) y pon verified: true. Si el path está mal, la API responde 404 y Vidios
+#   te dice exactamente qué revisar. Los nombres de campos se ajustan aquí, sin tocar código.
+image_models:
+  nano-banana-pro-edit:
+    label: "Nano Banana Pro · edición con referencias (máxima fidelidad y detalle)"
+    path: google/nano-banana-pro/edit          # ← confirmar en la consola
+    verified: false
+    refs_field: image_urls
+    max_refs: 8
+    aspect_ratios: ["1:1", "4:5", "3:4", "2:3", "9:16", "16:9", "21:9", "4:3", "3:2", "5:4"]
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: num_images
+    resolutions: ["1K", "2K", "4K"]
+    defaults: {}
+    price_per_image_usd: 0.10                 # aproximado; confirma en la consola
+  seedream-4.5-edit:
+    label: "Seedream 4.5 · edición con referencias (barato, fotorrealista)"
+    path: bytedance/seedream/v4.5/edit         # ← confirmar en la consola
+    verified: false
+    refs_field: image_urls
+    max_refs: 10
+    aspect_ratios: ["1:1", "4:5", "3:4", "2:3", "9:16", "16:9", "21:9", "4:3", "3:2"]
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: num_images
+    resolutions: ["2K", "4K"]
+    defaults: {}
+    price_per_image_usd: 0.04
+  marketing-studio-image:
+    label: "Marketing Studio Image · fotos de producto de Higgsfield (el más barato publicado)"
+    path: higgsfield-ai/marketing-studio/image # ← confirmar en la consola
+    verified: false
+    refs_field: image_urls
+    max_refs: 4
+    aspect_ratios: ["1:1", "4:5", "9:16", "16:9", "3:4"]
+    fields:
+      aspect_ratio: aspect_ratio
+    defaults: {}
+    price_per_image_usd: 0.0059               # tarifa mínima publicada por Higgsfield
+default_image_model: nano-banana-pro-edit
+
+images:
+  imageset: fotos-producto   # config/imagesets/<nombre>.yaml
+  resolution: 2K             # 1K más barato · 4K para impresión
+  max_usd: 5                 # tope de gasto en imágenes por proyecto/variante
+
+designs:
+  # plantillas de config/designs/ que se generan por defecto (post de feed, historia, banner)
+  templates: [post-feed, historia, banner]
+  copy_language: es          # idioma del texto que escribe Claude si no le das título/subtítulo/CTA
+
 # Paso opcional: fotograma clave (imagen fija) por toma antes del video.
 keyframes:
   enabled: false

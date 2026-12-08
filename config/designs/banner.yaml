@@ -1,0 +1,15 @@
+# Banner horizontal 1200x628 (anuncios de Facebook/Google, encabezados web). Producto a la derecha, texto a la izquierda.
+label: Banner 1.91:1
+size: [1200, 628]
+background:
+  aspect_ratio: "16:9"
+  layout: >-
+    the {noun} placed in the right third of the frame, the left half of the image is clean, dark, empty negative
+    space with no objects, for text
+scrim: {side: left, size: 0.6, opacity: 0.6}
+elements:
+  - {kind: logo,     box: [0.05, 0.08, 0.16, 0.1],  align: left}
+  - {kind: title,    box: [0.05, 0.24, 0.48, 0.3],  size: 0.11, align: left, color: text, weight: bold}
+  - {kind: subtitle, box: [0.05, 0.55, 0.45, 0.12], size: 0.05, align: left, color: muted}
+  - {kind: cta,      box: [0.05, 0.74, 0.24, 0.12], size: 0.045, align: center, weight: bold}
+  - {kind: price,    box: [0.31, 0.74, 0.2, 0.12],  size: 0.06, align: left, color: text, weight: bold}

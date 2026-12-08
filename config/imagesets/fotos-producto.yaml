@@ -1,0 +1,58 @@
+# Set de imágenes de producto (sirve para productos y vehículos).
+# Cada imagen: un encuadre (framing) + una escena. Los textos pueden variar por tipo (perfume, moto…),
+# por categoría (product / vehicle) o usar "default". {noun} e {interaction} vienen del perfil del producto.
+# El look (lugar, luz, color) lo pone el estilo del proyecto/variante, igual que en los videos.
+label: Fotos de producto (6)
+shots:
+  - id: "01-hero"
+    name: Foto héroe
+    aspect_ratio: "4:5"
+    framing: three-quarter front view, slightly low angle, the {noun} centered and filling most of the frame
+    scene:
+      product: the {noun} standing on a pedestal as the clear hero of the image
+      vehicle: the {noun} parked at a dramatic angle as the clear hero of the image
+
+  - id: "02-detalle"
+    name: Macro de detalle
+    aspect_ratio: "4:5"
+    framing: extreme macro close-up on the most distinctive detail of the {noun}, very shallow depth of field
+    scene:
+      default: fine texture, edges and finish of the {noun} rendered in crisp detail
+      vehicle: a headlight, wheel or body line of the {noun} in crisp detail
+
+  - id: "03-lifestyle"
+    name: En contexto de uso
+    aspect_ratio: "4:5"
+    framing: natural editorial composition, eye-level, the {noun} in sharp focus with a softly blurred background
+    scene:
+      default: the {noun} in a real everyday setting where it is used, styled like a premium magazine shoot, no faces
+      calzado: the sneaker worn on a foot mid-stride on wet city pavement, only the lower leg visible
+      reloj: the watch worn on a wrist resting on a dark leather desk, only the hand visible
+      bebida: the bottle on a bar counter with ice and soft background lights, condensation on the glass
+      perfume: the perfume bottle on a marble vanity with soft morning light and a silk fabric nearby
+      tecnologia: the device on a minimal desk setup next to a keyboard, screen glowing softly
+      vehicle: the {noun} on an open road in its natural environment, shot like a magazine cover
+
+  - id: "04-interaccion"
+    name: Interacción congelada
+    aspect_ratio: "4:5"
+    framing: dynamic close-up, frozen high-speed photography, 1/8000s shutter
+    scene:
+      product: "{interaction}, frozen in mid-air"
+      vehicle: the {noun} at speed with dust, spray or tire smoke frozen in mid-air around it
+
+  - id: "05-cenital"
+    name: Composición cenital
+    aspect_ratio: "1:1"
+    framing: perfectly top-down overhead shot, clean graphic composition
+    scene:
+      product: the {noun} laid flat with a few minimal props that match its world, arranged with generous spacing
+      vehicle: aerial drone view straight down on the {noun}, long shadows across the ground
+
+  - id: "06-catalogo"
+    name: Foto de catálogo (fondo limpio)
+    aspect_ratio: "1:1"
+    framing: straight-on catalog angle, the {noun} centered with even margins
+    scene:
+      default: the {noun} on a seamless neutral light-gray backdrop with a soft natural contact shadow, e-commerce ready
+    style_override: neutral   # ignora el estilo dramático: fondo limpio para tiendas en línea (Shopify, Amazon)

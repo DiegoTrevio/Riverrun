@@ -37,16 +37,27 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 - `vidios/media.py`: HEIC/enormes → JPEG (`refs_ready/`), extracción de cuadros para QC.
 - `vidios/director.py`: Claude (visión) → descripción exacta del vehículo, cacheada por hash de fotos.
 - `vidios/assemble.py`: ffmpeg (normaliza tamaño/fps/audio, xfade, música, texto con `textfile`).
+- `vidios/images.py`: fotos de producto con modelos de imagen por referencias (`settings.image_models`, default
+  Nano Banana Pro edit). Jobs = `config/imagesets/<set>.yaml` (héroe, detalle, lifestyle, interacción, cenital,
+  catálogo con `style_override: neutral`) + un fondo por plantilla de diseño (`fondo-<plantilla>`, compuesto con
+  el `background.layout` de la plantilla = espacio libre para texto). Mismo State con tier `imagenes`, QC con
+  `media="image"`, reintentos guiados, presupuesto `images.max_usd`. 404 + `verified: false` → error accionable.
+- `vidios/design.py`: diseños (`config/designs/*.yaml`: post-feed 1080x1350, historia 1080x1920, banner 1200x628).
+  La IA nunca escribe texto: Pillow compone `copy` (título/subtítulo/CTA/precio) con auto-ajuste, contraste
+  WCAG ≥4.5 (velo difuminado), sombra suave, logo/colores/fuente de `brand`. Copy faltante → `director.write_copy`
+  (cacheado en state `copy_auto`, límites de palabras, sin precios inventados).
 - `vidios/cli.py`: comandos en español `crear` (fotos → proyecto; Claude clasifica el tipo con
   `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
-  estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`, `--presupuesto`, `--sin-qc`.
+  imagenes, disenos, estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`,
+  `--presupuesto`, `--presupuesto-imagenes`, `--sin-qc`, `--que videos,imagenes,disenos` (default los tres),
+  `disenos --sin-generar` (recomponer gratis), `estado/elegir --imagenes`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
 ## Comandos
 ```bash
 pip install -e ".[dev,director]"
-pytest                                  # 31 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña
+pytest                                  # 39 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
@@ -65,7 +76,12 @@ Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $
    descontado en la consola con `ledger` de state.json y ajusta.
 3b. Calibrar el QC con videos reales: si rechaza tomas buenas o aprueba malas, ajustar `qc.min_score` y los
    pisos en `qc.py` (`HARD_FLOORS`). Verificar que la URL de un borrador (`video.url`) sea aceptada como `video_urls`.
-4. `keyframes.model_path` está vacío: falta el path de un modelo de edición de imagen con referencias de la consola.
+4. **Paths de modelos de imagen sin verificar** (`settings.image_models.*.path`, `verified: false`): no están en
+   la doc pública; copiarlos del API Playground de la consola (Nano Banana Pro edit, Seedream 4.5 edit, Marketing
+   Studio Image), confirmar nombres de campos (`image_urls`, `aspect_ratio`, `resolution`, `num_images`) y precios.
+   El mismo path sirve para `keyframes.model_path`.
+4b. Revisar visualmente los primeros diseños reales: que los fondos respeten el espacio libre del `layout` y que
+   las cajas de texto de `config/designs/` no tapen el producto; ajustar `box`/`layout` si hace falta.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield
    (`https://mcp.higgsfield.ai/mcp`, créditos del plan, sin API key); integración con Viralize para publicar.
 
