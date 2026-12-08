@@ -15,18 +15,19 @@ from typing import Any
 from .director import _image_block
 
 SYSTEM = (
-    "You are a strict quality-control reviewer for photorealistic AI-generated vehicle commercials. "
-    "You compare generated video frames against reference photos of the real vehicle. Be critical: a client "
-    "will reject any clip where the vehicle changes shape, color, wheels or details, or that looks like CGI."
+    "You are a strict quality-control reviewer for photorealistic AI-generated commercials of real products "
+    "and vehicles. You compare generated video frames against reference photos of the real item. Be critical: "
+    "a client will reject any clip where the item changes shape, color, materials, labels or details, or that "
+    "looks like CGI."
 )
 
-INSTRUCTION = """The first {n_refs} image(s) are REFERENCE photos of the real vehicle: {description}
+INSTRUCTION = """The first {n_refs} image(s) are REFERENCE photos of the real {noun}: {description}
 The next {n_frames} image(s) are FRAMES sampled in order from one generated clip.
 The clip was supposed to show: {shot}
 
 Score each from 0 to 10 (10 = perfect):
-- vehicle_match: same vehicle as the references in every frame (body shape, proportions, color/finish, wheels, lights, details)
-- artifacts: absence of AI artifacts (10 = none; penalize morphing between frames, extra/missing/warped wheels, melted or bent geometry, garbled text or logos, duplicated objects, broken rider anatomy)
+- vehicle_match: the same {noun} as the references in every frame (shape, proportions, colors/finish, materials, labels/logos, wheels or parts, details)
+- artifacts: absence of AI artifacts (10 = none; penalize morphing between frames, extra/missing/warped parts or wheels, melted or bent geometry, garbled or changed text and logos, duplicated objects, broken human anatomy)
 - realism: looks like real footage from a cinema camera, plausible physics, lighting and motion blur
 - follows_shot: the action and camera match what the clip was supposed to show
 
@@ -74,6 +75,7 @@ def review_take(
     min_score: float = 7,
     client: Any = None,
     max_refs: int = 3,
+    noun: str = "product",
 ) -> dict:
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
@@ -86,7 +88,8 @@ def review_take(
     if not refs or not frame_blocks:
         raise RuntimeError("QC: no pude leer fotos de referencia o cuadros del video")
     text = INSTRUCTION.format(
-        n_refs=len(refs), n_frames=len(frame_blocks), description=description or "(see photos)", shot=shot_text
+        n_refs=len(refs), n_frames=len(frame_blocks), description=description or "(see photos)", shot=shot_text,
+        noun=noun,
     )
     msg = client.messages.create(
         model=model,

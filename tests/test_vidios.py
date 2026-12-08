@@ -42,7 +42,7 @@ def project_dir(tmp_path, monkeypatch):
     for i, name in enumerate(("frente.png", "lado.png", "atras.png")):
         _png(pdir / "refs" / name, color=(50 * i, 0, 0))
     data = cfg.project_template("prueba", "moto", "noche-azul", "comercial-5-tomas", "seedance-2.5-ref")
-    data["vehicle"]["description"] = "matte black sport motorcycle with gold wheels"
+    data["subject"]["description"] = "matte black sport motorcycle with gold wheels"
     data["shots"] = {"04-detalle-faro": {"skip": True}, "02-macro-rueda": {"duration": 6, "extra": "wet gravel"}}
     (pdir / "project.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     return pdir
@@ -84,10 +84,12 @@ def test_unknown_resolution_price_assumes_worst():
 
 
 def test_every_vehicle_type_style_and_shot_builds(project_dir):
-    for vtype in cfg.list_named("vehicles"):
+    subjects = cfg.list_named("subjects")
+    assert {"moto", "carro", "racer", "producto", "calzado", "reloj", "bebida", "perfume", "tecnologia"} <= set(subjects)
+    for vtype in subjects:
         for style in cfg.list_named("styles"):
             data = yaml.safe_load((project_dir / "project.yaml").read_text())
-            data["vehicle"]["type"] = vtype
+            data["subject"]["type"] = vtype
             data["style"] = style
             (project_dir / "project.yaml").write_text(yaml.safe_dump(data))
             p = cfg.load_project("prueba")
@@ -108,7 +110,7 @@ def test_moto_prompt_uses_moto_action_and_rider(project_dir):
 
 def test_racer_uses_track_environment(project_dir):
     data = yaml.safe_load((project_dir / "project.yaml").read_text())
-    data["vehicle"].update(type="racer", rider=False)
+    data["subject"].update(type="racer", rider=False)
     (project_dir / "project.yaml").write_text(yaml.safe_dump(data))
     p = cfg.load_project("prueba")
     text = prompts.build_prompt(p, p.shots()[0], "white GT3 race car", 3)
@@ -128,7 +130,7 @@ def test_video_reference_prompt_modes(project_dir):
     draft = prompts.build_prompt(p, p.shots()[0], "bike", 3, n_videos=1, video_mode="draft")
     motion = prompts.build_prompt(p, p.shots()[0], "bike", 3, n_videos=1)
     assert "@Video1 is an approved low-resolution draft" in draft
-    assert "Match the camera movement" in motion and "do not copy its vehicle" in motion
+    assert "Match the camera movement" in motion and "do not copy its subject" in motion
 
 
 def test_payload_seedance_and_kling(project_dir):
@@ -394,3 +396,134 @@ def test_assemble_real_ffmpeg(project_dir, tmp_path):
     final = assemble(p, clips, log=lambda s: None)
     info = probe(final)
     assert info["has_audio"] and 5.0 < info["duration"] < 5.8
+
+
+# ----------------------------------------------------------------------------- products & campaigns
+def _product_project(project_dir, kind="perfume", **extra):
+    data = cfg.project_template("prueba", kind, "estudio-negro", "producto-5-tomas", "seedance-2.5-ref",
+                                "tall frosted glass perfume bottle with a gold cap")
+    data.update(extra)
+    (project_dir / "project.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_every_product_profile_and_style_builds_clean_prompts(project_dir):
+    products = [s for s in cfg.list_named("subjects") if cfg.load_named("subjects", s).get("category") == "product"]
+    assert len(products) >= 6
+    for kind in products:
+        for style in cfg.list_named("styles"):
+            _product_project(project_dir, kind, style=style)
+            p = cfg.load_project("prueba")
+            assert p.category == "product" and len(p.shots()) == 5
+            for shot in p.shots():
+                text = prompts.build_prompt(p, shot, "item", 2)
+                assert "{" not in text and "}" not in text, (kind, style, shot["id"])
+                low = text.lower()
+                assert "vehicle" not in low and "headlights" not in low and "wheel" not in low, (kind, style)
+
+
+def test_product_interaction_and_overrides(project_dir):
+    _product_project(project_dir, "perfume", style="noche-azul")
+    p = cfg.load_project("prueba")
+    inter = next(s for s in p.shots() if s["id"] == "04-interaccion")
+    text = prompts.build_prompt(p, inter, "tall frosted glass perfume bottle", 2)
+    assert "fragrance mist sprays from the nozzle" in text            # profile interaction filled in
+    assert "black volcanic rock used as a pedestal" in text            # style environment for products
+    assert "key light on the perfume bottle" in text                   # light override with {noun}
+    assert "Keep the perfume bottle identical" in text                 # generic constraints with {noun}
+    assert "Keep the exact bottle shape" in text                       # profile extra constraints
+    reloj = cfg.load_named("subjects", "reloj")
+    assert prompts.pick_for_type({"default": "a", "reloj": "b", "product": "c"}, "reloj", "product") == "b"
+    assert prompts.pick_for_type({"default": "a", "product": "c"}, "reloj", reloj["category"]) == "c"
+
+
+def test_legacy_vehicle_key_still_loads(project_dir):
+    data = yaml.safe_load((project_dir / "project.yaml").read_text())
+    data["vehicle"] = data.pop("subject")
+    data.pop("shotlist")  # falls back to the profile's default shot list
+    (project_dir / "project.yaml").write_text(yaml.safe_dump(data))
+    p = cfg.load_project("prueba")
+    assert p.subject_type == "moto" and p.vehicle_type == "moto" and p.category == "vehicle"
+    assert p.shots()[0]["id"] == "01-dron-drift"
+
+
+def test_variants_have_own_output_and_share_uploads(project_dir):
+    variants = [{"name": "v1-estudio", "style": "estudio-negro"},
+                {"name": "v2-ciudad", "style": "ciudad-lluvia", "extra_prompt": "rain heavier"}]
+    _product_project(project_dir, "calzado", variants=variants)
+    v1, v2 = (cfg.load_project("prueba", None, v["name"]) for v in variants)
+    assert v1.output_dir != v2.output_dir and v1.output_dir.name == "v1-estudio"
+    assert "rooftop" in prompts.environment_for(v2) and v2.data["extra_prompt"] == "rain heavier"
+    with pytest.raises(cfg.ConfigError):
+        cfg.load_project("prueba", None, "no-existe")
+    fake = FakeHiggsfield()
+    run(v1, fake, only=["01"])
+    run(v2, fake, only=["01"])
+    assert len(fake.uploads) == 3  # photos uploaded once for the whole campaign
+    assert fake.submits[0][1]["prompt"] != fake.submits[1][1]["prompt"]
+
+
+def test_classify_subject_falls_back_on_unknown_type(project_dir):
+    from vidios.director import classify_subject
+
+    refs = sorted((project_dir / "refs").iterdir())
+    choices = {"producto": "Producto", "perfume": "Perfume"}
+    ok = classify_subject(refs, choices, "m", client=FakeClaude([{"type": "perfume", "description": "gold bottle", "noun": "perfume bottle"}]))
+    assert ok == {"type": "perfume", "description": "gold bottle", "noun": "perfume bottle"}
+    bad = classify_subject(refs, choices, "m", client=FakeClaude([{"type": "spaceship", "description": "x"}]))
+    assert bad["type"] == "producto"
+
+
+def _cli(monkeypatch, tmp_path):
+    from vidios import cli
+
+    monkeypatch.setattr(cfg, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(cli, "PROJECTS_DIR", tmp_path / "projects")
+    (tmp_path / "projects").mkdir(exist_ok=True)
+    photos = tmp_path / "fotos"
+    photos.mkdir()
+    for i in range(2):
+        _png(photos / f"IMG_{i}.png", color=(0, 90 * i, 200))
+    return cli, photos
+
+
+def test_crear_without_key_uses_generic_product(monkeypatch, tmp_path):
+    cli, photos = _cli(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert cli.main(["crear", str(photos), "--nombre", "termo", "--variantes", "2"]) == 0
+    data = yaml.safe_load((tmp_path / "projects" / "termo" / "project.yaml").read_text())
+    assert data["subject"]["type"] == "producto" and data["shotlist"] == "producto-5-tomas"
+    assert [v["style"] for v in data["variants"]] == ["estudio-negro", "noche-azul"]
+    assert len(list((tmp_path / "projects" / "termo" / "refs").iterdir())) == 2
+
+
+def test_crear_with_claude_detects_type(monkeypatch, tmp_path):
+    cli, photos = _cli(monkeypatch, tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    import vidios.director as director
+
+    monkeypatch.setattr(director, "classify_subject", lambda refs, choices, model: {
+        "type": "reloj", "description": "steel dive watch with a black ceramic bezel", "noun": "dive watch"})
+    assert cli.main(["crear", str(photos / "IMG_0.png"), str(photos / "IMG_1.png"), "--nombre", "reloj1"]) == 0
+    p = cfg.load_project("reloj1", None, "v1-estudio-negro")
+    assert p.subject_type == "reloj" and p.vehicle["noun"] == "dive watch"
+    assert p.vehicle["description"].startswith("steel dive watch")
+    assert not (tmp_path / "projects" / ".tmp_classify").exists()
+
+
+@needs_ffmpeg
+def test_end_to_end_photos_to_campaign(monkeypatch, tmp_path, tiny_mp4):
+    cli, photos = _cli(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    fake = FakeHiggsfield(video_bytes=tiny_mp4)
+    import vidios.higgsfield as hf
+    import vidios.pipeline as pl
+
+    monkeypatch.setattr(hf, "HiggsfieldClient", lambda *a, **k: make_client(fake))
+    monkeypatch.setattr(pl.time, "sleep", lambda s: None)
+    code = cli.main(["crear", str(photos), "--nombre", "camp", "--tipo", "bebida", "--variantes", "2",
+                     "--generar", "--calidad", "borrador", "-s"])
+    assert code == 0
+    finals = sorted((tmp_path / "projects" / "camp" / "output" / "variants").glob("*/final_borrador.mp4"))
+    assert len(finals) == 2
+    assert len(fake.submits) == 10 and all(b["resolution"] == "480p" for _, b in fake.submits)
+    assert len(fake.uploads) == 2

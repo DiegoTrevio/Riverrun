@@ -15,18 +15,24 @@ MAX_IMAGES = 6
 MAX_BYTES = 4_500_000
 
 SYSTEM = (
-    "You are a precise automotive art director preparing prompts for a photorealistic AI video model. "
-    "Describe only what is visible. Never invent details."
+    "You are a precise commercial art director (products and vehicles) preparing prompts for a photorealistic "
+    "AI video model. Describe only what is visible. Never invent details."
 )
 
 INSTRUCTION = (
     "These photos all show the same {noun}. Write ONE English noun phrase (max 60 words) that identifies it "
-    "precisely for a video model: make and model only if you are confident, body style, exact paint color and "
-    "finish (matte, gloss, metallic, satin), wheel design and color, light signature, notable details such as "
-    "calipers, wing, exhaust, livery or decals. No sentences, no preamble, no quotes. Example: "
-    "matte black Porsche 911 Turbo S (992) with satin black multi-spoke wheels, yellow brake calipers, "
-    "full-width red LED tail light bar and a fixed rear wing"
+    "precisely for a video model: brand and model only if you are confident, shape, exact colors and finish "
+    "(matte, gloss, metallic, satin), materials, distinctive parts, labels or printed graphics, and notable "
+    "details (wheels, lights, caps, straps, buttons, livery…). No sentences, no preamble, no quotes. Examples: "
+    "matte black Porsche 911 Turbo S (992) with satin black multi-spoke wheels and yellow brake calipers | "
+    "tall frosted glass perfume bottle with a faceted gold cap and amber liquid"
 )
+
+CLASSIFY = """These photos all show the same item. Choose the profile that fits it best from this list:
+{choices}
+Then describe the item as ONE English noun phrase (max 60 words) for a video model: brand and model only if you are
+confident, shape, exact colors and finish, materials, labels or printed graphics and notable details.
+Reply with ONLY JSON: {{"type": "<one profile id from the list>", "description": "<noun phrase>", "noun": "<1-3 word English noun for the item, e.g. sneaker, perfume bottle, motorcycle>"}}"""
 
 
 def _shrink(path: Path) -> bytes | None:
@@ -52,6 +58,39 @@ def _image_block(path: Path) -> dict | None:
             return None
         media = "image/jpeg"
     return {"type": "image", "source": {"type": "base64", "media_type": media, "data": base64.b64encode(data).decode()}}
+
+
+def classify_subject(references: list[Path], choices: dict[str, str], model: str, client=None) -> dict:
+    """Pick the best subject profile for the photos and describe the item. choices = {id: label}."""
+    import json
+    import re
+
+    if client is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise RuntimeError("ANTHROPIC_API_KEY no está definida")
+        import anthropic
+
+        client = anthropic.Anthropic()
+    blocks = [b for b in (_image_block(p) for p in references[:MAX_IMAGES]) if b]
+    if not blocks:
+        raise RuntimeError("No pude leer ninguna foto")
+    listing = "\n".join(f"- {k}: {v}" for k, v in choices.items())
+    msg = client.messages.create(
+        model=model,
+        max_tokens=300,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": [*blocks, {"type": "text", "text": CLASSIFY.format(choices=listing)}]}],
+    )
+    raw = "".join(getattr(b, "text", "") for b in msg.content)
+    m = re.search(r"\{.*\}", raw, re.S)
+    data = json.loads(m.group(0)) if m else {}
+    kind = data.get("type") if data.get("type") in choices else None
+    fallback = "producto" if "producto" in choices else next(iter(choices))
+    return {
+        "type": kind or fallback,
+        "description": " ".join(str(data.get("description") or "").split()),
+        "noun": " ".join(str(data.get("noun") or "").split()),
+    }
 
 
 def describe_vehicle(references: list[Path], noun: str, model: str) -> str:

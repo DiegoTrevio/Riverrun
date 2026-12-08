@@ -1,5 +1,10 @@
 # Perfil de vehículo: auto de calle / deportivo
+label: Carro / deportivo
+category: vehicle
+default_shotlist: comercial-5-tomas
+campaign_styles: [noche-azul, atardecer-dorado, ciudad-lluvia]
 noun: car
+extra_constraints: exactly four wheels, wheels round and rotating in the direction of travel.
 physics: >-
   Four-wheel dynamics: weight transfer under braking and acceleration, subtle body roll in turns, front
   wheels steering into the drift while the rear steps out, tires throwing dust or smoke from the contact

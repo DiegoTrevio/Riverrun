@@ -6,9 +6,16 @@ environment_overrides:
   racer: >-
     a closed street circuit at night through a downtown district, wet asphalt, barriers and catch fences,
     city lights reflecting on the track
+  product: >-
+    a wet black glass surface on a city rooftop at night, rain droplets beading on it, blurred neon city
+    lights and towers in the background
 light: >-
   mixed practical lighting from neon signs in magenta and cyan, sodium street lamps, glossy reflections on
   the bodywork, light rain falling and catching the headlights
+light_overrides:
+  product: >-
+    magenta and cyan neon light reflecting on the wet surface and on the {noun}, light rain falling and
+    sparkling in the backlight
 camera_look: >-
   shot on Sony Venice 2 with spherical prime lenses, shallow depth of field, rain droplets in the foreground,
   subtle grain

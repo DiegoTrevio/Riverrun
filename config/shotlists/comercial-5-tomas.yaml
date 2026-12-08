@@ -1,7 +1,8 @@
 # Comercial corto de 5 tomas (~25 s), estructura del video de referencia.
 # Cada toma: UNA acción clara + UN movimiento de cámara. Eso es lo que más realismo da.
 # "action" puede variar por tipo de vehículo (moto / carro / racer); "default" se usa si no hay uno específico.
-label: Comercial cinematográfico 5 tomas
+label: Comercial cinematográfico 5 tomas (vehículos)
+category: vehicle
 shots:
   - id: "01-dron-drift"
     name: Dron siguiendo el derrape

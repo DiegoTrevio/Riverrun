@@ -1,5 +1,10 @@
 # Perfil de vehículo: motocicleta
+label: Motocicleta
+category: vehicle                 # vehicle | product (decide qué acciones y entornos se usan)
+default_shotlist: comercial-5-tomas
+campaign_styles: [noche-azul, atardecer-dorado, ciudad-lluvia]   # estilos para variantes automáticas
 noun: motorcycle
+extra_constraints: exactly two wheels at all times, wheels round and rotating in the direction of travel.
 # Física específica que hace que una moto se vea real
 physics: >-
   Two-wheel dynamics: the bike leans into corners with the rider's knee close to the ground, front fork

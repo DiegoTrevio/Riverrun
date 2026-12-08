@@ -1,13 +1,21 @@
 # CLAUDE.md — Vidios
 
 ## Qué es
-Herramienta de Diego para generar comerciales cinematográficos **ultra realistas** de vehículos (moto, carro,
-racer y cualquier tipo nuevo) con la **API de Higgsfield**. Referencia de estilo: comerciales tipo
-"Videos Cinematográficos IA" (Porsche 911 en terreno volcánico, hora azul, dron siguiendo un drift, macro de
-rueda, tracking lateral, detalle de faro, toma heroica final, vertical 9:16).
+Herramienta de Diego: el usuario sube 1+ fotos de **cualquier producto** (calzado, reloj, perfume, bebida,
+tecnología, genérico) o vehículo (moto, carro, racer) y salen **varios comerciales cinematográficos ultra
+realistas del mismo estilo** (campaña con variantes) usando la **API de Higgsfield**. Referencia de estilo:
+comerciales tipo "Videos Cinematográficos IA" (Porsche 911 en terreno volcánico, hora azul, dron siguiendo un
+drift, macro, toma heroica final, vertical 9:16): oscuro, dramático, premium.
 
 Objetivo de diseño: usar la API de Higgsfield lo más posible, que todo sea personalizable por YAML sin tocar
-código, y que el vehículo salga idéntico a las fotos que da el usuario.
+código, que el producto salga idéntico a las fotos, barato (tiers + presupuesto) y casi sin errores (QC).
+
+Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: product|vehicle`, `noun`,
+`physics`, `interaction`, `extra_constraints`, `default_shotlist`, `campaign_styles` (se acepta la clave vieja
+`vehicle:` y la carpeta `vehicles/`). En tomas/estilos, los textos pueden ser dict por tipo → categoría →
+`default`, y usar `{noun}`/`{interaction}`; estilos tienen `environment_overrides`/`light_overrides`.
+**variants** en project.yaml = comerciales distintos (estilo/tomas/notas/formato); salida en
+`output/variants/<nombre>/`, uploads y descripción compartidos en `output/shared.json`.
 
 ## Cómo funciona
 `fotos (refs/) → [director: Claude describe el vehículo] → [fotograma clave opcional] → video por referencias
@@ -29,16 +37,18 @@ código, y que el vehículo salga idéntico a las fotos que da el usuario.
 - `vidios/media.py`: HEIC/enormes → JPEG (`refs_ready/`), extracción de cuadros para QC.
 - `vidios/director.py`: Claude (visión) → descripción exacta del vehículo, cacheada por hash de fotos.
 - `vidios/assemble.py`: ffmpeg (normaliza tamaño/fps/audio, xfade, música, texto con `textfile`).
-- `vidios/cli.py`: comandos en español `nuevo, opciones, plan, generar, estado, elegir, montar, todo, lote`;
-  flags `--calidad borrador|final|hd`, `--presupuesto`, `--sin-qc`.
+- `vidios/cli.py`: comandos en español `crear` (fotos → proyecto; Claude clasifica el tipo con
+  `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
+  estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`, `--presupuesto`, `--sin-qc`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
 ## Comandos
 ```bash
 pip install -e ".[dev,director]"
-pytest                                  # 23 pruebas, API y QC simulados + ffmpeg real
-python -m vidios plan ejemplo-moto      # ver prompts/costo sin gastar
+pytest                                  # 31 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña
+python -m vidios crear fotos/ --generar # flujo completo
+python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
 ```
 

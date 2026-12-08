@@ -35,7 +35,7 @@ models:
     price_per_second_usd: {480p: 0.0738, 720p: 0.172, 1080p: 0.394}
 
   kling-o3-ref:
-    label: "Kling O3 · referencia a video (alternativa si Seedance deforma el vehículo)"
+    label: "Kling O3 · referencia a video (alternativa si Seedance deforma el producto)"
     path: kling-video/o3/image-reference
     refs_field: image_urls
     first_frame_field: first_frame_url
@@ -108,11 +108,11 @@ polling:
 # Bloque que se agrega a TODAS las tomas para empujar realismo.
 realism: >-
   Photorealistic live-action footage shot on a real cinema camera, not CGI, not a render, not a video game.
-  Real-world physics: correct weight and inertia, suspension compressing and rebounding, tires deforming at
-  the contact patch, wheels rotating in the direction of travel at a speed that matches the ground speed,
-  natural motion blur, true reflections of the environment on paint, glass and chrome.
+  Real-world physics: correct weight, scale and inertia, natural motion blur, true reflections of the
+  environment on paint, glass, metal and other glossy surfaces, real depth of field.
 
+# Se combinan con extra_constraints del perfil (moto/carro/perfume/...). {noun} = el sustantivo del perfil.
 constraints: >-
-  Keep the vehicle identical to the reference images in every frame: same body shape, proportions, color,
-  finish, wheels, lights and details. No morphing, no warping, no extra or missing wheels, no melting
-  geometry, no added logos, no text, no watermarks, no people unless described.
+  Keep the {noun} identical to the reference images in every frame: same shape, proportions, colors,
+  materials, finish and details. No morphing, no warping, no melting or bent geometry, no duplicated
+  objects, no added logos, no new text, no watermarks, no people unless described.

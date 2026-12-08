@@ -1,0 +1,17 @@
+# Perfil genérico: sirve para cualquier producto que no tenga perfil propio.
+# Copia este archivo para crear uno nuevo (p. ej. lentes.yaml, termo.yaml, bolsa.yaml).
+label: Producto (genérico)
+category: product
+default_shotlist: producto-5-tomas
+campaign_styles: [estudio-negro, noche-azul, ciudad-lluvia, atardecer-dorado]
+noun: product
+# Cómo se ve y se comporta el material: lo que hace que parezca filmado de verdad
+physics: >-
+  Real product photography physics: accurate material response (matte surfaces diffuse light, glossy
+  surfaces show crisp moving reflections, metal shows sharp specular highlights), correct scale and weight,
+  soft contact shadow where it rests, dust particles floating in the light beams.
+# Interacción característica para la toma de "elemento" (se inserta donde la lista de tomas diga {interaction})
+interaction: >-
+  fine dust and tiny particles burst outward around the product in slow motion and drift through the light
+sound: deep cinematic whoosh, low bass hit, subtle airy texture
+extra_constraints: keep the exact shape, proportions, colors, materials, labels and printed graphics of the product.

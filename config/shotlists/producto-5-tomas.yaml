@@ -1,0 +1,59 @@
+# Comercial de producto de 5 tomas (~25 s) con el mismo lenguaje del video de referencia:
+# revelación dramática, macro de textura, órbita, interacción con un elemento y toma heroica final.
+# {noun} y {interaction} se toman del perfil del producto (config/subjects/<tipo>.yaml).
+# Una acción + un movimiento de cámara por toma.
+label: Comercial de producto 5 tomas
+category: product
+shots:
+  - id: "01-revelacion"
+    name: Revelación desde la oscuridad
+    duration: 5
+    camera: >-
+      slow dolly push-in from a medium shot toward the {noun}, low angle, steady and smooth
+    action:
+      default: >-
+        the {noun} emerges from darkness as a soft beam of light slowly sweeps across it from one side, low mist
+        rolling across the surface around it and revealing its silhouette
+
+  - id: "02-macro-textura"
+    name: Macro de materiales y detalles
+    duration: 5
+    camera: >-
+      extreme macro close-up, the camera slides slowly sideways across the surface of the {noun}, very
+      shallow depth of field with the focus plane gliding over the details
+    action:
+      default: >-
+        the {noun} stays perfectly still while light glides across its materials, revealing fine texture,
+        edges and finish in crisp detail
+      reloj: >-
+        the seconds hand sweeps smoothly while light glides across the dial, indices and polished case edges
+
+  - id: "03-orbita"
+    name: Órbita alrededor del producto
+    duration: 5
+    camera: >-
+      slow 120-degree orbit around the {noun} at its height, steady gimbal movement, background parallax
+    action:
+      default: >-
+        the {noun} rests on a dark stone pedestal while the camera circles it, reflections and highlights
+        shifting naturally across its surfaces
+
+  - id: "04-interaccion"
+    name: Interacción con un elemento (cámara lenta)
+    duration: 5
+    camera: >-
+      static close-up at the level of the {noun}, high-speed slow-motion footage, the camera does not move
+    action:
+      default: >-
+        {interaction}
+
+  - id: "05-hero-final"
+    name: Toma heroica final
+    duration: 5
+    camera: >-
+      low-angle front hero shot, the camera slowly cranes up and stops, leaving clean empty space in the upper
+      part of the frame for a title
+    action:
+      default: >-
+        the {noun} stands centered on the pedestal, perfectly lit with a clean rim light, the last particles of
+        mist settling around it

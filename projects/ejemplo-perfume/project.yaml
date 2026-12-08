@@ -1,0 +1,47 @@
+# Ejemplo de PRODUCTO con campaña de 3 comerciales distintos a partir de las mismas fotos.
+# Lo más fácil es no escribir esto a mano:  python -m vidios crear fotos/ --generar
+# Copia tus fotos a projects/ejemplo-perfume/refs/ y corre:
+#   python -m vidios plan ejemplo-perfume
+#   python -m vidios campana ejemplo-perfume
+
+name: ejemplo-perfume
+
+subject:
+  type: perfume                   # ver 'python -m vidios opciones'
+  description: ""                 # vacío = Claude lo describe desde tus fotos (o escríbelo en inglés)
+  references: ["refs/*"]
+  # Puedes sobrescribir cualquier campo del perfil aquí, por ejemplo la interacción de la toma 04:
+  # interaction: rose petals fall around the bottle in slow motion and settle on the glossy floor
+
+style: estudio-negro
+shotlist: producto-5-tomas
+model: seedance-2.5-ref
+
+format:
+  aspect_ratio: "9:16"
+
+# Cada variante = un comercial distinto (mismo producto). Puede cambiar estilo, tomas, notas, formato…
+variants:
+  - name: v1-estudio
+    style: estudio-negro
+  - name: v2-volcan
+    style: noche-azul
+    extra_prompt: cold blue mist, the bottle glowing softly from within
+  - name: v3-atardecer-horizontal
+    style: atardecer-dorado
+    format: {aspect_ratio: "16:9"}   # versión para YouTube
+    shots:
+      03-orbita: {skip: true}
+
+# Personaliza tomas para todas las variantes
+shots:
+  05-hero-final:
+    extra: a single drop of liquid runs down the glass
+
+edit:
+  music: ""
+  music_volume: 0.8
+  engine_volume: 0.6
+  crossfade: 0.25
+  title: ""
+  outro_text: ""

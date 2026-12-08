@@ -49,19 +49,30 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+KIND_ALIASES = {"subjects": ["subjects", "vehicles"]}  # "vehicles" = v0.1 name, still read
+
+
+def _kind_dirs(kind: str) -> list[str]:
+    return KIND_ALIASES.get(kind, [kind])
+
+
 def list_named(kind: str, project_dir: Path | None = None) -> list[str]:
-    names = {p.stem for p in (CONFIG_DIR / kind).glob("*.yaml")}
-    if project_dir:
-        names |= {p.stem for p in (project_dir / kind).glob("*.yaml")}
+    names: set[str] = set()
+    for k in _kind_dirs(kind):
+        names |= {p.stem for p in (CONFIG_DIR / k).glob("*.yaml")}
+        if project_dir:
+            names |= {p.stem for p in (project_dir / k).glob("*.yaml")}
     return sorted(names)
 
 
 def load_named(kind: str, name: str, project_dir: Path | None = None) -> dict:
     """Find config/<kind>/<name>.yaml, letting a project ship its own version in <project>/<kind>/."""
     candidates = []
-    if project_dir:
-        candidates.append(project_dir / kind / f"{name}.yaml")
-    candidates.append(CONFIG_DIR / kind / f"{name}.yaml")
+    for k in _kind_dirs(kind):
+        if project_dir:
+            candidates.append(project_dir / k / f"{name}.yaml")
+    for k in _kind_dirs(kind):
+        candidates.append(CONFIG_DIR / k / f"{name}.yaml")
     for c in candidates:
         if c.exists():
             return load_yaml(c)
@@ -74,25 +85,36 @@ class Project:
     dir: Path
     data: dict
     settings: dict
-    vehicle: dict          # vehicle profile merged with the project's vehicle section
+    vehicle: dict          # subject profile (vehicle or product) merged with the project's subject section
     style: dict
     shotlist: dict
     model_key: str
     model: dict
     references: list[Path] = field(default_factory=list)
     tier: str = "final"
+    subject_type: str = ""
+    variant: str | None = None
 
     @property
     def name(self) -> str:
-        return self.data.get("name") or self.dir.name
+        base = self.data.get("name") or self.dir.name
+        return f"{base}/{self.variant}" if self.variant else base
 
     @property
-    def vehicle_type(self) -> str:
-        return self.data["vehicle"]["type"]
+    def subject(self) -> dict:
+        return self.vehicle
+
+    @property
+    def vehicle_type(self) -> str:  # kept for compatibility: it is the subject profile name
+        return self.subject_type
+
+    @property
+    def category(self) -> str:
+        return self.vehicle.get("category") or "vehicle"
 
     @property
     def output_dir(self) -> Path:
-        return self.dir / "output"
+        return self.dir / "output" / "variants" / self.variant if self.variant else self.dir / "output"
 
     @property
     def tier_cfg(self) -> dict:
@@ -155,23 +177,37 @@ def find_references(project_dir: Path, patterns: list[str]) -> list[Path]:
     return found
 
 
-def load_project(name_or_path: str, tier: str | None = None) -> Project:
+def variant_names(data: dict) -> list[str]:
+    return [str(v.get("name")) for v in (data.get("variants") or []) if v.get("name")]
+
+
+def load_project(name_or_path: str, tier: str | None = None, variant: str | None = None) -> Project:
     pdir = resolve_project_dir(name_or_path)
     pfile = pdir / "project.yaml"
     if not pfile.exists():
         raise ConfigError(f"Falta {pfile}")
     data = load_yaml(pfile)
 
+    if variant:  # a variant is the same product with its own style / shot list / notes / format
+        vdef = next((v for v in (data.get("variants") or []) if str(v.get("name")) == variant), None)
+        if vdef is None:
+            raise ConfigError(f"Variante '{variant}' no existe. Opciones: {', '.join(variant_names(data)) or '(ninguna)'}")
+        data = deep_merge(data, {k: v for k, v in vdef.items() if k != "name"})
+
     settings = deep_merge(load_yaml(CONFIG_DIR / "settings.yaml"), data.get("settings") or {})
 
-    vsec = data.get("vehicle") or {}
+    vsec = data.get("subject") or data.get("vehicle") or {}
     vtype = vsec.get("type")
     if not vtype:
-        raise ConfigError("project.yaml: falta vehicle.type (moto, carro, racer o uno tuyo)")
-    vehicle = deep_merge(load_named("vehicles", vtype, pdir), vsec)
+        raise ConfigError(
+            f"project.yaml: falta subject.type. Opciones: {', '.join(list_named('subjects', pdir))}"
+        )
+    vehicle = deep_merge(load_named("subjects", vtype, pdir), vsec)
 
     style = load_named("styles", data.get("style") or "noche-azul", pdir)
-    shotlist = load_named("shotlists", data.get("shotlist") or "comercial-5-tomas", pdir)
+    shotlist = load_named(
+        "shotlists", data.get("shotlist") or vehicle.get("default_shotlist") or "comercial-5-tomas", pdir
+    )
 
     model_key = data.get("model") or settings.get("default_model")
     models = settings.get("models") or {}
@@ -187,6 +223,8 @@ def load_project(name_or_path: str, tier: str | None = None) -> Project:
 
     return Project(
         tier=tier,
+        subject_type=vtype,
+        variant=variant,
         dir=pdir,
         data=data,
         settings=settings,
@@ -205,7 +243,7 @@ def validate_project(project: Project) -> list[str]:
     m = project.model
     if not project.references:
         problems.append(
-            "No hay fotos de referencia. Pon 3–6 fotos del vehículo en refs/ (frente 3/4, lateral, trasera, rueda)."
+            "No hay fotos de referencia. Pon 1–6 fotos del producto/vehículo en refs/ (varios ángulos, buena luz)."
         )
     elif len(project.references) > m.get("max_refs", 99):
         problems.append(f"{len(project.references)} fotos > máximo {m['max_refs']} para {project.model_key}")
@@ -223,12 +261,15 @@ def validate_project(project: Project) -> list[str]:
     return problems
 
 
-def project_template(name: str, vtype: str, style: str, shotlist: str, model: str) -> dict[str, Any]:
-    return {
+def project_template(
+    name: str, vtype: str, style: str, shotlist: str, model: str,
+    description: str = "", variants: list[dict] | None = None,
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
         "name": name,
-        "vehicle": {
+        "subject": {
             "type": vtype,
-            "description": "",
+            "description": description,
             "references": ["refs/*"],
             "rider": vtype == "moto",
         },
@@ -247,3 +288,6 @@ def project_template(name: str, vtype: str, style: str, shotlist: str, model: st
             "outro_text": "",
         },
     }
+    if variants:
+        data["variants"] = variants
+    return data

@@ -35,23 +35,38 @@ class BudgetExceeded(HiggsfieldError):
 
 
 # ============================================================================ state
+SHARED_KEYS = ("uploads", "description")  # shared by every variant of a project (upload/describe once)
+
+
+def _write_json(path: Path, data: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 class State:
-    def __init__(self, path: Path, tier: str = "final"):
+    def __init__(self, path: Path, tier: str = "final", shared_path: Path | None = None):
         self.path = path
         self.tier = tier
+        self.shared_path = shared_path
         self.data: dict = {"uploads": {}, "description": {}, "tiers": {}}
         if path.exists():
             self.data.update(json.loads(path.read_text(encoding="utf-8")))
+        if shared_path and shared_path.exists():
+            shared = json.loads(shared_path.read_text(encoding="utf-8"))
+            self.data["uploads"] = {**self.data.get("uploads", {}), **shared.get("uploads", {})}
+            if shared.get("description"):
+                self.data["description"] = shared["description"]
         if "shots" in self.data:  # migrate v0.1 layout (single tier at root)
             legacy = self.data.pop("shots")
             self.data.setdefault("tiers", {}).setdefault("final", {})["shots"] = legacy
         self.data.setdefault("tiers", {})
 
     def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(self.path)
+        _write_json(self.path, self.data)
+        if self.shared_path:
+            _write_json(self.shared_path, {k: self.data.get(k, {}) for k in SHARED_KEYS})
 
     def tier_data(self, tier: str | None = None) -> dict:
         t = self.data["tiers"].setdefault(tier or self.tier, {})
@@ -89,7 +104,7 @@ class State:
 
 
 def load_state(project: Project, tier: str | None = None) -> State:
-    return State(project.output_dir / "state.json", tier or project.tier)
+    return State(project.output_dir / "state.json", tier or project.tier, project.dir / "output" / "shared.json")
 
 
 # ============================================================================ helpers
@@ -190,12 +205,12 @@ def get_description(project: Project, state: State, log: Log, refresh: bool = Fa
         return cached["text"]
     director = project.settings.get("director") or {}
     if not director.get("enabled") or not os.getenv("ANTHROPIC_API_KEY") or not project.references:
-        log("  ⚠ sin descripción del vehículo: agrega vehicle.description o ANTHROPIC_API_KEY para más fidelidad")
+        log("  ⚠ sin descripción: agrega subject.description o ANTHROPIC_API_KEY para más fidelidad")
         return ""
     from .director import describe_vehicle
 
-    log("  🎬 Claude está describiendo el vehículo a partir de tus fotos…")
-    text = describe_vehicle(ref_paths or project.references, project.vehicle.get("noun", "vehicle"), director.get("model"))
+    log("  🎬 Claude está describiendo el producto a partir de tus fotos…")
+    text = describe_vehicle(ref_paths or project.references, prompts.noun_of(project), director.get("model"))
     state.data["description"] = {"refs_hash": fp, "text": text, "updated": _now()}
     state.save()
     log(f"  → {text}")
@@ -261,10 +276,9 @@ def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, descrip
     video = project.dir / t["file"]
     try:
         frames = extract_frames(video, project.output_dir / project.tier / "qc_frames", int(qc.get("frames", 4)))
-        shot_text = f"{prompts.pick_for_type(shot.get('action'), project.vehicle_type)}. Camera: " \
-                    f"{prompts.pick_for_type(shot.get('camera'), project.vehicle_type)}"
+        shot_text = f"{prompts.pick(project, shot.get('action'))}. Camera: {prompts.pick(project, shot.get('camera'))}"
         result = review_take(frames, ref_paths, description, shot_text, qc.get("model", "claude-sonnet-5-5"),
-                             float(qc.get("min_score", 7)), client=qc_client)
+                             float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project))
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {sid} take {n}: {exc}")
         return None

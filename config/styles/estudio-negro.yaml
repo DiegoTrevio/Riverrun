@@ -1,0 +1,16 @@
+# Estudio negro premium: el look clásico de comercial de producto de lujo (mismo tono oscuro y cinematográfico).
+label: Estudio negro premium
+environment: >-
+  an infinite black studio with a glossy black floor, a low dark pedestal, faint haze in the air
+environment_overrides:
+  vehicle: >-
+    a vast black studio with a glossy black floor that reflects the vehicle, faint haze in the air, a single
+    strip of light overhead
+light: >-
+  dramatic low-key studio lighting: one large soft overhead key light, thin strip lights tracing the edges of
+  the {noun}, deep shadows, light beams visible in the haze
+camera_look: >-
+  shot on ARRI Alexa 35 with high-end cinema prime lenses, macro probe lens for close-ups, shallow depth of
+  field, motion-control camera precision
+grade: >-
+  rich deep blacks, neutral highlights, subtle cool tint, glossy luxury commercial look

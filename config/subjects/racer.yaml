@@ -1,5 +1,10 @@
 # Perfil de vehículo: auto de carreras (GT, prototipo o monoplaza)
+label: Auto de carreras
+category: vehicle
+default_shotlist: comercial-5-tomas
+campaign_styles: [noche-azul, atardecer-dorado, ciudad-lluvia]
 noun: race car
+extra_constraints: keep the exact livery, number and aero parts; wheels round and rotating in the direction of travel.
 physics: >-
   Race-car dynamics: very low ride height, stiff suspension with minimal body roll, aerodynamic downforce
   pressing the car into the track, slick tires with visible heat, sparks from the floor skid blocks over

@@ -16,11 +16,31 @@ def _clean(text: str | None) -> str:
     return " ".join(str(text or "").split())
 
 
-def pick_for_type(value: Any, vehicle_type: str) -> str:
-    """Values like `action` can be a string or a dict keyed by vehicle type with a 'default'."""
+class _Keep(dict):
+    def __missing__(self, key):  # leave unknown {placeholders} untouched
+        return "{" + key + "}"
+
+
+def fill(text: str, project: Project | None) -> str:
+    """Replace {noun}, {interaction}, {label}… in shot/style text with the subject profile's values."""
+    if not project or "{" not in text:
+        return text
+    values = _Keep({k: _clean(v) for k, v in project.vehicle.items() if isinstance(v, (str, int, float))})
+    try:
+        return text.format_map(values)
+    except (ValueError, IndexError):
+        return text
+
+
+def pick_for_type(value: Any, subject_type: str, category: str | None = None, project: Project | None = None) -> str:
+    """`action`/`camera` can be a string or a dict keyed by subject type, then category, then 'default'."""
     if isinstance(value, dict):
-        return _clean(value.get(vehicle_type) or value.get("default") or "")
-    return _clean(value)
+        value = value.get(subject_type) or (value.get(category) if category else None) or value.get("default") or ""
+    return fill(_clean(value), project)
+
+
+def pick(project: Project, value: Any) -> str:
+    return pick_for_type(value, project.subject_type, project.category, project)
 
 
 def reference_tags(project: Project, count: int, start: int = 1) -> list[str]:
@@ -28,15 +48,25 @@ def reference_tags(project: Project, count: int, start: int = 1) -> list[str]:
     return [syntax.format(n=i) for i in range(start, start + count)]
 
 
-def environment_for(project: Project) -> str:
+def style_value(project: Project, key: str) -> str:
+    """style[key], overridable per subject type or category via style[f'{key}_overrides']."""
     style = project.style
-    overrides = style.get("environment_overrides") or {}
-    return _clean(overrides.get(project.vehicle_type) or style.get("environment"))
+    overrides = style.get(f"{key}_overrides") or {}
+    value = overrides.get(project.subject_type) or overrides.get(project.category) or style.get(key)
+    return fill(_clean(value), project)
+
+
+def environment_for(project: Project) -> str:
+    return style_value(project, "environment")
+
+
+def noun_of(project: Project) -> str:
+    return project.vehicle.get("noun") or ("vehicle" if project.category == "vehicle" else "product")
 
 
 def subject_line(project: Project, description: str) -> str:
     v = project.vehicle
-    noun = v.get("noun", "vehicle")
+    noun = noun_of(project)
     desc = _clean(description)
     subject = f"{desc} ({noun})" if desc and noun.lower() not in desc.lower() else (desc or noun)
     line = f"The hero subject is the exact {subject} shown in the reference images."
@@ -61,20 +91,20 @@ def build_prompt(
     video_mode: str = "motion",   # "motion" = copy camera move of a reference clip; "draft" = re-render approved draft
     fix_hint: str = "",
 ) -> str:
-    vtype = project.vehicle_type
     style = project.style
     settings = project.settings
+    noun = noun_of(project)
 
     if has_keyframe:
         kf_tag = reference_tags(project, 1)[0]
         tags = reference_tags(project, n_refs, start=2)
         refs = (
             f"{kf_tag} is the opening frame and composition of this shot. "
-            f"{', '.join(tags)} show the exact vehicle from several angles; match it precisely."
+            f"{', '.join(tags)} show the exact {noun} from several angles; match it precisely."
         )
     else:
         tags = reference_tags(project, n_refs)
-        refs = f"Use {', '.join(tags)} as the exact visual reference for the vehicle; match it precisely."
+        refs = f"Use {', '.join(tags)} as the exact visual reference for the {noun}; match it precisely."
     if n_videos:
         vt = ", ".join(video_tags(project, n_videos))
         if video_mode == "draft":
@@ -84,7 +114,7 @@ def build_prompt(
             )
         else:
             refs += (
-                f" Match the camera movement, framing and pacing of {vt}, but do not copy its vehicle, people, "
+                f" Match the camera movement, framing and pacing of {vt}, but do not copy its subject, people, "
                 "text or logos."
             )
 
@@ -92,10 +122,10 @@ def build_prompt(
     sections: list[tuple[str, str, int]] = [
         ("", refs, 9),
         ("", subject_line(project, description), 9),
-        ("Action", pick_for_type(shot.get("action"), vtype), 9),
-        ("Camera", pick_for_type(shot.get("camera"), vtype), 9),
+        ("Action", pick(project, shot.get("action")), 9),
+        ("Camera", pick(project, shot.get("camera")), 9),
         ("Setting", environment_for(project), 8),
-        ("Lighting", _clean(style.get("light")), 7),
+        ("Lighting", style_value(project, "light"), 7),
         ("Look", _clean(f"{style.get('camera_look', '')} {style.get('grade', '')}"), 4),
         ("Physics", _clean(project.vehicle.get("physics")), 6),
         ("Realism", _clean(settings.get("realism")), 5),
@@ -107,7 +137,10 @@ def build_prompt(
         sections.append(("Notes", extra, 8))
     if fix_hint:
         sections.append(("Important fix", _clean(fix_hint), 9))
-    sections.append(("Constraints", _clean(settings.get("constraints")), 8))
+    extra_c = _clean(project.vehicle.get("extra_constraints"))
+    extra_c = extra_c[:1].upper() + extra_c[1:]
+    constraints = fill(_clean(f"{settings.get('constraints') or ''} {extra_c}"), project)
+    sections.append(("Constraints", constraints, 8))
 
     limit = int(project.model.get("prompt_max_chars", 4000))
 
@@ -171,18 +204,17 @@ def build_payload(
 
 def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs: int) -> str:
     """Still-image prompt for the optional keyframe step: the first frame of the shot."""
-    vtype = project.vehicle_type
     style = project.style
     tags = reference_tags(project, n_refs)
     return " ".join(
         [
-            f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the vehicle; keep its "
-            "shape, color, wheels, lights and every detail identical.",
+            f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the {noun_of(project)}; "
+            "keep its shape, colors, materials and every detail identical.",
             subject_line(project, description),
-            f"Moment: the first frame of this shot, {pick_for_type(shot.get('action'), vtype)}.",
-            f"Framing: {pick_for_type(shot.get('camera'), vtype)}.",
+            f"Moment: the first frame of this shot, {pick(project, shot.get('action'))}.",
+            f"Framing: {pick(project, shot.get('camera'))}.",
             f"Setting: {environment_for(project)}.",
-            f"Lighting: {_clean(style.get('light'))}.",
+            f"Lighting: {style_value(project, 'light')}.",
             f"Look: {_clean(style.get('camera_look'))} {_clean(style.get('grade'))}.",
             "Real photograph, no CGI, no text, no logos added, no watermark.",
         ]
