@@ -81,7 +81,7 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 54 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 60 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
@@ -100,11 +100,20 @@ Default `final` = 720p. Comercial de 5×5 s ≈ $1.85 borrador / $4.30 final / $
    descontado en la consola con `ledger` de state.json y ajusta.
 3b. Calibrar el QC con videos reales: si rechaza tomas buenas o aprueba malas, ajustar `qc.min_score` y los
    pisos en `qc.py` (`HARD_FLOORS`). Verificar que la URL de un borrador (`video.url`) sea aceptada como `video_urls`.
-4. **Paths de modelos de imagen sin verificar** (`settings.image_models.*.path`, `verified: false`): no están en
-   la doc pública; copiarlos del API Playground de la consola (Nano Banana Pro edit, Seedream 4.5 edit, Marketing
-   Studio Image), confirmar nombres de campos (`image_urls`, `aspect_ratio`, `resolution`, `num_images`) y precios.
-   El mismo path sirve para `keyframes.model_path`. Igual para los modelos de escena del modo fiel
-   (`seedream-4.5-t2i`, `soul-2`): sin verificar.
+4. **Modelos de imagen verificados contra docs.higgsfield.ai (dic 2026)**: Nano Banana Pro y Seedream 4.5 NO están en
+   el catálogo de la API (se quitaron). Ahora: `marketing-studio-image` (`marketing-studio/image`, default fotos),
+   `marketing-studio-flare`, `qwen-image-3-edit` (`alibaba/qwen-image-3/edit`, 1–3 refs), `soul-cinema`
+   (`higgsfield-ai/soul/cinema`, default escenas), `soul-2` (`higgsfield-ai/soul/v2/standard`). Soul usa
+   `resolution: 720p|1080p` y `batch_size`; Marketing/Qwen `1k|2k|4k`; ninguno acepta 4:5. Cada modelo tiene
+   `allowed_fields` y `prompts.validate_payload` revisa antes de enviar (varios son `additionalProperties: false`).
+   Precios con `price_verified: false` son estimados altos: confirmarlos con la consola tras la primera corrida.
+   Índice de docs para agentes: https://docs.higgsfield.ai/docs/llms.txt; página por modelo
+   `docs/models/<slug>/<workflow>.md`.
+4e. `python -m vidios revisar [proyecto] [--probar [--video]]` (`vidios/doctor.py`, botón Revisar en la app):
+   llaves (chequeo gratis: status de un id inexistente → 404 = llaves OK, 401 = mal), herramientas, modelos y
+   TODOS los pedidos del proyecto contra el esquema; `--probar` = 1 imagen real con el modelo de escena más barato.
+   Cliente: errores en español por código (401/403 saldo/404/422 con detalle/423/429/503), `X-Correlation-ID`,
+   423 se reintenta, 401/403 detienen la corrida, usa `status_url` del submit (solo si es del host de la API).
 4c. Revisado con fotos reales (moto en garaje, taza) sobre escenas de prueba, no con escenas reales de Higgsfield.
    Falta confirmar con escenas generadas: que respeten cámara/luz del prompt, y calibrar `harmonize`/sombras. Revisar el recorte (rembg) y que la escena vacía deje libre el `product_box`; si la IA dibuja un
    producto propio ahí, endurecer `build_scene_prompt` o ajustar `product_box`.

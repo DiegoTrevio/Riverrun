@@ -365,8 +365,11 @@ def generate(
                                       n_videos=len(vids), video_mode="draft" if draft else "motion", fix_hint=fix_hint)
         payload = prompts.build_payload(project, shot, prompt, ref_urls, keyframe_url, vids)
         try:
+            prompts.validate_payload(project.model_key, project.model, payload)
             sub = client.submit(project.model["path"], payload, _idem_key(project, project.tier, sid, n, payload, nonce))
         except HiggsfieldError as exc:
+            if getattr(exc, "status_code", None) in (401, 403):
+                raise                                   # bad keys / no balance: stop now, same for every shot
             state.set_take(sid, n, status="error", error=str(exc), prompt=prompt, fix_hint=fix_hint)
             log(f"  ✗ no se pudo enviar {sid} take {n}: {exc}")
             return None

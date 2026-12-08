@@ -73,6 +73,7 @@ dialog h3{margin:0 0 8px}
   <select id="proj" style="max-width:260px" aria-label="Producto"></select>
   <button class="sec" id="newBtn">+ Nuevo producto</button>
   <div class="grow"></div>
+  <button class="sec" id="checkBtn" title="Revisa llaves, herramientas, modelos y cada pedido antes de gastar">Revisar</button>
   <span class="chip" id="stHf">Higgsfield</span>
   <span class="chip" id="stCl">Claude</span>
 </header>
@@ -300,7 +301,8 @@ async function doEstimate() {
   catch (err) { $('#cost').textContent = err.message; }
 }
 
-function confirmSpend(text) { return new Promise(res => { $('#confirmText').textContent = text; const d = $('#dConfirm'); d.showModal();
+function confirmSpend(text, yes = 'Sí, generar', no = 'Cancelar') { return new Promise(res => { $('#confirmText').textContent = text;
+  $('#confirmYes').textContent = yes; $('#confirmNo').textContent = no; const d = $('#dConfirm'); d.showModal();
   $('#confirmYes').onclick = () => { d.close(); res(true); }; $('#confirmNo').onclick = () => { d.close(); res(false); }; }); }
 
 $('#genBtn').addEventListener('click', async () => {
@@ -328,7 +330,7 @@ async function pollJob(id) {
       return; }
     await new Promise(r => setTimeout(r, 1500)); }
 }
-function setBusy(b) { ['#genBtn', '#retextBtn', '#newBtn'].forEach(s => $(s).disabled = b); if (!b) estimate(); }
+function setBusy(b) { ['#genBtn', '#retextBtn', '#newBtn', '#checkBtn'].forEach(s => $(s).disabled = b); if (!b) estimate(); }
 
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); S.tab = b.dataset.tab; renderGallery(); }));
@@ -358,6 +360,20 @@ function card(it) {
 }
 function prettyDesign(id) { const m = id.match(/^(.*)-(\d\d)$/); const base = m && S.opts.templates.some(t => t.id === m[1]) ? m[1] : id;
   const t = S.opts.templates.find(x => x.id === base); return (t ? t.label : base) + (base !== id ? ` · lámina ${+m[2]}` : ''); }
+
+$('#checkBtn').addEventListener('click', async () => {
+  const probe = S.status.higgsfield && await confirmSpend('Revisión gratis de llaves, herramientas, modelos y pedidos. ¿Quieres además generar 1 imagen real con el modelo más barato (~$0.003) para confirmar que Higgsfield responde de punta a punta?', 'Sí, probar (~$0.003)', 'Solo revisar (gratis)');
+  const log = $('#log'); log.style.display = 'block'; log.textContent = ''; setBusy(true);
+  try { const {job} = await api('/api/revisar', jsonOpts('POST', {proyecto: S.project, probar: probe}));
+    let from = 0;
+    for (;;) { const j = await api(`/api/trabajos/${job}?desde=${from}`);
+      if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
+      if (j.status !== 'running') { toast(j.result && !j.result.blocking ? 'Todo listo para generar ✓' : 'Hay cosas que corregir: revisa el registro', 6000); break; }
+      await new Promise(r => setTimeout(r, 1000)); }
+    log.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+  catch (e) { toast(e.message); }
+  setBusy(false);
+});
 
 let editTarget = null;
 function openEdit(target, label) { editTarget = target; $('#editText').value = '';

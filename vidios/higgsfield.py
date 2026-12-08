@@ -24,11 +24,45 @@ import httpx
 BASE_URL = "https://api.higgsfield.ai"
 TERMINAL_OK = {"completed"}
 TERMINAL_BAD = {"failed", "nsfw", "canceled", "cancelled"}
-RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
+RETRY_STATUS = {408, 423, 425, 429, 500, 502, 503, 504}   # 423 = model temporarily blocked (docs: retry later)
+
+# What each documented error means for the user (docs.higgsfield.ai/docs/concepts/errors)
+ERROR_HINTS = {
+    400: "Higgsfield rechazó los datos del pedido",
+    401: "Tus llaves de Higgsfield no son válidas: revisa HF_API_KEY_ID y HF_API_KEY_SECRET en .env",
+    403: "Saldo insuficiente en tu cuenta de la API de Higgsfield: recarga en https://console.higgsfield.ai (mínimo $5)",
+    404: "Ese modelo o pedido no existe para tu cuenta",
+    422: "Higgsfield no aceptó los campos del pedido",
+    423: "El modelo está bloqueado temporalmente en Higgsfield; intenta más tarde",
+    429: "Tu cola en Higgsfield está llena; espera a que terminen los pedidos en curso",
+    503: "El modelo no está disponible en este momento en Higgsfield; intenta más tarde",
+}
 
 
 class HiggsfieldError(RuntimeError):
-    pass
+    def __init__(self, message: str, status_code: int | None = None, correlation_id: str | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.correlation_id = correlation_id
+
+
+def _detail(resp: httpx.Response) -> str:
+    """FastAPI envelope: {"detail": "..."} or a list of validation errors."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return resp.text[:300]
+    detail = data.get("detail", data) if isinstance(data, dict) else data
+    if isinstance(detail, list):
+        parts = []
+        for item in detail[:5]:
+            if isinstance(item, dict):
+                loc = ".".join(str(x) for x in item.get("loc", []) if x != "body")
+                parts.append(f"{loc}: {item.get('msg', '')}".strip(": "))
+            else:
+                parts.append(str(item))
+        return "; ".join(parts)
+    return str(detail)[:300]
 
 
 class GenerationFailed(HiggsfieldError):
@@ -95,6 +129,7 @@ class HiggsfieldClient:
         self._http = httpx.Client(timeout=timeout, transport=transport, follow_redirects=True)
         self.max_retries = max_retries
         self._sleep = sleep
+        self._status_urls: dict[str, str | None] = {}
 
     # ------------------------------------------------------------------ http
     def _request(self, method: str, url: str, *, authed: bool = True, **kw) -> httpx.Response:
@@ -121,9 +156,16 @@ class HiggsfieldClient:
                 delay = min(delay * 2, 30)
                 continue
             if resp.status_code >= 400:
-                raise HiggsfieldError(f"{method} {url} -> HTTP {resp.status_code}: {resp.text[:500]}")
+                code = resp.status_code
+                cid = resp.headers.get("X-Correlation-ID")
+                hint = ERROR_HINTS.get(code, "Error de Higgsfield")
+                where = url.replace(self.base_url, "") if authed else "almacenamiento (subida de archivo)"
+                msg = f"{hint}. HTTP {code} en {method} {where}: {_detail(resp)}"
+                if cid:
+                    msg += f" (X-Correlation-ID {cid}: inclúyelo si escribes a soporte)"
+                raise HiggsfieldError(msg, code, cid)
             return resp
-        raise HiggsfieldError(f"{method} {url} agotó los reintentos")
+        raise HiggsfieldError(f"{method} {url} agotó los reintentos (Higgsfield sigue ocupado; intenta en unos minutos)")
 
     # --------------------------------------------------------------- uploads
     def upload_file(self, path: str | Path) -> str:
@@ -151,14 +193,22 @@ class HiggsfieldClient:
             json=arguments,
             headers={"Content-Type": "application/json", "Idempotency-Key": key},
         )
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise HiggsfieldError(f"Higgsfield respondió algo que no es JSON al enviar a {model_path}: {resp.text[:200]}") from exc
         rid = data.get("request_id") or data.get("id")
         if not rid:
-            raise HiggsfieldError(f"Respuesta sin request_id: {data}")
+            raise HiggsfieldError(f"Respuesta sin request_id al enviar a {model_path}: {str(data)[:300]}")
+        self._status_urls[rid] = data.get("status_url")
         return Submission(request_id=rid, status_url=data.get("status_url"), raw=data)
 
     def status(self, request_id: str) -> dict:
-        return self._request("GET", f"{self.base_url}/requests/{request_id}/status").json()
+        # docs: use the status_url from the submit response rather than building it (fallback: documented pattern)
+        url = self._status_urls.get(request_id) or f"{self.base_url}/requests/{request_id}/status"
+        if not url.startswith(self.base_url):        # only ever send our key to the Higgsfield API host
+            url = f"{self.base_url}/requests/{request_id}/status"
+        return self._request("GET", url).json()
 
     def wait(
         self,

@@ -30,6 +30,9 @@ models:
       audio: generate_audio      # true/false
     defaults:
       bitrate_mode: high
+    # esquema documentado (additionalProperties: false): cualquier otro campo se rechaza
+    allowed_fields: [prompt, duration, image_urls, video_urls, audio_urls, resolution, aspect_ratio, bitrate_mode,
+                     generate_audio]
     # USD por segundo de video generado, por resolución. Aproximados: Higgsfield publica $0.0738/s como
     # tarifa mínima y en créditos 480p:720p:1080p ≈ 24:56:128. Confirma en la consola y ajusta.
     price_per_second_usd: {480p: 0.0738, 720p: 0.172, 1080p: 0.394}
@@ -51,7 +54,9 @@ models:
       audio: sound                       # "on"/"off"
     audio_values: ["on", "off"]
     defaults:
-      mode: pro                          # std | pro | 4k
+      mode: pro
+    allowed_fields: [prompt, image_urls, first_frame_url, last_frame_url, elements, mode, sound, duration,
+                     aspect_ratio, shot_type, multi_shots, multi_prompt]                          # std | pro | 4k
     price_per_second_usd: 0.112          # aproximado (Kling 3.0 publicado); confirma en la consola
 
 # Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio y takes.
@@ -82,82 +87,105 @@ budget:
   max_usd: 15
 
 # ─────────────────────────── IMÁGENES Y DISEÑOS ───────────────────────────
-# Modelos de imagen de Higgsfield que aceptan tus fotos como referencia (el producto sale igual).
-# ⚠ Los "path" NO están publicados en la documentación abierta: cópialos desde https://console.higgsfield.ai
-#   (API Playground de cada modelo) y pon verified: true. Si el path está mal, la API responde 404 y Vidios
-#   te dice exactamente qué revisar. Los nombres de campos se ajustan aquí, sin tocar código.
+# Modelos de imagen de Higgsfield, con rutas y campos tomados de docs.higgsfield.ai (diciembre 2026).
+# "fields" mapea los conceptos de Vidios a los campos del modelo; "allowed_fields" son TODOS los campos que el
+# modelo acepta: Vidios revisa el payload antes de enviarlo (varios modelos rechazan cualquier campo extra).
+# price_verified: false = precio no publicado en la documentación; se usa un valor alto para que el presupuesto
+# nunca se quede corto. Después de la primera corrida, compara con tu consola y ajústalo.
 image_models:
-  nano-banana-pro-edit:
-    uses: [foto]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
-    label: "Nano Banana Pro · edición con referencias (máxima fidelidad y detalle)"
-    path: google/nano-banana-pro/edit          # ← confirmar en la consola
-    verified: false
-    refs_field: image_urls
-    max_refs: 8
-    aspect_ratios: ["1:1", "4:5", "3:4", "2:3", "9:16", "16:9", "21:9", "4:3", "3:2", "5:4"]
-    fields:
-      aspect_ratio: aspect_ratio
-      resolution: resolution
-      num_images: num_images
-    resolutions: ["1K", "2K", "4K"]
-    defaults: {}
-    price_per_image_usd: 0.10                 # aproximado; confirma en la consola
-  seedream-4.5-edit:
-    uses: [foto]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
-    label: "Seedream 4.5 · edición con referencias (barato, fotorrealista)"
-    path: bytedance/seedream/v4.5/edit         # ← confirmar en la consola
-    verified: false
-    refs_field: image_urls
-    max_refs: 10
-    aspect_ratios: ["1:1", "4:5", "3:4", "2:3", "9:16", "16:9", "21:9", "4:3", "3:2"]
-    fields:
-      aspect_ratio: aspect_ratio
-      resolution: resolution
-      num_images: num_images
-    resolutions: ["2K", "4K"]
-    defaults: {}
-    price_per_image_usd: 0.04
   marketing-studio-image:
-    uses: [foto]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
-    label: "Marketing Studio Image · fotos de producto de Higgsfield (el más barato publicado)"
-    path: higgsfield-ai/marketing-studio/image # ← confirmar en la consola
-    verified: false
+    uses: [foto, escena]    # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
+    label: "Marketing Studio Image 2.0 · campañas de producto con referencias (hasta 16 fotos)"
+    path: marketing-studio/image
+    verified: true          # ruta y campos según docs.higgsfield.ai/docs/models/marketing-studio-image
     refs_field: image_urls
-    max_refs: 4
-    aspect_ratios: ["1:1", "4:5", "9:16", "16:9", "3:4"]
-    fields:
-      aspect_ratio: aspect_ratio
-    defaults: {}
-    price_per_image_usd: 0.0059               # tarifa mínima publicada por Higgsfield
-  # Modelos de texto→imagen para ESCENAS VACÍAS del modo fiel (no reciben tus fotos: el producto real se compone después)
-  seedream-4.5-t2i:
-    uses: [escena]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
-    label: "Seedream 4.5 · texto a imagen (escenas fotorrealistas)"
-    path: bytedance/seedream/v4.5/text-to-image   # ← confirmar en la consola
-    verified: false
-    refs_field: image_urls
-    max_refs: 0
-    aspect_ratios: ["1:1", "4:5", "3:4", "2:3", "9:16", "16:9", "21:9", "4:3", "3:2"]
+    max_refs: 16
+    aspect_ratios: ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"]
+    resolutions: ["1k", "2k", "4k"]
+    default_resolution: 2k
     fields:
       aspect_ratio: aspect_ratio
       resolution: resolution
-    resolutions: ["2K", "4K"]
-    defaults: {}
-    price_per_image_usd: 0.04
-  soul-2:
-    uses: [escena]            # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
-    label: "Higgsfield Soul 2 · texto a imagen (el más barato publicado)"
-    path: higgsfield-ai/soul/v2                    # ← confirmar en la consola
-    verified: false
+    defaults:
+      quality: high
+    allowed_fields: [prompt, quality, preset_id, image_urls, moderation, resolution, aspect_ratio, enhance_prompt]
+    price_per_image_usd: 0.0126   # precio publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  marketing-studio-flare:
+    uses: [foto, escena]
+    label: "Marketing Studio Image 2.5 Flare · campañas de producto, más calidad"
+    path: marketing-studio/image/flare
+    verified: true
     refs_field: image_urls
-    max_refs: 0
-    aspect_ratios: ["1:1", "4:5", "3:4", "9:16", "16:9", "2:3", "3:2"]
+    max_refs: 16
+    aspect_ratios: ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"]
+    resolutions: ["1k", "2k", "4k"]
+    default_resolution: 2k
     fields:
       aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults:
+      quality: high
+    allowed_fields: [prompt, image_urls, preset_id, enhance_prompt, resolution, aspect_ratio, quality, moderation]
+    price_per_image_usd: 0.06
+    price_verified: false
+  qwen-image-3-edit:
+    uses: [foto]
+    label: "Qwen Image 3 · edición con 1 a 3 fotos de referencia"
+    path: alibaba/qwen-image-3/edit
+    verified: true
+    refs_field: image_urls
+    min_refs: 1
+    max_refs: 3
+    aspect_ratios: ["1:1", "2:3", "3:2", "3:4", "4:3", "7:9", "9:7", "9:16", "16:9", "21:9"]
+    resolutions: ["1k", "2k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
     defaults: {}
-    price_per_image_usd: 0.0032                    # tarifa mínima publicada por Higgsfield
-default_image_model: nano-banana-pro-edit
-default_scene_model: seedream-4.5-t2i
+    allowed_fields: [seed, prompt, image_urls, resolution, aspect_ratio, prompt_extend, enable_thinking,
+                     negative_prompt, prompt_extend_mode]
+    price_per_image_usd: 0.06
+    price_verified: false
+  soul-cinema:
+    uses: [escena]
+    label: "Soul Cinema · texto a imagen con look cinematográfico (escenas vacías)"
+    path: higgsfield-ai/soul/cinema
+    verified: true
+    max_refs: 0
+    aspect_ratios: ["9:16", "16:9", "4:3", "3:4", "1:1", "2:3", "3:2"]
+    resolutions: ["720p", "1080p"]
+    default_resolution: 1080p
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: batch_size
+    defaults: {}
+    allowed_fields: [prompt, aspect_ratio, enhance_prompt, resolution, custom_reference_id,
+                     custom_reference_strength, seed, batch_size]
+    price_per_image_usd: 0.04
+    price_verified: false
+  soul-2:
+    uses: [escena]
+    label: "Higgsfield Soul 2 · texto a imagen (el más barato)"
+    path: higgsfield-ai/soul/v2/standard
+    verified: true
+    max_refs: 0
+    aspect_ratios: ["9:16", "16:9", "4:3", "3:4", "1:1", "2:3", "3:2"]
+    resolutions: ["720p", "1080p"]
+    default_resolution: 1080p
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: batch_size
+    defaults: {}
+    allowed_fields: [prompt, aspect_ratio, resolution, enhance_prompt, custom_reference_id,
+                     custom_reference_strength, style_id, style_strength, seed, batch_size]
+    price_per_image_usd: 0.0032
+    price_verified: false
+default_image_model: marketing-studio-image   # fotos con tu producto (lifestyle, en uso, cenital…)
+default_scene_model: soul-cinema              # escenas vacías del modo fiel (tu producto real se pega encima)
 
 # ─────────────────────────── FIDELIDAD DEL PRODUCTO ───────────────────────────
 # composite = MODO FIEL: tu producto real se recorta de tu foto y se compone en una escena generada por IA.
@@ -207,7 +235,7 @@ designs:
 # Paso opcional: fotograma clave (imagen fija) por toma antes del video.
 keyframes:
   enabled: false
-  model_path: ""          # <- copia el path de un modelo de edición de imagen con referencias
+  model_path: marketing-studio/image   # edición con referencias (ver image_models)
   refs_field: image_urls
   fields:
     aspect_ratio: aspect_ratio

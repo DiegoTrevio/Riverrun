@@ -251,12 +251,20 @@ def generate_images(
                                                 fix_hint, model_cfg)
             payload = prompts.build_image_payload(project, model_cfg, prompt, ref_urls, aspect)
         try:
+            prompts.validate_payload(model_key, model_cfg, payload)
             sub = client.submit(model_cfg["path"], payload, _idem_key(project, TIER, job["id"], n, payload, nonce))
         except HiggsfieldError as exc:
+            if getattr(exc, "status_code", None) in (401, 403):
+                raise                                   # bad keys / no balance: stop now, same for every image
             msg = str(exc)
-            if "404" in msg and not model_cfg.get("verified"):
-                msg += (f" → El path '{model_cfg['path']}' de {model_key} no existe en tu cuenta. Cópialo desde "
-                        "console.higgsfield.ai (API Playground del modelo) en settings.image_models y pon verified: true.")
+            if getattr(exc, "status_code", None) == 404 or "HTTP 404" in msg:
+                if model_cfg.get("verified"):
+                    msg += (f" → {model_key} ({model_cfg['path']}) no está disponible para tu cuenta. Revisa en "
+                            "console.higgsfield.ai que tengas acceso a ese modelo, o elige otro en la app o en "
+                            "settings.yaml (default_image_model / default_scene_model).")
+                else:
+                    msg += (f" → El path '{model_cfg['path']}' de {model_key} no existe en tu cuenta. Cópialo desde "
+                            "console.higgsfield.ai (API Playground del modelo) en settings.image_models y pon verified: true.")
             state.set_take(job["id"], n, status="error", error=msg, prompt=prompt)
             log(f"  ✗ no se pudo enviar {job['id']}: {msg}")
             return None
@@ -446,6 +454,7 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
 
     unit = float(model_cfg.get("price_per_image_usd", 0))
     _check_budget(state, unit, limit)
+    prompts.validate_payload(model_key, model_cfg, payload)
     sub = client.submit(model_cfg["path"], payload, _idem_key(project, TIER, jid, n, payload, instruction))
     state.charge(jid, n, unit, "edit")
     state.set_take(jid, n, request_id=sub.request_id, status="queued", prompt=prompt, model=model_key, edits=edits)

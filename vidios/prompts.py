@@ -343,7 +343,8 @@ def build_image_payload(project: Project, model_cfg: dict, prompt: str, ref_urls
                         aspect_ratio: str, resolution: str | None = None) -> dict:
     fields = model_cfg.get("fields") or {}
     payload: dict[str, Any] = {"prompt": prompt}
-    refs = list(ref_urls)[: int(model_cfg.get("max_refs", len(ref_urls) or 1))]
+    max_refs = int(model_cfg.get("max_refs", len(ref_urls) or 1))
+    refs = list(ref_urls)[:max_refs] if max_refs > 0 else []
     if refs:
         payload[model_cfg.get("refs_field", "image_urls")] = refs
     supported = model_cfg.get("aspect_ratios") or []
@@ -351,15 +352,64 @@ def build_image_payload(project: Project, model_cfg: dict, prompt: str, ref_urls
         if supported and aspect_ratio not in supported:
             aspect_ratio = _closest_ratio(aspect_ratio, supported)
         payload[fields["aspect_ratio"]] = aspect_ratio
-    res = resolution or (project.settings.get("images") or {}).get("resolution")
-    if fields.get("resolution") and res:
-        allowed = model_cfg.get("resolutions") or []
-        payload[fields["resolution"]] = res if not allowed or res in allowed else allowed[0]
+    if fields.get("resolution"):
+        payload[fields["resolution"]] = pick_resolution(model_cfg, resolution or (project.settings.get("images") or {}).get("resolution"))
     if fields.get("num_images"):
         payload[fields["num_images"]] = 1
     payload.update(model_cfg.get("defaults") or {})
     payload.update(project.data.get("image_model_args") or {})
     return payload
+
+
+def pick_resolution(model_cfg: dict, wanted: str | None) -> str | None:
+    """The model's own spelling of the wanted tier ("2K" → "2k"), else its default, else its best."""
+    allowed = [str(r) for r in model_cfg.get("resolutions") or []]
+    if not allowed:
+        return wanted
+    if wanted:
+        for r in allowed:
+            if r.lower() == str(wanted).lower():
+                return r
+    default = model_cfg.get("default_resolution")
+    return str(default) if default in allowed else allowed[-1]
+
+
+def validate_payload(model_key: str, model_cfg: dict, payload: dict) -> None:
+    """Check a payload against the model's documented schema BEFORE sending it (no spend, clear message).
+
+    Many Higgsfield endpoints set additionalProperties: false, so one unknown field fails the whole request."""
+    from .config import ConfigError
+
+    problems = []
+    allowed = model_cfg.get("allowed_fields")
+    if allowed:
+        extra = sorted(set(payload) - set(allowed))
+        if extra:
+            problems.append(f"campos que el modelo no acepta: {', '.join(extra)}")
+    if not str(payload.get("prompt") or "").strip():
+        problems.append("prompt vacío")
+    limit = model_cfg.get("prompt_max_chars")
+    if limit and len(str(payload.get("prompt", ""))) > int(limit):
+        problems.append(f"prompt de {len(payload['prompt'])} caracteres (máximo {limit})")
+    refs = payload.get(model_cfg.get("refs_field", "image_urls")) or []
+    if len(refs) < int(model_cfg.get("min_refs", 0)):
+        problems.append(f"necesita al menos {model_cfg['min_refs']} foto(s) de referencia")
+    if model_cfg.get("max_refs") is not None and len(refs) > int(model_cfg["max_refs"]):
+        problems.append(f"{len(refs)} referencias (máximo {model_cfg['max_refs']})")
+    fields = model_cfg.get("fields") or {}
+    checks = (("aspect_ratio", "aspect_ratios"), ("resolution", "resolutions"))
+    for concept, key in checks:
+        f, opts = fields.get(concept), [str(o) for o in model_cfg.get(key) or []]
+        if f and f in payload and opts and str(payload[f]) not in opts:
+            problems.append(f"{f}={payload[f]} no es válido (opciones: {', '.join(opts)})")
+    dur_field = fields.get("duration")
+    if dur_field and dur_field in payload:
+        lo, hi = model_cfg.get("min_duration"), model_cfg.get("max_duration")
+        if (lo is not None and payload[dur_field] < lo) or (hi is not None and payload[dur_field] > hi):
+            problems.append(f"duración {payload[dur_field]} s fuera de rango ({lo}–{hi} s)")
+    if problems:
+        raise ConfigError(f"El pedido para {model_key} ({model_cfg.get('path')}) no pasaría en Higgsfield: "
+                          + "; ".join(problems) + ". Corrígelo en config/settings.yaml (no se gastó nada).")
 
 
 def _ratio(r: str) -> float:

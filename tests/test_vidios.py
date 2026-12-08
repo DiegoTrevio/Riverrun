@@ -234,7 +234,7 @@ class FakeHiggsfield:
             body = json.loads(request.content)
             rid = f"req{len(self.submits) + 1}"
             self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"]),
-                                  "image": url.endswith(("/edit", "/image", "-image", "/v2"))}
+                                  "image": not any(v in url for v in ("seedance", "kling-video", "-to-video"))}
             self.submits.append((url, body))
             return httpx.Response(200, json={"status": "queued", "request_id": rid})
         return httpx.Response(404, text=url)
@@ -378,9 +378,17 @@ def test_heic_like_and_huge_refs_are_converted(project_dir):
     run(p, fake, only=["01"])
     from PIL import Image
 
-    ready = project_dir / "output" / "refs_ready" / "enorme.jpg"
+    ready = project_dir / "output" / "refs_ready" / "enorme-png.jpg"
     assert ready.exists() and max(Image.open(ready).size) == 2048
     assert "image/jpeg" in fake.uploads
+    # a transparent product PNG becomes white-background JPEG, never black
+    from vidios.media import prepare_reference
+
+    t = Image.new("RGBA", (3000, 3000), (0, 0, 0, 0))
+    t.paste((200, 30, 30, 255), (1000, 1000, 2000, 2000))
+    t.save(project_dir / "transparente.png")
+    out, _ = prepare_reference(project_dir / "transparente.png", project_dir / "rr")
+    assert Image.open(out).convert("RGB").getpixel((5, 5)) == (255, 255, 255)
 
 
 def test_legacy_state_is_migrated(project_dir):
@@ -609,7 +617,11 @@ def test_image_payload_mapping():
     out = prompts.build_image_payload(p, cfg_nb, "x", ["a", "b", "c"], "9:16")
     assert out["image_urls"] == ["a", "b"]           # max_refs respected
     assert out["aspect_ratio"] == "4:5"              # closest supported ratio to 9:16
-    assert out["resolution"] == "1K"                 # unsupported 2K -> first allowed
+    assert out["resolution"] == "4K"                 # unsupported 2K, no default -> the model's best
+    cfg_lower = {**cfg_nb, "resolutions": ["1k", "2k", "4k"], "default_resolution": "2k"}
+    assert prompts.build_image_payload(p, cfg_lower, "x", [], "1:1")["resolution"] == "2k"   # "2K" -> "2k"
+    cfg_soul = {**cfg_nb, "resolutions": ["720p", "1080p"], "default_resolution": "1080p"}
+    assert prompts.build_image_payload(p, cfg_soul, "x", [], "1:1")["resolution"] == "1080p"
     assert out["num_images"] == 1 and out["output_format"] == "png" and out["seed"] == 7
 
 
@@ -624,8 +636,8 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     qc = FakeClaude(reviews)
     logs = []
     generate_images(p, make_client(fake), log=logs.append, sleep=lambda s: None, qc_client=qc)
-    scenes = [b for u, b in fake.submits if u.endswith("/bytedance/seedream/v4.5/text-to-image")]
-    edits = [b for u, b in fake.submits if u.endswith("/google/nano-banana-pro/edit")]
+    scenes = [b for u, b in fake.submits if u.endswith("/higgsfield-ai/soul/cinema")]
+    edits = [b for u, b in fake.submits if u.endswith("/marketing-studio/image")]
     # 01, 06, 07 + 3 design backgrounds are faithful (empty scene, NO product photos sent); 02-05 are generated
     assert len(edits) == 4 and all(len(b["image_urls"]) == 3 for b in edits)
     assert len(scenes) == 7 and all("image_urls" not in b for b in scenes)   # 6 + 1 guided retry of 01
@@ -637,7 +649,7 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     ratios = [b["aspect_ratio"] for _, b in fake.submits[:10]]
     assert ratios.count("1:1") == 2 and "16:9" in ratios and "9:16" in ratios
     st = images_state(p)
-    assert st.spent == pytest.approx(7 * 0.04 + 4 * 0.10)
+    assert st.spent == pytest.approx(7 * 0.04 + 4 * 0.0126)
     picks = selected_images(p)
     assert len(picks) == 7 and all(x.suffix == ".png" for x in picks)
     # resume: nothing re-submitted
@@ -649,8 +661,8 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     fake2 = FakeHiggsfield()
     (p2.output_dir / "state.json").unlink()
     logs2 = []
-    generate_images(p2, make_client(fake2), log=logs2.append, sleep=lambda s: None, budget=0.25, designs=[])
-    assert len(fake2.submits) == 3 and any("Tope de presupuesto" in l for l in logs2)   # 0.04 + 0.10 + 0.10
+    generate_images(p2, make_client(fake2), log=logs2.append, sleep=lambda s: None, budget=0.06, designs=[])
+    assert len(fake2.submits) == 2 and any("Tope de presupuesto" in l for l in logs2)   # 0.04 + 0.0126, next won't fit
 
 
 def test_unverified_image_path_gives_actionable_error(project_dir):
@@ -658,12 +670,12 @@ def test_unverified_image_path_gives_actionable_error(project_dir):
 
     _product_project(project_dir, "reloj")
     p = cfg.load_project("prueba")
-    fake = FakeHiggsfield(missing_paths=("/google/nano-banana-pro/edit", "/bytedance/seedream/v4.5/text-to-image"))
+    fake = FakeHiggsfield(missing_paths=("/marketing-studio/image", "/higgsfield-ai/soul/cinema"))
     logs = []
     st = generate_images(p, make_client(fake), only=["01", "02"], designs=[], log=logs.append, sleep=lambda s: None)
-    for jid, model in (("01-hero", "seedream-4.5-t2i"), ("02-detalle", "nano-banana-pro-edit")):
+    for jid, model in (("01-hero", "soul-cinema"), ("02-detalle", "marketing-studio-image")):
         err = st.take(jid, 1)["error"]
-        assert "404" in err and "console.higgsfield.ai" in err and "verified: true" in err and model in err
+        assert "404" in err and "console.higgsfield.ai" in err and "no está disponible para tu cuenta" in err and model in err
     assert st.spent == 0
 
 
@@ -855,7 +867,7 @@ def test_edit_image_faithful_and_generated(project_dir):
 
     t = edit_image(p, client, "01", "white marble floor", log=lambda s: None)
     url, body = fake.submits[-1]
-    assert url.endswith("/text-to-image") and "image_urls" not in body           # product never sent to the AI
+    assert url.endswith("/higgsfield-ai/soul/cinema") and "image_urls" not in body   # product never sent to the AI
     assert "white marble floor" in body["prompt"] and t["composite"] and t["take"] == 2
     t2 = edit_image(p, client, "01", "add morning fog", log=lambda s: None)
     assert "white marble floor; add morning fog" in fake.submits[-1][1]["prompt"]  # edits accumulate
@@ -863,7 +875,7 @@ def test_edit_image_faithful_and_generated(project_dir):
     assert ss["selected"] == 3 and ss["manual"] and t2["edits"] == ["white marble floor", "add morning fog"]
     edit_image(p, client, "02", "make the label sharper", log=lambda s: None)
     url, body = fake.submits[-1]
-    assert url.endswith("/google/nano-banana-pro/edit") and len(body["image_urls"]) == 4   # current + 3 refs
+    assert url.endswith("/marketing-studio/image") and len(body["image_urls"]) == 4   # current + 3 refs
     assert "Edit the FIRST image" in body["prompt"] and selected_take(p, "02-detalle")["take"] == 2
     with pytest.raises(hf.HiggsfieldError):
         edit_image(p, client, "99", "x", log=lambda s: None)
@@ -1073,7 +1085,7 @@ def test_webapp_end_to_end(monkeypatch, tmp_path):
     opts = client.get("/api/opciones").json()
     ids = {t["id"] for t in opts["templates"]}
     assert {"oferta", "carrusel", "ad-cuadrado", "google-rectangulo", "post-feed"} <= ids
-    assert {m["id"] for m in opts["scene_models"]} == {"seedream-4.5-t2i", "soul-2"}
+    assert {"soul-cinema", "soul-2"} <= {m["id"] for m in opts["scene_models"]}
     assert "marketing-studio-image" in {m["id"] for m in opts["photo_models"]}
 
     photo = tmp_path / "bote.png"
@@ -1099,7 +1111,7 @@ def test_webapp_end_to_end(monkeypatch, tmp_path):
 
     job = _wait(client, client.post("/api/proyectos/termo/generar", json={**choice, "modelo_escena": "soul-2"}).json()["job"])
     assert job["status"] == "done", job["log"]
-    assert all(u.endswith("/higgsfield-ai/soul/v2") for u, _ in fake.submits) and len(fake.submits) == 2
+    assert all(u.endswith("/higgsfield-ai/soul/v2/standard") for u, _ in fake.submits) and len(fake.submits) == 2
     d = client.get("/api/proyectos/termo").json()
     assert {x["id"] for x in d["designs"]} == {"oferta", "carrusel-01", "carrusel-02", "carrusel-03", "carrusel-04"}
     first = d["designs"][0]
@@ -1135,3 +1147,143 @@ def test_webapp_security_and_errors(monkeypatch, tmp_path):
     assert r.status_code == 400 and "HF_API_KEY_ID" in r.json()["error"]            # clear message without keys
     assert client.post("/api/proyectos/x1/generar", json={"plantillas": ["inventada"]}).status_code == 400
     assert client.get("/api/proyectos/no-existe").status_code == 404
+
+
+
+# ---------- a prueba de fallos con la API real ----------
+
+def test_every_payload_matches_documented_schema(project_dir):
+    """Every image/video request Vidios can build passes the documented schema (no 422 on the first real run)."""
+    from vidios.images import all_design_names, image_jobs, job_mode
+
+    for kind in ("perfume", "moto"):
+        _product_project(project_dir, kind)
+        p = cfg.load_project("prueba")
+        refs = ["https://cdn.test/a.jpg", "https://cdn.test/b.jpg", "https://cdn.test/c.jpg"]
+        for key, mcfg in p.settings["image_models"].items():
+            assert mcfg.get("allowed_fields"), key
+            for job in image_jobs(p, None, all_design_names(p), True):
+                prompt = (prompts.build_scene_prompt(p, job, job.get("layout", ""), "", mcfg)
+                          if job_mode(p, job) == "composite" else
+                          prompts.build_image_prompt(p, job, "a bottle", 3, job.get("layout", ""), "", mcfg))
+                use_refs = refs if "foto" in mcfg["uses"] and job_mode(p, job) != "composite" else []
+                if mcfg.get("min_refs") and not use_refs:
+                    continue
+                payload = prompts.build_image_payload(p, mcfg, prompt, use_refs, job.get("aspect_ratio") or "4:5")
+                prompts.validate_payload(key, mcfg, payload)          # raises with a clear message if not
+        for tier in ("borrador", "final", "hd"):
+            pv = cfg.load_project("prueba", tier)
+            for shot in pv.shots():
+                prompt = prompts.build_prompt(pv, shot, "a bottle", 3)
+                payload = prompts.build_payload(pv, shot, prompt, refs, [])
+                prompts.validate_payload(pv.model_key, pv.model, payload)
+
+
+def test_validate_payload_catches_mistakes_before_spending():
+    from vidios.config import ConfigError
+
+    mcfg = {"path": "x/y", "allowed_fields": ["prompt", "aspect_ratio"], "fields": {"aspect_ratio": "aspect_ratio"},
+            "aspect_ratios": ["1:1", "16:9"], "min_refs": 1, "refs_field": "image_urls"}
+    with pytest.raises(ConfigError) as e:
+        prompts.validate_payload("m", mcfg, {"prompt": "hola", "aspect_ratio": "4:5", "num_images": 1})
+    msg = str(e.value)
+    assert "num_images" in msg and "4:5" in msg and "al menos 1" in msg and "no se gastó nada" in msg
+
+
+def test_api_errors_are_clear_and_stop_on_balance(project_dir):
+    from vidios.higgsfield import HiggsfieldError
+    from vidios.images import generate_images
+
+    def handler(request):
+        if request.url.path.endswith("/files/generate-upload-url"):
+            return httpx.Response(200, json={"upload_url": "https://storage.test/put/1",
+                                             "public_url": "https://cdn.test/r1", "upload_headers": {}})
+        if request.url.host == "storage.test":
+            return httpx.Response(200)
+        return httpx.Response(403, json={"detail": "Insufficient balance"}, headers={"X-Correlation-ID": "abc-123"})
+
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba")
+    client = HiggsfieldClient("id", "secret", transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    with pytest.raises(HiggsfieldError) as e:
+        generate_images(p, client, designs=[], log=lambda s: None, sleep=lambda s: None)
+    msg = str(e.value)
+    assert "Saldo insuficiente" in msg and "Insufficient balance" in msg and "abc-123" in msg
+    assert e.value.status_code == 403
+
+    calls = {"n": 0}
+
+    def flaky(request):                       # 423 / 503 are retried, 422 explains the field
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(423, json={"detail": "blocked"})
+        if calls["n"] == 2:
+            return httpx.Response(503, json={"detail": "admission_control_unavailable"})
+        return httpx.Response(422, json={"detail": [{"loc": ["body", "aspect_ratio"], "msg": "Input should be '1:1'"}]})
+
+    c2 = HiggsfieldClient("id", "secret", transport=httpx.MockTransport(flaky), sleep=lambda s: None)
+    with pytest.raises(HiggsfieldError) as e2:
+        c2.submit("x/y", {"prompt": "hola"})
+    assert calls["n"] == 3 and "aspect_ratio: Input should be '1:1'" in str(e2.value)
+
+
+def test_status_url_from_submit_is_used_and_key_stays_on_api_host():
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        if request.method == "POST":
+            return httpx.Response(200, json={"request_id": "r1", "status_url": "https://api.higgsfield.ai/requests/r1/status"})
+        return httpx.Response(200, json={"status": "canceled"})
+
+    c = HiggsfieldClient("id", "secret", transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    c.submit("a/b", {"prompt": "x"})
+    with pytest.raises(GenerationFailed):
+        c.wait("r1", poll_every=0)                             # 'canceled' is terminal (no endless polling)
+    assert seen[-1] == "https://api.higgsfield.ai/requests/r1/status"
+
+
+def test_revisar_preflight_and_real_probe(project_dir, monkeypatch):
+    from vidios import doctor
+
+    _product_project(project_dir, "perfume")
+    monkeypatch.setenv("HF_API_KEY_ID", "id")
+    monkeypatch.setenv("HF_API_KEY_SECRET", "secret")
+    fake = FakeHiggsfield()
+    real_handler = fake.handler
+
+    def handler(request):
+        if "/requests/vidios-check-" in str(request.url):
+            return httpx.Response(404, json={"detail": "Request not found"})   # valid keys, unknown id
+        return real_handler(request)
+
+    fake.handler = handler
+    lines = []
+    r = doctor.run("prueba", probe=True, video=True, log=lines.append, client=make_client(fake))
+    text = "\n".join(lines)
+    assert not r.blocking, text
+    assert "Higgsfield acepta tus llaves" in text and "pasan el esquema de Higgsfield" in text
+    assert "Imagen real generada" in text and "Video real generado" in text
+    paths = [u for u, _ in fake.submits]
+    assert paths[0].endswith("/higgsfield-ai/soul/v2/standard")              # cheapest scene model for the probe
+    assert paths[1].endswith("/bytedance/seedance-2.5/reference-to-video") and fake.submits[1][1]["resolution"] == "480p"
+
+    def bad_keys(request):
+        return httpx.Response(401, json={"detail": "Invalid credentials"})
+
+    lines = []
+    r = doctor.run(None, probe=True, log=lines.append,
+                   client=HiggsfieldClient("id", "secret", transport=httpx.MockTransport(bad_keys), sleep=lambda s: None))
+    assert any("rechazó tus llaves" in b for b in r.blocking)
+    assert not any("Prueba real" in l for l in lines)                       # never spends with bad keys
+
+
+def test_webapp_revisar_button(monkeypatch, tmp_path):
+    client, _ = _app(monkeypatch, tmp_path)
+    for var in ("HF_API_KEY_ID", "HF_API_KEY_SECRET", "HF_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    job_id = client.post("/api/revisar", json={"probar": False}).json()["job"]
+    job = _wait(client, job_id)
+    assert job["status"] == "done" and job["result"]["blocking"] >= 1
+    log = client.get(f"/api/trabajos/{job_id}").json()["log"]
+    assert any("HF_API_KEY_ID" in line for line in log) and any("Todo listo" in l or "corregir" in l for l in log)

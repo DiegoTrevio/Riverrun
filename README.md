@@ -38,6 +38,21 @@ Necesitas **ffmpeg** (`brew install ffmpeg` · `winget install ffmpeg`) y dos ll
 
 ## 2. Uso
 
+### Primera prueba (5 minutos, ~$0.003)
+
+```bash
+python -m vidios revisar                 # gratis: llaves, herramientas, modelos y cada pedido
+python -m vidios revisar --probar        # genera 1 imagen real con el modelo más barato
+```
+
+En la app es el botón **Revisar**. Si todo sale ✓, ya puedes generar. Para confirmar también el video:
+`python -m vidios revisar <proyecto> --probar --video` (1 toma de 4 s en 480p, ~$0.30). Revisa que el producto
+salga igual a tu foto.
+
+Los errores de Higgsfield llegan explicados ("saldo insuficiente", "llaves no válidas", "ese campo no lo acepta el
+modelo"), y si falta saldo o las llaves están mal, la corrida se detiene sin intentar cada imagen. Antes de enviar,
+cada pedido se revisa contra los campos que documenta Higgsfield; si algo no pasaría, no se envía ni se cobra.
+
 ### La app (imágenes promocionales con botones)
 
 ```bash

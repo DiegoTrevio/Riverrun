@@ -53,9 +53,16 @@ def prepare_reference(path: Path, out_dir: Path, max_side: int = 2048, min_side:
         return path, warnings
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / f"{path.stem}.jpg"
+    dest = out_dir / f"{path.stem}-{path.suffix.lstrip('.').lower() or 'img'}.jpg"   # foto.heic ≠ foto.png
     if dest.exists() and dest.stat().st_mtime >= path.stat().st_mtime:
         return dest, warnings
+    if img.mode in ("RGBA", "LA", "P") and ("A" in img.getbands() or "transparency" in img.info):
+        from PIL import Image
+
+        rgba = img.convert("RGBA")
+        white = Image.new("RGB", rgba.size, (255, 255, 255))   # transparent → white, never black
+        white.paste(rgba, mask=rgba.getchannel("A"))
+        img = white
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
     img.save(dest, "JPEG", quality=92)

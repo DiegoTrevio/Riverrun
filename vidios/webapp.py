@@ -326,6 +326,23 @@ def job_edit(log, name: str, variant: str | None, image: str, instruction: str, 
     return {"file": take.get("file")}
 
 
+def job_check(log, name: str | None, probe: bool):
+    from . import doctor
+
+    from .higgsfield import HiggsfieldError
+
+    try:
+        client = _client()
+    except HiggsfieldError:
+        client = None                                   # no keys: doctor reports it without connecting
+    try:
+        report = doctor.run(name, probe, False, log=log, client=client)
+    finally:
+        if client is not None:
+            client.close()
+    return {"blocking": len(report.blocking)}
+
+
 # ----------------------------------------------------------------------------- app
 
 
@@ -452,6 +469,14 @@ def create_app():
         _load(name, b.get("variante"), _models(b))
         return {"job": jobs.start(name, "editar", job_edit, name, b.get("variante"), image, instruction,
                                   _models(b))["id"]}
+
+    @app.post("/api/revisar")
+    async def api_check(request: Request):
+        b = await request.json()
+        name = b.get("proyecto") or None
+        if name:
+            _project_dir(name)
+        return {"job": jobs.start(name or "_revision", "revisar", job_check, name, bool(b.get("probar")))["id"]}
 
     @app.get("/api/trabajos/{job_id}")
     def api_job(job_id: str, desde: int = 0):

@@ -395,6 +395,19 @@ def cmd_editar(a):
         print(f"  Editable (PSD, SVG, editor.html): {take['editable']}")
 
 
+def cmd_revisar(a):
+    from . import doctor
+
+    if a.probar and not a.si:
+        cost = "~$0.003 (1 imagen)" + (" + ~$0.30 (1 toma de video de 4 s en 480p)" if a.video else "")
+        ans = input(f"La prueba real gasta {cost} de tu saldo de Higgsfield. ¿Continuar? [s/N] ")
+        if ans.strip().lower() not in ("s", "si", "sí", "y", "yes"):
+            raise ConfigError("Cancelado.")
+    report = doctor.run(a.proyecto, a.probar, a.video)
+    if report.blocking:
+        raise SystemExit(1)
+
+
 def cmd_app(a):
     try:
         from .webapp import serve
@@ -642,6 +655,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sin-qc", dest="sin_qc", action="store_true")
     s.add_argument("--presupuesto-imagenes", dest="presupuesto_imagenes", type=float)
     s.set_defaults(fn=cmd_editar)
+
+    s = sub.add_parser("revisar", help="revisión antes de gastar: llaves, herramientas, modelos y cada pedido "
+                                       "(--probar: 1 imagen real ~$0.003)")
+    s.add_argument("proyecto", nargs="?", help="también revisar las fotos y pedidos de este proyecto")
+    s.add_argument("--probar", action="store_true", help="generar 1 imagen real con el modelo más barato")
+    s.add_argument("--video", action="store_true", help="con --probar: también 1 toma de video corta en 480p")
+    s.add_argument("-s", "--si", action="store_true", help="no pedir confirmación de costo")
+    s.set_defaults(fn=cmd_revisar)
 
     s = sub.add_parser("app", help="abrir la app web: imágenes promocionales con botones (http://127.0.0.1:8765)")
     s.add_argument("--puerto", type=int, default=8765)
