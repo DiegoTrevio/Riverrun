@@ -355,6 +355,11 @@ catalog:
   drop_template_brand_on_link: true   # al vincular: quita del brand: del proyecto los valores de la plantilla (no tuyos)
   price_format: "{symbol}{amount} {currency}"   # p. ej. "$899 MXN"; sin moneda queda "$899"
   currency_symbols: {MXN: "$", USD: "$", CAD: "$", COP: "$", CLP: "$", ARS: "$", EUR: "€", GBP: "£"}
+  # Recorte en lote con revisión (catalogo recortar|aprobar; app: Marcas → Catálogo). Gratis, nunca llama a Higgsfield.
+  # La revisión se guarda en projects/<p>/output/cutouts/review.json; la foto principal en subject.hero_ref.
+  auto_cutout: true             # recortar cada producto justo después de 'catalogo importar' (--sin-recorte lo salta)
+  cutout_workers: 1             # recortes a la vez (rembg usa mucho CPU; 1 = uno por uno)
+  require_cutout_approval: true # recorte rechazado o sin aprobar = no se genera en modo fiel (solo productos revisados)
   # Tipo de perfil (config/subjects/) según product_type, etiquetas o título de Shopify (palabras completas,
   # sin acentos). Se revisa product_type, luego etiquetas, luego título; el primer tipo que coincide gana.
   type_map:
@@ -418,6 +423,7 @@ ads:
     tiktok: {formats: [tiktok], max_kb: 30720}
     google: {formats: [google-horizontal, google-cuadrado], max_kb: 5120, clean_images: true, logos: true}
   variants: 1               # variantes de encabezado/texto por formato (--variantes); se recomponen gratis
+  app_max_variants: 5       # máximo de variantes que la app deja pedir
   debug_overlay: false      # true = dibuja la zona segura encima (solo para revisar; no subir esas imágenes)
   editable: false           # true = también editor.html / PSD / SVG por anuncio (más lento)
   jpg_quality: 92           # calidad inicial; se baja de 5 en 5 hasta min_jpg_quality si pasa de max_kb

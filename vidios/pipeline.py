@@ -356,6 +356,9 @@ def generate(
 
         try:   # fail before spending: every first frame needs the real product cut out of your photo
             log(f"  ✂ producto recortado de tu foto para los primeros cuadros: {product_cutout(project).name}")
+            from .cutout_batch import require_approved
+
+            require_approved(project)            # catalog review: rejected/pending cut-outs never spend
         except CutoutError as exc:
             raise HiggsfieldError(f"Modo económico/fiel: {exc}") from exc
     ref_urls, ref_paths = upload_references(project, client, state, log)

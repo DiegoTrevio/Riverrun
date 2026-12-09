@@ -18,6 +18,7 @@
   marca     link de un sitio o tienda Shopify -> perfil de marca (logo, colores, voz, contacto, catálogo)
   marca-confirmar  confirma campos revisados del perfil de marca (--todo o campo1,campo2)
   catalogo  importar <marca> (productos de la tienda -> proyectos) · vincular <marca> <proyecto>… · lista <marca>
+            · recortar <marca> · aprobar <marca> <proyecto>… [--rechazar] [--foto N]
 """
 
 from __future__ import annotations
@@ -500,6 +501,27 @@ def cmd_catalogo(a):
         names = catalog.import_products(a.marca, _split(a.solo), a.max, a.tipo)
         print(f"✓ {len(names)} producto(s) de {a.marca} listos en projects/"
               + (f"  ·  siguiente: python -m vidios plan {names[0]}" if names else ""))
+        from . import cutout_batch
+
+        if names and cutout_batch.settings().get("auto_cutout", True) and not getattr(a, "sin_recorte", False):
+            cutout_batch.cut_all(a.marca, names)
+            print(f"  Revisa los recortes y apruébalos: python -m vidios catalogo aprobar {a.marca} <proyecto>…")
+    elif a.accion == "recortar":
+        from . import cutout_batch
+
+        cutout_batch.cut_all(a.marca, _split(a.solo), a.forzar)
+    elif a.accion == "aprobar":
+        from . import cutout_batch
+
+        for name in a.proyectos:
+            if a.foto is not None:
+                rec = cutout_batch.set_hero(a.marca, name, a.foto)
+                if rec.get("status") != "ok":
+                    print(f"✗ {name}: {rec.get('error')}")
+                    continue
+            rev = cutout_batch.approve(a.marca, name, False if a.rechazar else True)
+            label = {"approved": "aprobado", "rejected": "rechazado"}.get(rev["state"], rev["state"])
+            print(f"✓ {name}: recorte {label}" + (f" ({rev['file']})" if rev.get("file") else ""))
     elif a.accion == "vincular":
         names = catalog.link_projects(a.marca, a.proyectos)
         print(f"✓ {len(names)} proyecto(s) vinculados a la marca {a.marca}")
@@ -860,6 +882,19 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--solo", help="solo estos handles, separados por coma")
     c.add_argument("--max", type=int, help="máximo de productos")
     c.add_argument("--tipo", help="forzar el tipo de perfil (ver: opciones)")
+    c.add_argument("--sin-recorte", dest="sin_recorte", action="store_true",
+                   help="no recortar los productos al terminar (catalog.auto_cutout)")
+    c.set_defaults(fn=cmd_catalogo)
+    c = csub.add_parser("recortar", help="gratis: recorta la foto principal de cada producto para revisarla")
+    c.add_argument("marca")
+    c.add_argument("--solo", help="solo estos proyectos, separados por coma")
+    c.add_argument("--forzar", action="store_true", help="recortar de nuevo aunque ya exista (pide revisar otra vez)")
+    c.set_defaults(fn=cmd_catalogo)
+    c = csub.add_parser("aprobar", help="aprobar (o --rechazar) el recorte; --foto N elige otra foto principal")
+    c.add_argument("marca")
+    c.add_argument("proyectos", nargs="+")
+    c.add_argument("--rechazar", action="store_true", help="rechazar el recorte (bloquea el modo fiel)")
+    c.add_argument("--foto", type=int, default=None, help="número de foto de refs/ (1..N) como foto principal")
     c.set_defaults(fn=cmd_catalogo)
     c = csub.add_parser("vincular", help="agregar marca: a proyectos que ya existen (no mueve nada)")
     c.add_argument("marca")

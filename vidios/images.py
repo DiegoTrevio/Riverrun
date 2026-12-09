@@ -245,6 +245,9 @@ def generate_images(
 
         try:
             cut = product_cutout(project)
+            from .cutout_batch import require_approved
+
+            require_approved(project)            # catalog review: rejected/pending cut-outs never spend
             log(f"  ✂ producto recortado de tu foto: {cut.name}")
         except CutoutError as exc:
             raise HiggsfieldError(f"Modo fiel: {exc}") from exc

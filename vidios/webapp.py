@@ -167,7 +167,25 @@ def options() -> dict:
             "default_scene_model": settings.get("default_scene_model"),
             "default_photo_model": settings.get("default_image_model"),
             "default_templates": (settings.get("designs") or {}).get("templates", []),
-            "images_max_usd": float((settings.get("images") or {}).get("max_usd", 5))}
+            "images_max_usd": float((settings.get("images") or {}).get("max_usd", 5)),
+            **_ads_options(settings)}
+
+
+AD_PLATFORM_LABELS = {"meta": "Meta (Facebook e Instagram)", "tiktok": "TikTok", "google": "Google"}
+AD_OBJECTIVE_LABELS = {"whatsapp": "Mensajes por WhatsApp", "formulario": "Formulario de contacto",
+                       "visita": "Visitas a la tienda", "sitio": "Visitas al sitio"}
+
+
+def _ads_options(settings: dict) -> dict:
+    ads_s = settings.get("ads") or {}
+    plats = list((ads_s.get("platforms") or {}).keys()) or ["meta", "tiktok", "google"]
+    objs = list((ads_s.get("objectives") or {}).keys()) or ["whatsapp"]
+    return {"ad_platforms": [{"id": k, "label": AD_PLATFORM_LABELS.get(k, k)} for k in plats],
+            "ad_objectives": [{"id": k, "label": AD_OBJECTIVE_LABELS.get(k, k),
+                               "cta": str(((ads_s.get("objectives") or {}).get(k) or {}).get("cta") or "")} for k in objs],
+            "ad_default_objective": ads_s.get("default_objective") or objs[0],
+            "ad_variants": int(ads_s.get("variants", 1)), "ad_max_variants": int(ads_s.get("app_max_variants", 5)),
+            "video_ad_seconds": float((settings.get("video_ad") or {}).get("duration", 15))}
 
 
 def status() -> dict:
@@ -235,7 +253,43 @@ def project_detail(name: str, variant: str | None = None) -> dict:
             "brand": p.data.get("brand") or {}, "copy": p.data.get("copy") or {},
             "assets": {k: _url(p, f) for k, f in _brand_files(p).items()},
             "design_overrides": p.data.get("design_overrides") or {},
-            "spent": round(state.spent, 4), "designs": designs, "images": images}
+            "spent": round(state.spent, 4), "designs": designs, "images": images, **_phase1_detail(p)}
+
+
+def _phase1_detail(p) -> dict:
+    """Brand it inherits from, cut-out review, finished takes, ad packs and video ads of a product."""
+    from .cutout_batch import load_review, review_of
+    from .pipeline import selected_clips
+
+    marca = None
+    slug = str(p.data.get("marca") or "")
+    if slug:
+        from . import brand_dna, brand_edit
+
+        marca = {"slug": slug, "name": slug, "unconfirmed": 0}
+        try:
+            data = brand_edit._read(slug)
+            confirmed = data.get("confirmed") or {}
+            empty = set(brand_dna.empty_fields(data))
+            marca["name"] = data.get("name") or slug
+            marca["unconfirmed"] = sum(1 for f in brand_dna.FIELDS if not confirmed.get(f) and f not in empty)
+        except Exception:
+            pass
+    review = review_of(p) if load_review(p.dir) is not None else None
+    try:
+        has_takes = bool(selected_clips(p))
+    except Exception:
+        has_takes = False
+    root = p.output_dir / "anuncios"
+    ads_out = {}
+    for plat in sorted(d.name for d in root.iterdir() if d.is_dir() and d.name != "video") if root.exists() else []:
+        files = sorted((root / plat).glob("*.jpg"))
+        z, csv = root / f"anuncios-{plat}.zip", root / plat / "textos.csv"
+        ads_out[plat] = {"images": [{"name": f.stem, "url": _url(p, f)} for f in files],
+                         "zip": _url(p, z) if z.exists() else None, "csv": _url(p, csv) if csv.exists() else None}
+    vids = sorted((root / "video").glob("*.mp4")) if (root / "video").exists() else []
+    return {"marca": marca, "cutout_review": review, "has_takes": has_takes, "ads": ads_out,
+            "video_ads": [{"name": v.name, "url": _url(p, v)} for v in vids]}
 
 
 def _brand_files(p) -> dict:
@@ -519,6 +573,181 @@ def job_brand(log, url: str, slug: str):
     return {"slug": bdir.name}
 
 
+# ----------------------------------------------------------------------------- catálogo (Fase 1 · punto 4)
+
+
+def _file_url(name: str, pdir: Path, rel: str) -> str | None:
+    """URL through /archivos/ only for files inside refs/ or output/ of the project."""
+    if not rel:
+        return None
+    target = (pdir / rel).resolve()
+    root = pdir.resolve()
+    if not target.is_file() or not target.is_relative_to(root) or target.relative_to(root).parts[0] not in SERVABLE:
+        return None
+    return f"/archivos/{name}/{target.relative_to(root).as_posix()}?v={int(target.stat().st_mtime)}"
+
+
+def _catalog_key(slug: str) -> str:
+    return f"catalogo:{slug}"
+
+
+def catalog_grid(slug: str, jobs: Jobs | None = None) -> dict:
+    """One card per product: photo/cut-out, title, price exactly as stored, review state and the photos."""
+    from . import catalog
+    from .cutout_batch import review_of
+
+    _brand_slug(slug)
+    running = None
+    if jobs:
+        jid = jobs.busy.get(_catalog_key(slug))
+        if jid and jobs.items[jid]["status"] == "running":
+            running = {"id": jid, "kind": jobs.items[jid]["kind"]}
+    items = []
+    for it in catalog.list_products(slug):
+        name = it["project"]
+        pdir = cfg.PROJECTS_DIR / name
+        try:
+            p = cfg.load_project(name)
+            rev = review_of(p)
+            refs = [{"path": _rel_to(pdir, r), "url": _file_url(name, pdir, _rel_to(pdir, r))} for r in p.references]
+        except Exception as exc:   # a broken product never hides the rest of the catalog
+            rev = {"state": "error", "error": friendly(exc), "hero_ref": "", "file": "", "approved": None}
+            refs = []
+        items.append({"project": name, "title": it["title"], "price": it["price"], "price_before": it["price_before"],
+                      "subject_type": it["subject_type"], "url": it["url"], "state": rev["state"],
+                      "error": rev.get("error") or "", "hero_ref": rev.get("hero_ref") or "",
+                      "photo": _file_url(name, pdir, rev.get("hero_ref") or ""),
+                      "cutout": _file_url(name, pdir, rev.get("file") or "") if rev["state"] != "pending" else None,
+                      "plainness": rev.get("plainness"), "fill": rev.get("fill"), "refs": [r for r in refs if r["url"]],
+                      "outputs": it["outputs"]})
+    return {"slug": slug, "items": items, "running": running}
+
+
+def _rel_to(pdir: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(pdir.resolve()).as_posix()
+    except ValueError:
+        return ""
+
+
+def job_import(log, slug: str, cut: bool):
+    from . import catalog, cutout_batch
+
+    names = catalog.import_products(slug, log=log)
+    log(f"✓ {len(names)} producto(s) importados")
+    if names and cut:
+        cutout_batch.cut_all(slug, names, log=log)
+    return {"projects": names}
+
+
+def job_cut(log, slug: str, projects: list[str] | None, force: bool):
+    from . import cutout_batch
+
+    res = cutout_batch.cut_all(slug, projects, force, log=log)
+    return {"ok": sum(1 for r in res if r.get("status") == "ok"), "total": len(res)}
+
+
+def _brand_project(slug: str, name: str) -> Path:
+    pdir = _project_dir(name)
+    data = yaml.safe_load((pdir / "project.yaml").read_text(encoding="utf-8")) or {}
+    if data.get("marca") != slug:
+        raise AppError(400, f"El producto '{name}' no es de la marca '{slug}'")
+    return pdir
+
+
+def _ads_args(b: dict, p) -> tuple[list[str], str, int]:
+    from . import ads
+
+    try:
+        plats = ads.platforms_of(p, [str(x) for x in (b.get("plataformas") or [])] or None)
+        objective = ads.objective_of(p, str(b.get("objetivo") or "") or None)
+    except ads.AdsError as exc:
+        raise AppError(400, str(exc)) from exc
+    cap = int(ads.ads_cfg(p).get("app_max_variants", 5))
+    try:
+        n = int(b.get("variantes") or ads.ads_cfg(p).get("variants", 1))
+    except (TypeError, ValueError) as exc:
+        raise AppError(400, "Número de variantes no válido") from exc
+    return plats, objective, max(1, min(cap, n))
+
+
+def _missing_ad_backgrounds(p, plats: list[str]) -> list[str]:
+    """Design names whose background must be generated (spends); the rest is recomposed for free."""
+    from . import ads
+    from .cutout import CutoutError
+
+    try:
+        missing = ads.missing_backgrounds(p, plats)
+    except CutoutError as exc:
+        raise AppError(400, f"Modo fiel: {exc}") from exc
+    needed = ads.backgrounds_needed(p, plats)
+    srcs = {ads.background_source(p, f) for f in missing}
+    return [d for d in needed if d in srcs]
+
+
+def _cutout_gate(p, designs: list[str], photos: bool) -> None:
+    """Fail before spending: a catalog product with its cut-out rejected/not approved can't use faithful mode."""
+    from .cutout import CutoutError
+    from .cutout_batch import load_review, require_approved
+    from .images import image_jobs, images_state, job_mode
+
+    if load_review(p.dir) is None:
+        return
+    state = images_state(p)
+    todo = [j for j in image_jobs(p, None, designs, photos)
+            if not any(t.get("status") == "completed" for t in state.shot(j["id"])["takes"])]
+    if any(job_mode(p, j) == "composite" for j in todo):
+        try:
+            require_approved(p)
+        except CutoutError as exc:
+            raise AppError(400, f"Modo fiel: {exc}") from exc
+
+
+def ads_estimate(name: str, b: dict) -> dict:
+    p = _load(name, b.get("variante"), _models(b))
+    plats, objective, n = _ads_args(b, p)
+    designs = _missing_ad_backgrounds(p, plats)
+    est = estimate(name, b.get("variante"), designs, False, _models(b)) if designs else \
+        {"jobs": [], "usd": 0.0, "worst_usd": 0.0, "spent": 0.0}
+    blocked = ""
+    if designs:
+        try:
+            _cutout_gate(p, designs, False)
+        except AppError as exc:                         # shown instead of the spend dialog
+            blocked = exc.message
+    return {**est, "blocked": blocked, "backgrounds": designs, "platforms": plats, "objective": objective, "variants": n,
+            "free": not est["jobs"]}
+
+
+def job_ads(log, name: str, variant: str | None, plats: list[str], objective: str, n: int, designs: list[str],
+            budget: float | None, models: dict | None):
+    from . import ads
+    from .images import generate_images
+
+    p = _load(name, variant, models)
+    if designs:
+        log(f"▶ Higgsfield: {len(designs)} fondo(s) nuevo(s): {', '.join(designs)}")
+        client = _client()
+        try:
+            generate_images(p, client, designs=designs, include_set=False, budget=budget, log=log)
+        finally:
+            client.close()
+    else:
+        log("▶ Todos los fondos ya existen: se recomponen gratis")
+    res = ads.build_ads(p, plats, objective, n, log=log)
+    log(f"✓ Listo: {sum(len(r['files']) for r in res.values())} archivo(s) de anuncios")
+    return {k: {"files": len(v["files"])} for k, v in res.items()}
+
+
+def job_video_ad(log, name: str, variant: str | None, objective: str | None):
+    from .video_ad import make_video_ad
+
+    p = _load(name, variant)
+    out = make_video_ad(p, objective, log=log)
+    log(f"✓ Listo: {out.name}")
+    return {"file": out.name}
+
+
 # ----------------------------------------------------------------------------- app
 
 
@@ -555,9 +784,13 @@ def create_app():
         return list_projects()
 
     @app.post("/api/proyectos")
-    def api_create(fotos: list[UploadFile] = File(...), nombre: str = Form(""), tipo: str = Form("")):
+    def api_create(fotos: list[UploadFile] = File(...), nombre: str = Form(""), tipo: str = Form(""),
+                   marca: str = Form("")):
         from .cli import create_project
 
+        marca = marca.strip()
+        if marca:
+            _brand_slug(marca)                         # validated slug of an existing brand (never a path)
         tmp = Path(tempfile.mkdtemp(prefix="vidios_up_"))
         try:
             files = []
@@ -575,7 +808,7 @@ def create_app():
                 raise AppError(400, "Sube al menos una foto")
             logs: list[str] = []
             name = create_project(files, nombre.strip().lower() or None, tipo.strip() or None, "",
-                                  n_variants=1, log=logs.append)
+                                  n_variants=1, log=logs.append, marca=marca or None)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         return {"name": name, "log": logs}
@@ -647,7 +880,7 @@ def create_app():
             raise AppError(400, "Elige al menos un formato o las fotos de producto")
         if not status()["higgsfield"]:
             raise AppError(400, "Faltan las llaves de Higgsfield en el archivo .env (HF_API_KEY_ID y HF_API_KEY_SECRET)")
-        _load(name, b.get("variante"), _models(b))
+        _cutout_gate(_load(name, b.get("variante"), _models(b)), designs, photos)
         budget = b.get("presupuesto")
         job = jobs.start(name, "generar", job_generate, name, b.get("variante"), designs, photos,
                          float(budget) if budget not in (None, "") else None, _models(b))
@@ -761,6 +994,120 @@ def create_app():
     def api_brand_products(slug: str, limite: int | None = None):
         _brand_slug(slug)
         return brand_edit.products_preview(slug, None if limite is None else max(0, min(limite, 60)))
+
+    # ---------------- catálogo: importar, recortar y revisar (gratis)
+
+    def _body_dict(b) -> dict:
+        if not isinstance(b, dict):
+            raise AppError(400, "Formato no válido")
+        return b
+
+    def _names(b: dict, key: str = "proyectos") -> list[str]:
+        names = b.get(key) or []
+        if not isinstance(names, list) or not all(isinstance(x, str) for x in names):
+            raise AppError(400, f"'{key}' debe ser una lista de productos")
+        return names
+
+    @app.get("/api/marcas/{slug}/catalogo")
+    def api_catalog(slug: str):
+        return catalog_grid(slug, jobs)
+
+    @app.post("/api/marcas/{slug}/importar")
+    async def api_catalog_import(slug: str, request: Request):
+        from . import cutout_batch
+
+        _brand_slug(slug)
+        raw = await request.body()
+        b = _body_dict(await request.json()) if raw.strip() else {}
+        cut = bool(b.get("recortar", cutout_batch.settings().get("auto_cutout", True)))
+        return {"job": jobs.start(_catalog_key(slug), "importar", job_import, slug, cut)["id"]}
+
+    @app.post("/api/marcas/{slug}/recortar")
+    async def api_catalog_cut(slug: str, request: Request):
+        _brand_slug(slug)
+        b = _body_dict(await request.json())
+        names = _names(b)
+        for n in names:
+            _brand_project(slug, n)
+        return {"job": jobs.start(_catalog_key(slug), "recortar", job_cut, slug, names or None,
+                                  bool(b.get("forzar")))["id"]}
+
+    @app.post("/api/marcas/{slug}/aprobar")
+    async def api_catalog_approve(slug: str, request: Request):
+        from . import cutout_batch
+
+        _brand_slug(slug)
+        b = _body_dict(await request.json())
+        names = _names(b)
+        if not names:
+            raise AppError(400, "Elige al menos un producto")
+        for n in names:
+            _brand_project(slug, n)
+        verdict = False if b.get("rechazar") else True
+        done, errors = [], {}
+        for n in names:
+            try:
+                cutout_batch.approve(slug, n, verdict)
+                done.append(n)
+            except cfg.ConfigError as exc:
+                errors[n] = str(exc)
+        return {**catalog_grid(slug, jobs), "done": done, "errors": errors}
+
+    @app.post("/api/marcas/{slug}/foto-principal")
+    async def api_catalog_hero(slug: str, request: Request):
+        from . import cutout_batch
+
+        b = _body_dict(await request.json())
+        name, foto = str(b.get("proyecto") or ""), str(b.get("foto") or "")
+        _brand_project(slug, name)
+        if not re.fullmatch(r"refs/[^/\\]+", foto) or ".." in foto:
+            raise AppError(400, "Elige una de las fotos del producto")
+        running = jobs.busy.get(_catalog_key(slug))
+        if running and jobs.items[running]["status"] == "running":
+            raise AppError(409, "Hay un recorte corriendo en esta marca; espera a que termine.")
+        logs: list[str] = []
+        rec = cutout_batch.set_hero(slug, name, foto, log=logs.append)
+        return {**catalog_grid(slug, jobs), "project": name, "status": rec.get("status"), "log": logs}
+
+    # ---------------- anuncios y video de anuncio de un producto
+
+    @app.post("/api/proyectos/{name}/anuncios/estimar")
+    async def api_ads_estimate(name: str, request: Request):
+        return ads_estimate(name, _body_dict(await request.json()))
+
+    @app.post("/api/proyectos/{name}/anuncios")
+    async def api_ads(name: str, request: Request):
+        b = _body_dict(await request.json())
+        p = _load(name, b.get("variante"), _models(b))
+        plats, objective, n = _ads_args(b, p)
+        designs = _missing_ad_backgrounds(p, plats)
+        if designs:
+            if not status()["higgsfield"]:
+                raise AppError(400, "Faltan las llaves de Higgsfield en el archivo .env (HF_API_KEY_ID y HF_API_KEY_SECRET)")
+            _cutout_gate(p, designs, False)
+        budget = b.get("presupuesto")
+        try:
+            budget = float(budget) if budget not in (None, "") else None
+        except (TypeError, ValueError) as exc:
+            raise AppError(400, "Presupuesto no válido") from exc
+        return {"job": jobs.start(name, "anuncios", job_ads, name, b.get("variante"), plats, objective, n, designs,
+                                  budget, _models(b))["id"]}
+
+    @app.post("/api/proyectos/{name}/video-anuncio")
+    async def api_video_ad(name: str, request: Request):
+        from . import ads
+        from .pipeline import selected_clips
+
+        b = _body_dict(await request.json())
+        p = _load(name, b.get("variante"))
+        try:
+            objective = ads.objective_of(p, str(b.get("objetivo") or "") or None)
+        except ads.AdsError as exc:
+            raise AppError(400, str(exc)) from exc
+        if not selected_clips(p):
+            raise AppError(400, "Todavía no hay tomas de video terminadas: genera el comercial primero "
+                                f"(python -m vidios generar {name}). El video de anuncio las reutiliza gratis.")
+        return {"job": jobs.start(name, "video-anuncio", job_video_ad, name, b.get("variante"), objective)["id"]}
 
     @app.get("/archivos-marca/{slug}/{filename}")
     def api_brand_file(slug: str, filename: str):

@@ -110,6 +110,30 @@ body.bm #brandView{display:grid}
 .pc .pt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .pc .pp{color:var(--accent);font-weight:600;padding-top:0}.pc s{color:var(--muted);font-weight:400}
 .bbar{position:sticky;bottom:0;z-index:4;background:rgba(21,24,29,.96);backdrop-filter:blur(6px)}
+/* ---- Catálogo (recorte en lote con revisión) ---- */
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:10px}
+.cc{background:#0f1216;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.cc.sel{border-color:var(--ok)}
+.chk{position:relative;aspect-ratio:1;background:repeating-conic-gradient(#e4e6ea 0 25%,#fff 0 50%) 50%/18px 18px;display:flex;align-items:center;justify-content:center;cursor:pointer;border:0;padding:0;width:100%;border-radius:0}
+.chk img{position:absolute;left:5%;top:5%;width:90%;height:90%;object-fit:contain;display:block}
+.chk.photo img{left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:.85}
+.chk .ok{position:absolute;top:6px;left:6px;display:flex;gap:4px;align-items:center;background:rgba(13,15,18,.85);color:var(--text);padding:3px 7px;border-radius:7px;font-size:12px}
+.cc .cm{padding:8px;display:flex;flex-direction:column;gap:6px;flex:1}
+.cc .ct{font-weight:600;font-size:13px;line-height:1.3;color:var(--text);background:none;padding:0;text-align:left;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cc .cp{color:var(--accent);font-weight:600;font-size:13px}.cc .cp s{color:var(--muted);font-weight:400}
+.cc .cerr{color:var(--bad);font-size:11px;line-height:1.35;max-height:5.4em;overflow:auto}
+.cc .cb{display:flex;gap:4px;flex-wrap:wrap;margin-top:auto}.cc .cb button{font-size:12px;padding:6px 8px;flex:1 1 auto}
+.chip.info{color:#7cb7ff}
+.refpick{display:flex;gap:4px;flex-wrap:wrap}.refpick button{padding:0;border:2px solid transparent;background:none;border-radius:7px}
+.refpick button.on{border-color:var(--accent)}.refpick img{width:44px;height:44px;object-fit:cover;border-radius:5px;display:block}
+.cattools{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.cattools button{flex:1 1 180px;white-space:normal}
+.brandnote{margin-top:8px;font-size:13px}.brandnote a{color:var(--accent);cursor:pointer}
+.warnbox{margin-top:8px;font-size:12px;color:var(--accent);border:1px solid #6b5a1d;background:#15130b;border-radius:8px;padding:7px 9px}
+.plats{display:flex;gap:6px;flex-wrap:wrap}.plats .fmt{flex:1 1 auto;margin:0}
+.adsec{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.adsec h3{margin:0;font-size:14px}.adsec a{font-size:12px;padding:7px 10px;border-radius:7px;background:#232830;color:var(--text);text-decoration:none}
+.adsec a.main{background:var(--accent);color:#111;font-weight:600}
+.card video{width:100%;display:block;background:#000;max-height:420px}
 .bbar{padding:10px 12px}.bbar .row{flex-wrap:nowrap}.bbar .row>button{flex:1 1 0;white-space:normal;padding:10px 8px}.bbar .hint:empty{display:none}
 </style>
 </head>
@@ -132,6 +156,7 @@ body.bm #brandView{display:grid}
       <div id="prodInfo" class="hint"></div>
       <div class="thumbs" id="thumbs"></div>
       <div id="variantRow" style="display:none"><label>Estilo (variante)</label><select id="variant"></select></div>
+      <div id="brandNote"></div>
     </div>
 
     <div class="panel">
@@ -196,6 +221,19 @@ body.bm #brandView{display:grid}
       <p class="hint" id="mNote"></p>
     </div>
 
+    <div class="panel" id="adsPanel">
+      <h2>Anuncios y video</h2>
+      <p class="hint">Paquete listo para subir: formatos con zona segura, textos con límites de caracteres, un ZIP y un CSV por plataforma. Solo genera los fondos que falten; volver a componer es gratis.</p>
+      <label>Plataformas</label><div class="plats" id="adPlats"></div>
+      <div class="row"><div><label for="adObj">Objetivo</label><select id="adObj"></select></div>
+        <div style="flex:0 0 96px"><label for="adN">Variantes</label><input type="number" id="adN" min="1" max="5" value="1"></div></div>
+      <div class="cost" id="adsCost" style="margin:10px 0 0"></div>
+      <div class="row" style="margin-top:10px"><button id="adsBtn">Estimar y crear anuncios</button></div>
+      <div class="row" style="margin-top:8px"><button class="sec" id="vidBtn">Video de anuncio 15 s (gratis)</button></div>
+      <p class="hint" id="vidHint"></p>
+      <div class="logbox" id="adsLog"></div>
+    </div>
+
     <div class="panel actions">
       <div class="cost" id="cost">Elige formatos para ver el costo.</div>
       <div class="row">
@@ -207,7 +245,7 @@ body.bm #brandView{display:grid}
   </section>
 
   <section id="right">
-    <div class="tabs"><button class="on" data-tab="designs">Diseños</button><button data-tab="images">Fotos</button></div>
+    <div class="tabs"><button class="on" data-tab="designs">Diseños</button><button data-tab="images">Fotos</button><button data-tab="ads">Anuncios</button></div>
     <div class="gallery" id="gallery"></div>
   </section>
 </main>
@@ -237,6 +275,8 @@ body.bm #brandView{display:grid}
   <div class="thumbs" id="newThumbs"></div>
   <label for="newName">Nombre (opcional, minúsculas y guiones)</label><input id="newName" placeholder="ej. termo-negro">
   <label for="newType">Tipo</label><select id="newType"><option value="">Detectar automáticamente</option></select>
+  <label for="newBrand">Marca (opcional)</label><select id="newBrand"><option value="">Sin marca (logo y colores propios)</option></select>
+  <p class="hint">Con marca, el producto usa el logo, colores y contacto confirmados de esa marca.</p>
   <div class="row" style="margin-top:14px"><button class="sec" id="newCancel">Cancelar</button><button id="newCreate">Crear</button></div>
 </dialog>
 
@@ -295,7 +335,7 @@ async function boot() {
   $('#stHf').textContent = S.status.higgsfield ? 'Higgsfield ✓' : 'Higgsfield: falta llave'; $('#stHf').className = 'chip ' + (S.status.higgsfield ? 'ok' : 'bad');
   $('#stCl').textContent = S.status.claude ? 'Claude ✓' : 'Claude: sin llave (textos genéricos)'; $('#stCl').className = 'chip ' + (S.status.claude ? 'ok' : 'bad');
   for (const [k, v] of Object.entries(S.opts.subjects)) $('#newType').append(el('option', {value: k}, v));
-  fillModels(); renderFormats();
+  fillModels(); renderFormats(); fillAds();
   await loadProjects();
 }
 
@@ -368,7 +408,60 @@ function fillForm(d) {
   const sl = c.slides || [];
   [['#s1t', '#s1s', 1], ['#s2t', '#s2s', 2]].forEach(([t, s, i]) => { $(t).value = (sl[i] || {}).title || ''; $(s).value = (sl[i] || {}).subtitle || ''; });
   $('#saved').textContent = '';
+  renderBrandNote(d); updateVideoBtn(d); $('#adsCost').textContent = '';
 }
+
+/* ---- marca heredada, recorte y anuncios en la vista del producto ---- */
+const CUT_LABEL = {pending: 'sin recorte', review: 'listo para revisar', approved: '✓ aprobado', rejected: 'rechazado', error: 'error'};
+function renderBrandNote(d) {
+  const box = $('#brandNote'); box.innerHTML = '';
+  if (d.marca) {
+    const a = el('a', {href: '#marcas/' + d.marca.slug, onclick: e => { e.preventDefault(); goBrand(d.marca.slug); }}, 'ver perfil de la marca');
+    box.append(el('div', {class: 'brandnote'}, 'Hereda la marca ', el('b', {}, d.marca.name), ' · ', a));
+    if (d.marca.unconfirmed) box.append(el('div', {class: 'hint'}, `${d.marca.unconfirmed} dato(s) de la marca sin confirmar: no se usan todavía.`));
+  }
+  const r = d.cutout_review;
+  if (r && r.state !== 'approved') {
+    const why = r.state === 'rejected' ? 'Recorte rechazado: el modo fiel (producto real) está bloqueado hasta que elijas otra foto y la apruebes.'
+      : r.state === 'error' ? 'El recorte falló: ' + (r.error || '') + ' El modo fiel está bloqueado.'
+      : 'Recorte sin aprobar: revísalo antes de generar en modo fiel.';
+    const w = el('div', {class: 'warnbox'}, why + ' ');
+    if (d.marca) w.append(el('a', {href: '#', style: 'color:var(--accent)', onclick: e => { e.preventDefault(); goBrand(d.marca.slug, true); }}, 'Revisar en el catálogo'));
+    box.append(w);
+  }
+}
+function fillAds() {
+  const box = $('#adPlats'); box.innerHTML = '';
+  for (const p of S.opts.ad_platforms) { const cb = el('input', {type: 'checkbox', class: 'adplat', value: p.id}); cb.checked = true;
+    box.append(el('label', {class: 'fmt'}, cb, p.label)); }
+  const sel = $('#adObj'); sel.innerHTML = '';
+  for (const o of S.opts.ad_objectives) sel.append(el('option', {value: o.id}, o.label + (o.cta ? ` · “${o.cta}”` : '')));
+  sel.value = S.opts.ad_default_objective;
+  $('#adN').max = S.opts.ad_max_variants; $('#adN').value = S.opts.ad_variants;
+  $('#vidBtn').textContent = `Video de anuncio ${Math.round(S.opts.video_ad_seconds)} s (gratis)`;
+  [...document.querySelectorAll('.adplat'), $('#adObj'), $('#adN')].forEach(x => x.addEventListener('change', () => $('#adsCost').textContent = ''));
+}
+function adsBody() { return {plataformas: [...document.querySelectorAll('.adplat:checked')].map(c => c.value), objetivo: $('#adObj').value,
+  variantes: Math.max(1, Math.min(S.opts.ad_max_variants, +$('#adN').value || 1)), variante: variant(), ...models()}; }
+function updateVideoBtn(d) { const ok = !!(d && d.has_takes); $('#vidBtn').disabled = !ok || S.busy;
+  $('#vidHint').textContent = ok ? 'Usa las tomas ya generadas + un cierre con producto, precio y el botón del objetivo.' : 'Necesita tomas de video terminadas: genera primero el comercial (python -m vidios generar ' + (d ? d.name : '') + ').'; }
+$('#adsBtn').addEventListener('click', async () => {
+  if (!S.project) return; const body = adsBody();
+  if (!body.plataformas.length) { toast('Elige al menos una plataforma'); return; }
+  await save();
+  let e; try { e = await api(`/api/proyectos/${enc(S.project)}/anuncios/estimar`, jsonOpts('POST', body)); } catch (err) { $('#adsCost').textContent = err.message; toast(err.message, 5000); return; }
+  const c = $('#adsCost'); c.innerHTML = '';
+  if (e.free) c.append(el('strong', {}, '$0'), ` · los fondos ya existen: ${e.variants} variante(s) de texto se componen gratis`);
+  else c.append(el('strong', {}, `~$${e.usd.toFixed(2)} USD`), ` en Higgsfield · ${e.backgrounds.length} fondo(s) nuevo(s) · máx. $${e.worst_usd.toFixed(2)} si el control de calidad repite alguno · componer ${e.variants === 1 ? 'los textos' : `las ${e.variants} variantes de texto`} es gratis`);
+  if (e.blocked) { c.append(el('div', {class: 'warnbox'}, e.blocked)); return; }
+  if (!e.free) {
+    if (!S.status.higgsfield) { c.append(el('br'), el('span', {style: 'color:var(--bad)'}, 'Agrega HF_API_KEY_ID y HF_API_KEY_SECRET a tu archivo .env para generar.')); return; }
+    if (!(await confirmSpend(`Higgsfield generará ${e.backgrounds.length} fondo(s) para ${e.platforms.join(', ')} por ~$${e.usd.toFixed(2)} USD de tu saldo (máximo $${e.worst_usd.toFixed(2)} si el control de calidad repite alguno). Después se componen los anuncios gratis.`))) return;
+  }
+  runJob(`/api/proyectos/${enc(S.project)}/anuncios`, body, '#adsLog', 'ads');
+});
+$('#vidBtn').addEventListener('click', () => { if (!S.project || !S.detail || !S.detail.has_takes) return;
+  runJob(`/api/proyectos/${enc(S.project)}/video-anuncio`, {objetivo: $('#adObj').value, variante: variant()}, '#adsLog', 'ads'); });
 
 function formBody() {
   const slides = [{}, {title: $('#s1t').value, subtitle: $('#s1s').value}, {title: $('#s2t').value, subtitle: $('#s2s').value}, {}];
@@ -440,29 +533,31 @@ $('#genBtn').addEventListener('click', async () => {
 $('#retextBtn').addEventListener('click', async () => { await save();
   runJob(`/api/proyectos/${enc(S.project)}/textos`, {plantillas: chosen(), variante: variant()}); });
 
-async function runJob(url, body) {
-  const log = $('#log'); log.style.display = 'block'; log.textContent = ''; setBusy(true);
-  try { const {job} = await api(url, jsonOpts('POST', body)); await pollJob(job); }
+async function runJob(url, body, logSel = '#log', tab = null) {
+  const log = $(logSel); log.style.display = 'block'; log.textContent = ''; setBusy(true);
+  try { const {job} = await api(url, jsonOpts('POST', body)); await pollJob(job, log, tab); }
   catch (e) { log.textContent += '✗ ' + e.message + '\n'; toast(e.message); }
   setBusy(false);
 }
-async function pollJob(id) {
-  let from = 0; const log = $('#log');
+async function pollJob(id, log = $('#log'), tab = null) {
+  let from = 0;
   for (;;) { const j = await api(`/api/trabajos/${id}?desde=${from}`);
     if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
     if (j.status !== 'running') { toast(j.status === 'done' ? 'Listo ✓' : 'Hubo un error: revisa el registro');
+      if (j.status === 'done' && tab) setTab(tab);
       await openProject(S.project, variant() || '');
       if (j.status === 'done') { if (innerWidth <= 860) $('#right').scrollIntoView({behavior: 'smooth'}); else $('#right').scrollTop = 0; }
       return; }
     await new Promise(r => setTimeout(r, 1500)); }
 }
-function setBusy(b) { ['#genBtn', '#retextBtn', '#newBtn', '#checkBtn'].forEach(s => $(s).disabled = b); if (!b) estimate(); }
+function setBusy(b) { S.busy = b; ['#genBtn', '#retextBtn', '#newBtn', '#checkBtn', '#adsBtn'].forEach(s => $(s).disabled = b); updateVideoBtn(S.detail); if (!b) estimate(); }
 
-document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); S.tab = b.dataset.tab; renderGallery(); }));
+function setTab(tab) { document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); S.tab = tab; renderGallery(); }
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
 
 function renderGallery() {
   const g = $('#gallery'); g.innerHTML = ''; const d = S.detail; if (!d) return;
+  if (S.tab === 'ads') { renderAds(g, d); return; }
   const items = S.tab === 'designs' ? d.designs : d.images.filter(i => !i.background);
   if (!items.length) { g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'},
     S.tab === 'designs' ? 'Todavía no hay diseños. Elige formatos a la izquierda y toca “Generar con Higgsfield”.' : 'Todavía no hay fotos. Marca “Fotos de producto” y genera.')); return; }
@@ -483,6 +578,22 @@ function card(it) {
   if (it.faithful) meta.append(el('div', {class: 'tag'}, '✓ producto real (pixel exacto)'));
   meta.append(btns);
   return el('div', {class: 'card'}, box, meta);
+}
+const PLAT = id => ((S.opts.ad_platforms || []).find(p => p.id === id) || {label: id}).label;
+function renderAds(g, d) {
+  const plats = Object.keys(d.ads || {});
+  if (!plats.length && !(d.video_ads || []).length) { g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'},
+    'Todavía no hay anuncios. Elige plataformas y objetivo en “Anuncios y video” y toca “Estimar y crear anuncios”.')); return; }
+  for (const p of plats) { const a = d.ads[p];
+    const sec = el('div', {class: 'adsec'}, el('h3', {}, PLAT(p)), el('span', {class: 'hint', style: 'margin:0'}, `${a.images.length} imagen(es)`));
+    if (a.zip) sec.append(el('a', {href: a.zip, download: '', class: 'main'}, 'Descargar ZIP'));
+    if (a.csv) sec.append(el('a', {href: a.csv, download: ''}, 'Textos (CSV)'));
+    g.append(sec);
+    for (const im of a.images) { const box = el('div', {class: 'img', onclick: () => { $('#zoom img').src = im.url; $('#zoom').showModal(); }}, el('img', {src: im.url, alt: im.name, loading: 'lazy'}));
+      g.append(el('div', {class: 'card'}, box, el('div', {class: 'meta'}, el('div', {class: 'name'}, im.name), el('div', {class: 'btns'}, el('a', {href: im.url, download: '', class: 'main'}, 'JPG'))))); } }
+  if ((d.video_ads || []).length) { g.append(el('div', {class: 'adsec'}, el('h3', {}, 'Video de anuncio 9:16')));
+    for (const v of d.video_ads) g.append(el('div', {class: 'card'}, el('video', {src: v.url, controls: '', preload: 'metadata', playsinline: ''}),
+      el('div', {class: 'meta'}, el('div', {class: 'name'}, v.name), el('div', {class: 'btns'}, el('a', {href: v.url, download: '', class: 'main'}, 'MP4'))))); }
 }
 function prettyDesign(id) { const m = id.match(/^(.*)-(\d\d)$/); const base = m && S.opts.templates.some(t => t.id === m[1]) ? m[1] : id;
   const t = S.opts.templates.find(x => x.id === base); return (t ? t.label : base) + (base !== id ? ` · lámina ${+m[2]}` : ''); }
@@ -553,7 +664,10 @@ $('#editGo').onclick = () => { const txt = $('#editText').value.trim(); if (!txt
 $('#zoom').addEventListener('click', () => $('#zoom').close());
 
 let newFiles = [];
-$('#newBtn').onclick = () => { newFiles = []; $('#newThumbs').innerHTML = ''; $('#newName').value = ''; $('#newType').value = ''; $('#dNew').showModal(); };
+$('#newBtn').onclick = async () => { newFiles = []; $('#newThumbs').innerHTML = ''; $('#newName').value = ''; $('#newType').value = ''; $('#dNew').showModal();
+  const sel = $('#newBrand'); const keep = sel.value; sel.length = 1;
+  try { for (const b of await api('/api/marcas')) sel.append(el('option', {value: b.slug}, b.name)); } catch (e) { /* sin marcas */ }
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : ''; };
 $('#newCancel').onclick = () => $('#dNew').close();
 $('#drop').onclick = () => $('#files').click();
 $('#files').onchange = e => addFiles(e.target.files);
@@ -565,7 +679,7 @@ function addFiles(list) { for (const f of list) { if (newFiles.length >= 6) brea
 $('#newCreate').onclick = async () => {
   if (!newFiles.length) { toast('Sube al menos una foto'); return; }
   const fd = new FormData(); newFiles.forEach(f => fd.append('fotos', f));
-  fd.append('nombre', $('#newName').value.trim()); fd.append('tipo', $('#newType').value);
+  fd.append('nombre', $('#newName').value.trim()); fd.append('tipo', $('#newType').value); fd.append('marca', $('#newBrand').value);
   $('#newCreate').disabled = true; $('#newCreate').textContent = 'Creando…';
   try { const r = await api('/api/proyectos', {method: 'POST', body: fd}); $('#dNew').close(); toast(r.log.slice(-1)[0] || 'Producto creado'); await loadProjects(r.name); }
   catch (e) { toast(e.message); }
@@ -629,7 +743,100 @@ async function openBrand(slug, data) {
   for (const f of B.d.fields) B.orig[f.id] = JSON.stringify(f.value);
   document.querySelectorAll('#brandList .bi').forEach(x => x.classList.toggle('on', x.dataset.slug === slug));
   if (document.body.classList.contains('bm')) history.replaceState(null, '', '#marcas/' + slug);
-  renderBrand(); loadProducts(slug);
+  renderBrand(); loadProducts(slug); loadCatalog(slug);
+}
+
+/* ---- Catálogo: importar, recortar en lote y revisar ---- */
+const C = {slug: null, items: [], running: null, picking: null, busyCard: null, polling: false};
+const CHIP = {pending: ['sin recorte', ''], review: ['listo para revisar', 'info'], approved: ['✓ aprobado', 'ok'], rejected: ['rechazado', 'bad'], error: ['error', 'bad']};
+async function loadCatalog(slug, data) {
+  let g; try { g = data || await api(`/api/marcas/${enc(slug)}/catalogo`); } catch (e) { const b = $('#catBody'); if (b) b.textContent = e.message; return; }
+  if (B.slug !== slug) return;
+  C.slug = slug; C.items = g.items; C.running = g.running; renderCatalog();
+  if (g.running && !C.polling) followCatalogJob(g.running.id, false);
+}
+function renderCatalog() {
+  const body = $('#catBody'); if (!body) return; body.innerHTML = '';
+  const imp = $('#catImport'); if (imp) imp.disabled = !!C.running;
+  if (!C.items.length) { body.append(el('p', {class: 'hint'}, 'Aún no hay productos importados de esta marca.')); return; }
+  const n = s => C.items.filter(i => i.state === s).length;
+  body.append(el('p', {class: 'hint'}, `${C.items.length} producto(s) · ${n('approved')} aprobado(s) · ${n('review')} por revisar · ${n('rejected')} rechazado(s) · ${n('error')} con error`
+    + (C.running ? ' · recortando…' : '')));
+  body.append(el('div', {class: 'cattools'},
+    el('button', {id: 'catApprove', onclick: approveChecked, disabled: C.running ? '' : null}, 'Aprobar todos los que se ven bien'),
+    el('button', {class: 'sec', id: 'catRecut', onclick: recutCatalog, disabled: C.running ? '' : null}, 'Recortar de nuevo')));
+  body.append(el('p', {class: 'hint'}, 'Marca “se ve bien” en los recortes correctos y toca “Aprobar todos los que se ven bien”. Toca una imagen para abrir el producto.'));
+  const grid = el('div', {class: 'cgrid', id: 'catGrid'});
+  for (const it of C.items) grid.append(catCard(it));
+  body.append(grid);
+}
+function catCard(it) {
+  const cutting = C.busyCard === it.project || (C.running && it.state === 'pending');
+  const src = it.cutout || it.photo; const isCut = !!it.cutout;
+  const box = el('button', {class: 'chk' + (isCut ? '' : ' photo'), title: 'Abrir el producto', 'aria-label': 'Abrir ' + it.title, onclick: () => openFromCatalog(it.project)},
+    src ? el('img', {src, alt: it.title, loading: 'lazy'}) : el('span', {class: 'hint'}, 'sin foto'));
+  const card = el('div', {class: 'cc', 'data-project': it.project}, box);
+  if (it.state === 'review') { const cb = el('input', {type: 'checkbox', class: 'catok', value: it.project, onclick: e => e.stopPropagation(),
+      onchange: e => card.classList.toggle('sel', e.target.checked)});
+    box.append(el('label', {class: 'ok', onclick: e => e.stopPropagation()}, cb, 'se ve bien')); }
+  const [label, cls] = cutting ? ['recortando…', 'warn'] : CHIP[it.state] || [it.state, ''];
+  const price = el('div', {class: 'cp'}, it.price || 'sin precio'); if (it.price_before) price.append(' ', el('s', {}, it.price_before));
+  const meta = el('div', {class: 'cm'}, el('button', {class: 'ct', onclick: () => openFromCatalog(it.project)}, it.title), price,
+    el('div', {}, el('span', {class: 'chip ' + cls}, label)));
+  if (it.state === 'error' && it.error && !cutting) meta.append(el('div', {class: 'cerr'}, it.error));
+  if (C.picking === it.project) {
+    const pick = el('div', {class: 'refpick'});
+    for (const r of it.refs) pick.append(el('button', {class: r.path === it.hero_ref ? 'on' : '', title: r.path, onclick: () => pickHero(it.project, r.path)}, el('img', {src: r.url, alt: r.path})));
+    meta.append(el('div', {class: 'hint', style: 'margin:0'}, 'Elige la foto principal:'), pick);
+  }
+  const dis = C.running || C.busyCard ? '' : null;
+  meta.append(el('div', {class: 'cb'},
+    el('button', {onclick: () => setVerdict([it.project], false), disabled: dis || (['review', 'rejected'].includes(it.state) ? null : '')}, 'Aprobar'),
+    el('button', {class: 'sec', onclick: () => setVerdict([it.project], true), disabled: dis || (it.state === 'rejected' || it.state === 'pending' ? '' : null)}, 'Rechazar'),
+    el('button', {class: 'sec', onclick: () => { C.picking = C.picking === it.project ? null : it.project; renderCatalog(); },
+      disabled: dis || (it.refs.length > 1 ? null : ''), title: it.refs.length > 1 ? 'Elegir otra foto como principal' : 'El producto solo tiene una foto'}, C.picking === it.project ? 'Cerrar' : 'Cambiar foto')));
+  card.append(meta); return card;
+}
+async function setVerdict(names, reject) {
+  try { const g = await api(`/api/marcas/${enc(C.slug)}/aprobar`, jsonOpts('POST', {proyectos: names, rechazar: reject}));
+    const errs = Object.entries(g.errors || {}); await loadCatalog(C.slug, g);
+    toast(errs.length ? `No se pudo con ${errs.length}: ${errs[0][1]}` : (reject ? 'Recorte rechazado' : `${g.done.length} aprobado(s) ✓`), errs.length ? 6000 : 3000); }
+  catch (e) { toast(e.message, 5000); }
+}
+function approveChecked() { const names = [...document.querySelectorAll('.catok:checked')].map(c => c.value);
+  if (!names.length) { toast('Marca “se ve bien” en los recortes que quieras aprobar'); return; } setVerdict(names, false); }
+async function pickHero(name, path) {
+  C.busyCard = name; C.picking = null; renderCatalog();
+  try { const g = await api(`/api/marcas/${enc(C.slug)}/foto-principal`, jsonOpts('POST', {proyecto: name, foto: path}));
+    C.busyCard = null; await loadCatalog(C.slug, g); toast(g.status === 'ok' ? 'Foto cambiada: revisa el nuevo recorte' : 'El recorte de esa foto falló: elige otra', 5000); }
+  catch (e) { C.busyCard = null; renderCatalog(); toast(e.message, 5000); }
+}
+async function importCatalog() {
+  try { const {job} = await api(`/api/marcas/${enc(B.slug)}/importar`, jsonOpts('POST', {})); followCatalogJob(job, true); }
+  catch (e) { toast(e.message, 5000); }
+}
+async function recutCatalog() {
+  if (!(await confirmSpend('Se vuelven a recortar todos los productos (gratis, en tu computadora) y tendrás que revisarlos otra vez. ¿Continuar?', 'Sí, recortar', 'Cancelar', 'Recortar de nuevo'))) return;
+  try { const {job} = await api(`/api/marcas/${enc(C.slug)}/recortar`, jsonOpts('POST', {proyectos: [], forzar: true})); followCatalogJob(job, true); }
+  catch (e) { toast(e.message, 5000); }
+}
+async function followCatalogJob(id, fresh) {
+  const slug = C.slug || B.slug; C.polling = true; C.running = {id}; renderCatalog();
+  const log = $('#catLog'); if (log) { log.style.display = 'block'; if (fresh) log.textContent = ''; }
+  let from = 0, n = 0;
+  try { for (;;) { const j = await api(`/api/trabajos/${id}?desde=${from}`); const lg = $('#catLog');
+      if (j.log.length && lg) { lg.textContent += j.log.join('\n') + '\n'; lg.scrollTop = lg.scrollHeight; } from = j.total;
+      if (j.status !== 'running') { C.running = null; toast(j.status === 'done' ? 'Listo ✓ · revisa los recortes' : 'Hubo un error: revisa el registro', 5000); break; }
+      if (++n % 3 === 0 && B.slug === slug) await loadCatalog(slug);
+      await new Promise(r => setTimeout(r, 1000)); } }
+  catch (e) { toast(e.message); }
+  C.polling = false; if (B.slug === slug) await loadCatalog(slug);
+}
+async function openFromCatalog(name) { if (!(await leaveOk())) return; setView(false); await loadProjects(name); scrollTo(0, 0); }
+async function goBrand(slug, toCatalog = false) {
+  setView(true, false); B.slug = null;
+  try { await loadBrands(slug); history.replaceState(null, '', '#marcas/' + slug); } catch (e) { toast(e.message); return; }
+  if (toCatalog) { const c = $('#bCatalog'); if (c) c.scrollIntoView({behavior: 'smooth'}); }
 }
 
 // WCAG 2.x contrast (same formula as design.py)
@@ -734,6 +941,10 @@ function renderBrand() {
   all.addEventListener('change', () => document.querySelectorAll('.revcb:not(:disabled)').forEach(c => c.checked = all.checked));
   head.append(el('label', {class: 'rev', style: 'display:flex;gap:6px;align-items:center;color:var(--text);margin-top:8px;cursor:pointer'}, all, 'Marcar todos como revisados'));
   p.append(head);
+  p.append(el('div', {class: 'panel', id: 'bCatalog'}, el('h2', {}, 'Catálogo'),
+    el('p', {class: 'hint'}, 'Cada producto de la tienda se vuelve un proyecto con sus fotos y su precio tal cual. Vidios recorta la foto principal (gratis) para que la revises antes de gastar: un recorte rechazado o sin aprobar no se usa en modo fiel.'),
+    el('div', {class: 'cattools'}, el('button', {id: 'catImport', onclick: importCatalog}, 'Importar productos de la tienda')),
+    el('div', {class: 'logbox', id: 'catLog'}), el('div', {id: 'catBody'}, el('p', {class: 'hint'}, 'Cargando…'))));
   for (const g of d.groups) {
     const fields = d.fields.filter(f => f.group === g.id); if (!fields.length) continue;
     const panel = el('div', {class: 'panel', id: 'grp_' + g.id}, el('h2', {}, g.label));

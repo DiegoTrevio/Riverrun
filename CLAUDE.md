@@ -109,13 +109,17 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
     Demand Gen no aceptan texto sobre la imagen). Zona de TikTok `verified: false`.
   - `video_ad.py` (CLI `video-anuncio`): 9:16 de 15 s con las tomas existentes + `cierre-video` (precio solo de
     `copy.price`, botón de `ads.objectives`); gratis.
+  - `cutout_batch.py` (CLI `catalogo recortar|aprobar`, auto tras `importar` con `catalog.auto_cutout`): revisión en
+    `output/cutouts/review.json` (`approved` vale solo para `hero_sha`; foto principal en `subject.hero_ref`). Con
+    `catalog.require_cutout_approval`, un recorte sin aprobar bloquea el modo fiel antes de gastar (`require_approved`).
+    App: catálogo en el perfil de marca, selector de marca al crear producto, panel "Anuncios y video" por producto.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 147 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 157 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)
