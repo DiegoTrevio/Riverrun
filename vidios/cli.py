@@ -52,6 +52,43 @@ def _load(a):
     return load_project(a.proyecto, getattr(a, "calidad", None), getattr(a, "variante", None))
 
 
+def _targets(a) -> list:
+    """Projects a command acts on: the chosen variant, or every variant when the project has them."""
+    calidad, variante = getattr(a, "calidad", None), getattr(a, "variante", None)
+    base = load_project(a.proyecto, calidad)
+    names = variant_names(base.data)
+    if variante or not names:
+        return [load_project(a.proyecto, calidad, variante)]
+    return [load_project(a.proyecto, calidad, n) for n in names]
+
+
+def _single(a):
+    """One project for commands that change a specific item (elegir, editar)."""
+    targets = _targets(a)
+    if len(targets) > 1:
+        names = ", ".join(t.variant for t in targets)
+        raise ConfigError(f"{a.proyecto} tiene {len(targets)} variantes ({names}): indica cuál con --variante <nombre>")
+    return targets[0]
+
+
+def _each(a, fn) -> None:
+    """Run fn on every target; one variant failing never stops the others."""
+    targets = _targets(a)
+    failed = []
+    for project in targets:
+        if len(targets) > 1:
+            print(f"\n━━ {project.name} ━━")
+        try:
+            fn(project)
+        except (ConfigError, RuntimeError) as exc:
+            if str(exc) == "Cancelado." or len(targets) == 1:
+                raise
+            print(f"✗ {project.name}: {exc}", file=sys.stderr)
+            failed.append(project.name)
+    if failed:
+        raise ConfigError(f"Con error: {', '.join(failed)}")
+
+
 def _subjects() -> dict[str, dict]:
     return {n: load_named("subjects", n) for n in list_named("subjects")}
 
@@ -308,10 +345,12 @@ def _generate(a, project) -> None:
 
 
 def cmd_generar(a, then_assemble: bool = False):
-    project = _load(a)
-    _generate(a, project)
-    if then_assemble:
-        _assemble(project, a.calidad)
+    def run(project):
+        _generate(a, project)
+        if then_assemble:
+            _assemble(project, a.calidad)
+
+    _each(a, run)
 
 
 ALL_OUTPUTS = ("videos", "imagenes", "disenos")
@@ -359,20 +398,22 @@ def _images(a, project, include_set: bool, designs: list[str] | None) -> None:
 
 
 def cmd_imagenes(a):
-    project = _load(a)
-    if getattr(a, "recomponer", False):
-        from .design import render_designs
-        from .images import recompose
+    def run(project):
+        if getattr(a, "recomponer", False):
+            from .design import render_designs
+            from .images import recompose
 
-        recompose(project, _split(getattr(a, "solo", None)))
-        paths = render_designs(project)
-        print(f"✓ Recompuesto sin costo; {len(paths)} diseño(s) actualizados")
-        return
-    _images(a, project, include_set=True, designs=[])
-    from .images import selected_images
+            recompose(project, _split(getattr(a, "solo", None)))
+            paths = render_designs(project)
+            print(f"✓ Recompuesto sin costo; {len(paths)} diseño(s) actualizados")
+            return
+        _images(a, project, include_set=True, designs=[])
+        from .images import selected_images
 
-    picks = selected_images(project)
-    print(f"✓ {len(picks)} imagen(es) en {_rel(project.output_dir / 'images')}")
+        picks = selected_images(project)
+        print(f"✓ {len(picks)} imagen(es) en {_rel(project.output_dir / 'images')}")
+
+    _each(a, run)
 
 
 def cmd_editar(a):
@@ -381,7 +422,7 @@ def cmd_editar(a):
     from .higgsfield import HiggsfieldClient
     from .images import edit_image
 
-    project = _load(a)
+    project = _single(a)
     if getattr(a, "sin_qc", False):
         project.settings.setdefault("qc", {})["enabled"] = False
     client = HiggsfieldClient()
@@ -430,12 +471,15 @@ def cmd_app(a):
 def cmd_disenos(a):
     from .design import render_designs
 
-    project = _load(a)
     names = _split(getattr(a, "plantillas", None))
-    if not getattr(a, "sin_generar", False):
-        _images(a, project, include_set=False, designs=names)
-    paths = render_designs(project, names)
-    print(f"✓ {len(paths)} diseño(s) en {_rel(project.output_dir / 'designs')} (PNG + JPG)")
+
+    def run(project):
+        if not getattr(a, "sin_generar", False):
+            _images(a, project, include_set=False, designs=names)
+        paths = render_designs(project, names)
+        print(f"✓ {len(paths)} diseño(s) en {_rel(project.output_dir / 'designs')} (PNG + JPG)")
+
+    _each(a, run)
 
 
 def cmd_campana(a):
@@ -523,9 +567,9 @@ def cmd_estado(a):
 
 
 def cmd_elegir(a):
-    from .pipeline import select_take
+    from .pipeline import select_take, tier_with_take
 
-    project = _load(a)
+    project = _single(a)
     if getattr(a, "imagenes", False):
         from .images import image_jobs, images_state
 
@@ -541,6 +585,10 @@ def cmd_elegir(a):
         print(f"✓ imagen {sid}: usando take {a.take}")
         return
     sid = next((s["id"] for s in project.shots() if a.toma in (s["id"], s["id"].split("-")[0])), a.toma)
+    if not a.calidad:  # no quality given: the best tier where that take exists
+        tier = tier_with_take(project, sid, a.take)
+        if tier and tier != project.tier:
+            project = load_project(a.proyecto, tier, project.variant)
     select_take(project, sid, a.take)
     print(f"✓ {sid}: usando take {a.take} en '{project.tier}'")
 
@@ -557,8 +605,9 @@ def _assemble(project, tier: str | None) -> Path:
 
 
 def cmd_montar(a):
-    project = load_project(a.proyecto, None, a.variante)
-    _assemble(project, a.calidad)
+    calidad = a.calidad
+    a.calidad = None  # load every variant with its default tier; the clips use `calidad` (or the best one)
+    _each(a, lambda project: _assemble(project, calidad))
 
 
 def build_parser() -> argparse.ArgumentParser:

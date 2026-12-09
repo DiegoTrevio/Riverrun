@@ -125,6 +125,8 @@ tiers:
   # Un comercial de 5 tomas ≈ $1.5 (vs ≈ $7 en final con Seedance). Cambia "model" por wan-3-i2v o kling-2.5-turbo-i2v.
   economico: {model: hailuo-2.3-i2v, resolution: 720p, audio: false, takes: 1}
 default_tier: final
+# Orden de calidad (mejor primero): 'montar' y 'elegir' sin --calidad usan la mejor toma disponible en este orden.
+tier_priority: [hd, final, economico, borrador]
 
 # Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
 # movimiento (video_urls) para que el resultado se parezca a lo que aprobaste. Requiere modelo con video_refs_field.
@@ -257,6 +259,9 @@ fidelity:
 cutout:
   method: auto                # auto | rembg | colorkey | alpha (PNG ya transparente)
   model: isnet-general-use    # modelo local de rembg (se descarga una vez); u2netp = rápido y ligero
+  # Recorte sin IA (colorkey): solo con fondo liso. Si 3 de los 4 lados no son al menos este tanto de un color
+  # (garaje, mesa, ladrillo…), se detiene con un aviso en vez de pegar pedazos del fondo con el producto.
+  min_plain_border: 0.95
 
 composite:
   # Realismo sin redibujar el producto: forma, etiqueta, logos y texto quedan idénticos a tu foto.

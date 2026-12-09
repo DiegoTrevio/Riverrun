@@ -88,14 +88,20 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `director.classify_subject`; `--variantes N`, `--generar`), `nuevo, opciones, plan, generar, todo, campana,
   imagenes, disenos, estado, elegir, montar, lote`; flags `--calidad borrador|final|hd`, `--variante`,
   `--presupuesto`, `--presupuesto-imagenes`, `--sin-qc`, `--que videos,imagenes,disenos` (default los tres),
-  `disenos --sin-generar` (recomponer gratis), `estado/elegir --imagenes`.
+  `disenos --sin-generar` (recomponer gratis), `estado/elegir --imagenes`. Con variantes y sin `--variante`:
+  `generar/todo/imagenes/disenos/montar` corren en TODAS (`cli._each`, una que falla no detiene las demás);
+  `elegir/editar` piden `--variante` (`cli._single`). `elegir` sin `--calidad` busca el take en la mejor calidad
+  (`settings.tier_priority`, también usado por `montar`; económico nunca gana a hd/final). La app abre la primera variante.
+- Recorte sin IA (`colorkey`) solo con fondo liso: `cutout.min_plain_border` (3 de 4 lados, mediana por lado);
+  si no, error claro antes de gastar (instalar rembg). Prueba de estrés de la CLI con fotos reales: todos los tipos,
+  calidades y comandos pasan con Higgsfield simulado.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 66 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 68 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)

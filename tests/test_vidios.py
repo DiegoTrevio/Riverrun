@@ -218,6 +218,8 @@ class FakeHiggsfield:
             return httpx.Response(200, content=self.png_bytes() if url.endswith(".png") else self.video_bytes)
         if "/requests/" in url and url.endswith("/status"):
             rid = url.split("/requests/")[1].split("/")[0]
+            if rid not in self.requests:  # like the real API: unknown id -> 404 (the key check relies on it)
+                return httpx.Response(404, json={"detail": "Request not found"})
             r = self.requests[rid]
             r["polls"] += 1
             if r["polls"] < 2:
@@ -571,6 +573,41 @@ def test_end_to_end_photos_to_campaign(monkeypatch, tmp_path, tiny_mp4):
     assert len(fake.uploads) == 2
 
 
+@needs_ffmpeg
+def test_commands_act_on_every_variant_and_pick_the_right_tier(monkeypatch, tmp_path, tiny_mp4, capsys):
+    cli, photos = _cli(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    fake = FakeHiggsfield(video_bytes=tiny_mp4)
+    import vidios.higgsfield as hf
+    import vidios.pipeline as pl
+
+    monkeypatch.setattr(hf, "HiggsfieldClient", lambda *a, **k: make_client(fake))
+    monkeypatch.setattr(pl.time, "sleep", lambda s: None)
+    assert cli.main(["crear", str(photos), "--nombre", "camp", "--tipo", "perfume", "--variantes", "2",
+                     "--generar", "--calidad", "borrador", "-s"]) == 0
+    vdir = tmp_path / "projects" / "camp" / "output" / "variants"
+    names = sorted(p.name for p in vdir.iterdir())
+    for p in vdir.glob("*/final*.mp4"):
+        p.unlink()
+    # without --variante: every variant (never a hidden extra commercial outside the variants)
+    assert cli.main(["montar", "camp"]) == 0
+    assert all((vdir / n / "final.mp4").exists() for n in names)
+    assert not (tmp_path / "projects" / "camp" / "output" / "final.mp4").exists()
+    assert cli.main(["disenos", "camp", "--sin-generar"]) == 0
+    assert cli.main(["imagenes", "camp", "--recomponer"]) == 0
+    # elegir/editar change one item: they ask which variant
+    capsys.readouterr()
+    assert cli.main(["elegir", "camp", "01", "1"]) == 1
+    assert "--variante" in capsys.readouterr().err
+    # no --calidad: finds the tier where the take exists (only borrador here, default tier is final)
+    assert cli.main(["elegir", "camp", "01", "1", "--variante", names[0]]) == 0
+    p = cfg.load_project("camp", "borrador", names[0])
+    sid = p.shots()[0]["id"]
+    assert pl.load_state(p).shot(sid).get("manual") is True
+    # best quality first: economico never wins over hd/final when assembling
+    assert pl.tier_order(p)[:3] == ["hd", "final", "economico"]
+
+
 # ----------------------------------------------------------------------------- images & designs
 def _text_of(call) -> str:
     content = call["messages"][0]["content"]
@@ -777,6 +814,32 @@ def test_cutout_colorkey_and_rejects_unseparable(tmp_path):
     Image.new("RGB", (400, 300), (40, 40, 200)).save(flat)
     with pytest.raises(CutoutError):
         cut_out(flat, tmp_path / "c", method="colorkey")
+
+
+def test_colorkey_refuses_busy_backgrounds_but_allows_edge_touching_products(tmp_path):
+    import random
+
+    from PIL import Image, ImageDraw
+
+    from vidios.cutout import CutoutError, cut_out
+
+    random.seed(3)
+    busy = Image.new("RGB", (800, 600), (120, 80, 60))   # garage/brick-like: blocks of different colors
+    d = ImageDraw.Draw(busy)
+    for x in range(0, 800, 40):
+        for y in range(0, 600, 30):
+            d.rectangle((x, y, x + 38, y + 28), fill=tuple(random.randint(40, 220) for _ in range(3)))
+    d.rectangle((300, 200, 500, 450), fill=(200, 0, 0))
+    busy.save(tmp_path / "garaje.png")
+    with pytest.raises(CutoutError, match="no es liso"):
+        cut_out(tmp_path / "garaje.png", tmp_path / "c", method="colorkey")
+    # plain studio with a soft gradient, product cropped by the bottom edge: still accepted
+    studio = Image.new("RGB", (800, 600))
+    for y in range(600):
+        ImageDraw.Draw(studio).line((0, y, 800, y), fill=(236 - y // 20,) * 3)
+    ImageDraw.Draw(studio).rectangle((250, 250, 550, 599), fill=(20, 20, 20))
+    studio.save(tmp_path / "estudio.png")
+    assert cut_out(tmp_path / "estudio.png", tmp_path / "c", method="colorkey").exists()
 
 
 def test_composite_keeps_product_pixels_exact(tmp_path):

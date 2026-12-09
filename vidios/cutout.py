@@ -26,7 +26,34 @@ def _has_real_alpha(img) -> bool:
     return lo < 250 and hi > 5
 
 
-def _colorkey(img, tolerance: int = 38):
+def _border_plainness(img, tolerance: int = 38) -> float:
+    """How plain the background is: share of pixels near the border's median color on each side, taking the
+    second-worst side (a product allowed to touch one edge). 1.0 = perfectly plain studio background."""
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    px = rgb.load()
+    sx, sy = max(1, w // 128), max(1, h // 128)
+    sides = [[px[x, 0] for x in range(0, w, sx)], [px[x, h - 1] for x in range(0, w, sx)],
+             [px[0, y] for y in range(0, h, sy)], [px[w - 1, y] for y in range(0, h, sy)]]
+    def near(side):  # each side against its own median: a soft studio gradient still counts as plain
+        bg = [sorted(c[i] for c in side)[len(side) // 2] for i in range(3)]
+        return sum(1 for c in side if max(abs(c[i] - bg[i]) for i in range(3)) <= tolerance) / max(1, len(side))
+
+    return sorted(near(s) for s in sides)[1]
+
+
+def _colorkey(img, tolerance: int = 38, min_plain: float = 0.95, name: str = "la foto"):
+    plain = _border_plainness(img, tolerance)
+    if plain < min_plain:  # busy background (garage, table…): a color key would paste part of it with the product
+        raise CutoutError(
+            f"El fondo de {name} no es liso (solo {plain:.0%} de la orilla es de un color), así que el recorte sin IA "
+            "dejaría pedazos del fondo pegados al producto. Instala el recorte con IA (pip install -e \".[fiel]\"), "
+            "usa una foto con fondo liso o pon un PNG con fondo transparente en refs/."
+        )
+    return _colorkey_mask(img, tolerance)
+
+
+def _colorkey_mask(img, tolerance: int = 38):
     """Remove a near-uniform background estimated from the border pixels."""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -73,7 +100,7 @@ def _rembg(img, model: str):
 
 
 def cut_out(path: Path, out_dir: Path, method: str = "auto", model: str = "isnet-general-use",
-            pad: float = 0.02) -> Path:
+            pad: float = 0.02, min_plain: float = 0.95) -> Path:
     """Return a cached RGBA PNG of the product, cropped to its bounds."""
     from PIL import Image, ImageOps
 
@@ -91,14 +118,14 @@ def cut_out(path: Path, out_dir: Path, method: str = "auto", model: str = "isnet
     elif method == "alpha":
         raise CutoutError(f"{path.name} no tiene fondo transparente (cutout.method: alpha)")
     elif method == "colorkey":
-        cut = _colorkey(img)
+        cut = _colorkey(img, min_plain=min_plain, name=path.name)
     elif method in ("auto", "rembg"):
         try:
             cut = _rembg(img, model)
         except CutoutError:
             if method == "rembg":
                 raise
-            cut = _colorkey(img)
+            cut = _colorkey(img, min_plain=min_plain, name=path.name)
     else:
         raise CutoutError(f"cutout.method desconocido: {method}")
 
@@ -138,7 +165,7 @@ def product_cutout(project) -> Path:
     cfg = project.settings.get("cutout") or {}
     method = os.getenv("VIDIOS_CUTOUT_METHOD") or cfg.get("method", "auto")
     return cut_out(hero_reference(project), project.dir / "output" / "cutouts",
-                   method, cfg.get("model", "isnet-general-use"))
+                   method, cfg.get("model", "isnet-general-use"), min_plain=float(cfg.get("min_plain_border", 0.95)))
 
 
 def _light_side_of(cutout_path: Path) -> str:

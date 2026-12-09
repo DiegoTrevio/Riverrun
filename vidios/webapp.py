@@ -86,6 +86,9 @@ def _load(name: str, variant: str | None = None, models: dict | None = None):
     """Load a project; models = {"scene": key, "photo": key} picks the Higgsfield models for this run only."""
     _project_dir(name)
     try:
+        if not variant:  # a project with variants opens on the first one (the UI selects it too)
+            names = cfg.variant_names(cfg.load_project(name).data)
+            variant = names[0] if names else None
         p = cfg.load_project(name, None, variant or None)
     except cfg.ConfigError as exc:
         raise AppError(400, str(exc)) from exc

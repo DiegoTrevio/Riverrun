@@ -532,10 +532,27 @@ def select_take(project: Project, sid: str, n: int) -> None:
     state.save()
 
 
+def tier_order(project: Project) -> list[str]:
+    """Tiers best quality first (settings.tier_priority), then any tier it does not list."""
+    known = list((project.settings.get("tiers") or {"final": {}}).keys())
+    ranked = [t for t in (project.settings.get("tier_priority") or []) if t in known]
+    return ranked + [t for t in reversed(known) if t not in ranked]
+
+
+def tier_with_take(project: Project, sid: str, n: int) -> str | None:
+    """Best tier where take n of shot sid finished (used when the user gives no --calidad)."""
+    state = load_state(project)
+    for tname in tier_order(project):
+        ss = state.data["tiers"].get(tname, {}).get("shots", {}).get(sid) or {}
+        if any(t["take"] == n and t.get("file") for t in ss.get("takes", [])):
+            return tname
+    return None
+
+
 def selected_clips(project: Project, tier: str | None = None) -> list[Path]:
     """Selected take per shot. Without a tier, uses the best quality available for each shot."""
     state = load_state(project)
-    tiers = [tier] if tier else list(reversed(list((project.settings.get("tiers") or {"final": {}}).keys())))
+    tiers = [tier] if tier else tier_order(project)
     clips = []
     for shot in project.shots():
         for tname in tiers:
