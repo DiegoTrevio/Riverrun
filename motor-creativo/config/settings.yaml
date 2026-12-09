@@ -466,3 +466,23 @@ video_ad:
   size: [1080, 1920]
   fps: 30
   crf: 18
+
+# ─────────────────────────── SERVICIO INTERNO (Riverrun) ───────────────────────────
+# python -m vidios servicio: el motor como servicio HTTP interno (contrato en chatbot-platform/docs/motor-creativo.md).
+# Token, carpeta de datos, hilos y retención son variables de entorno (MOTOR_TOKEN, MOTOR_DATA_DIR, MOTOR_WORKERS,
+# MOTOR_JOB_RETENTION_DAYS); aquí solo lo ajustable del comportamiento.
+service:
+  log_lines: 50                  # líneas de registro que se guardan y devuelven por trabajo
+  max_photo_bytes: 15000000      # foto de producto (JPG/PNG/WEBP/HEIC)
+  max_logo_bytes: 5000000        # logo de la marca (PNG/JPG/WEBP/SVG)
+  max_photos: 12                 # fotos por producto
+  max_variants: 3                # comerciales distintos por producto (variants del PUT)
+  allowed_tiers: [borrador, economico, final]   # calidades que acepta el trabajo "comercial"
+  max_budget_usd: 200            # tope absoluto de budget_usd por trabajo
+  max_resumes: 2                 # reinicios del motor que un trabajo puede retomar antes de terminar en error
+  video_ad_seconds: [6, 60]      # duración permitida del video de anuncio
+  svg_logo_px: 1200              # un logo SVG se convierte a PNG de este ancho (rsvg-convert); los diseños usan PNG
+  svg_rasterizer: rsvg-convert   # programa para convertir SVG; si no está instalado, el SVG se rechaza con un mensaje claro
+  classify_type: true            # subject_type vacío: Claude deduce el tipo de producto con las fotos (con ANTHROPIC_API_KEY)
+  default_type: producto         # tipo si no se puede deducir
+  progress_step: 0.04            # avance aproximado por línea de registro mientras corre (best effort)

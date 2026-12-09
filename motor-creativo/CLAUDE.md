@@ -113,13 +113,23 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
     `output/cutouts/review.json` (`approved` vale solo para `hero_sha`; foto principal en `subject.hero_ref`). Con
     `catalog.require_cutout_approval`, un recorte sin aprobar bloquea el modo fiel antes de gastar (`require_approved`).
     App: catálogo en el perfil de marca, selector de marca al crear producto, panel "Anuncios y video" por producto.
+- **Servicio interno de Riverrun** (`vidios/service.py` + `service_jobs.py` cola, `service_kinds.py` estimar/correr
+  por tipo, `service_work.py` espacio por cuenta, `service_models.py` pydantic estricto; CLI `servicio`, `uvicorn
+  vidios.service:app`). Contrato: `chatbot-platform/docs/motor-creativo.md` (si cambia, se cambia ahí primero).
+  Bearer `MOTOR_TOKEN` (no arranca sin él salvo `MOTOR_ALLOW_NO_TOKEN=1`), datos en `MOTOR_DATA_DIR`
+  (`cuentas/<cuenta>/marca/brand.yaml`, `.../marca_extraida/`, `.../productos/<id>/` = proyecto normal con
+  `marca_dir: ../../marca`, que `config.load_project` hereda como `marca:`), cola JSON en `trabajos/` (atómica, uno
+  activo por producto, idempotency_key, reinicio → se retoma hasta `service.max_resumes`, retención
+  `MOTOR_JOB_RETENTION_DAYS`). `budget_usd` = tope de la corrida (gastado = delta del `ledger` de todos los state.json
+  del producto); cancelar = el cliente de Higgsfield ya no sube ni envía nada. Modo fiel sin recorte aprobado →
+  `blocked_cutout`. Opciones en `settings.yaml → service:`. Pruebas: `tests/test_service.py`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 157 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 183 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Respaldos de Riverrun: bases de datos (chatbot y Evolution), fotos subidas y sesiones de WhatsApp (con sus claves en Redis).
+# Respaldos de Riverrun: bases de datos (chatbot y Evolution), fotos subidas, sesiones de WhatsApp (con sus claves en Redis)
+# y los datos del motor creativo (fotos de producto, marcas y piezas generadas), si está activo.
 #
 #   backup.sh daemon        un respaldo cada día a BACKUP_HOUR (UTC) — es lo que corre el contenedor "backup"
 #   backup.sh now           respaldo inmediato
@@ -17,6 +18,8 @@ set -Eeuo pipefail
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 UPLOADS_DIR="${UPLOADS_DIR:-/data/uploads}"
 EVOLUTION_DIR="${EVOLUTION_DIR:-/evolution/instances}"
+# Volumen del motor creativo (motordata). Se respalda todo menos cache/ y tmp/, que el motor vuelve a crear solo.
+MOTOR_DIR="${MOTOR_DIR:-/motor}"
 BACKUP_HOUR="${BACKUP_HOUR:-03:30}"
 KEEP_DAILY="${BACKUP_KEEP_DAILY:-7}"
 KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-4}"
@@ -96,7 +99,7 @@ open_backup() { # FILE DIR
   for f in "$2"/* "$2"/.[!.]*; do
     [[ -e "$f" ]] || continue
     case "$(basename "$f")" in
-      manifest.json|SHA256SUMS|SHA256SUMS.gpg|*.dump.gpg|uploads.tar.gz.gpg|evolution_instances.tar.gz.gpg|redis.rdb.gpg) ;;
+      manifest.json|SHA256SUMS|SHA256SUMS.gpg|*.dump.gpg|uploads.tar.gz.gpg|evolution_instances.tar.gz.gpg|motordata.tar.gz.gpg|redis.rdb.gpg) ;;
       *) log "ERROR: el respaldo trae una parte sin cifrar o desconocida: $(basename "$f")"; return 1 ;;
     esac
   done
@@ -139,9 +142,9 @@ make_backup() {
   done
   log "Respaldo $ts: archivos"
   local src name
-  for name in uploads evolution_instances; do
-    src="$UPLOADS_DIR"; [[ "$name" == evolution_instances ]] && src="$EVOLUTION_DIR"
-    if [[ -d "$src" ]]; then tar -C "$src" -czf - . ; else tar -czf - -T /dev/null; fi | seal > "$work/$name.tar.gz$SEAL_EXT"
+  for name in uploads evolution_instances motordata; do
+    src="$UPLOADS_DIR"; [[ "$name" == evolution_instances ]] && src="$EVOLUTION_DIR"; [[ "$name" == motordata ]] && src="$MOTOR_DIR"
+    if [[ -d "$src" ]]; then tar -C "$src" --exclude=./cache --exclude=./tmp -czf - . ; else tar -czf - -T /dev/null; fi | seal > "$work/$name.tar.gz$SEAL_EXT"
   done
   # Claves de las sesiones (instantánea consistente de Redis). Si Redis no responde, el respaldo sigue (las bases y los
   # archivos valen igual) pero queda marcado: la verificación lo da por fallido para que se vea y se avise.
@@ -182,7 +185,7 @@ verify_backup() { # FILE → descifra cada parte (en memoria: comprueba que nadi
     [[ -f "$f" ]] || continue
     gpg_dec "$f" > /dev/null || { fail "No se pudo descifrar $(basename "$f" .gpg) (¿clave incorrecta o archivo alterado?)"; return 1; }
   done
-  for f in uploads.tar.gz evolution_instances.tar.gz; do
+  for f in uploads.tar.gz evolution_instances.tar.gz motordata.tar.gz; do
     has_part "$work" "$f" || continue
     [[ ! -f "$work/$f" || -s "$work/$f" ]] || continue # de antes: vacío si no había archivos
     part "$work" "$f" | drain_into tar -tzf - >/dev/null 2>&1 || { fail "$f dañado"; return 1; }
@@ -296,8 +299,10 @@ restore() {
     part "$work" "$d.dump" | pg_restore --no-owner --exit-on-error --dbname="$d" || die "Falló la restauración de $d"
   done
   local name dir label
-  for name in uploads evolution_instances; do
+  for name in uploads evolution_instances motordata; do
     dir="$UPLOADS_DIR"; label="fotos y archivos"; [[ "$name" == evolution_instances ]] && { dir="$EVOLUTION_DIR"; label="sesiones de WhatsApp"; }
+    [[ "$name" == motordata ]] && { dir="$MOTOR_DIR"; label="datos del motor creativo"; }
+    # Un respaldo de antes del motor no trae su parte: lo que haya en el volumen del motor se queda como está.
     has_part "$work" "$name.tar.gz" && [[ -d "$dir" ]] || continue
     [[ ! -f "$work/$name.tar.gz" || -s "$work/$name.tar.gz" ]] || continue # de antes: vacío si no había archivos
     log "Restaurando $label"

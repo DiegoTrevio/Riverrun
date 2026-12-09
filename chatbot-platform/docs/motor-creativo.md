@@ -113,6 +113,18 @@ ha enviado a Higgsfield.
 Devuelve un archivo de `refs/` u `output/` de ese producto (nunca `project.yaml`, `state.json` ni otra cuenta). Riverrun
 lo pasa al panel con su propio control de acceso; el navegador nunca habla con el motor.
 
+### Ajustes de la primera implementación
+
+- `GET /salud` también exige el token.
+- Los trabajos `marca` no tienen producto: sus piezas tienen rutas relativas a la carpeta de la cuenta y se descargan con
+  `GET /archivos/{account_id}/marca/{ruta}` (solo `marca/brand/*`, `marca_extraida/brand/*` y
+  `marca_extraida/perfil.json`, que trae el perfil y los productos). Extraer la marca nunca sobrescribe la confirmada.
+- `PUT …/marca`: sin la clave `logo` se conserva el actual; `"logo": ""` lo quita. Un logo SVG se convierte a PNG y se
+  rechaza si trae scripts o enlaces externos.
+- `comercial` acepta `borrador`, `economico` y `final` (no `hd`).
+- `anuncios` con `sin_generar` y fondos faltantes: `/estimar` responde `blocked: {"code": "invalid"}` y `POST /trabajos`, 400.
+- `idempotency_key` es por cuenta; reutilizarla para otro tipo de trabajo da 400.
+
 ## Cola y reinicios
 
 - `MOTOR_WORKERS` trabajos a la vez (por omisión 1); uno por producto como máximo. La cola vive en `/data/trabajos/`, así
@@ -128,3 +140,28 @@ lo pasa al panel con su propio control de acceso; el navegador nunca habla con e
 - Cada trabajo: `POST /estimar` → el negocio confirma el costo → se aparta `worst_usd` del presupuesto → `POST /trabajos`
   → Riverrun consulta el estado mientras corre → al terminar copia las piezas y liquida con `spent_usd` (lo no usado
   vuelve al presupuesto). Si el motor falla, se libera lo apartado que no se gastó.
+
+### Cómo lo implementa Riverrun (Ronda 1, backend)
+
+- **Archivos de un trabajo `marca`:** no tienen producto; Riverrun los pide en `GET /archivos/{account_id}/marca/{path}`.
+  Su json (`marca_extraida/perfil.json`, `{"profile": …, "products": […]}`) se aplica así: el perfil entra «por
+  revisar» sin pisar lo que el negocio ya confirmó, y los productos se crean como `shopify` sin fotos, una vez por
+  `handle`.
+- **Llave de idempotencia hacia el motor:** el id del trabajo en Riverrun (`creative_jobs.id`). El negocio manda la suya
+  (`idempotency_key` o el encabezado `Idempotency-Key`), única por cuenta; repetirla devuelve el mismo trabajo sin apartar
+  otra vez. Si `POST /trabajos` se cae sin respuesta, el sondeo lo reenvía con la misma llave.
+- **Dinero:** se aparta en `ai_spend` (kind `creative`, modelo `motor-creativo`) el peor caso; `budget_usd` = lo apartado.
+  Topes, en orden: complemento encendido (`accounts.creative_enabled`, si no 402 `creative_disabled`), tope del mes del
+  complemento (`creative_monthly_usd`, 402 `creative_limit`), presupuesto de IA del negocio (mes, día, por modelo) y tope
+  de IA de la plataforma (409 como el resto de la IA). Se cobra `min(spent_usd, apartado)`; lo demás vuelve. Si el motor
+  rechaza el trabajo de entrada, la reserva se descarta. Si el estimado nuevo pasa de `confirm_usd`, 409
+  `estimate_changed`.
+- **Sondeo:** tarea `creative_poll` en la tabla `jobs` (sobrevive a reinicios; la revisión periódica reprograma un trabajo
+  abierto sin sondeo). Sin respuesta del motor por mucho tiempo (25 intentos con espera creciente) o si el motor perdió el
+  trabajo, termina en error y la reserva queda `uncertain` para revisión: no se cobra ni se libera a ciegas.
+- **Piezas:** se copian a `uploads/<cuenta>/creative/jobs/<trabajo>/`, verificando tamaño y SHA-256 (si no coincide, se
+  reintenta 3 veces y el trabajo termina en `download_failed`, cobrando lo gastado). Solo JPG/PNG/WEBP, MP4/MOV/WEBM, ZIP,
+  CSV y JSON; cuentan para el almacenamiento del plan.
+- **Rutas** (`src/routes/creative.ts`): leer, cualquier persona de la cuenta; editar, administradores; gastar
+  (`/estimate`, `/jobs`, `/brand/import`), administradores, nunca el Copiloto, con tope por hora. El complemento lo
+  enciende el superadmin en `PUT /api/creative/addon`. Sin `MOTOR_TOKEN`, 503 `motor_not_configured`.

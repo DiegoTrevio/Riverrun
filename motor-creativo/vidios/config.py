@@ -193,14 +193,19 @@ def brand_from_marca(slug: str, settings: dict) -> dict:
     With brand_dna.use_only_confirmed (default) only confirmable fields marked confirmed (the field itself or a
     parent, e.g. "colors") pass; keys that extraction never writes (font, fonts, partner_logos…) are Diego's own
     and pass unless brand.yaml marks them confirmed: false. File paths become absolute (relative to the brand)."""
-    from . import brand_dna
-
     bdir = BRANDS_DIR / slug
     if not (bdir / "brand.yaml").exists():
         raise ConfigError(
             f"project.yaml dice marca: {slug}, pero no existe {bdir / 'brand.yaml'}. "
             f"Crea la marca con 'python -m vidios marca <link>' o corrige la clave marca:"
         )
+    return brand_from_dir(bdir, settings)
+
+
+def brand_from_dir(bdir: Path, settings: dict) -> dict:
+    """Same as brand_from_marca but for any brand folder (e.g. the motor service's per-account marca/)."""
+    from . import brand_dna
+
     full = brand_dna.brand_for_project(bdir)
     for key in _BRAND_FILE_KEYS:
         if isinstance(full.get(key), str) and (bdir / full[key]).exists():
@@ -261,7 +266,12 @@ def load_project(name_or_path: str, tier: str | None = None, variant: str | None
 
     settings = deep_merge(load_yaml(CONFIG_DIR / "settings.yaml"), data.get("settings") or {})
 
-    if data.get("marca"):  # product of a brand catalog: inherit the brand under the project's own brand:
+    if data.get("marca_dir"):  # brand folder by path (motor service: ../../marca); no brand.yaml yet = nothing inherited
+        bdir = Path(str(data["marca_dir"]))
+        bdir = bdir if bdir.is_absolute() else (pdir / bdir).resolve()
+        inherited = brand_from_dir(bdir, settings) if (bdir / "brand.yaml").exists() else {}
+        data = {**data, "brand": merge_brand(inherited, data.get("brand") or {})}
+    elif data.get("marca"):  # product of a brand catalog: inherit the brand under the project's own brand:
         data = {**data, "brand": merge_brand(brand_from_marca(str(data["marca"]), settings), data.get("brand") or {})}
 
     vsec = data.get("subject") or data.get("vehicle") or {}

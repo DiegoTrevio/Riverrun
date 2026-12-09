@@ -16,6 +16,7 @@ import { checkScheduledDeletions } from './accounts/self-service.js';
 import { billingEnabled, cancelLongUnpaid, checkDunning, enforceAccess, syncPendingCheckouts } from './billing/service.js';
 import { checkStuckEvents, checkWebhookSilence, processBillingActions, reconcileSubscriptions } from './billing/autopilot.js';
 import { syncAllSocialExtras } from './billing/social-extras.js';
+import { ensurePolls as ensureCreativePolls } from './creative/jobs.js';
 import { checkGlobalInvoice, processCfdi } from './billing/cfdi.js';
 import { logEvent } from './logs.js';
 import { sendMailDurable } from './mail-retry.js';
@@ -166,6 +167,8 @@ export async function lifecycleTick(deadlineMs = TICK_DEADLINE_MS): Promise<'ran
         sendSuperadminDigest().catch((e) => logEvent({ level: 'error', source: 'system', message: `Resumen diario al superadmin: ${e?.message ?? e}` })),
         pruneUserSessions().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de sesiones: ${e?.message ?? e}` })),
         pruneHits().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de límites: ${e?.message ?? e}` })),
+        // Contenido: un trabajo del motor abierto sin su sondeo pendiente se vuelve a programar.
+        ensureCreativePolls().catch((e) => logEvent({ level: 'error', source: 'system', message: `Sondeo de trabajos de contenido: ${e?.message ?? e}` })),
         pruneCardChecks().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de verificaciones de tarjeta: ${e?.message ?? e}` })),
         // Facturas: primero se arma la global del mes que cerró y luego se emite todo lo pendiente.
         checkGlobalInvoice()

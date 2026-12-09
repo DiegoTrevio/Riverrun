@@ -2,10 +2,10 @@ name: CI
 
 on:
   pull_request:
-    paths: ['chatbot-platform/**', '.github/workflows/ci.yml']
+    paths: ['chatbot-platform/**', 'motor-creativo/**', '.github/workflows/ci.yml']
   push:
     branches: [main]
-    paths: ['chatbot-platform/**', '.github/workflows/ci.yml']
+    paths: ['chatbot-platform/**', 'motor-creativo/**', '.github/workflows/ci.yml']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -267,7 +267,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validar docker-compose
-        run: docker compose --profile https --profile tools config -q
+        run: docker compose --profile https --profile tools config -q && docker compose --profile https --profile tools --profile motor config -q
       - name: Validar el overlay de staging (garantías de la configuración renderizada)
         run: bash scripts/test-staging-overlay.sh
       - name: Construir backend y respaldos
@@ -300,3 +300,86 @@ jobs:
           cat "$out"
           grep -q "Configuración: sin problemas críticos" "$out" || { echo "::error::El preflight no revisó la configuración"; exit 1; }
           grep -q "No verificado: último respaldo" "$out" || { echo "::error::El preflight afirmó respaldos que no revisó"; exit 1; }
+
+  # Motor creativo (motor-creativo/, Python): sus pruebas con Higgsfield y Claude simulados (nunca llaves reales) y
+  # ffmpeg de verdad. Contrato con el backend: chatbot-platform/docs/motor-creativo.md.
+  motor:
+    name: Motor creativo (pruebas)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: .
+    env:
+      HF_API_KEY_ID: ''
+      HF_API_KEY_SECRET: ''
+      ANTHROPIC_API_KEY: ''
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ffmpeg
+        timeout-minutes: 10
+        run: |
+          printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts > /dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      - name: Caché de pip
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-motor-${{ runner.os }}-${{ hashFiles('motor-creativo/pyproject.toml') }}
+      # Python 3.12 del propio runner (Ubuntu 24.04), en un entorno aparte: la misma versión que la imagen del motor.
+      - name: Instalar el motor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/python" --version
+          "$RUNNER_TEMP/venv/bin/pip" install -e "motor-creativo[dev,director,fiel,app]"
+      - name: Pruebas del motor
+        working-directory: motor-creativo
+        run: pytest -q
+
+  motor-image:
+    name: Motor creativo (imagen de Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Construir la imagen del motor
+        run: docker build -t riverrun-motor:ci motor-creativo
+      # Como corre en el servidor: sin root, raíz de solo lectura, /tmp en memoria y SIN red. Prueba que ffmpeg y el modelo
+      # de recorte ya vienen en la imagen (no se descarga nada al arrancar) y que no hay llaves horneadas.
+      - name: Prueba de humo (sin red, solo lectura, sin root)
+        run: |
+          run() { docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -v motor-ci-data:/data --entrypoint "$1" riverrun-motor:ci "${@:2}"; }
+          [[ "$(run id -u)" != 0 ]] || { echo "::error::El motor corre como root"; exit 1; }
+          run ffmpeg -hide_banner -version | head -n 1
+          run ffprobe -hide_banner -version | head -n 1
+          run rsvg-convert --version
+          run python -c "from rembg import new_session; new_session('isnet-general-use'); print('recorte listo sin red')"
+          run python -c "import vidios, fastapi, uvicorn, anthropic, pillow_heif, pytoshop; print('módulos ok')"
+          run sh -c 'touch /data/escribe && rm /data/escribe && ! touch /app/no 2>/dev/null' || { echo "::error::El motor debe escribir solo en /data y /tmp"; exit 1; }
+          ! docker image inspect riverrun-motor:ci --format '{{json .Config.Env}}' | grep -Eq 'HF_API_KEY|ANTHROPIC_API_KEY|MOTOR_TOKEN' \
+            || { echo "::error::La imagen del motor trae llaves en su entorno"; exit 1; }
+      # El servicio (python -m vidios servicio) arranca sano con el healthcheck de la imagen y exige el token.
+      - name: El servicio responde /salud con token y rechaza sin él
+        run: |
+          docker network create --internal motor-ci
+          docker run -d --name motor-ci --network motor-ci --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -e MOTOR_TOKEN=prueba-token-ci -v motor-ci-data:/data riverrun-motor:ci
+          for _ in $(seq 1 40); do
+            s="$(docker inspect --format '{{.State.Health.Status}}' motor-ci)"; [[ "$s" == healthy ]] && break; sleep 3
+          done
+          docker logs motor-ci | tail -n 20
+          [[ "$s" == healthy ]] || { echo "::error::El motor no quedó sano ($s)"; exit 1; }
+          code="$(docker exec motor-ci python -c "import urllib.request as u, urllib.error as e
+          try: u.urlopen('http://127.0.0.1:8790/salud', timeout=5); print(200)
+          except e.HTTPError as x: print(x.code)")"
+          [[ "$code" == 401 ]] || { echo "::error::/salud sin token respondió $code (se esperaba 401)"; exit 1; }
+      - name: Escaneo de la imagen (dependencias de Python, informativo)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
+          --pkg-types library,os --severity CRITICAL,HIGH --ignore-unfixed --exit-code 0 riverrun-motor:ci

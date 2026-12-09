@@ -34,6 +34,17 @@ updates:
   # Redis y Caddy del compose. pgvector (PostgreSQL) se queda fuera a propósito: su imagen cambia solo con su propio
   # procedimiento (docs/semantic-activation.md), porque otro digest puede traer otra glibc o collation. Evolution y
   # Gotenberg se actualizan a mano (EVOLUTION_IMAGE, PDF_IMAGE).
+  # Motor creativo: su imagen base de Python (solo dentro de 3.12) y sus dependencias de pyproject.toml.
+  - package-ecosystem: docker
+    directory: /motor-creativo
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+  - package-ecosystem: pip
+    directory: /motor-creativo
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
   - package-ecosystem: docker-compose
     directory: /chatbot-platform
     schedule: { interval: weekly }

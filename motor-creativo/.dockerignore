@@ -1,0 +1,36 @@
+# Solo entra a la imagen lo que el servicio necesita: código, configuración y pyproject.
+# Nunca llaves, datos de clientes, proyectos ni salidas generadas.
+.env
+.env.*
+**/.env
+*.pem
+*.key
+.git
+.gitignore
+.github
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.egg-info
+build
+dist
+tests
+projects
+marcas
+output
+**/output
+refs_ready
+**/refs
+fotos
+*.mp4
+*.mov
+*.heic
+*.HEIC
+PRUEBAS.md
+CLAUDE.md
+Dockerfile
+.dockerignore

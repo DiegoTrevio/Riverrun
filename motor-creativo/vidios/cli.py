@@ -19,6 +19,7 @@
   marca-confirmar  confirma campos revisados del perfil de marca (--todo o campo1,campo2)
   catalogo  importar <marca> (productos de la tienda -> proyectos) · vincular <marca> <proyecto>… · lista <marca>
             · recortar <marca> · aprobar <marca> <proyecto>… [--rechazar] [--foto N]
+  servicio  el motor como servicio interno de Riverrun (HTTP con token; ver chatbot-platform/docs/motor-creativo.md)
 """
 
 from __future__ import annotations
@@ -550,6 +551,18 @@ def cmd_app(a):
     serve(a.puerto, not a.sin_abrir)
 
 
+def cmd_servicio(a):
+    try:
+        import fastapi  # noqa: F401
+        import multipart  # noqa: F401
+        import uvicorn  # noqa: F401
+    except ImportError as exc:
+        raise ConfigError('Falta instalar el servicio: pip install -e ".[app]"') from exc
+    from .service import serve
+
+    serve(a.host, a.port)
+
+
 def cmd_disenos(a):
     from .design import render_designs
 
@@ -940,6 +953,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_calidad(s)
     add_variante(s)
     s.set_defaults(fn=cmd_video_anuncio)
+
+    s = sub.add_parser("servicio", help="motor como servicio interno de Riverrun (requiere MOTOR_TOKEN)")
+    s.add_argument("--host", default="0.0.0.0", help="dirección (default 0.0.0.0: solo la red interna de Docker)")
+    s.add_argument("--port", type=int, default=8790)
+    s.set_defaults(fn=cmd_servicio)
     return p
 
 

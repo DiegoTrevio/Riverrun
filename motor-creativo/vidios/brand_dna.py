@@ -893,8 +893,9 @@ def empty_fields(profile: dict) -> list[str]:
 
 
 def build_brand(url: str, name: str | None = None, transport: httpx.BaseTransport | None = None, client=None,
-                log: Callable[[str], None] = print) -> Path:
-    """URL -> marcas/<slug>/ (brand.yaml, brand/logo.*, fuente/productos.json, fuente/paginas/). Returns the folder."""
+                log: Callable[[str], None] = print, dest: Path | None = None) -> Path:
+    """URL -> marcas/<slug>/ (brand.yaml, brand/logo.*, fuente/productos.json, fuente/paginas/). Returns the folder.
+    dest = write into that folder instead of marcas/<slug>/ (the motor service extracts per account)."""
     st = settings()
     transport = transport or TRANSPORT
     site = fetch_site(url, transport, st)
@@ -908,7 +909,7 @@ def build_brand(url: str, name: str | None = None, transport: httpx.BaseTranspor
     srcs.update(s)
 
     slug = slugify(name) if name else slugify(urlparse(site["root"]).netloc.removeprefix("www.").split(".")[0])
-    bdir = cfg.BRANDS_DIR / slug
+    bdir = Path(dest) if dest is not None else cfg.BRANDS_DIR / slug
     fuente = bdir / "fuente"
     (fuente / "paginas").mkdir(parents=True, exist_ok=True)
     index = {}
