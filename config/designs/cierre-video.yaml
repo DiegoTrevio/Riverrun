@@ -1,0 +1,21 @@
+# Cierre del video de anuncio 9:16 (comando video-anuncio). Solo se usa dentro del video: no genera fondo con IA
+# (video_only). Fondo = último cuadro del comercial difuminado y oscurecido (o color de marca si no hay cuadro).
+# Todo (logo, título, producto, precio, botón y dato de contacto) vive dentro de la zona segura común de
+# Meta Stories/Reels y TikTok (ads.safe_zones): ~14%–65% de la altura y 13%–87% del ancho. Si mueves una caja fuera,
+# video_ad la regresa adentro sola. El precio solo sale de copy.price (nunca se inventa); sin precio no hay línea.
+label: Cierre de video 9:16
+size: [1080, 1920]
+video_only: true
+background:
+  source: last_frame        # last_frame | color (usa brand.colors.background o #0B0B0C)
+  blur: 28                  # difuminado del cuadro de fondo (px)
+  darken: 0.55              # 0 = igual, 1 = negro
+  product_box: [0.25, 0.272, 0.5, 0.2]   # tu producto real (recorte) entre 27% y 47% de la altura
+  anchor: bottom
+# Cajas ya dentro de la zona segura reducida por el acercamiento final (push_in 1.04): x 0.15–0.85, y 0.15–0.64.
+elements:
+  - {kind: logo,   box: [0.35, 0.155, 0.3, 0.04],   align: center}
+  - {kind: title,  box: [0.15, 0.200, 0.7, 0.066],  size: 0.04,  align: center, color: text, weight: bold, font: display}
+  - {kind: price,  box: [0.15, 0.478, 0.7, 0.052],  size: 0.042, align: center, color: text, weight: bold}
+  - {kind: cta,    box: [0.17, 0.537, 0.66, 0.05],  size: 0.026, align: center, weight: bold}
+  - {kind: detail, box: [0.15, 0.596, 0.7, 0.032],  size: 0.021, align: center, color: muted, field: detail}

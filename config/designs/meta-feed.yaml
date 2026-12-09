@@ -1,0 +1,22 @@
+# Anuncio de Meta (Facebook / Instagram) en feed 4:5, 1440x1800 (lo recomendado; Meta acepta 1080x1350).
+# Poco texto sobre la imagen: título corto (la variante del encabezado), precio y botón según el objetivo.
+# El texto largo (texto principal, encabezado, descripción) va en output/anuncios/meta/textos.csv.
+label: Meta feed 4:5
+group: Anuncios
+size: [1440, 1800]
+safe_zone: meta_feed          # settings.yaml → ads.safe_zones (todo texto, logo, precio y botón queda dentro)
+cta_detail: separate          # separate = el dato de contacto (WhatsApp, dirección, web) en una línea bajo el botón
+background:
+  aspect_ratio: "4:5"
+  product_box: [0.2, 0.37, 0.6, 0.44]
+  layout: >-
+    the {noun} placed in the middle of the lower half of the frame, the upper 35% of the image is clean, dark, empty
+    negative space with no objects, for a headline, and the bottom 15% is a calm dark surface
+scrim: {side: top, size: 0.5, opacity: 0.55}
+elements:
+  - {kind: logo,     box: [0.06, 0.04, 0.24, 0.07],  align: left}
+  - {kind: title,    box: [0.06, 0.13, 0.88, 0.15],  size: 0.068, align: left, color: text, weight: bold}
+  - {kind: subtitle, box: [0.06, 0.285, 0.8, 0.06],  size: 0.028, align: left, color: muted}
+  - {kind: price,    box: [0.06, 0.85, 0.4, 0.065],  size: 0.045, align: left, color: text, weight: bold}
+  - {kind: cta,      box: [0.48, 0.85, 0.46, 0.065], size: 0.028, align: right, weight: bold}
+  - {kind: contact,  field: cta_detail, box: [0.48, 0.925, 0.46, 0.04], size: 0.022, align: right, color: muted}

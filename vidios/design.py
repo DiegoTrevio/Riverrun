@@ -570,19 +570,117 @@ def _art_layer(name: str, canvas, kind: str = "art"):
     return Layer(name[:60], canvas.crop(box), box[0], box[1], kind) if box else None
 
 
+# ----------------------------------------------------------------------------- safe zones (ads)
+SAFE_LAYER_KINDS = ("text", "button", "logo", "art")   # what must stay inside a platform's safe zone
+SAFE_ALPHA_MIN = 64                                    # ignore the faint tail of soft text shadows
+
+
+def resolve_safe_zone(zone, settings: dict | None = None) -> dict | None:
+    """Template `safe_zone:` → {top, bottom, left, right} fractions. A name (meta_stories, tiktok…) is looked up in
+    settings.ads.safe_zones (the global settings.yaml when no settings are given); a dict is used as is."""
+    if not zone:
+        return None
+    if isinstance(zone, str):
+        if settings is None:
+            from .config import CONFIG_DIR, load_yaml
+
+            settings = load_yaml(CONFIG_DIR / "settings.yaml")
+        zones = ((settings or {}).get("ads") or {}).get("safe_zones") or {}
+        if zone not in zones:
+            raise DesignError(f"Zona segura desconocida: '{zone}'. Usa una de: {', '.join(zones) or '(ninguna)'} "
+                              "(settings.yaml → ads.safe_zones)")
+        zone = zones[zone]
+    return {k: float(zone.get(k) or 0) for k in ("top", "bottom", "left", "right")}
+
+
+def safe_zone_rect(template: dict, W: int, H: int) -> tuple[int, int, int, int] | None:
+    """Safe zone of a template in pixels (x0, y0, x1, y1), or None if the template declares none."""
+    z = resolve_safe_zone(template.get("safe_zone"))
+    if z is None:
+        return None
+    return (round(z["left"] * W), round(z["top"] * H), round(W - z["right"] * W), round(H - z["bottom"] * H))
+
+
+def _fit_box_in(box: list, zone_frac: tuple[float, float, float, float]) -> list:
+    """Move (and shrink only if it is bigger) a fractional [x, y, w, h] box so it lies inside the zone."""
+    zx0, zy0, zx1, zy1 = zone_frac
+    x, y, w, h = (float(v) for v in box)
+    w, h = min(w, zx1 - zx0), min(h, zy1 - zy0)
+    x = min(max(x, zx0), zx1 - w)
+    y = min(max(y, zy0), zy1 - h)
+    return [x, y, w, h]
+
+
+def _strict_lines(draw, lines: list[str], font, box_w: int, box_h: int, lh: int) -> list[str]:
+    """Never let text spill out of its box: drop extra lines and end with '…'; cut a word that is too wide."""
+    keep = max(1, box_h // max(1, lh))
+    out = list(lines)
+    if len(out) > keep:
+        out = out[:keep]
+        out[-1] = out[-1].rstrip(" ,.;:") + "…"
+    fixed = []
+    for ln in out:
+        while draw.textlength(ln, font=font) > box_w and len(ln) > 1:
+            cut = ln[:-2].rstrip(" ,.;:…") if ln.endswith("…") else ln[:-1].rstrip(" ,.;:")
+            ln = cut + "…"
+        fixed.append(ln)
+    return fixed
+
+
+def layer_bbox(layer, alpha_min: int = SAFE_ALPHA_MIN) -> tuple[int, int, int, int] | None:
+    """Canvas bbox of what is really visible in a layer (alpha >= alpha_min)."""
+    a = layer.image.getchannel("A").point(lambda v: 255 if v >= alpha_min else 0)
+    bb = a.getbbox()
+    return (layer.x + bb[0], layer.y + bb[1], layer.x + bb[2], layer.y + bb[3]) if bb else None
+
+
+def safe_zone_violations(report: dict, kinds: tuple[str, ...] = SAFE_LAYER_KINDS) -> list[str]:
+    """Layers (text, price, logo, CTA…) whose visible bbox leaves the safe zone. report = render_design(report=…)."""
+    zone = report.get("safe_zone")
+    if not zone:
+        return []
+    x0, y0, x1, y1 = zone
+    bad = []
+    for lay in report.get("layers") or []:
+        bb = lay.get("bbox")
+        if lay.get("kind") in kinds and bb and (bb[0] < x0 or bb[1] < y0 or bb[2] > x1 or bb[3] > y1):
+            bad.append(f"{lay['name']} {tuple(bb)} fuera de la zona segura {tuple(zone)}")
+    return bad
+
+
+def _draw_safe_zone(img, zone: tuple[int, int, int, int]):
+    """Review overlay: tint what the platform's interface covers and outline the safe zone."""
+    from PIL import Image, ImageDraw
+
+    over = Image.new("RGBA", img.size, (255, 0, 120, 70))
+    ImageDraw.Draw(over).rectangle(zone, fill=(0, 0, 0, 0))
+    out = Image.alpha_composite(img.convert("RGBA"), over)
+    ImageDraw.Draw(out).rectangle(zone, outline=(255, 0, 120, 255), width=max(2, img.width // 300))
+    return out
+
+
 # ----------------------------------------------------------------------------- render
 def render_design(template: dict, background: Path, copy: dict, brand: dict, out_path: Path,
-                  product: Path | None = None, comp_cfg: dict | None = None, editable: bool = True) -> Path:
+                  product: Path | None = None, comp_cfg: dict | None = None, editable: bool = True,
+                  report: dict | None = None) -> Path:
     """Compose a design as layers and save flat PNG/JPG + editable files (editor.html, PSD, SVG, layers).
 
     background: the AI scene (or a finished image). product: optional cut-out of the REAL product; when given and
     the template defines background.product_box, the product is composited pixel-exact on its own layer.
+    safe_zone (template): every text/price/logo/CTA box is moved inside the platform's safe zone and text never
+    spills out of its box. report: optional dict filled with the safe zone and each layer's visible bbox
+    (check it with safe_zone_violations).
     """
     from PIL import Image, ImageDraw, ImageFilter
 
     from .composite import Layer, compose, flatten
 
     W, H = template["size"]
+    zone = safe_zone_rect(template, W, H)
+    if zone is not None:
+        # inset a little so soft shadows stay inside too
+        m = round(float(template.get("safe_zone_margin", 0.012)) * min(W, H))
+        zone_frac = ((zone[0] + m) / W, (zone[1] + m) / H, (zone[2] - m) / W, (zone[3] - m) / H)
     colors = {**DEFAULT_COLORS, **(brand.get("colors") or {})}
     scene = cover(Image.open(background).convert("RGB"), (W, H))
     layers: list[Layer] = [Layer("fondo", scene.convert("RGBA"), 0, 0, "image")]
@@ -611,6 +709,8 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     for idx, el in enumerate(template.get("elements", [])):
         kind = el["kind"]
+        if zone is not None and kind != "line" and not el.get("watermark"):
+            el = {**el, "box": _fit_box_in(el.get("box") or [0, 0, 1, 1], zone_frac)}
         x, y, bw, bh = (round(v * d) for v, d in zip(el.get("box") or [0, 0, 1, 1], (W, H, W, H)))
         align = el.get("align", "left")
 
@@ -709,6 +809,8 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
                 btn_w, btn_h = dia, dia
             else:
                 font, lines, lh = fit_text(probe, text, font_path, int(bw * 0.8), int(bh * 0.6), start)
+                if zone is not None:
+                    lines = _strict_lines(probe, lines, font, int(bw * 0.8), max(lh, int(bh * 0.6)), lh)
                 tw = max(probe.textlength(ln, font=font) for ln in lines)
                 btn_w, btn_h = min(bw, int(tw + bh * 1.1)), bh
             bx = x if align == "left" else x + bw - btn_w if align == "right" else x + (bw - btn_w) // 2
@@ -734,6 +836,8 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
 
         fg = _color(colors, el.get("color"))
         font, lines, lh = fit_text(probe, text, font_path, bw, bh, start)
+        if zone is not None:
+            lines = _strict_lines(probe, lines, font, bw, bh, lh)
         text_h = lh * len(lines)
         widest = int(max(probe.textlength(ln, font=font) for ln in lines))
         tx0 = x if align == "left" else x + bw - widest if align == "right" else x + (bw - widest) // 2
@@ -775,6 +879,12 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
                          max(p[0] + probe.textlength(p[2], font=font) for p in placed), placed[-1][1] + lh)
 
     flat = flatten((W, H), layers)
+    if report is not None:
+        report.update(size=[W, H], safe_zone=list(zone) if zone else None,
+                      layers=[{"name": lay.name, "kind": lay.kind, "bbox": layer_bbox(lay)} for lay in layers])
+        report["violations"] = safe_zone_violations(report)
+    if zone is not None and template.get("safe_zone_debug"):
+        flat = _draw_safe_zone(flat, zone).convert(flat.mode)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     flat.save(out_path.with_suffix(".png"))
     flat.save(out_path.with_suffix(".jpg"), quality=95)
@@ -921,7 +1031,10 @@ def design_overrides(project: Project, name: str) -> dict:
 
 def design_template(project: Project, name: str) -> dict:
     """The template as this project sees it (its own YAML if it has one, plus design_overrides)."""
-    return apply_design_overrides(load_named("designs", name, project.dir), design_overrides(project, name))
+    tpl = apply_design_overrides(load_named("designs", name, project.dir), design_overrides(project, name))
+    if isinstance(tpl.get("safe_zone"), str):       # zone by name → this project's settings.ads.safe_zones
+        tpl["safe_zone"] = resolve_safe_zone(tpl["safe_zone"], project.settings)
+    return tpl
 
 
 def background_id(project: Project, name: str) -> str:

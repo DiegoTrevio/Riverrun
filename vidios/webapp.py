@@ -438,6 +438,87 @@ def job_check(log, name: str | None, probe: bool):
     return {"blocking": len(report.blocking)}
 
 
+# ----------------------------------------------------------------------------- brands (marcas/<slug>/)
+
+
+def _brand_slug(slug: str) -> Path:
+    from . import brand_edit
+
+    try:
+        bdir = brand_edit.brand_dir(slug)
+    except brand_edit.BrandEditError as exc:
+        raise AppError(400, str(exc)) from exc
+    if not (bdir / "brand.yaml").exists():
+        raise AppError(404, f"No existe la marca '{slug}'")
+    return bdir
+
+
+def _brand_logo_url(slug: str, bdir: Path, data: dict) -> str | None:
+    rel = str(data.get("logo") or "")
+    target = (bdir / rel).resolve() if rel else None
+    if not target or not target.is_file() or not target.is_relative_to((bdir / "brand").resolve()):
+        return None
+    return f"/archivos-marca/{slug}/{target.name}?v={int(target.stat().st_mtime)}"
+
+
+def list_brands() -> list[dict]:
+    from . import brand_edit
+
+    root = cfg.BRANDS_DIR
+    out = []
+    dirs = [d for d in (root.iterdir() if root.exists() else []) if (d / "brand.yaml").exists()]
+    for bdir in sorted(dirs, key=lambda d: (d / "brand.yaml").stat().st_mtime, reverse=True):
+        if not brand_edit.SLUG_RE.fullmatch(bdir.name):
+            continue
+        try:
+            data = yaml.safe_load((bdir / "brand.yaml").read_text(encoding="utf-8")) or {}
+        except Exception:
+            continue
+        done, total = brand_edit.counts(data)
+        out.append({"slug": bdir.name, "name": data.get("name") or bdir.name, "website": data.get("website") or "",
+                    "logo": _brand_logo_url(bdir.name, bdir, data),
+                    "products": int((data.get("shopify") or {}).get("products") or 0),
+                    "confirmed": done, "total": total, "extracted_at": str(data.get("extracted_at") or "")})
+    return out
+
+
+def brand_detail(slug: str) -> dict:
+    from . import brand_dna, brand_edit
+
+    bdir = _brand_slug(slug)
+    data = brand_edit._read(slug)
+    done, total = brand_edit.counts(data)
+    return {"slug": slug, "name": data.get("name") or slug, "website": data.get("website") or "",
+            "logo": _brand_logo_url(slug, bdir, data), "palette": data.get("palette") or [],
+            "shopify": data.get("shopify") or {}, "extracted_at": str(data.get("extracted_at") or ""),
+            "fields": brand_edit.field_view(data), "order": list(brand_dna.FIELDS),
+            "empty": brand_dna.empty_fields(data), "groups": [{"id": g, "label": lb} for g, lb in brand_edit.GROUPS],
+            "confirmed": done, "total": total}
+
+
+def _brand_url(url: str) -> str:
+    from urllib.parse import urlparse
+
+    from . import brand_dna
+
+    url = brand_dna.normalize_url(str(url or ""))
+    p = urlparse(url)
+    if p.scheme not in ("http", "https") or "." not in p.netloc or len(url) > 500 or " " in url:
+        raise AppError(400, "Pega el link completo del sitio o tienda (p. ej. https://mitienda.com)")
+    return url
+
+
+def job_brand(log, url: str, slug: str):
+    from . import brand_dna
+
+    log(f"▶ Leyendo {url} …")
+    bdir = brand_dna.build_brand(url, name=slug, log=log)
+    for line in brand_dna.summary(bdir)[:-1]:
+        log(line)
+    log("✓ Listo: revisa y confirma cada dato")
+    return {"slug": bdir.name}
+
+
 # ----------------------------------------------------------------------------- app
 
 
@@ -607,6 +688,91 @@ def create_app():
             raise HTTPException(404, "Trabajo no encontrado")
         return {"status": job["status"], "log": job["log"][desde:], "total": len(job["log"]),
                 "result": job["result"], "kind": job["kind"]}
+
+    # ---------------- marcas
+
+    from . import brand_edit
+
+    @app.exception_handler(brand_edit.BrandEditError)
+    async def _brand_error(_: Request, exc: brand_edit.BrandEditError):
+        return JSONResponse({"error": str(exc), "campo": exc.field}, status_code=400)
+
+    @app.get("/api/marcas")
+    def api_brands():
+        return list_brands()
+
+    @app.post("/api/marcas")
+    async def api_brand_create(request: Request):
+        from urllib.parse import urlparse
+
+        from . import brand_dna
+
+        b = await request.json()
+        if not isinstance(b, dict) or set(b) - {"url", "nombre"}:
+            raise AppError(400, "Solo se aceptan 'url' y 'nombre'")
+        url = _brand_url(b.get("url"))
+        nombre = str(b.get("nombre") or "").strip()
+        slug = brand_dna.slugify(nombre) if nombre else brand_dna.slugify(
+            urlparse(url).netloc.lower().removeprefix("www.").split(".")[0])
+        slug = slug[:60].strip("-") or "marca"
+        job = jobs.start(f"marca:{slug}", "marca", job_brand, url, slug)
+        return {"job": job["id"], "slug": slug}
+
+    @app.get("/api/marcas/{slug}")
+    def api_brand(slug: str):
+        return brand_detail(slug)
+
+    @app.put("/api/marcas/{slug}")
+    async def api_brand_save(slug: str, request: Request):
+        _brand_slug(slug)
+        b = await request.json()
+        if not isinstance(b, dict) or set(b) - {"campos", "confirmar"}:
+            raise AppError(400, "Solo se aceptan 'campos' y 'confirmar'")
+        campos, confirmar = b.get("campos") or {}, b.get("confirmar") or []
+        if not isinstance(campos, dict) or not isinstance(confirmar, list):
+            raise AppError(400, "Formato no válido")
+        brand_edit.update_fields(slug, campos, [str(x) for x in confirmar])
+        return brand_detail(slug)
+
+    @app.post("/api/marcas/{slug}/confirmar")
+    async def api_brand_confirm(slug: str, request: Request):
+        _brand_slug(slug)
+        b = await request.json()
+        if not isinstance(b, dict):
+            raise AppError(400, "Formato no válido")
+        if b.get("todo"):
+            brand_edit.confirm_fields(slug, "all")
+        else:
+            campos = b.get("campos")
+            if not isinstance(campos, list) or not campos:
+                raise AppError(400, "Indica los campos a confirmar o 'todo'")
+            brand_edit.confirm_fields(slug, [str(x) for x in campos])
+        return brand_detail(slug)
+
+    @app.post("/api/marcas/{slug}/logo")
+    def api_brand_logo(slug: str, logo: UploadFile = File(...)):
+        _brand_slug(slug)
+        cap = int(brand_edit.settings()["logo_max_bytes"])
+        content = logo.file.read(cap + 1)
+        brand_edit.replace_logo(slug, logo.filename or "", content)
+        return brand_detail(slug)
+
+    @app.get("/api/marcas/{slug}/productos")
+    def api_brand_products(slug: str, limite: int | None = None):
+        _brand_slug(slug)
+        return brand_edit.products_preview(slug, None if limite is None else max(0, min(limite, 60)))
+
+    @app.get("/archivos-marca/{slug}/{filename}")
+    def api_brand_file(slug: str, filename: str):
+        """Only files directly inside marcas/<slug>/brand/ (the logo). Never fuente/ (raw pages, products)."""
+        bdir = _brand_slug(slug)
+        root = (bdir / "brand").resolve()
+        target = (root / filename).resolve()
+        if "/" in filename or "\\" in filename or not target.is_file() or target.parent != root:
+            raise HTTPException(404, "Archivo no encontrado")
+        # an SVG logo comes from the brand's site: never let it run scripts in our origin
+        return FileResponse(target, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                                             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
     @app.get("/archivos/{name}/{path:path}")
     def api_file(name: str, path: str):

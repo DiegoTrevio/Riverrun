@@ -1,0 +1,23 @@
+# Anuncio de TikTok 9:16, 1080x1920 (In-Feed). Zona segura en ads.safe_zones.tiktok. TikTok no publica los márgenes
+# en texto (solo en plantillas descargables); por eso aquí el texto queda además dentro de lo medido en su plantilla
+# "In-Feed Standard": ~12.5% arriba, ~34% abajo, ~11% a los lados y la columna de botones a la derecha.
+label: TikTok 9:16
+group: Anuncios
+size: [1080, 1920]
+safe_zone: tiktok
+cta_detail: inline
+background_from: meta-historia   # mismo fondo 9:16 que Meta Stories (no se paga otro)
+background:
+  aspect_ratio: "9:16"
+  product_box: [0.14, 0.335, 0.64, 0.212]
+  layout: >-
+    the {noun} placed in the center of the frame between 34% and 56% of the height, the area between 14% and 33% of
+    the height is clean, dark, empty negative space with no objects, for a headline, and the bottom 40% is a calm,
+    dark, empty surface
+scrim: {side: top, size: 0.42, opacity: 0.6}
+elements:
+  - {kind: logo,     box: [0.11, 0.135, 0.26, 0.045], align: left}
+  - {kind: title,    box: [0.11, 0.195, 0.72, 0.095], size: 0.042, align: left, color: text, weight: bold}
+  - {kind: subtitle, box: [0.11, 0.293, 0.72, 0.035], size: 0.019, align: left, color: muted}
+  - {kind: price,    box: [0.11, 0.565, 0.72, 0.036], size: 0.03,  align: center, color: text, weight: bold}
+  - {kind: cta,      box: [0.11, 0.606, 0.72, 0.038], size: 0.019, align: center, weight: bold}

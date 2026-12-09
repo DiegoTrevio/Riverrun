@@ -15,4 +15,7 @@ projects/*/output/
 projects/*/refs/*
 !projects/*/refs/.gitkeep
 
+# perfiles de marca extraídos de sitios de clientes (Brand DNA): nunca se suben
+marcas/
+
 .DS_Store

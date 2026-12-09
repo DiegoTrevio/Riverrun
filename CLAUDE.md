@@ -101,7 +101,7 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 ## Comandos
 ```bash
 pip install -e ".[dev,director,fiel,app]"
-pytest                                  # 68 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
+pytest                                  # 147 pruebas, API y Claude simulados + ffmpeg real + fotos→campaña completa
 python -m vidios crear fotos/ --generar # flujo completo
 python -m vidios plan ejemplo-perfume   # ver prompts/costo sin gastar
 python -m vidios todo <proyecto>        # requiere HF_API_KEY_ID/HF_API_KEY_SECRET (+ ANTHROPIC_API_KEY para QC)

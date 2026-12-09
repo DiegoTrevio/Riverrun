@@ -314,6 +314,58 @@ director:
   enabled: true
   model: claude-sonnet-5-5
 
+# Brand DNA desde un link (python -m vidios marca <url>): perfil de marca en marcas/<slug>/brand.yaml.
+# Nada se inventa: lo que no aparece en el sitio queda vacío y cada dato guarda su cita y URL en sources.
+brand_dna:
+  timeout_seconds: 20
+  max_pages: 6                 # home + páginas clave (nosotros, contacto, envíos…)
+  max_page_bytes: 3000000
+  max_products: 2000           # catálogo Shopify vía /products.json
+  max_product_pages: 20        # 250 productos por página
+  max_logo_downloads: 5        # PNG candidatos a descargar para elegir el más grande
+  user_agent: "Mozilla/5.0 (compatible; VidiosBrandDNA/1.0)"
+  model: claude-sonnet-5-5     # voz, audiencia y oferta (necesita ANTHROPIC_API_KEY; sin llave se omite)
+  max_text_chars: 30000        # texto del sitio que se manda a Claude
+  require_verbatim_quotes: true   # descarta campos de Claude cuya cita no aparece tal cual en el sitio
+  # Palabras en la URL que delatan páginas clave (se buscan en los enlaces del home y en el sitemap)
+  page_keywords: [nosotros, quienes, about, contact, contacto, historia, envio, shipping, garantia, devolucion, faq, preguntas]
+  # Rutas que se prueban si no aparecen enlazadas
+  pages: [/pages/nosotros, /pages/about-us, /pages/contacto, /pages/contact, /nosotros, /quienes-somos, /about, /contacto, /contact]
+  # Proyectos con `marca: <slug>` heredan la marca. true = solo los campos confirmados (confirmed: true) en brand.yaml;
+  # una marca recién extraída no cambia nada hasta que la confirmas. false = hereda todo lo extraído.
+  use_only_confirmed: true
+  # Pantalla Marcas de la app y `marca-confirmar`: revisar y corregir el perfil campo por campo
+  logo_max_bytes: 5000000       # tope del logo que subes desde la app (PNG, JPG o WEBP)
+  products_preview: 12          # miniaturas de productos que muestra la pantalla Marcas
+  edit_max_text_chars: 400      # campos de texto que escribes (descripción, público, dirección…)
+  edit_max_list_items: 15       # elementos por lista (tono, palabras, motivos…)
+  edit_max_item_chars: 240      # largo de cada elemento de una lista
+
+# Catálogo por marca (python -m vidios catalogo importar <marca>): cada producto de marcas/<slug>/fuente/productos.json
+# se vuelve un proyecto normal projects/<marca>-<handle>/ con `marca: <slug>` (todos los comandos funcionan igual).
+catalog:
+  max_photos_per_product: 6     # fotos que se descargan a refs/ por producto (en el orden de la tienda)
+  project_name_max: 60          # largo máximo del nombre de proyecto (se recorta con un sufijo único)
+  download_timeout_seconds: 30
+  max_image_bytes: 25000000
+  variants: 1                   # comerciales por producto importado (1 = barato; súbelo por producto si quieres)
+  classify_with_claude: true    # si type_map no reconoce el producto: Claude mira las fotos (con ANTHROPIC_API_KEY)
+  default_type: producto        # sin llave o sin coincidencia
+  keep_stale_photos: true       # fotos que la tienda ya no tiene se quedan en refs/ (nunca se borra nada)
+  drop_template_brand_on_link: true   # al vincular: quita del brand: del proyecto los valores de la plantilla (no tuyos)
+  price_format: "{symbol}{amount} {currency}"   # p. ej. "$899 MXN"; sin moneda queda "$899"
+  currency_symbols: {MXN: "$", USD: "$", CAD: "$", COP: "$", CLP: "$", ARS: "$", EUR: "€", GBP: "£"}
+  # Tipo de perfil (config/subjects/) según product_type, etiquetas o título de Shopify (palabras completas,
+  # sin acentos). Se revisa product_type, luego etiquetas, luego título; el primer tipo que coincide gana.
+  type_map:
+    calzado: [tenis, zapato, zapatos, calzado, sneaker, sneakers, bota, botas, sandalia, sandalias, huarache, huaraches, shoes]
+    reloj: [reloj, relojes, watch, joyeria, anillo, anillos, collar, collares, pulsera, pulseras, arete, aretes, jewelry]
+    perfume: [perfume, perfumes, fragancia, fragancias, colonia, cosmetico, cosmeticos, maquillaje, crema, skincare, labial]
+    bebida: [bebida, bebidas, vino, vinos, cerveza, tequila, mezcal, licor, whisky, cafe, jugo, refresco, agua]
+    tecnologia: [audifonos, celular, celulares, smartphone, bocina, bocinas, laptop, tablet, gadget, cargador, electronica, tecnologia]
+    moto: [moto, motos, motocicleta, motocicletas, scooter, cuatrimoto, motorcycle]
+    carro: [auto, autos, carro, carros, coche, camioneta, suv, car]
+
 # Fotos de referencia: se convierten automáticamente a JPEG (HEIC del iPhone, archivos enormes, etc.)
 references:
   max_side_px: 2048
@@ -334,3 +386,77 @@ constraints: >-
   Keep the {noun} identical to the reference images in every frame: same shape, proportions, colors,
   materials, finish and details. No morphing, no warping, no melting or bent geometry, no duplicated
   objects, no added logos, no new text, no watermarks, no people unless described.
+
+# Anuncios (Fase 1). Compartido por el paquete de anuncios y el video de anuncio de 15 s.
+ads:
+  default_objective: whatsapp
+  # Botón y cierre por objetivo. {whatsapp}, {address}, {website}, {phone} salen de brand.contact (nunca se inventan;
+  # si falta el dato, el botón usa solo el texto sin el dato).
+  objectives:
+    whatsapp:   {cta: "Escríbenos por WhatsApp", detail: "{whatsapp}"}
+    formulario: {cta: "Pide informes", detail: ""}
+    visita:     {cta: "Visítanos", detail: "{address}"}
+    sitio:      {cta: "Ver más", detail: "{website}"}
+  # Zonas seguras como fracción del lienzo (lo que tapa la interfaz de cada plataforma). Texto, logo, precio y botón
+  # deben quedar dentro. verified: false = revisar contra la guía oficial antes de confiar.
+  safe_zones:
+    meta_feed:    {top: 0.0,  bottom: 0.0,  left: 0.0,  right: 0.0,  verified: true}
+    meta_stories: {top: 0.14, bottom: 0.35, left: 0.06, right: 0.06, verified: true}   # Stories y Reels unificados (mar 2026)
+    tiktok:       {top: 0.08, bottom: 0.22, left: 0.06, right: 0.13, verified: false}
+    # TikTok (revisado dic 2026): su guía oficial (ads.tiktok.com/help/article/video-ads-specifications) NO publica los
+    # márgenes en texto, solo plantillas .zip. Medición de esas plantillas (manypixels.co, nov 2026, In-Feed Standard
+    # 1080x1920): 240 px arriba (0.125), 660 abajo (0.344), 120 a los lados (0.111) y columna de botones de 180 px a la
+    # derecha en los 1080 px de abajo. No es fuente oficial: sigue verified: false; la plantilla tiktok ya deja el
+    # texto dentro de esa medición, más estricta.
+    google:       {top: 0.10, bottom: 0.10, left: 0.10, right: 0.10, verified: true}   # contenido en el 80% central
+  # ---- paquete de anuncios (comando anuncios) ----
+  # Formatos por plataforma = plantillas de config/designs/. max_kb: tamaño máximo por imagen (se baja la calidad JPG
+  # hasta que quepa). clean_images: además una versión sin texto ni logo (<formato>-limpia): Google no acepta texto ni
+  # logos encima de la imagen en Display/Demand Gen (solo Performance Max, y recomienda una limpia por proporción).
+  platforms:
+    meta:   {formats: [meta-feed, meta-cuadrado, meta-historia], max_kb: 30720}
+    tiktok: {formats: [tiktok], max_kb: 30720}
+    google: {formats: [google-horizontal, google-cuadrado], max_kb: 5120, clean_images: true, logos: true}
+  variants: 1               # variantes de encabezado/texto por formato (--variantes); se recomponen gratis
+  debug_overlay: false      # true = dibuja la zona segura encima (solo para revisar; no subir esas imágenes)
+  editable: false           # true = también editor.html / PSD / SVG por anuncio (más lento)
+  jpg_quality: 92           # calidad inicial; se baja de 5 en 5 hasta min_jpg_quality si pasa de max_kb
+  min_jpg_quality: 40
+  copy_language: es
+  # Límites de caracteres (dic 2026). Meta: texto principal ~125 visibles, encabezado 27–40, descripción ~30.
+  # Google RSA/Demand Gen/PMax: 5 títulos cortos de 30, título largo 90, descripciones 90, nombre del negocio 25.
+  # TikTok: texto del anuncio hasta 100.
+  copy_limits:
+    meta:   {primary_text: 125, headline: 40, description: 30}
+    google: {headline: 30, long_headline: 90, description: 90, business_name: 25}
+    tiktok: {text: 100, headline: 40}
+  google_headlines: 5       # títulos cortos de Google (todos distintos)
+  google_descriptions: 2    # descripciones de Google (hasta 5)
+  # Logos para Google (1200x1200 y 1200x300) a partir de brand.logo: margen interior y fondo (transparent o un color
+  # de la marca: primary, dark… o #RRGGBB).
+  google_logos:
+    sizes: [[1200, 1200], [1200, 300]]
+    padding: 0.12
+    background: transparent
+
+# Video de anuncio 9:16 (comando video-anuncio). Gratis: reutiliza las tomas ya generadas (take elegido, mejor
+# calidad disponible o --calidad). Un proyecto lo cambia con video_ad: en project.yaml (o por variante).
+video_ad:
+  duration: 15              # segundos totales (cuerpo + cierre); --duracion lo cambia
+  end_card_seconds: 3       # cierre con producto, precio (solo copy.price) y botón según el objetivo
+  fit: crop                 # tomas horizontales: crop = recorte al centro · blur_pad = cuadro completo sobre fondo difuminado
+  blur_pad: {blur: 40, darken: 0.15}
+  trim: center              # cómo recortar las tomas 2..N: center (parte media) | start; la primera siempre desde 0 (gancho)
+  min_clip_seconds: 1.5     # si no caben todas las tomas, se dejan fuera las últimas antes que cortarlas más
+  crossfade: 0.3            # fundido entre tomas y hacia el cierre (s)
+  push_in: 1.04             # acercamiento suave del cierre (1 = sin movimiento)
+  hook_text: ""             # texto gancho en los primeros segundos (vacío = sin texto); dentro de la zona segura
+  hook_seconds: 2.5
+  hook: {box: [0.1, 0.17, 0.8, 0.12], size: 0.055, font: display, color: text}
+  safe_zones: [meta_stories, tiktok]   # el cierre y el gancho respetan la más estricta de cada lado
+  audio_fade: 1.2           # el audio del comercial (y edit.music si hay) se desvanece al final
+  loudness_lufs: -14        # normalización de volumen para redes (vacío = sin normalizar)
+  template: cierre-video    # plantilla de config/designs/ para el cierre (personalizable como los demás diseños)
+  size: [1080, 1920]
+  fps: 30
+  crf: 18

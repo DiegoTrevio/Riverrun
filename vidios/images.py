@@ -147,6 +147,8 @@ def image_jobs(project: Project, only: list[str] | None = None, designs: list[st
 
     for name in design_names(project, designs):
         tpl = design_template(project, name)
+        if tpl.get("video_only"):
+            continue                      # e.g. cierre-video: its background is a frame of the commercial (free)
         if user_background(project, tpl):
             continue                      # your own photo is the background: nothing to generate, nothing to pay
         job = background_shot(project, name, tpl)

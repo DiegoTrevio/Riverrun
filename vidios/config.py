@@ -13,6 +13,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
 PROJECTS_DIR = ROOT / "projects"
+BRANDS_DIR = ROOT / "marcas"          # perfiles de marca (Brand DNA): marcas/<slug>/brand.yaml — datos de clientes
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif", ".bmp", ".tif", ".tiff"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm"}
 
@@ -181,6 +182,70 @@ def variant_names(data: dict) -> list[str]:
     return [str(v.get("name")) for v in (data.get("variants") or []) if v.get("name")]
 
 
+_EMPTY = ("", None, [], {})
+_BRAND_SKIP = ("sources", "confirmed", "palette", "shopify", "extracted_at")
+_BRAND_FILE_KEYS = ("font", "font_regular", "logo2")
+
+
+def brand_from_marca(slug: str, settings: dict) -> dict:
+    """marcas/<slug>/brand.yaml -> the block a project inherits under its own brand:.
+
+    With brand_dna.use_only_confirmed (default) only confirmable fields marked confirmed (the field itself or a
+    parent, e.g. "colors") pass; keys that extraction never writes (font, fonts, partner_logos…) are Diego's own
+    and pass unless brand.yaml marks them confirmed: false. File paths become absolute (relative to the brand)."""
+    from . import brand_dna
+
+    bdir = BRANDS_DIR / slug
+    if not (bdir / "brand.yaml").exists():
+        raise ConfigError(
+            f"project.yaml dice marca: {slug}, pero no existe {bdir / 'brand.yaml'}. "
+            f"Crea la marca con 'python -m vidios marca <link>' o corrige la clave marca:"
+        )
+    full = brand_dna.brand_for_project(bdir)
+    for key in _BRAND_FILE_KEYS:
+        if isinstance(full.get(key), str) and (bdir / full[key]).exists():
+            full[key] = str((bdir / full[key]).resolve())
+    if isinstance(full.get("fonts"), dict):
+        full["fonts"] = {k: str((bdir / v).resolve()) if isinstance(v, str) and v and (bdir / v).exists() else v
+                         for k, v in full["fonts"].items()}
+    if isinstance(full.get("partner_logos"), list):
+        full["partner_logos"] = [str((bdir / v).resolve()) if isinstance(v, str) and (bdir / v).exists() else v
+                                 for v in full["partner_logos"]]
+    full = {k: v for k, v in full.items() if k not in _BRAND_SKIP and v not in _EMPTY}
+    if not (settings.get("brand_dna") or {}).get("use_only_confirmed", True):
+        return full
+
+    confirmed = brand_dna.load_brand(bdir).get("confirmed") or {}
+
+    def ok(field: str) -> bool:
+        parts = field.split(".")
+        return any(confirmed.get(".".join(parts[:i])) is True for i in range(1, len(parts) + 1))
+
+    out: dict = {}
+    for f in brand_dna.FIELDS:
+        value = brand_dna.get_field(full, f)
+        if value not in _EMPTY and ok(f):
+            brand_dna.set_field(out, f, copy.deepcopy(value))
+    covered = {f.split(".")[0] for f in brand_dna.FIELDS}
+    for k, v in full.items():
+        if k not in covered and confirmed.get(k, True) is not False:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def merge_brand(inherited: dict, own: dict) -> dict:
+    """The project's own brand values win key by key (colors per key); empty values mean 'not set'."""
+    out = copy.deepcopy(inherited)
+    for k, v in (own or {}).items():
+        if v in _EMPTY:
+            continue
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge_brand(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
 def load_project(name_or_path: str, tier: str | None = None, variant: str | None = None) -> Project:
     pdir = resolve_project_dir(name_or_path)
     pfile = pdir / "project.yaml"
@@ -195,6 +260,9 @@ def load_project(name_or_path: str, tier: str | None = None, variant: str | None
         data = deep_merge(data, {k: v for k, v in vdef.items() if k != "name"})
 
     settings = deep_merge(load_yaml(CONFIG_DIR / "settings.yaml"), data.get("settings") or {})
+
+    if data.get("marca"):  # product of a brand catalog: inherit the brand under the project's own brand:
+        data = {**data, "brand": merge_brand(brand_from_marca(str(data["marca"]), settings), data.get("brand") or {})}
 
     vsec = data.get("subject") or data.get("vehicle") or {}
     vtype = vsec.get("type")

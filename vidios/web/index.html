@@ -65,11 +65,58 @@ dialog h3{margin:0 0 8px}
 #zoom img{max-width:92vw;max-height:86vh;display:block}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#232830;padding:10px 16px;border-radius:10px;border:1px solid var(--line);display:none;z-index:20;max-width:90vw}
 .slides{display:none}.slides.on{display:block}
+/* ---- Marcas ---- */
+.nav{display:flex;gap:3px;background:#1d2128;border-radius:10px;padding:3px}
+.nav button{background:transparent;color:var(--muted);padding:7px 12px}
+.nav button.on{background:#2c323b;color:var(--text)}
+body.bm #prodView,body.bm #proj,body.bm #newBtn{display:none!important}
+#brandView{display:none;grid-template-columns:minmax(280px,340px) 1fr;gap:18px;padding:18px;max-width:1300px;margin:0 auto}
+body.bm #brandView{display:grid}
+@media (min-width:861px){#bSide{position:sticky;top:76px;align-self:start}}
+@media (max-width:860px){#brandView{grid-template-columns:minmax(0,1fr);padding:12px}.bfh .rev{margin-left:0}}
+.logbox{background:#0a0c0f;border:1px solid var(--line);border-radius:9px;padding:10px;max-height:220px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;display:none;margin-top:10px}
+.bi{display:flex;gap:10px;align-items:center;padding:9px;border:1px solid var(--line);border-radius:9px;margin-bottom:6px;cursor:pointer;background:none;color:var(--text);width:100%;text-align:left;font-weight:400}
+.bi:hover{border-color:#3a414c}.bi.on{border-color:var(--accent)}
+.bi .lg{width:44px;height:44px;flex:0 0 44px;object-fit:contain;border-radius:8px;background:#e9ebee;display:flex;align-items:center;justify-content:center;color:#555;font-weight:700}
+.bi .tx{min-width:0;flex:1}.bi .tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prog{height:6px;background:#232830;border-radius:99px;overflow:hidden;margin-top:5px}.prog i{display:block;height:100%;background:var(--ok)}
+.bhead{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.bhead .lg{width:84px;height:84px;object-fit:contain;border-radius:12px;background:repeating-conic-gradient(#2a2f37 0 25%,#1d2128 0 50%) 50%/16px 16px}
+.bhead h2.bn{font-size:20px;letter-spacing:0;text-transform:none;color:var(--text);margin:0}
+.bhead a{color:var(--accent);overflow-wrap:anywhere}
+.bf{border-top:1px solid var(--line);padding:12px 0}
+.bf:first-of-type{border-top:0;padding-top:4px}
+.bfh{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.bfh b{font-weight:600}
+.bfh .rev{margin:0 0 0 auto;display:flex;gap:6px;align-items:center;color:var(--text);font-size:13px;cursor:pointer}
+.chip.warn{color:var(--accent)}.chip.edit{color:#7cb7ff}
+.bf.vacio .ed{border-color:#6b5a1d;background:#15130b}
+.miss{color:var(--accent);font-size:12px;margin-top:5px}
+.src{font-size:12px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
+.src q{font-style:italic;color:#c4cad2}
+.src a{color:var(--accent);white-space:nowrap}
+.ferr{color:var(--bad);font-size:12px;margin-top:4px}
+.bf.bad .ed{border-color:var(--bad)}
+.sw{display:flex;gap:8px;align-items:center}.sw input[type=text]{max-width:140px;font-family:ui-monospace,Menlo,Consolas,monospace}
+.contrast{font-size:12px;margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.contrast .pv{padding:4px 10px;border-radius:7px;font-weight:700;border:1px solid var(--line)}
+.palette{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}.palette span{width:22px;height:22px;border-radius:6px;border:1px solid var(--line);cursor:pointer}
+.logo-prev{width:140px;height:90px;object-fit:contain;border-radius:8px;background:repeating-conic-gradient(#2a2f37 0 25%,#1d2128 0 50%) 50%/16px 16px;display:block;margin-bottom:6px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:8px}
+.pc{background:#0f1216;border:1px solid var(--line);border-radius:10px;overflow:hidden;color:var(--text);text-decoration:none;display:flex;flex-direction:column}
+.pc img,.pc .noimg{width:100%;aspect-ratio:1;object-fit:cover;background:#fff;display:block}
+.pc .noimg{background:#1d2128}
+.pc span{padding:6px 8px;font-size:12px;line-height:1.3}
+.pc .pt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pc .pp{color:var(--accent);font-weight:600;padding-top:0}.pc s{color:var(--muted);font-weight:400}
+.bbar{position:sticky;bottom:0;z-index:4;background:rgba(21,24,29,.96);backdrop-filter:blur(6px)}
+.bbar{padding:10px 12px}.bbar .row{flex-wrap:nowrap}.bbar .row>button{flex:1 1 0;white-space:normal;padding:10px 8px}.bbar .hint:empty{display:none}
 </style>
 </head>
 <body>
 <header>
   <h1>Vid<span>ios</span></h1>
+  <div class="nav" role="tablist"><button id="navProd" class="on" role="tab">Productos</button><button id="navBrand" role="tab">Marcas</button></div>
   <select id="proj" style="max-width:260px" aria-label="Producto"></select>
   <button class="sec" id="newBtn">+ Nuevo producto</button>
   <div class="grow"></div>
@@ -78,7 +125,7 @@ dialog h3{margin:0 0 8px}
   <span class="chip" id="stCl">Claude</span>
 </header>
 
-<main>
+<main id="prodView">
   <section id="left">
     <div class="panel">
       <h2>Producto</h2>
@@ -165,6 +212,24 @@ dialog h3{margin:0 0 8px}
   </section>
 </main>
 
+<div id="brandView">
+  <aside id="bSide">
+    <div class="panel">
+      <h2>Nueva marca desde un link</h2>
+      <p class="hint">Pega el sitio o la tienda de la marca. Vidios lee el sitio (gratis) y arma su perfil: logo, colores, tipografías, contacto y catálogo; con la llave de Claude también voz, público y oferta. Cada dato trae la frase del sitio de donde salió.</p>
+      <label for="bUrl">Link del sitio o tienda</label><input id="bUrl" type="url" inputmode="url" autocomplete="url" placeholder="https://mitienda.com">
+      <label for="bSlugIn">Nombre corto (opcional)</label><input id="bSlugIn" maxlength="60" placeholder="ej. mitienda">
+      <div class="row" style="margin-top:12px"><button id="bRead">Leer sitio</button></div>
+      <div class="logbox" id="bLog"></div>
+    </div>
+    <div class="panel">
+      <h2>Marcas</h2>
+      <div id="brandList"></div>
+    </div>
+  </aside>
+  <section id="bProfile"></section>
+</div>
+
 <dialog id="dNew">
   <h3>Nuevo producto</h3>
   <p class="hint">Sube 1 a 6 fotos del mismo producto. La mejor: foto grande con fondo liso. Claude detecta qué es.</p>
@@ -197,7 +262,7 @@ dialog h3{margin:0 0 8px}
 </dialog>
 
 <dialog id="dConfirm">
-  <h3>Confirmar gasto en Higgsfield</h3>
+  <h3 id="confirmTitle">Confirmar gasto en Higgsfield</h3>
   <p id="confirmText"></p>
   <div class="row"><button class="sec" id="confirmNo">Cancelar</button><button id="confirmYes">Sí, generar</button></div>
 </dialog>
@@ -213,7 +278,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, opts);
   const isJson = (r.headers.get('content-type') || '').includes('json');
   const data = isJson ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((data && (data.error || data.detail)) || ('Error ' + r.status));
+  if (!r.ok) { const err = new Error((data && (data.error || data.detail)) || ('Error ' + r.status)); err.data = data; throw err; }
   return data;
 }
 const jsonOpts = (method, body) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -362,7 +427,7 @@ async function doEstimate() {
   catch (err) { $('#cost').textContent = err.message; }
 }
 
-function confirmSpend(text, yes = 'Sí, generar', no = 'Cancelar') { return new Promise(res => { $('#confirmText').textContent = text;
+function confirmSpend(text, yes = 'Sí, generar', no = 'Cancelar', title = 'Confirmar gasto en Higgsfield') { return new Promise(res => { $('#confirmText').textContent = text; $('#confirmTitle').textContent = title;
   $('#confirmYes').textContent = yes; $('#confirmNo').textContent = no; const d = $('#dConfirm'); d.showModal();
   $('#confirmYes').onclick = () => { d.close(); res(true); }; $('#confirmNo').onclick = () => { d.close(); res(false); }; }); }
 
@@ -506,6 +571,267 @@ $('#newCreate').onclick = async () => {
   catch (e) { toast(e.message); }
   $('#newCreate').disabled = false; $('#newCreate').textContent = 'Crear';
 };
+
+/* ============================== Marcas: link -> perfil de marca -> revisar y confirmar campo por campo */
+const B = {list: [], slug: null, d: null, orig: {}, dirty: new Set(), busy: false};
+
+function setView(brands, push = true) {
+  document.body.classList.toggle('bm', brands);
+  $('#navProd').classList.toggle('on', !brands); $('#navBrand').classList.toggle('on', brands);
+  if (push) history.replaceState(null, '', brands ? ('#marcas' + (B.slug ? '/' + B.slug : '')) : '#');
+  if (brands && !B.list.length) loadBrands().catch(e => toast(e.message));
+}
+$('#navProd').onclick = async () => { if (await leaveOk()) setView(false); };
+$('#navBrand').onclick = () => setView(true);
+
+async function leaveOk() {
+  if (!B.dirty.size) return true;
+  return confirmSpend(`Tienes ${B.dirty.size} cambio(s) sin guardar en la marca. ¿Salir sin guardarlos?`, 'Salir sin guardar', 'Seguir editando', 'Cambios sin guardar');
+}
+
+async function loadBrands(open) {
+  B.list = await api('/api/marcas'); const box = $('#brandList'); box.innerHTML = '';
+  if (!B.list.length) box.append(el('p', {class: 'hint'}, 'Aún no hay marcas. Pega el link de una arriba.'));
+  for (const b of B.list) {
+    const pct = b.total ? Math.round(100 * b.confirmed / b.total) : 0;
+    const lg = b.logo ? el('img', {class: 'lg', src: b.logo, alt: ''}) : el('span', {class: 'lg'}, (b.name || '?').slice(0, 1).toUpperCase());
+    const prog = el('div', {class: 'prog'}, el('i', {style: `width:${pct}%`}));
+    box.append(el('button', {class: 'bi' + (b.slug === B.slug ? ' on' : ''), 'data-slug': b.slug, onclick: async () => { if (await leaveOk()) openBrand(b.slug); }},
+      lg, el('span', {class: 'tx'}, el('b', {}, b.name), el('span', {class: 'hint'}, `${b.confirmed} de ${b.total} datos confirmados` + (b.products ? ` · ${b.products} productos` : '')), prog)));
+  }
+  const want = open || B.slug || (location.hash.match(/^#marcas\/([a-z0-9-]+)/) || [])[1] || (B.list[0] || {}).slug;
+  if (want && B.list.some(b => b.slug === want)) await openBrand(want);
+  else if (!B.slug) renderBrandEmpty();
+}
+function renderBrandEmpty() { const p = $('#bProfile'); p.innerHTML = '';
+  p.append(el('div', {class: 'empty'}, B.list.length ? 'Elige una marca para revisar su perfil.' : 'Pega el link de una marca a la izquierda: aquí vas a revisar y confirmar su logo, colores, voz, público, oferta y contacto. Nada se usa en tus diseños hasta que lo confirmes.')); }
+
+$('#bRead').onclick = async () => {
+  const url = $('#bUrl').value.trim(); if (!url) { toast('Pega el link del sitio'); $('#bUrl').focus(); return; }
+  if (!(await leaveOk())) return;
+  const log = $('#bLog'); log.style.display = 'block'; log.textContent = ''; $('#bRead').disabled = true; $('#bRead').textContent = 'Leyendo…';
+  try { const {job} = await api('/api/marcas', jsonOpts('POST', {url, nombre: $('#bSlugIn').value.trim()}));
+    let from = 0;
+    for (;;) { const j = await api(`/api/trabajos/${job}?desde=${from}`);
+      if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
+      if (j.status !== 'running') {
+        if (j.status === 'done' && j.result) { toast('Listo ✓ · revisa cada dato y confírmalo'); B.dirty.clear(); B.slug = null; await loadBrands(j.result.slug);
+          if (innerWidth <= 860) $('#bProfile').scrollIntoView({behavior: 'smooth'}); }
+        else toast('No pude leer el sitio: revisa el registro', 6000);
+        break; }
+      await new Promise(r => setTimeout(r, 1000)); } }
+  catch (e) { log.textContent += '✗ ' + e.message + '\n'; toast(e.message); }
+  $('#bRead').disabled = false; $('#bRead').textContent = 'Leer sitio';
+};
+
+async function openBrand(slug, data) {
+  B.d = data || await api(`/api/marcas/${enc(slug)}`); B.slug = slug; B.dirty.clear(); B.orig = {};
+  for (const f of B.d.fields) B.orig[f.id] = JSON.stringify(f.value);
+  document.querySelectorAll('#brandList .bi').forEach(x => x.classList.toggle('on', x.dataset.slug === slug));
+  if (document.body.classList.contains('bm')) history.replaceState(null, '', '#marcas/' + slug);
+  renderBrand(); loadProducts(slug);
+}
+
+// WCAG 2.x contrast (same formula as design.py)
+function lum(h) { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; }
+function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+const isHex = v => /^#[0-9a-fA-F]{6}$/.test(v || '');
+const safeHref = u => /^https?:\/\//i.test(u || '') ? u : null;
+
+function editorFor(f) {
+  const id = 'bf_' + f.id.replace(/\./g, '_'); let ed;
+  if (f.kind === 'logo') {
+    const wrap = el('div', {});
+    if (B.d.logo) wrap.append(el('img', {class: 'logo-prev', src: B.d.logo, alt: 'logo de la marca'}));
+    const inp = el('input', {type: 'file', id, accept: '.png,.jpg,.jpeg,.webp', class: 'ed'});
+    inp.addEventListener('change', e => uploadBrandLogo(e.target));
+    wrap.append(inp, el('p', {class: 'hint'}, 'Subir un logo lo marca como confirmado.'));
+    return wrap;
+  }
+  if (f.kind === 'hex') {
+    const txt = el('input', {type: 'text', id, class: 'ed', 'data-f': f.id, maxlength: '7', placeholder: '#RRGGBB', spellcheck: 'false'}); txt.value = f.value || '';
+    const pick = el('input', {type: 'color', 'aria-label': f.label + ' (selector)'}); pick.value = isHex(f.value) ? f.value.toLowerCase() : '#000000';
+    pick.addEventListener('input', () => { txt.value = pick.value.toUpperCase(); onBrandInput(f.id); });
+    txt.addEventListener('input', () => { if (isHex(txt.value)) pick.value = txt.value.toLowerCase(); onBrandInput(f.id); });
+    const box = el('div', {}, el('div', {class: 'sw'}, pick, txt));
+    if (f.id === 'colors.primary' && B.d.palette.length) {
+      const pal = el('div', {class: 'palette', title: 'Colores encontrados en el CSS del sitio (toca uno para usarlo como principal)'});
+      for (const p of B.d.palette) pal.append(el('span', {style: `background:${isHex(p.hex) ? p.hex : '#000'}`, title: `${p.hex} · ${p.count} vez/veces en el CSS`,
+        onclick: () => { txt.value = p.hex; pick.value = p.hex.toLowerCase(); onBrandInput(f.id); }}));
+      box.append(el('div', {class: 'hint'}, 'Paleta del sitio:'), pal);
+    }
+    if (f.id === 'colors.on_primary' || f.id === 'colors.on_accent') box.append(el('div', {class: 'contrast', id: 'ct_' + f.id.split('.')[1]}));
+    return box;
+  }
+  if (f.kind === 'formality') {
+    ed = el('select', {id, class: 'ed'}, el('option', {value: ''}, 'Sin definir'), el('option', {value: 'tu'}, 'Tú (informal)'), el('option', {value: 'usted'}, 'Usted (formal)'));
+    ed.value = f.value || ''; ed.addEventListener('change', () => onBrandInput(f.id)); return ed;
+  }
+  if (f.kind === 'list' || f.kind === 'socials' || f.kind === 'long') {
+    let val = f.value;
+    if (f.kind === 'list') val = (f.value || []).join('\n');
+    if (f.kind === 'socials') val = Object.entries(f.value || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+    const lines = Math.max(2, Math.min(8, String(val || '').split('\n').length + (f.kind === 'long' ? 1 : 0)));
+    ed = el('textarea', {id, class: 'ed', rows: String(lines), placeholder: f.hint || ''}); ed.value = val || '';
+  } else {
+    const type = {url: 'url', email: 'email', phone: 'tel', whatsapp: 'tel'}[f.kind] || 'text';
+    ed = el('input', {id, class: 'ed', type, placeholder: f.hint || '', maxlength: f.kind === 'text' ? '120' : '400'}); ed.value = f.value || '';
+    if (f.id === 'web_fonts') ed.style.fontFamily = (f.value || [])[0] || '';
+  }
+  ed.addEventListener('input', () => onBrandInput(f.id));
+  return ed;
+}
+
+function readField(f) {
+  const ed = document.getElementById('bf_' + f.id.replace(/\./g, '_')); if (!ed) return f.value;
+  const v = ed.value;
+  if (f.kind === 'list') return v.split('\n').map(s => s.trim()).filter(Boolean);
+  if (f.kind === 'socials') { const out = {};
+    for (const line of v.split('\n').map(s => s.trim()).filter(Boolean)) { const m = line.match(/^([A-Za-z0-9_]+)\s*[:=]\s*(\S+)$/);
+      if (m) out[m[1].toLowerCase()] = m[2]; else out['?' + line.slice(0, 12)] = line; }   // the server says what is wrong
+    return out; }
+  if (f.kind === 'hex') return v.trim().toUpperCase();
+  return v.trim();
+}
+
+function chipFor(f) {
+  if (B.dirty.has(f.id)) return el('span', {class: 'chip edit'}, 'editado · sin guardar');
+  return f.confirmed ? el('span', {class: 'chip ok'}, '✓ confirmado') : el('span', {class: 'chip warn'}, 'sin confirmar');
+}
+
+function fieldRow(f) {
+  const row = el('div', {class: 'bf' + (f.empty ? ' vacio' : ''), id: 'row_' + f.id.replace(/\./g, '_')});
+  const cb = el('input', {type: 'checkbox', class: 'revcb', value: f.id}); cb.checked = f.confirmed; cb.disabled = f.confirmed;
+  const lab = el('label', {for: 'bf_' + f.id.replace(/\./g, '_')}, el('b', {}, f.label));
+  lab.style.cssText = 'margin:0;color:var(--text);font-size:14px';
+  row.append(el('div', {class: 'bfh'}, lab, el('span', {class: 'chipwrap'}, chipFor(f)),
+    el('label', {class: 'rev', title: 'Marca lo que ya revisaste y luego toca “Confirmar todo lo revisado”'}, cb, f.confirmed ? 'Confirmado' : 'Revisado')));
+  row.append(editorFor(f));
+  const s = f.source || {};
+  if (f.empty && !B.dirty.has(f.id)) row.append(el('div', {class: 'miss'}, 'falta — escríbelo o déjalo vacío'));
+  else if (s.quote && !s.url) row.append(el('div', {class: 'src'}, 'Origen: ' + s.quote));   // calculado / editado / subido
+  else if (s.quote) { const src = el('div', {class: 'src'}, 'Fuente: ', el('q', {}, s.quote));
+    const href = safeHref(s.url);
+    if (href) src.append(' · ', el('a', {href, target: '_blank', rel: 'noopener noreferrer'}, 'ver en el sitio ↗'));
+    row.append(src); }
+  row.append(el('div', {class: 'ferr'}));
+  return row;
+}
+
+function renderBrand() {
+  const d = B.d, p = $('#bProfile'); p.innerHTML = '';
+  const pct = d.total ? Math.round(100 * d.confirmed / d.total) : 0;
+  const head = el('div', {class: 'panel'});
+  const lg = d.logo ? el('img', {class: 'lg', src: d.logo, alt: 'logo'}) : el('div', {class: 'lg'});
+  const site = safeHref(d.website);
+  head.append(el('div', {class: 'bhead'}, lg, el('div', {style: 'min-width:0;flex:1'}, el('h2', {class: 'bn'}, d.name),
+    site ? el('a', {href: site, target: '_blank', rel: 'noopener noreferrer'}, d.website) : el('span', {class: 'hint'}, 'sin sitio'),
+    el('div', {class: 'hint'}, `${d.confirmed} de ${d.total} datos confirmados` + (d.extracted_at ? ` · leído el ${d.extracted_at}` : '') + (d.empty.length ? ` · ${d.empty.length} vacío(s)` : '')),
+    el('div', {class: 'prog'}, el('i', {style: `width:${pct}%`})))));
+  head.append(el('p', {class: 'hint'}, 'Nada de esta marca se usa en tus diseños hasta que lo confirmes. Cada dato muestra la frase exacta del sitio de donde salió: ábrela con “ver en el sitio” si dudas. Si corriges un dato, al guardarlo queda confirmado.'));
+  const all = el('input', {type: 'checkbox', id: 'revAll'});
+  all.addEventListener('change', () => document.querySelectorAll('.revcb:not(:disabled)').forEach(c => c.checked = all.checked));
+  head.append(el('label', {class: 'rev', style: 'display:flex;gap:6px;align-items:center;color:var(--text);margin-top:8px;cursor:pointer'}, all, 'Marcar todos como revisados'));
+  p.append(head);
+  for (const g of d.groups) {
+    const fields = d.fields.filter(f => f.group === g.id); if (!fields.length) continue;
+    const panel = el('div', {class: 'panel', id: 'grp_' + g.id}, el('h2', {}, g.label));
+    for (const f of fields) panel.append(fieldRow(f));
+    p.append(panel);
+  }
+  p.append(el('div', {class: 'panel', id: 'bProducts'}, el('h2', {}, 'Productos'), el('p', {class: 'hint'}, 'Cargando…')));
+  const bar = el('div', {class: 'panel bbar'}, el('div', {class: 'row'},
+    el('button', {class: 'sec', id: 'bSave', onclick: () => saveBrand(false)}, 'Guardar'),
+    el('button', {id: 'bConfirm', onclick: () => saveBrand(true)}, 'Confirmar todo lo revisado')),
+    el('p', {class: 'hint', id: 'bSaved'}, ''));
+  p.append(bar);
+  updateContrast();
+}
+
+function updateContrast() {
+  const val = id => { const f = B.d.fields.find(x => x.id === id); return f ? readField(f) : ''; };
+  for (const role of ['primary', 'accent']) {
+    const box = document.getElementById('ct_on_' + role); if (!box) continue; box.innerHTML = '';
+    const bg = val('colors.' + role), fg = val('colors.on_' + role);
+    if (!isHex(bg) || !isHex(fg)) { box.append(el('span', {class: 'hint'}, `Elige ambos colores para ver si se lee bien.`)); continue; }
+    const r = ratio(bg, fg);
+    box.append(el('span', {class: 'pv', style: `background:${bg};color:${fg}`}, role === 'primary' ? 'Compra ahora' : '-30%'),
+      el('span', {style: `color:var(--${r >= 4.5 ? 'ok' : 'bad'})`}, `Contraste ${r.toFixed(1)}:1 · ` + (r >= 4.5 ? 'se lee bien' : r >= 3 ? 'solo para letra grande (mínimo 4.5:1)' : 'no se lee bien (mínimo 4.5:1)')));
+  }
+}
+
+function onBrandInput(id) {
+  const f = B.d.fields.find(x => x.id === id); if (!f) return;
+  const changed = JSON.stringify(readField(f)) !== B.orig[id];
+  changed ? B.dirty.add(id) : B.dirty.delete(id);
+  const row = document.getElementById('row_' + id.replace(/\./g, '_'));
+  row.classList.remove('bad'); row.querySelector('.ferr').textContent = '';
+  row.querySelector('.chipwrap').replaceChildren(chipFor(f));
+  const cb = row.querySelector('.revcb'); if (changed && !cb.disabled) cb.checked = true;
+  if (id.startsWith('colors.')) updateContrast();
+  if (id === 'web_fonts') document.getElementById('bf_web_fonts').style.fontFamily = (readField(f)[0] || '');
+  $('#bSaved').textContent = B.dirty.size ? `${B.dirty.size} cambio(s) sin guardar` : '';
+}
+
+async function saveBrand(confirmToo) {
+  if (B.busy) return;
+  const campos = {}; for (const id of B.dirty) campos[id] = readField(B.d.fields.find(f => f.id === id));
+  const confirmar = confirmToo ? [...document.querySelectorAll('.revcb:checked:not(:disabled)')].map(c => c.value) : [];
+  if (!Object.keys(campos).length && !confirmar.length) { toast(confirmToo ? 'Marca como “Revisado” los datos que ya revisaste' : 'No hay cambios'); return; }
+  B.busy = true; ['#bSave', '#bConfirm'].forEach(s => $(s).disabled = true); $('#bSaved').textContent = 'Guardando…';
+  document.querySelectorAll('.bf.bad').forEach(r => { r.classList.remove('bad'); r.querySelector('.ferr').textContent = ''; });
+  try { const d = await api(`/api/marcas/${enc(B.slug)}`, jsonOpts('PUT', {campos, confirmar}));
+    const n = Object.keys(campos).length, extra = confirmar.filter(id => !(id in campos)).length;
+    await openBrand(B.slug, d); loadBrandsListOnly();
+    $('#bSaved').textContent = `Guardado ✓` + (n ? ` · ${n} dato(s) corregido(s) y confirmado(s)` : '') + (extra ? ` · ${extra} confirmado(s)` : '');
+    toast('Guardado ✓'); }
+  catch (e) { const fid = e.data && e.data.campo; $('#bSaved').textContent = 'No se guardó: ' + e.message; toast(e.message, 5000);
+    const row = fid && document.getElementById('row_' + fid.replace(/\./g, '_'));
+    if (row) { row.classList.add('bad'); row.querySelector('.ferr').textContent = e.message; row.scrollIntoView({behavior: 'smooth', block: 'center'}); } }
+  B.busy = false; const s = $('#bSave'); if (s) { s.disabled = false; $('#bConfirm').disabled = false; }
+}
+
+async function loadBrandsListOnly() { const keep = B.slug; const box = $('#brandList');
+  try { B.list = await api('/api/marcas'); } catch (e) { return; }
+  box.querySelectorAll('.bi').forEach(x => { const b = B.list.find(y => y.slug === x.dataset.slug); if (!b) return;
+    const pct = b.total ? Math.round(100 * b.confirmed / b.total) : 0;
+    x.querySelector('.tx .hint').textContent = `${b.confirmed} de ${b.total} datos confirmados` + (b.products ? ` · ${b.products} productos` : '');
+    x.querySelector('.prog i').style.width = pct + '%';
+    if (b.slug === keep && b.logo) { const old = x.querySelector('.lg'); if (old.tagName !== 'IMG' || old.getAttribute('src') !== b.logo) old.replaceWith(el('img', {class: 'lg', src: b.logo, alt: ''})); } }); }
+
+async function uploadBrandLogo(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('logo', f);
+  try { const pending = {}; for (const id of B.dirty) pending[id] = readField(B.d.fields.find(x => x.id === id));
+    const d = await api(`/api/marcas/${enc(B.slug)}/logo`, {method: 'POST', body: fd});
+    await openBrand(B.slug, d); loadBrandsListOnly();
+    for (const [id, v] of Object.entries(pending)) { const ed = document.getElementById('bf_' + id.replace(/\./g, '_')); if (!ed) continue;   // keep unsaved edits
+      const f = B.d.fields.find(x => x.id === id);
+      ed.value = f.kind === 'list' ? v.join('\n') : f.kind === 'socials' ? Object.entries(v).map(([k, u]) => `${k}: ${u}`).join('\n') : v; onBrandInput(id); }
+    toast('Logo guardado y confirmado ✓'); }
+  catch (e) { toast(e.message, 5000); inp.value = ''; }
+}
+
+async function loadProducts(slug) {
+  let r; try { r = await api(`/api/marcas/${enc(slug)}/productos`); } catch (e) { return; }
+  const box = $('#bProducts'); if (!box || B.slug !== slug) return; box.innerHTML = '';
+  box.append(el('h2', {}, `Productos (${r.count})`));
+  if (!r.count) { box.append(el('p', {class: 'hint'}, 'No encontré catálogo: el sitio no es Shopify o no publica su lista de productos.')); return; }
+  box.append(el('p', {class: 'hint'}, `Precios tal como los muestra la tienda.` + (r.count > r.items.length ? ` Se muestran ${r.items.length} de ${r.count}.` : '')));
+  const grid = el('div', {class: 'pgrid'});
+  for (const it of r.items) {
+    const href = safeHref(it.url), img = safeHref(it.image);
+    const price = it.price ? `${it.price}${it.currency ? ' ' + it.currency : ''}` : 'sin precio';
+    const pp = el('span', {class: 'pp'}, price); if (it.compare_at_price) pp.append(' ', el('s', {}, it.compare_at_price));
+    const kids = [img ? el('img', {src: img, alt: it.title, loading: 'lazy', referrerpolicy: 'no-referrer'}) : el('div', {class: 'noimg'}), el('span', {class: 'pt'}, it.title), pp];
+    grid.append(href ? el('a', {class: 'pc', href, target: '_blank', rel: 'noopener noreferrer'}, ...kids) : el('div', {class: 'pc'}, ...kids));
+  }
+  box.append(grid);
+}
+
+addEventListener('beforeunload', e => { if (B.dirty.size) { e.preventDefault(); e.returnValue = ''; } });
+if (location.hash.startsWith('#marcas')) setView(true, false);
 
 boot().catch(e => toast('No pude cargar la app: ' + e.message, 8000));
 </script>

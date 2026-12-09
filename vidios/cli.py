@@ -8,11 +8,16 @@
   estado    estado, calificación y gasto de cada toma
   elegir    escoge a mano qué take usar para una toma
   montar    arma el video final con ffmpeg
+  video-anuncio  gratis: anuncio 9:16 de ~15 s con cierre (producto, precio, botón según objetivo) de las tomas hechas
   todo      generar + montar
   campana   cada variante: comercial + fotos de producto + diseños (elige con --que videos,imagenes,disenos)
   imagenes  fotos de producto con IA adaptadas al producto (héroe, detalle, lifestyle, interacción, cenital, catálogo)
   disenos   post / historia / banner con texto exacto sobre fondos generados con espacio libre
+  anuncios  paquete por plataforma (Meta, TikTok, Google): formatos, zonas seguras, textos con límites, CSV y ZIP
   lote      campaña de varios proyectos seguidos
+  marca     link de un sitio o tienda Shopify -> perfil de marca (logo, colores, voz, contacto, catálogo)
+  marca-confirmar  confirma campos revisados del perfil de marca (--todo o campo1,campo2)
+  catalogo  importar <marca> (productos de la tienda -> proyectos) · vincular <marca> <proyecto>… · lista <marca>
 """
 
 from __future__ import annotations
@@ -147,8 +152,14 @@ def _collect_images(items: list[str]) -> list[Path]:
 
 def create_project(files: list[Path], name: str | None = None, kind: str | None = None, description: str = "",
                    n_variants: int = 3, style: str | None = None, shotlist: str | None = None,
-                   model: str | None = None, log=print) -> str:
-    """Photos in → ready project out (Claude detects the type if possible). Used by `crear` and the web app."""
+                   model: str | None = None, log=print, marca: str | None = None) -> str:
+    """Photos in → ready project out (Claude detects the type if possible). Used by `crear` and the web app.
+    marca = slug of marcas/<slug>/: the project inherits that brand (logo, colors, contact…) instead of its own."""
+    if marca:
+        from . import config as _cfg
+
+        if not (_cfg.BRANDS_DIR / marca / "brand.yaml").exists():
+            raise ConfigError(f"No existe la marca '{marca}' (marcas/{marca}/brand.yaml)")
     subjects = _subjects()
     settings = load_yaml(CONFIG_DIR / "settings.yaml")
     director = settings.get("director") or {}
@@ -193,6 +204,8 @@ def create_project(files: list[Path], name: str | None = None, kind: str | None 
     data = project_template(name, kind, style, shotlist, model or settings["default_model"], description, variants)
     if noun and noun.lower() != str(profile.get("noun", "")).lower() and profile.get("category") == "product":
         data["subject"]["noun"] = noun  # e.g. "thermos" instead of the generic "product"
+    if marca:  # brand values come from marcas/<marca>/brand.yaml; anything written in brand: here wins
+        data = {"name": data.pop("name"), "marca": marca, **data, "brand": {}}
     _write_project(pdir, data, HEADER)
     log(f"✓ Proyecto listo: {_rel(pdir)} ({len(files)} foto(s), tipo {kind}, "
         f"{len(variants) if variants else 1} comercial(es))")
@@ -454,6 +467,53 @@ def cmd_revisar(a):
         raise SystemExit(1)
 
 
+def cmd_marca(a):
+    from . import brand_dna
+
+    print(f"Leyendo {a.url} …")
+    bdir = brand_dna.build_brand(a.url, name=a.nombre)
+    for line in brand_dna.summary(bdir):
+        print(line)
+
+
+def cmd_marca_confirmar(a):
+    from . import brand_dna, brand_edit
+
+    fields = "all" if a.todo else [f.strip() for f in (a.campos or "").split(",") if f.strip()]
+    if not fields:
+        raise RuntimeError("Indica campos separados por coma o usa --todo. Campos: " + ", ".join(brand_dna.FIELDS))
+    try:
+        data = brand_edit.confirm_fields(a.slug, fields)
+    except brand_edit.BrandEditError as exc:
+        raise RuntimeError(str(exc)) from exc
+    done, total = brand_edit.counts(data)
+    print(f"✓ {done} de {total} datos confirmados en {brand_edit.brand_path(a.slug)}")
+    pending = [f for f in brand_dna.FIELDS if not (data.get("confirmed") or {}).get(f)]
+    if pending:
+        print(f"  Sin confirmar: {', '.join(pending)}")
+
+
+def cmd_catalogo(a):
+    from . import catalog
+
+    if a.accion == "importar":
+        names = catalog.import_products(a.marca, _split(a.solo), a.max, a.tipo)
+        print(f"✓ {len(names)} producto(s) de {a.marca} listos en projects/"
+              + (f"  ·  siguiente: python -m vidios plan {names[0]}" if names else ""))
+    elif a.accion == "vincular":
+        names = catalog.link_projects(a.marca, a.proyectos)
+        print(f"✓ {len(names)} proyecto(s) vinculados a la marca {a.marca}")
+    else:
+        items = catalog.list_products(a.marca)
+        if not items:
+            print(f"La marca {a.marca} no tiene productos. Importa: python -m vidios catalogo importar {a.marca}")
+        for it in items:
+            out = it["outputs"]
+            print(f"{it['project']:<40} {it['title'][:40]:<40} {it['price'] or 'sin precio':>14} · "
+                  f"{it['refs']} foto(s) · recorte {'sí' if it['cutout'] else 'no'} · "
+                  f"{len(out['videos'])} video(s), {len(out['designs'])} diseño(s), {len(out['images'])} imagen(es)")
+
+
 def cmd_app(a):
     try:
         from .webapp import serve
@@ -478,6 +538,21 @@ def cmd_disenos(a):
             _images(a, project, include_set=False, designs=names)
         paths = render_designs(project, names)
         print(f"✓ {len(paths)} diseño(s) en {_rel(project.output_dir / 'designs')} (PNG + JPG)")
+
+    _each(a, run)
+
+
+def cmd_anuncios(a):
+    """Ad pack per platform (Meta, TikTok, Google): every format + textos.csv + ZIP. Only generates, never publishes."""
+    from .ads import backgrounds_needed, build_ads, platforms_of
+
+    def run(project):
+        plats = platforms_of(project, _split(getattr(a, "plataformas", None)))
+        if not getattr(a, "sin_generar", False):
+            _images(a, project, include_set=False, designs=backgrounds_needed(project, plats))
+        res = build_ads(project, plats, getattr(a, "objetivo", None), getattr(a, "variantes", None))
+        n = sum(len(r["files"]) for r in res.values())
+        print(f"✓ {n} archivo(s) de anuncios en {_rel(project.output_dir / 'anuncios')} (un ZIP por plataforma)")
 
     _each(a, run)
 
@@ -627,6 +702,20 @@ def cmd_montar(a):
     _each(a, lambda project: _assemble(project, calidad))
 
 
+def cmd_video_anuncio(a):
+    """Free: 9:16 ad from the takes that already exist (never calls Higgsfield)."""
+    from .video_ad import make_video_ad
+
+    calidad = a.calidad
+    a.calidad = None  # like montar: every variant with its default tier; the clips use `calidad` (or the best one)
+
+    def run(project):
+        out = make_video_ad(project, a.objetivo, a.duracion, calidad)
+        print(f"✓ Video de anuncio: {_rel(out)}")
+
+    _each(a, run)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vidios", description="Comerciales cinematográficos ultra realistas de productos y vehículos (Higgsfield)")
@@ -717,6 +806,19 @@ def build_parser() -> argparse.ArgumentParser:
     add_gen_flags(s)
     s.set_defaults(fn=cmd_disenos, tomas_ids=None, solo=None)
 
+    s = sub.add_parser("anuncios", help="paquete de anuncios por plataforma (Meta, TikTok, Google): formatos, textos "
+                                        "con límites de caracteres, CSV y ZIP (solo genera, no publica)")
+    s.add_argument("proyecto")
+    s.add_argument("--plataformas", help="meta,tiktok,google (default: todas las de settings ads.platforms)")
+    s.add_argument("--objetivo", help="whatsapp | formulario | visita | sitio (default: ads.default_objective)")
+    s.add_argument("--variantes", type=int, default=None,
+                   help="variantes de encabezado/texto por formato (gratis, mismos fondos); default ads.variants")
+    s.add_argument("--sin-generar", dest="sin_generar", action="store_true",
+                   help="solo recomponer sobre los fondos ya generados (gratis)")
+    add_variante(s)
+    add_gen_flags(s)
+    s.set_defaults(fn=cmd_anuncios, tomas_ids=None, solo=None)
+
     s = sub.add_parser("editar", help='editar una imagen con palabras: editar <p> 01 "fondo de mármol blanco"')
     s.add_argument("proyecto")
     s.add_argument("imagen", help="id de la imagen (01, 03-lifestyle, fondo-post-feed…)")
@@ -739,6 +841,33 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--puerto", type=int, default=8765)
     s.add_argument("--sin-abrir", dest="sin_abrir", action="store_true", help="no abrir el navegador")
     s.set_defaults(fn=cmd_app)
+
+    s = sub.add_parser("marca", help="link de un sitio o tienda Shopify -> perfil de marca en marcas/<slug>/brand.yaml")
+    s.add_argument("url", help="p. ej. https://mitienda.com")
+    s.add_argument("--nombre", help="carpeta de la marca (default: el dominio)")
+    s.set_defaults(fn=cmd_marca)
+
+    s = sub.add_parser("marca-confirmar", help="confirmar campos revisados de una marca: --todo o campo1,campo2")
+    s.add_argument("slug", help="carpeta de la marca en marcas/")
+    s.add_argument("campos", nargs="?", default="", help="p. ej. name,colors.primary,contact.whatsapp")
+    s.add_argument("--todo", action="store_true", help="confirmar todos los campos")
+    s.set_defaults(fn=cmd_marca_confirmar)
+
+    s = sub.add_parser("catalogo", help="catálogo de una marca: importar productos de la tienda, vincular proyectos, lista")
+    csub = s.add_subparsers(dest="accion", required=True)
+    c = csub.add_parser("importar", help="cada producto de la tienda -> proyecto projects/<marca>-<handle>/ (fotos y precio)")
+    c.add_argument("marca", help="carpeta de la marca en marcas/")
+    c.add_argument("--solo", help="solo estos handles, separados por coma")
+    c.add_argument("--max", type=int, help="máximo de productos")
+    c.add_argument("--tipo", help="forzar el tipo de perfil (ver: opciones)")
+    c.set_defaults(fn=cmd_catalogo)
+    c = csub.add_parser("vincular", help="agregar marca: a proyectos que ya existen (no mueve nada)")
+    c.add_argument("marca")
+    c.add_argument("proyectos", nargs="+")
+    c.set_defaults(fn=cmd_catalogo)
+    c = csub.add_parser("lista", help="productos de la marca: precio, fotos, recorte y lo último generado")
+    c.add_argument("marca")
+    c.set_defaults(fn=cmd_catalogo)
 
     s = sub.add_parser("lote", help="campaña de varios proyectos seguidos")
     s.add_argument("proyectos", nargs="*")
@@ -767,6 +896,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_calidad(s)
     add_variante(s)
     s.set_defaults(fn=cmd_montar)
+
+    s = sub.add_parser("video-anuncio", help="gratis: anuncio vertical 9:16 de ~15 s con cierre (producto, precio, "
+                                             "botón) a partir de las tomas ya generadas")
+    s.add_argument("proyecto")
+    s.add_argument("--objetivo", default=None, help="whatsapp | formulario | visita | sitio (ads.objectives)")
+    s.add_argument("--duracion", type=float, default=None, help="segundos totales (default video_ad.duration = 15)")
+    add_calidad(s)
+    add_variante(s)
+    s.set_defaults(fn=cmd_video_anuncio)
     return p
 
 
