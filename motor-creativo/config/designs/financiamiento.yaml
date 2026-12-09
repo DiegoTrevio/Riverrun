@@ -1,0 +1,23 @@
+# Financiamiento 1080x1350 (4:5): túnel con neón rojo, tu logo arriba, frase grande (copy.title), el modelo abajo
+# (copy.model), sello de financiamiento (copy.finance_label / finance_value / finance_term, ej. ENGANCHE · 10% ·
+# 60 MESES), logos de financieras (brand.partner_logos) y letra pequeña legal (copy.legal).
+# Si no hay finance_value, el sello no aparece: nunca se inventan condiciones de crédito.
+label: Financiamiento 4:5
+group: Promoción
+size: [1080, 1350]
+style_override: neon-rojo
+composite: {reflection: true, reflection_opacity: 0.28}
+background:
+  aspect_ratio: "4:5"
+  product_box: [0.07, 0.26, 0.82, 0.58]
+  layout: >-
+    the {noun} big in the center-left of the frame, empty space in the upper right corner and along the bottom
+scrim: {side: bottom, size: 0.3, opacity: 0.55}
+elements:
+  - {kind: logo,      box: [0.07, 0.07, 0.42, 0.1],  align: left}
+  - {kind: title,     box: [0.53, 0.1, 0.42, 0.2],   size: 0.07, align: right, color: text, font: wide, upper: true}
+  - {kind: model,     box: [0.07, 0.765, 0.3, 0.07], size: 0.034, align: left, color: text, font: wide, upper: true,
+     shadow: true, skew: -0.04}
+  - {kind: offer_box, box: [0.69, 0.72, 0.26, 0.22], color: text, rotate: -3}
+  - {kind: logos,     box: [0.07, 0.85, 0.58, 0.04]}
+  - {kind: legal,     box: [0.07, 0.9, 0.6, 0.05],   size: 0.016, align: left, color: text, font: regular}

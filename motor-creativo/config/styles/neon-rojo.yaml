@@ -1,0 +1,13 @@
+# Túnel de concreto con neón rojo: el look de campaña de financiamiento (piso mojado, marcos de luz que se pierden).
+label: Túnel con neón rojo
+floor_reflection: true
+environment: >-
+  a long underground concrete tunnel with rectangular red neon light frames receding into the distance, raw
+  concrete walls, a wet reflective concrete floor with puddles
+light: >-
+  intense red neon light from the frames, red haze in the air, glossy red reflections on the wet floor, deep
+  shadows in the corners
+camera_look: >-
+  low camera, 28mm lens, strong one-point perspective down the tunnel, sharp subject
+grade: >-
+  saturated red and black palette, rich contrast, glossy commercial look

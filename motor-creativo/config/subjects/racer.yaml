@@ -1,0 +1,13 @@
+# Perfil de vehículo: auto de carreras (GT, prototipo o monoplaza)
+label: Auto de carreras
+category: vehicle
+default_shotlist: comercial-5-tomas
+campaign_styles: [noche-azul, atardecer-dorado, ciudad-lluvia]
+noun: race car
+extra_constraints: keep the exact livery, number and aero parts; wheels round and rotating in the direction of travel.
+physics: >-
+  Real race-car physics: very low ride height, slick tires, aerodynamic bodywork pressed toward the track, carbon fiber weave and livery catch the light.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  Stiff suspension with minimal body roll, aerodynamic downforce pressing the car into the track, slick tires with visible heat, sparks from the floor skid blocks over bumps and curbs, brake discs glowing orange under heavy braking, heat haze behind the exhaust, dust and rubber marbles lifted behind the car.
+sound: high-revving race engine scream, sequential gear shifts with crackles, wind rush, tires on curbs
+rider_description: ""

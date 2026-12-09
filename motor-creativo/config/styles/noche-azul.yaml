@@ -1,0 +1,24 @@
+# Estilo inspirado en el comercial de referencia: hora azul, tonos acero fríos, terreno volcánico.
+label: Noche azul cinematográfica
+environment: >-
+  a vast open plain of black volcanic sand and gravel at the foot of dark mountains, low mist drifting near
+  the ground, a cold empty landscape
+# Variantes por tipo (moto, racer, perfume…) o por categoría (vehicle, product)
+environment_overrides:
+  racer: >-
+    an empty racetrack cutting through black volcanic terrain, dark asphalt with red and white curbs, low mist
+    drifting over the track
+  product: >-
+    a slab of rough black volcanic rock used as a pedestal in a vast dark volcanic landscape, low mist
+    drifting at its base, distant mountains barely visible
+light: >-
+  blue hour just after sunset, soft overcast sky, cold steel-blue ambient light, subtle rim light outlining
+  the vehicle silhouette, headlights on
+light_overrides:
+  product: >-
+    blue hour after sunset, cold steel-blue ambient light, one narrow soft key light on the {noun} and a crisp
+    rim light separating it from the dark background
+camera_look: >-
+  shot on ARRI Alexa 35 with anamorphic lenses, shallow depth of field, gentle lens breathing, fine film grain
+grade: >-
+  desaturated teal and steel-blue color grade, deep blacks, controlled highlights, premium commercial look
