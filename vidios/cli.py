@@ -538,32 +538,49 @@ def cmd_lote(a):
 def cmd_estado(a):
     from .pipeline import load_state
 
+    from .images import image_jobs, images_state
+    from .pipeline import tier_order
+
+    only_images = getattr(a, "imagenes", False)
     base = load_project(a.proyecto, a.calidad)
     names = [a.variante] if a.variante else (variant_names(base.data) or [None])
+    total = 0.0
     for v in names:
         project = load_project(a.proyecto, a.calidad, v)
-        if getattr(a, "imagenes", False):
-            from .images import image_jobs, images_state
-
-            td = images_state(project).tier_data()
-            items = [j["id"] for j in image_jobs(project)]
-            print(f"{project.name} [imágenes] · gastado ${td['spent_usd']:.2f}")
+        img_td = images_state(project).tier_data()
+        if only_images:
+            views = [("imágenes", img_td, [j["id"] for j in image_jobs(project)])]
         else:
-            td = load_state(project).tier_data()
-            items = [s["id"] for s in project.shots()]
-            print(f"{project.name} [{project.tier}] · gastado ${td['spent_usd']:.2f}")
-        for sid in items:
-            shot = {"id": sid}
-            s = td["shots"].get(shot["id"])
-            if not s:
-                print(f"  {shot['id']:<22} sin generar")
-                continue
-            for t in s["takes"]:
-                mark = "★" if t["take"] == s.get("selected", 1) else " "
-                qc = t.get("qc") or {}
-                q = f"QC {qc['score']}/10 {'✓' if qc.get('passed') else '✗'}" if qc else ""
-                detail = (t.get("error") or "; ".join(qc.get("problems", [])[:1]) or t.get("file") or "")
-                print(f"{mark} {shot['id']:<22} take {t['take']}  {t.get('status', '?'):<10} {q:<12} {detail}")
+            # no --calidad: every quality that has takes (best first), so the spend of each one is visible
+            data = load_state(project).data["tiers"]
+            tiers = [project.tier] if a.calidad else (
+                [t for t in tier_order(project) if (data.get(t) or {}).get("shots")] or [project.tier])
+            empty = {"spent_usd": 0, "shots": {}}
+            views = [(t, data.get(t) or empty, [s["id"] for s in project.shots()]) for t in tiers]
+            if not a.calidad and img_td.get("spent_usd"):
+                print(f"{project.name} [imágenes] · gastado ${img_td['spent_usd']:.2f} (detalle: estado --imagenes)")
+                total += img_td["spent_usd"]
+        for label, td, items in views:
+            spent = float(td.get("spent_usd", 0))
+            total += spent
+            print(f"{project.name} [{label}] · gastado ${spent:.2f}")
+            _print_items(td, items)
+    if not a.calidad and not only_images:
+        print(f"Total estimado gastado: ${total:.2f} (compáralo con el saldo descontado en console.higgsfield.ai)")
+
+
+def _print_items(td: dict, items: list[str]) -> None:
+    for sid in items:
+        s = td.get("shots", {}).get(sid)
+        if not s:
+            print(f"  {sid:<22} sin generar")
+            continue
+        for t in s["takes"]:
+            mark = "★" if t["take"] == s.get("selected", 1) else " "
+            qc = t.get("qc") or {}
+            q = f"QC {qc['score']}/10 {'✓' if qc.get('passed') else '✗'}" if qc else ""
+            detail = (t.get("error") or "; ".join(qc.get("problems", [])[:1]) or t.get("file") or "")
+            print(f"{mark} {sid:<22} take {t['take']}  {t.get('status', '?'):<10} {q:<12} {detail}")
 
 
 def cmd_elegir(a):

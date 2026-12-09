@@ -40,6 +40,9 @@ Necesitas **ffmpeg** (`brew install ffmpeg` · `winget install ffmpeg`) y dos ll
 
 ### Primera prueba (5 minutos, ~$0.003)
 
+> **¿Vas a probar con la API real por primera vez?** Sigue [PRUEBAS.md](PRUEBAS.md): una escalera de 7 pasos
+> (~$4.50 en total) donde cada paso confirma algo nuevo antes de gastar más.
+
 ```bash
 python -m vidios revisar                 # gratis: llaves, herramientas, modelos y cada pedido
 python -m vidios revisar --probar        # genera 1 imagen real con el modelo más barato

@@ -116,7 +116,8 @@ comercial. `keyframes.mode: composite`, `keyframe_box/anchor/framing` por toma, 
 `prompts.shot_duration` ajusta a `durations` fijas; `first_frame_needed`/`keyframe_cost` entran en el estimado.
 
 ## Pendiente / sin verificar (prioridad)
-1. **Nunca se ha corrido contra la API real.** Primera corrida: 1 toma, 1 take (`generar <p> --tomas 01 --takes 1`)
+1. **Nunca se ha corrido contra la API real.** Guía paso a paso para Diego: `PRUEBAS.md` (escalera de 7 pasos, ~$4.50,
+   probada completa con Higgsfield simulado). Primera corrida: 1 toma, 1 take (`generar <p> --tomas 01 --takes 1`)
    y revisar la respuesta real. Si un campo no coincide, corregir en `config/settings.yaml` (no en código).
 2. La sintaxis `@Image1` en el prompt de Seedance 2.5 en Higgsfield no está documentada; es `reference_syntax`
    en settings. Confirmar en el API Playground de la consola.
