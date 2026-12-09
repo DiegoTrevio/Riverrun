@@ -95,6 +95,20 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
 - Recorte sin IA (`colorkey`) solo con fondo liso: `cutout.min_plain_border` (3 de 4 lados, mediana por lado);
   si no, error claro antes de gastar (instalar rembg). Prueba de estrés de la CLI con fotos reales: todos los tipos,
   calidades y comandos pasan con Higgsfield simulado.
+- **Fase 1 (réplica mejorada de Holo; plan en el doc "Vidios vs Holo")**:
+  - `brand_dna.py` (CLI `marca <url>`): sitio/Shopify → `marcas/<slug>/brand.yaml` (claves de `brand:` + voice, audience,
+    offer, contact, `sources` con cita verificada textual, `confirmed`), `brand/logo.*`, `fuente/productos.json`. Nunca
+    manda precios a Claude; cita que no aparece en el sitio se descarta. `marcas/` está en `.gitignore`.
+  - `brand_edit.py` + pantalla Marcas en la app (`/api/marcas…`, `/archivos-marca/` solo sirve `brand/`) + CLI
+    `marca-confirmar`. Editar un campo lo confirma.
+  - `catalog.py` (CLI `catalogo importar|vincular|lista`): producto = proyecto con `marca: <slug>`; `config.load_project`
+    hereda la marca (solo campos confirmados si `brand_dna.use_only_confirmed`; el proyecto gana). Re-importar respeta
+    ediciones a mano (`catalog_import.hashes`).
+  - `ads.py` + `ad_copy.py` (CLI `anuncios`): Meta/TikTok/Google con `safe_zone` (design.py la impone), textos con
+    límites (`ads.copy_limits`), ZIP + `textos.csv` por plataforma, Google ≤5 MB y versión `-limpia` sin texto (Display y
+    Demand Gen no aceptan texto sobre la imagen). Zona de TikTok `verified: false`.
+  - `video_ad.py` (CLI `video-anuncio`): 9:16 de 15 s con las tomas existentes + `cierre-video` (precio solo de
+    `copy.price`, botón de `ads.objectives`); gratis.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
