@@ -25,9 +25,11 @@ RUN pip install ".[director,fiel,app]"
 # REMBG_MODELS vacío lo omite (entonces se baja en el primer recorte a /data/cache/rembg: ver la guía de operación).
 ARG REMBG_MODELS="isnet-general-use"
 ENV U2NET_HOME=/opt/rembg NUMBA_CACHE_DIR=/tmp/numba HOME=/tmp
+# rembg guarda el modelo legible solo por quien lo bajó (root); el chmod deja que el usuario «motor» lo lea.
 RUN mkdir -p /opt/rembg && for m in $REMBG_MODELS; do \
       python -c "import sys; from rembg import new_session; new_session(sys.argv[1])" "$m" || exit 1; \
-    done
+    done \
+  && chmod -R a+rX /opt/rembg
 
 # ---------------------------------------------------------------- imagen final
 FROM python:3.12-slim
