@@ -555,6 +555,8 @@ service:
   max_variants: 3                # comerciales distintos por producto (variants del PUT)
   allowed_tiers: [borrador, economico, final, realista]   # calidades que acepta el trabajo "comercial"
   max_budget_usd: 200            # tope absoluto de budget_usd por trabajo
+  max_reference_bytes: 15000000  # imagen de referencia para clonar un estilo (JPG/PNG/WEBP)
+  max_references: 20             # referencias guardadas por producto (se borran las más viejas)
   max_resumes: 2                 # reinicios del motor que un trabajo puede retomar antes de terminar en error
   video_ad_seconds: [6, 60]      # duración permitida del video de anuncio
   svg_logo_px: 1200              # un logo SVG se convierte a PNG de este ancho (rsvg-convert); los diseños usan PNG
@@ -562,3 +564,22 @@ service:
   classify_type: true            # subject_type vacío: Claude deduce el tipo de producto con las fotos (con ANTHROPIC_API_KEY)
   default_type: producto         # tipo si no se puede deducir
   progress_step: 0.04            # avance aproximado por línea de registro mientras corre (best effort)
+
+# Estudio de imagen (vidios/studio.py): ideas, variaciones, clonar estilo, traducir y editar con palabras.
+studio:
+  variations_max: 4              # imágenes por variación o clon
+  formats:                       # dónde va el producto real según el formato [x, y, ancho, alto] (0-1)
+    "1:1": {product_box: [0.2, 0.16, 0.6, 0.68]}
+    "4:5": {product_box: [0.18, 0.16, 0.64, 0.66]}
+    "9:16": {product_box: [0.14, 0.3, 0.72, 0.5]}
+    "16:9": {product_box: [0.32, 0.12, 0.36, 0.76]}
+  twists:                        # una composición distinta por imagen (la luz y la cámara siguen a tu foto)
+    - a balanced eye-level composition with the surface filling the lower third
+    - "a closer, more intimate crop: the surface and a few props fill the frame around the product area"
+    - a wider view that shows more of the surrounding place, with depth and soft background detail
+    - "an asymmetric composition: props grouped on one side, calm negative space on the other"
+  languages:                     # idiomas de traducir (código: nombre que se le pasa a Claude)
+    es: Spanish
+    en: English
+    pt: Portuguese
+    fr: French

@@ -37,8 +37,10 @@ SERVICE_DEFAULTS: dict[str, Any] = {
     "log_lines": 50, "max_photo_bytes": 15_000_000, "max_logo_bytes": 5_000_000, "max_photos": 12,
     "max_variants": 3, "allowed_tiers": ["borrador", "economico", "final"], "max_budget_usd": 200, "max_resumes": 2,
     "video_ad_seconds": [6, 60], "svg_logo_px": 1200, "svg_rasterizer": "rsvg-convert", "classify_type": True,
-    "default_type": "producto", "progress_step": 0.04,
+    "default_type": "producto", "progress_step": 0.04, "max_reference_bytes": 15_000_000, "max_references": 20,
 }
+STYLE_DIR = "estilo"                       # reference images for `clonar` (looks the business likes; never refs/)
+STYLE_FORMATS = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
 PHOTO_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP", ".heic": "HEIF", ".heif": "HEIF"}
 PHOTO_EXT_OUT = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "HEIF": ".heic"}
 LOGO_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
@@ -256,6 +258,38 @@ def add_photo(ws: Workspace, account_id: str, product_id: str, filename: str, co
     name = f"{max(nums, default=0) + 1:02d}-{sha8}{PHOTO_EXT_OUT[fmt]}"
     _atomic_bytes(refs / name, content)
     return {"name": name, "refs": len(existing) + 1}
+
+
+def add_style_reference(ws: Workspace, account_id: str, product_id: str, filename: str, content: bytes) -> dict:
+    """Saves a reference image as estilo/<sha8>.<ext> (same image → same name; oldest dropped past the cap)."""
+    st = service_settings()
+    pdir = ws.product(account_id, product_id)
+    if len(content) > int(st["max_reference_bytes"]):
+        raise ServiceError("invalid", f"file: la imagen pesa más de {int(st['max_reference_bytes']) // 1_000_000} MB")
+    fmt = _image_format(content)
+    if fmt not in STYLE_FORMATS:
+        raise ServiceError("invalid", "file: sube la imagen de referencia en JPG, PNG o WEBP")
+    folder = pdir / STYLE_DIR
+    folder.mkdir(exist_ok=True)
+    name = f"{hashlib.sha256(content).hexdigest()[:8]}{STYLE_FORMATS[fmt]}"
+    target = folder / name
+    if target.exists():
+        target.touch()                                   # uploaded again: it is the newest now
+    else:
+        _atomic_bytes(target, content)                   # write first: a failed write never costs older references
+    existing = sorted((p for p in folder.iterdir() if p.is_file() and p != target), key=lambda p: p.stat().st_mtime)
+    for old in existing[:max(0, len(existing) + 1 - int(st["max_references"]))]:
+        old.unlink(missing_ok=True)
+    return {"name": name}
+
+
+def style_reference(pdir: Path, name: str) -> Path:
+    from .service_models import REF_NAME_RE
+
+    target = pdir / STYLE_DIR / name
+    if not REF_NAME_RE.fullmatch(name or "") or not target.is_file():
+        raise ServiceError("not_found", "No existe esa imagen de referencia: súbela de nuevo")
+    return target
 
 
 def delete_photo(ws: Workspace, account_id: str, product_id: str, name: str) -> dict:

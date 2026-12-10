@@ -1062,7 +1062,10 @@ def design_of_background(project: Project, image_id: str) -> str | None:
     return None
 
 
-def render_designs(project: Project, names: list[str] | None = None, log=print, client=None) -> list[Path]:
+def render_designs(project: Project, names: list[str] | None = None, log=print, client=None,
+                   out_dir: Path | None = None) -> list[Path]:
+    """Every design on its background. A design's own copy edits (design_overrides.<name>.copy, from the studio's
+    edit with words) win over the product copy. `out_dir` (default output/designs) e.g. for translations."""
     from .images import design_names, images_state, selected_image
 
     names = design_names(project, names)
@@ -1082,7 +1085,10 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
     from .images import composite_cfg, selected_take, user_background
 
     out = []
+    dest = Path(out_dir) if out_dir else project.output_dir / "designs"
+    base_copy = copy
     for name in names:
+        copy = {**base_copy, **(design_overrides(project, name).get("copy") or {})}
         tpl = design_template(project, name)
         bid = background_id(project, name)
         take = selected_take(project, bid)
@@ -1112,12 +1118,12 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
                 sub["background"] = {**(tpl.get("background") or {}), **(sl.get("background") or {})}
                 show = product if sub["background"].get("product_box") else None
                 path = render_design(sub, bg, {**copy, **slide_copy[i]}, brand,
-                                     project.output_dir / "designs" / f"{name}-{i + 1:02d}", show, composite_cfg(project, tpl))
+                                     dest / f"{name}-{i + 1:02d}", show, composite_cfg(project, tpl))
                 out.append(path)
             log(f"  🖼  {name} → {len(tpl['slides'])} láminas ({tpl['size'][0]}x{tpl['size'][1]}) · "
                 f"editables en designs/editable/{name}-NN/")
             continue
-        path = render_design(tpl, bg, copy, brand, project.output_dir / "designs" / name, product,
+        path = render_design(tpl, bg, copy, brand, dest / name, product,
                              composite_cfg(project, tpl))
         log(f"  🖼  diseño {name} → {path.name} ({tpl['size'][0]}x{tpl['size'][1]}) · editable en designs/editable/{name}/")
         out.append(path)

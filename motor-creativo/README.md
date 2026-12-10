@@ -306,6 +306,22 @@ está mal, Vidios te avisa exactamente qué corregir y no cobra nada.
 
 Costo aproximado por variante: 7 fotos + 3 fondos ≈ $0.64 (las 6 escenas fieles ≈ $0.04 cada una y 4 fotos generadas con Nano Banana Pro ≈ $0.10).
 
+### Estudio de imagen (desde Riverrun)
+
+Cinco herramientas para el negocio, como trabajos del servicio (`vidios/studio.py`, contrato en
+`chatbot-platform/docs/motor-creativo.md`):
+
+| Herramienta | Qué hace | Costo |
+|---|---|---|
+| **Ideas** | Claude propone conceptos (ángulo, escena, título y botón) y el negocio guarda o descarta cada uno | gratis |
+| **Variaciones** | 1 a 4 imágenes de un pedido en 1:1, 4:5, 9:16 o 16:9, con tu producto real y una composición distinta cada una | una escena por imagen (~$0.04) |
+| **Clonar estilo** | Subes una imagen que te gusta; se copia su lugar, luz y composición (nunca sus textos ni logos) con tu producto | igual que variaciones |
+| **Traducir** | Tus diseños en inglés, portugués o francés; precios y cifras quedan idénticos | gratis |
+| **Editar con palabras** | "Cambia el título a…" es gratis; "fondo de mármol" rehace solo la escena | 0 o una escena |
+
+Formatos, composiciones e idiomas se ajustan en `config/settings.yaml → studio`. Lo ya hecho con el mismo pedido no
+se vuelve a cobrar.
+
 ## 5. Reglas para que se vea 100 % real
 
 En los videos, la física de movimiento del perfil (`physics_motion`: derrape, inclinación, salpicadura, spray) solo

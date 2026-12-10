@@ -137,6 +137,27 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `seedance-2.5-i2v` (`bytedance/seedance-2.5/image-to-video`, `image_url` + `end_image_url`) desde el primer cuadro fiel.
 - **Publicidad aparte**: plantillas con `section: publicidad` (Meta, TikTok, Google, `ad-cuadrado`, `cierre-video`); el
   trabajo `disenos` del servicio las rechaza (`service_kinds.is_ad_template`), solo salen por `anuncios`/`video_anuncio`.
+- **Estudio de imagen** (`vidios/studio.py`, trabajos `ideas`, `variaciones`, `clonar`, `traducir`, `editar`; pruebas en
+  `tests/test_studio.py`): ideas = Claude → `output/estudio/ideas-<trabajo>.json` (sin cifras fuera de los datos del
+  producto, `pedido` pasa por `brief._scrub`). Variaciones/clones = trabajos fieles extra (`images.image_jobs(extra=)`,
+  `generate_images(extra_jobs=)`) con id `var|clon-<clave>-<n>`, clave = prefijo+formato+hash del pedido(+referencia,
+  +id del trabajo si `nuevas`); se guardan en `output/estudio/piezas.json` con su `brief` para que `edit_image` los
+  encuentre y los edite con su propio look. Clonar: referencia en `<producto>/estilo/<sha8>.<ext>` (`POST …/referencias`),
+  Claude visión → `estilo-<sha8>.json` → `studio.clone_brief`. Traducir: `translate_project_copy` (en memoria, caché
+  `traduccion-<idioma>-<hash>.json`, un número distinto = se deja el original, precios nunca se mandan) +
+  `render_designs(out_dir=output/traducciones/<idioma>)`. Editar: `plan_edit` (Claude) → textos/color en
+  `design_overrides.<plantilla>` (`copy` por plantilla gana sobre el copy del producto en `render_designs`) y escena con
+  `images.edit_image`. Ajustes en `settings.yaml → studio`. Sin `ANTHROPIC_API_KEY`, `/estimar` los bloquea (menos variaciones).
+- **Estudio de video** (`vidios/video_studio.py` + `video_scripts.py` + `video_studio_models.py`, ajustes en
+  `config/video_studio.yaml`; kinds `video_ideas|video_guion|video_presentador|video_clonar|video_variaciones|
+  video_traducir`, inspirados en las funciones de video de Holo con nombres e interfaz propios). Guion = escenas
+  `{visual (inglés), voz}` + `cierre`; Seedance 2.5 por referencias (o `seedance-2.5-i2v` con `foto` como primer cuadro),
+  diálogo entre comillas en el prompt y `generate_audio`. Presentadores ficticios con retrato generado una vez por
+  cuenta (`cuentas/<c>/presentadores/<id>.png`, Grok Imagine) y pasado como `@Image1`. Clonar sube el video
+  (`POST …/videos-referencia`, ≤30 s) como `video_urls` y Claude describe su estructura (caché
+  `output/estudio-video/referencias/`). Variaciones/traducción parten de `videos/<run>/meta.json` y usan el video base
+  como referencia. Bloqueos antes de gastar: palabras > `palabras_por_segundo` × duración y precios que no estén escritos
+  igual que `copy.price`. Pruebas: `tests/test_video_studio.py`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
@@ -193,6 +214,9 @@ comercial. `keyframes.mode: composite`, `keyframe_box/anchor/framing` por toma, 
    `seedance-2.5-i2v` mantenga el producto del primer cuadro (si deforma, subir `bitrate_mode` o volver a `final`).
    Candidato siguiente de video: Kling 4.0 (`kling-video/v4.0/reference-to-video`, hasta 10 fotos y 5 videos de
    referencia, 3–30 s); sus campos no están publicados en texto, por eso no está en el catálogo.
+4g. Estudio de video, sin probar con la API real: que Seedance 2.5 diga el diálogo entre comillas en español con
+   labios sincronizados, que respete `@Image1` como el presentador y `@Video1` como referencia, y si las referencias
+   de video cambian el precio por segundo (hoy se cobra igual). Primera corrida: `video_guion` de 5 s a 480p.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield
    (`https://mcp.higgsfield.ai/mcp`, créditos del plan, sin API key); integración con Viralize para publicar.
 

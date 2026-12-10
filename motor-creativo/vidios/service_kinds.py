@@ -225,6 +225,14 @@ def _stale_backgrounds(project, designs: list[str]) -> set[str]:
 
 
 # ============================================================================ estimates
+def _est_video_studio(kind: str):
+    def est_fn(ws, project, opts, est: Estimate) -> None:
+        from . import video_studio
+
+        video_studio.estimate(project, kind, opts, est)
+    return est_fn
+
+
 def estimate(ws: Workspace, account_id: str, product_id: str | None, kind: str, opts) -> dict:
     est = Estimate()
     if kind == "marca":
@@ -233,7 +241,7 @@ def estimate(ws: Workspace, account_id: str, product_id: str | None, kind: str, 
     if not product_id:
         raise ServiceError("invalid", "product_id es obligatorio para este trabajo")
     project = with_brief(ws.load(account_id, product_id), opts)
-    est.blocked = _no_refs(project) if kind != "video_anuncio" else None
+    est.blocked = _no_refs(project) if kind not in NO_PHOTOS_NEEDED else None
     if kind != "recorte":
         ESTIMATORS[kind](ws, project, opts, est)
     return est.as_dict()
@@ -346,8 +354,126 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
             est.blocked = cutout_block(p)
 
 
+# ============================================================================ image studio (studio.py)
+NO_PHOTOS_NEEDED = {"video_anuncio", "ideas"}
+NEEDS_CLAUDE = "{} necesita Claude configurado en el motor; avisa al administrador"
+
+
+def _studio(fn, *a, **kw):
+    """studio.StudioError carries a Spanish message for the business: it becomes an `invalid` error."""
+    from .studio import StudioError
+
+    try:
+        return fn(*a, **kw)
+    except StudioError as exc:
+        raise ServiceError("invalid", str(exc)) from exc
+
+
+def _claude_block(est: Estimate, what: str) -> None:
+    from .studio import has_claude
+
+    if not has_claude() and not est.blocked:
+        est.blocked = {"code": "invalid", "message": NEEDS_CLAUDE.format(what)}
+
+
+def _est_ideas(ws, project, opts, est: Estimate) -> None:
+    _claude_block(est, "Proponer ideas")
+
+
+def _variation_setup(project, opts, prefix: str, extra: str, job_id: str | None):
+    """(key, jobs) of a variation/clone set. `nuevas` makes a new set per job (its id), so it is never reused."""
+    from . import studio
+
+    if opts.nuevas:
+        extra = f"{extra}|{job_id or 'nuevas'}"
+    key = _studio(studio.variation_key, project, prefix, opts.formato, extra)
+    return key, _studio(studio.variation_jobs, project, opts.cantidad, opts.formato, key, prefix)
+
+
+def _est_variaciones(ws, project, opts, est: Estimate) -> None:
+    _, jobs = _variation_setup(project, opts, "var", "", None)
+    _estimate_images(project, _image_todo(project, jobs), est, "variación")
+
+
+def _clone_setup(ws, project, opts, job_id: str | None, log=None):
+    """Points the project's brief at the reference's style (described once by Claude, then cached)."""
+    from . import studio
+    from .service_work import style_reference
+
+    ref = style_reference(project.dir, opts.referencia)
+    notes = opts.brief or ""
+    project.data["brief"] = notes                    # the key depends on the reference + notes, not on Claude's words
+    key, jobs = _variation_setup(project, opts, "clon", opts.referencia, job_id)
+    cache = studio.studio_dir(project) / f"estilo-{studio.file_sha8(ref)}.json"
+    if log is not None or cache.exists():
+        desc = _studio(studio.describe_reference, project, ref, log=log or (lambda s: None))
+        project.data["brief"] = studio.clone_brief(desc["estilo"], notes)
+    return key, jobs, cache.exists()
+
+
+def _est_clonar(ws, project, opts, est: Estimate) -> None:
+    _, jobs, described = _clone_setup(ws, project, opts, None)
+    if not described:
+        _claude_block(est, "Clonar un estilo")
+    _estimate_images(project, _image_todo(project, jobs), est, "clon")
+
+
+def _studio_designs(project, plantillas) -> list[str]:
+    from .images import design_names
+
+    names = list(plantillas or [d for d in design_names(project) if not is_ad_template(project, d)])
+    _check_designs(project, names)
+    return names
+
+
+def _est_traducir(ws, project, opts, est: Estimate) -> None:
+    from . import studio
+
+    _studio(studio.check_language, project, opts.idioma)
+    names = _studio_designs(project, opts.plantillas)
+    if not any(_has_background(project, d) for d in names) and not est.blocked:
+        est.blocked = {"code": "invalid", "message": "Todavía no hay diseños que traducir: genéralos primero"}
+    _claude_block(est, "Traducir")
+
+
+def _edit_target(project, pieza: str) -> tuple[str | None, dict]:
+    """(design name or None, image job) of the piece to edit; ServiceError if it doesn't exist."""
+    from . import studio
+    from .design import background_id
+    from .images import all_design_names, image_jobs
+
+    designs = [d for d in all_design_names(project) if not is_ad_template(project, d)]
+    if pieza in designs:
+        bid = background_id(project, pieza)
+        job = next((j for j in image_jobs(project, None, [pieza], False) if j["id"] == bid), None)
+        return pieza, job or {}
+    jobs = {j["id"]: j for j in image_jobs(project, None, [], True, extra=studio.saved_jobs(project))}
+    if pieza not in jobs:
+        raise ServiceError("not_found", "pieza: no existe esa imagen o diseño de este producto")
+    return None, jobs[pieza]
+
+
+def _est_editar(ws, project, opts, est: Estimate) -> None:
+    from . import prompts
+    from .images import job_mode, selected_image
+
+    design, job = _edit_target(project, opts.pieza)
+    ready = _has_background(project, design) if design else bool(selected_image(project, job["id"]))
+    if not ready and not est.blocked:
+        est.blocked = {"code": "invalid", "message": "Esa pieza todavía no existe: genérala primero"}
+    if job:                                          # a design on your own photo has no AI scene to change
+        composite = job_mode(project, job) == "composite"
+        model = prompts.scene_model(project)[1] if composite else prompts.image_model(project)[1]
+        est.add("escena nueva (solo si pides cambiar el fondo o la escena)", float(model.get("price_per_image_usd", 0)))
+        if composite and not est.blocked:
+            est.blocked = cutout_block(project)
+    _claude_block(est, "Editar con palabras")
+
+
 ESTIMATORS = {"imagenes": _est_imagenes, "disenos": _est_disenos, "anuncios": _est_anuncios,
-              "video_anuncio": _est_video_ad, "comercial": _est_comercial}
+              "video_anuncio": _est_video_ad, "comercial": _est_comercial, "ideas": _est_ideas,
+              "variaciones": _est_variaciones, "clonar": _est_clonar, "traducir": _est_traducir,
+              "editar": _est_editar}
 
 
 def _marca_url(url: str) -> str:
@@ -500,5 +626,121 @@ def run_comercial(ctx: RunContext) -> list[dict]:
     return outs
 
 
+# ============================================================================ image studio runners
+def run_ideas(ctx: RunContext) -> list[dict]:
+    from . import studio
+
+    project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
+    ctx.log(f"▶ Preparando {ctx.opts.cantidad} idea(s) para el producto …")
+    ideas = _studio(studio.make_ideas, project, ctx.opts.cantidad, ctx.opts.tema or "")
+    path = studio.save_ideas(project, ctx.job["job_id"], ideas)
+    ctx.log(f"✓ {len(ideas)} idea(s) listas para elegir")
+    return [describe_file(project.dir, path, "json", fmt="ideas")]
+
+
+def _run_studio_images(ctx: RunContext, project, jobs: list[dict], label: str) -> list[dict]:
+    from . import studio
+    from .images import generate_images, images_state, selected_image
+
+    brief = str(project.data.get("brief") or "")
+    jobs = [{**j, "brief": brief} for j in jobs]      # editing one later keeps the look it was made with
+    studio.save_jobs(project, jobs, ctx.log)
+    if _image_todo(project, jobs):
+        client = ctx.client()
+        generate_images(project, client, only=[j["id"] for j in jobs], designs=[], include_set=False,
+                        extra_jobs=jobs, budget=images_state(project).spent + ctx.budget_left(), log=ctx.log)
+    else:
+        ctx.log(f"▶ Esas {label} ya existen: no se cobra nada")
+    outs = []
+    for j in jobs:
+        img = selected_image(project, j["id"])
+        if img:
+            outs.append(describe_file(project.dir, img, "image", fmt=j["id"]))
+    if not outs:
+        raise ServiceError("motor_error", f"Ninguna de las {label} quedó lista; intenta de nuevo")
+    return outs
+
+
+def run_variaciones(ctx: RunContext) -> list[dict]:
+    project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
+    _, jobs = _variation_setup(project, ctx.opts, "var", "", ctx.job["job_id"])
+    return _run_studio_images(ctx, project, jobs, "variaciones")
+
+
+def run_clonar(ctx: RunContext) -> list[dict]:
+    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    _, jobs, _ = _clone_setup(ctx.ws, project, ctx.opts, ctx.job["job_id"], log=ctx.log)
+    return _run_studio_images(ctx, project, jobs, "imágenes con ese estilo")
+
+
+def run_traducir(ctx: RunContext) -> list[dict]:
+    from . import studio
+    from .design import render_designs
+
+    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    lang = _studio(studio.check_language, project, ctx.opts.idioma)
+    names = [d for d in _studio_designs(project, ctx.opts.plantillas) if _has_background(project, d)]
+    if not names:
+        raise ServiceError("invalid", "Todavía no hay diseños que traducir: genéralos primero")
+    ctx.log(f"▶ Traduciendo {len(names)} diseño(s) a {studio.languages(project)[lang]} (sin costo de Higgsfield) …")
+    _studio(studio.translate_project_copy, project, names, lang, log=ctx.log)
+    paths = render_designs(project, names, log=ctx.log, out_dir=project.output_dir / "traducciones" / lang)
+    return [describe_file(project.dir, png, "image", fmt=f"{png.stem}-{lang}") for png in paths]
+
+
+def run_editar(ctx: RunContext) -> list[dict]:
+    from . import studio
+    from .design import background_id, design_overrides, render_designs, resolve_copy
+    from .images import edit_image, images_state, selected_image
+
+    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    design, job = _edit_target(project, ctx.opts.pieza)
+    current = {**resolve_copy(project, images_state(project)), **(design_overrides(project, design).get("copy") or {})} \
+        if design else {}
+    plan = _studio(studio.plan_edit, project, bool(design), current, ctx.opts.instruccion)
+    changed = False
+    if design:
+        refused = studio.apply_design_edit(project, design, plan["texto"], plan["color_titulo"])
+        for key in refused:
+            ctx.log(f"ⓘ No cambié «{key}»: trae cifras que no están en los datos del producto (cámbialas en el producto)")
+        changed = bool(set(plan["texto"]) - set(refused) or plan["color_titulo"])
+        if changed:
+            ctx.log("✓ Textos o colores cambiados (gratis)")
+    if plan["escena"]:
+        if not job:
+            ctx.log("ⓘ Este diseño usa tu propia foto de fondo: la escena no se puede cambiar con IA")
+        else:
+            from .brief import ensure_direction
+
+            target = background_id(project, design) if design else job["id"]
+            if not design and job.get("role") == "studio":
+                project.data["brief"] = job.get("brief") or ""
+            ensure_direction(project, ctx.log)
+            budget = images_state(project).spent + ctx.budget_left()
+            edit_image(project, ctx.client(), target, plan["escena"], log=ctx.log, budget=budget)
+            changed = True
+    if not changed:
+        raise ServiceError("invalid", "No entendí qué cambiar; dilo de otra forma, por ejemplo: «cambia el título a "
+                                      "Nueva colección» o «fondo de mármol blanco»")
+    ctx.check_cancel()
+    if design:
+        return [describe_file(project.dir, p, "image", fmt=p.stem) for p in render_designs(project, [design], log=ctx.log)]
+    img = selected_image(project, job["id"])
+    return [describe_file(project.dir, img, "image", fmt=job["id"])]
+
+
 RUNNERS = {"marca": run_marca, "recorte": run_recorte, "imagenes": run_imagenes, "disenos": run_disenos,
-           "anuncios": run_anuncios, "video_anuncio": run_video_anuncio, "comercial": run_comercial}
+           "anuncios": run_anuncios, "video_anuncio": run_video_anuncio, "comercial": run_comercial,
+           "ideas": run_ideas, "variaciones": run_variaciones, "clonar": run_clonar, "traducir": run_traducir,
+           "editar": run_editar}
+def _run_video_studio(kind: str):
+    def run_fn(ctx: RunContext) -> list[dict]:
+        from . import video_studio
+
+        return video_studio.run(kind, ctx)
+    return run_fn
+
+
+VIDEO_STUDIO = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones", "video_traducir")
+ESTIMATORS.update({k: _est_video_studio(k) for k in VIDEO_STUDIO})
+RUNNERS.update({k: _run_video_studio(k) for k in VIDEO_STUDIO})

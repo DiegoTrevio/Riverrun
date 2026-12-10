@@ -336,3 +336,22 @@ def test_cli_marca(brands, monkeypatch, capsys):
     assert "Tienda Demo" in out and "#0A3D91" in out and "Logo: sí" in out and "Productos: 3" in out
     assert "Campos vacíos" in out and str(brands / "demo" / "brand.yaml") in out
     assert (brands / "demo" / "brand.yaml").exists()
+
+
+def test_key_without_anthropic_package_keeps_profile(brands, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_anthropic(name, *args, **kwargs):
+        if name == "anthropic":
+            raise ImportError("No module named 'anthropic'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-prueba")
+    monkeypatch.setattr(builtins, "__import__", no_anthropic)
+    logs: list[str] = []
+    bdir = _build(FakeSite(), name="sinpaquete", logs=logs)
+    data = brand_dna.load_brand(bdir)
+    assert any("Falta el paquete anthropic" in m for m in logs)
+    assert data["voice"]["tone"] == [] and data["colors"]["primary"] == "#0A3D91"

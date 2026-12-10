@@ -17,11 +17,12 @@ import { logEvent } from '../logs.js';
 import { assertUploadAllowed } from '../billing/limits.js';
 import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
-import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, removeRel, writeNew } from '../creative/files.js';
+import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, REFERENCE_VIDEO_MAX_BYTES, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
 import { AD_KINDS, CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob, sectionOf, type JobRow, type Section } from '../creative/jobs.js';
 import * as motor from '../creative/motor-client.js';
 import { MotorError, NOT_CONFIGURED, motorConfigured } from '../creative/motor-client.js';
 import * as products from '../creative/service.js';
+import { IDEA_STATUSES, listIdeas, publicIdea, setIdeaStatus, STYLE_REFERENCE_MAX_BYTES, uploadStyleReference } from '../creative/studio.js';
 import { dispositionHeader, parse, sendRanged } from './util.js';
 
 const HOUR = 3600_000;
@@ -293,6 +294,17 @@ export async function creativeRoutes(api: FastifyInstance) {
     return { ...products.publicProduct(r.product), ...(r.sync_error ? { sync_error: r.sync_error } : {}) };
   });
 
+  // Video de referencia para el estudio de video (clonar su estructura). Vive solo en el motor: si se pierde, se sube otra vez.
+  api.post('/api/creative/products/:id/reference-videos', { preHandler: admin }, async (req: any) => {
+    const { accountId, id } = await ownedProduct(req);
+    const buffer = await readFile(req, REFERENCE_VIDEO_MAX_BYTES);
+    const type = referenceVideoType(buffer);
+    if (!type) throw new HttpError(400, 'Sube el video en MP4, MOV o WebM');
+    await assertUploadAllowed(accountId, buffer.length);
+    await products.syncProduct(await products.getProduct(accountId, id));
+    return motor.uploadReferenceVideo(accountId, id, { buffer, filename: `referencia${type.ext}`, mime: type.mime });
+  });
+
   api.delete('/api/creative/products/:id/photos/:photoId', { preHandler: admin }, async (req: any) => {
     const p = parse(z.object({ id: z.string().uuid(), photoId: z.string().uuid() }), req.params);
     return products.removePhoto(await accountOf(req), p.id, p.photoId);
@@ -322,6 +334,28 @@ export async function creativeRoutes(api: FastifyInstance) {
     const { accountId, id } = await ownedProduct(req);
     const b = parse(z.object({ approve: z.boolean(), photo_id: z.string().uuid().optional() }), req.body);
     return products.reviewCutout(accountId, id, b);
+  });
+
+  /* ------------------------------ Estudio de imagen ------------------------------ */
+
+  /** Imagen de referencia para clonar su estilo (trabajo `clonar`); se pasa al motor y no se guarda como foto. */
+  api.post('/api/creative/products/:id/style-references', { preHandler: admin }, async (req: any) => {
+    const { accountId, id } = await ownedProduct(req);
+    const buffer = await readFile(req, STYLE_REFERENCE_MAX_BYTES);
+    return uploadStyleReference(accountId, id, buffer);
+  });
+
+  /** Ideas que propuso el trabajo `ideas`; el negocio las guarda o descarta. */
+  api.get('/api/creative/ideas', async (req: any) => {
+    const q = parse(z.object({ product_id: z.string().uuid().optional(), status: z.enum(IDEA_STATUSES).optional() }), { product_id: req.query.product_id, status: req.query.status });
+    return (await listIdeas(await accountOf(req), q)).map(publicIdea);
+  });
+
+  api.patch('/api/creative/ideas/:id', { preHandler: admin }, async (req: any) => {
+    const accountId = await accountOf(req);
+    const { id } = parse(Id, req.params);
+    const b = parse(z.object({ status: z.enum(IDEA_STATUSES) }).strict(), req.body);
+    return publicIdea(await setIdeaStatus(accountId, id, b.status));
   });
 
   sectionRoutes(api, 'creative');

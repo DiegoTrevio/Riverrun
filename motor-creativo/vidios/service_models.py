@@ -8,8 +8,15 @@ from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial")
-Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial"]
+IMAGE_STUDIO_KINDS = ("ideas", "variaciones", "clonar", "traducir", "editar")   # estudio de imagen (studio.py)
+VIDEO_STUDIO_KINDS = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
+                      "video_traducir")      # estudio de video: opciones en video_studio_models.py
+KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial", *IMAGE_STUDIO_KINDS,
+         *VIDEO_STUDIO_KINDS)
+Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial",
+               "ideas", "variaciones", "clonar", "traducir", "editar",
+               "video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
+               "video_traducir"]
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")          # template / shot / image ids of the engine
 IDEM_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -199,8 +206,57 @@ class ComercialOpts(WithBrief):
         return _ids(v, "toma")
 
 
+# ----------------------------------------------------------------------------- image studio (studio.py)
+StudioFormat = Literal["1:1", "4:5", "9:16", "16:9"]
+REF_NAME_RE = re.compile(r"^[0-9a-f]{8}\.(jpg|png|webp)$")
+
+
+class IdeasOpts(WithBrief):
+    cantidad: int = Field(default=6, ge=1, le=8)
+    tema: Optional[str] = Field(default=None, max_length=300)
+
+
+class VariacionesOpts(WithBrief):
+    cantidad: int = Field(default=4, ge=1, le=4)
+    formato: StudioFormat = "4:5"
+    nuevas: bool = False
+
+
+class ClonarOpts(VariacionesOpts):
+    referencia: str = Field(max_length=20)
+
+    @field_validator("referencia")
+    @classmethod
+    def _check_ref(cls, v: str) -> str:
+        if not REF_NAME_RE.fullmatch(v):
+            raise ValueError("referencia no válida: usa el nombre que devolvió la subida")
+        return v
+
+
+class TraducirOpts(Strict):
+    idioma: str = Field(min_length=2, max_length=10)
+    plantillas: Optional[list[str]] = Field(default=None, max_length=30)
+
+    @field_validator("plantillas")
+    @classmethod
+    def _check_plantillas(cls, v):
+        return _ids(v, "plantilla")
+
+
+class EditarOpts(Strict):
+    pieza: str = Field(min_length=1, max_length=80)
+    instruccion: str = Field(min_length=3, max_length=300)
+
+    @field_validator("pieza")
+    @classmethod
+    def _check_pieza(cls, v: str) -> str:
+        return _ids([v], "pieza")[0]
+
+
 OPTIONS = {"marca": MarcaOpts, "recorte": RecorteOpts, "imagenes": ImagenesOpts, "disenos": DisenosOpts,
-           "anuncios": AnunciosOpts, "video_anuncio": VideoAnuncioOpts, "comercial": ComercialOpts}
+           "anuncios": AnunciosOpts, "video_anuncio": VideoAnuncioOpts, "comercial": ComercialOpts,
+           "ideas": IdeasOpts, "variaciones": VariacionesOpts, "clonar": ClonarOpts, "traducir": TraducirOpts,
+           "editar": EditarOpts}
 
 
 class EstimateBody(Strict):
@@ -233,4 +289,8 @@ class JobBody(EstimateBody):
 
 
 def parse_options(kind: str, options: dict):
+    if kind in VIDEO_STUDIO_KINDS:
+        from .video_studio_models import VIDEO_OPTIONS
+
+        return VIDEO_OPTIONS[kind].model_validate(options or {})
     return OPTIONS[kind].model_validate(options or {})

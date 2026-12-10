@@ -14,6 +14,8 @@ import { completeImage } from '../files.js';
 export const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
 export const LOGO_MAX_BYTES = 5 * 1024 * 1024;
 export const PHOTOS_PER_PRODUCT = 12;
+/** Video de referencia del estudio de video (el motor además pide que dure 30 s o menos). */
+export const REFERENCE_VIDEO_MAX_BYTES = 50 * 1000 * 1000;
 
 export interface PhotoType { mime: string; ext: string }
 
@@ -27,6 +29,16 @@ export function identifyPhoto(b: Buffer, allowHeic = true): PhotoType | null {
   else if (allowHeic && b.length > 12 && ascii(4, 8) === 'ftyp' && /^(heic|heix|hevc|heim|heis|mif1|msf1)$/.test(ascii(8, 12))) return { mime: 'image/heic', ext: '.heic' };
   if (!t) return null;
   return completeImage(b, t.mime) ? t : null;
+}
+
+/** Video de referencia por su firma: MP4 o MOV (caja `ftyp`, sin las de HEIC ni las de solo audio) o WebM. */
+export function referenceVideoType(b: Buffer): PhotoType | null {
+  const ascii = (from: number, to: number) => b.subarray(from, to).toString('latin1');
+  if (b.length > 12 && ascii(4, 8) === 'ftyp' && !/^(heic|heix|hevc|heim|heis|mif1|msf1|avif|M4A |M4B |M4P )$/.test(ascii(8, 12))) {
+    return ascii(8, 10) === 'qt' ? { mime: 'video/quicktime', ext: '.mov' } : { mime: 'video/mp4', ext: '.mp4' };
+  }
+  if (b.length > 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return { mime: 'video/webm', ext: '.webm' };
+  return null;
 }
 
 export function photoTypeOrThrow(b: Buffer, what: 'photo' | 'logo'): PhotoType {
