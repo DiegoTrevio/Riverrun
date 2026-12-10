@@ -22,6 +22,7 @@ import { AD_KINDS, CreateJob, JobInput, cancelJob, createJob, estimate, getJob, 
 import * as motor from '../creative/motor-client.js';
 import { MotorError, NOT_CONFIGURED, motorConfigured } from '../creative/motor-client.js';
 import * as products from '../creative/service.js';
+import { IDEA_STATUSES, listIdeas, publicIdea, setIdeaStatus, STYLE_REFERENCE_MAX_BYTES, uploadStyleReference } from '../creative/studio.js';
 import { dispositionHeader, parse, sendRanged } from './util.js';
 
 const HOUR = 3600_000;
@@ -322,6 +323,28 @@ export async function creativeRoutes(api: FastifyInstance) {
     const { accountId, id } = await ownedProduct(req);
     const b = parse(z.object({ approve: z.boolean(), photo_id: z.string().uuid().optional() }), req.body);
     return products.reviewCutout(accountId, id, b);
+  });
+
+  /* ------------------------------ Estudio de imagen ------------------------------ */
+
+  /** Imagen de referencia para clonar su estilo (trabajo `clonar`); se pasa al motor y no se guarda como foto. */
+  api.post('/api/creative/products/:id/style-references', { preHandler: admin }, async (req: any) => {
+    const { accountId, id } = await ownedProduct(req);
+    const buffer = await readFile(req, STYLE_REFERENCE_MAX_BYTES);
+    return uploadStyleReference(accountId, id, buffer);
+  });
+
+  /** Ideas que propuso el trabajo `ideas`; el negocio las guarda o descarta. */
+  api.get('/api/creative/ideas', async (req: any) => {
+    const q = parse(z.object({ product_id: z.string().uuid().optional(), status: z.enum(IDEA_STATUSES).optional() }), { product_id: req.query.product_id, status: req.query.status });
+    return (await listIdeas(await accountOf(req), q)).map(publicIdea);
+  });
+
+  api.patch('/api/creative/ideas/:id', { preHandler: admin }, async (req: any) => {
+    const accountId = await accountOf(req);
+    const { id } = parse(Id, req.params);
+    const b = parse(z.object({ status: z.enum(IDEA_STATUSES) }).strict(), req.body);
+    return publicIdea(await setIdeaStatus(accountId, id, b.status));
   });
 
   sectionRoutes(api, 'creative');

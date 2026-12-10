@@ -368,3 +368,84 @@ t('opciones con ids que el motor no acepta (guion bajo) se rechazan antes de hab
   const good = await adminA('POST', '/api/creative/estimate', { kind: 'disenos', product_id: p.json().id, options: { plantillas: ['post-feed'] } });
   assert.equal(good.statusCode, 200, good.body);
 });
+
+let studioP = '';
+t('ideas: el motor las propone, se guardan nuevas, el negocio las guarda o descarta y una guardada pide variaciones', async () => {
+  fake.reset();
+  studioP = (await adminA('POST', '/api/creative/products', { title: 'Tenis Escolar', description: 'Piel negra' })).json().id;
+  fake.estimate = { ...fake.estimate, usd: 0, worst_usd: 0, free: true, items: [] };
+  const job = await adminA('POST', '/api/creative/jobs', { kind: 'ideas', product_id: studioP, options: { cantidad: 3, tema: 'Regreso a clases' }, confirm_usd: 0, idempotency_key: 'ideas-00001' });
+  assert.equal(job.statusCode, 202, job.body);
+  const mj = [...fake.jobs.values()][0];
+  assert.deepEqual(mj.options, { cantidad: 3, tema: 'Regreso a clases' });
+  const ideas = { ideas: [
+    { titulo: 'Para el primer día', angulo: 'Estrenar tenis', pedido: 'En el pasillo de una escuela con luz de mañana', texto: { title: 'Listo para estrenar', cta: 'Pídelos' } },
+    { titulo: '', pedido: 'sin título: se omite' },
+    { titulo: 'Fin de semana', pedido: 'En un parque con pasto y una mochila', texto: {} },
+  ] };
+  fake.finish(mj.job_id, { spent: 0, outputs: [{ path: `output/estudio/ideas-${mj.job_id}.json`, kind: 'json', data: Buffer.from(JSON.stringify(ideas)), platform: '', format: 'ideas' }] });
+  await h.fastForward();
+  const list = (await adminA('GET', `/api/creative/ideas?product_id=${studioP}`)).json();
+  assert.deepEqual(list.map((i: any) => [i.title, i.status]).sort(), [['Fin de semana', 'new'], ['Para el primer día', 'new']]);
+  const first = list.find((i: any) => i.title === 'Para el primer día');
+  assert.deepEqual(first.copy, { title: 'Listo para estrenar', cta: 'Pídelos' });
+  assert.equal((await adminB('PATCH', `/api/creative/ideas/${first.id}`, { status: 'saved' })).statusCode, 404, 'otra cuenta no la toca');
+  assert.equal((await agentA('PATCH', `/api/creative/ideas/${first.id}`, { status: 'saved' })).statusCode, 403);
+  assert.equal((await adminA('PATCH', `/api/creative/ideas/${first.id}`, { status: 'tal vez' })).statusCode, 400);
+  const saved = await adminA('PATCH', `/api/creative/ideas/${first.id}`, { status: 'saved' });
+  assert.equal(saved.json().status, 'saved');
+  assert.equal((await adminA('GET', '/api/creative/ideas?status=saved')).json().length, 1);
+
+  // Una idea guardada se vuelve el pedido de unas variaciones; al motor no le llega idea_id.
+  fake.estimate = { ...fake.estimate, usd: 0.08, worst_usd: 0.16, free: false };
+  const est = await adminA('POST', '/api/creative/estimate', { kind: 'variaciones', product_id: studioP, options: { cantidad: 2, formato: '9:16', idea_id: first.id } });
+  assert.equal(est.statusCode, 200, est.body);
+  const sent = fake.requests.filter((x) => x.path === '/estimar').at(-1)!.body as any;
+  assert.deepEqual(sent.options, { cantidad: 2, formato: '9:16', nuevas: false, brief: 'En el pasillo de una escuela con luz de mañana' });
+  const other = list.find((i: any) => i.title === 'Fin de semana');
+  await adminA('PATCH', `/api/creative/ideas/${other.id}`, { status: 'discarded' });
+  const discarded = await adminA('POST', '/api/creative/estimate', { kind: 'variaciones', product_id: studioP, options: { idea_id: other.id } });
+  assert.equal(discarded.statusCode, 400);
+  assert.equal(discarded.json().code, 'idea_discarded');
+  const foreign = await adminB('POST', '/api/creative/estimate', { kind: 'variaciones', product_id: studioP, options: { idea_id: first.id } });
+  assert.equal(foreign.statusCode, 404);
+});
+
+t('estudio: subir referencia para clonar, y opciones de variaciones, clonar, traducir y editar validadas', async () => {
+  fake.reset();
+  const html = await upload(adminA, `/api/creative/products/${studioP}/style-references`, Buffer.from('<svg onload=alert(1)>'));
+  assert.equal(html.statusCode, 400);
+  const r = await upload(adminA, `/api/creative/products/${studioP}/style-references`, PNG);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.match(r.json().name, /^[0-9a-f]{8}\.png$/);
+  assert.equal((await upload(adminB, `/api/creative/products/${studioP}/style-references`, PNG)).statusCode, 404);
+  const est = (body: unknown) => adminA('POST', '/api/creative/estimate', body);
+  assert.equal((await est({ kind: 'clonar', product_id: studioP, options: { referencia: r.json().name } })).statusCode, 200);
+  assert.equal((await est({ kind: 'clonar', product_id: studioP, options: { referencia: '../refs/x.png' } })).statusCode, 400);
+  assert.equal((await est({ kind: 'variaciones', product_id: studioP, options: { formato: '3:2' } })).statusCode, 400);
+  assert.equal((await est({ kind: 'variaciones', product_id: studioP, options: { cantidad: 5 } })).statusCode, 400);
+  assert.equal((await est({ kind: 'traducir', product_id: studioP, options: { idioma: 'de' } })).statusCode, 400);
+  assert.equal((await est({ kind: 'traducir', product_id: studioP, options: { idioma: 'en' } })).statusCode, 200);
+  assert.equal((await est({ kind: 'editar', product_id: studioP, options: { pieza: 'post-feed', instruccion: 'ok' } })).statusCode, 400);
+  assert.equal((await est({ kind: 'editar', product_id: studioP, options: { pieza: 'Post_Feed', instruccion: 'cambia el título' } })).statusCode, 400);
+  const edit = await est({ kind: 'editar', product_id: studioP, options: { pieza: 'post-feed', instruccion: 'cambia el título a Nueva colección' } });
+  assert.equal(edit.statusCode, 200, edit.body);
+  assert.equal((await adminA('POST', '/api/advertising/estimate', { kind: 'variaciones', product_id: studioP, options: {} })).json().code, 'use_creative');
+});
+
+t('variaciones con una idea: reintentar con la misma llave devuelve el trabajo aunque la idea ya se descartó', async () => {
+  fake.reset();
+  const idea = (await adminA('GET', `/api/creative/ideas?product_id=${studioP}&status=saved`)).json()[0];
+  fake.estimate = { ...fake.estimate, usd: 0.04, worst_usd: 0.04, free: false };
+  const body = { kind: 'variaciones', product_id: studioP, options: { cantidad: 1, idea_id: idea.id }, confirm_usd: 0.04, idempotency_key: 'variar-idea-1' };
+  const first = await adminA('POST', '/api/creative/jobs', body);
+  assert.equal(first.statusCode, 202, first.body);
+  assert.equal(first.json().options.brief, idea.brief);
+  assert.equal('idea_id' in first.json().options, false);
+  await adminA('PATCH', `/api/creative/ideas/${idea.id}`, { status: 'discarded' });
+  const again = await adminA('POST', '/api/creative/jobs', body);
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual([again.json().id, again.json().replay], [first.json().id, true]);
+  fake.finish([...fake.jobs.keys()][0], { spent: 0.04 });
+  await h.fastForward();
+});
