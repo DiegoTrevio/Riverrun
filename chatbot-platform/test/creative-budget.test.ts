@@ -227,3 +227,70 @@ t('el complemento apagado bloquea el gasto aunque haya presupuesto; el resumen d
   assert.equal(r.json().code, 'creative_disabled');
   await pool.query(`UPDATE accounts SET creative_enabled = true WHERE id = $1`, [accountId]);
 });
+
+t('respuesta rara del motor al crear (202 sin job_id): no se libera lo apartado; el sondeo lo reenvía con la misma llave', async () => {
+  fake.reset();
+  const pid = await newProduct();
+  fake.failNext('POST /trabajos', { status: 202 });
+  const r = await create(pid, 'rara-al-crear1');
+  assert.equal(r.statusCode, 202, r.body);
+  const id = r.json().id;
+  assert.equal((await jobRow(id)).status, 'queued');
+  assert.equal((await spend(id)).state, 'reserved', 'el motor pudo haberlo creado: no se descarta');
+  await h.fastForward();
+  assert.equal((await jobRow(id)).motor_job_id, motorJob(id).job_id);
+  fake.finish(motorJob(id).job_id, { spent: 0.05 });
+  await h.fastForward();
+  assert.deepEqual(await spend(id), { state: 'settled', reserved: 0.32, charged: 0.05 });
+});
+
+t('cancelar un trabajo que no se sabe si llegó al motor: se cancela, pero la reserva queda en revisión (no se libera a ciegas)', async () => {
+  fake.reset();
+  const pid = await newProduct();
+  fake.failNext('POST /trabajos', { status: 0, drop: true });
+  const id = (await create(pid, 'cancelar-sin-id')).json().id;
+  assert.equal((await jobRow(id)).motor_job_id, null);
+  const c = await admin('POST', `/api/creative/jobs/${id}/cancel`);
+  assert.equal(c.statusCode, 200, c.body);
+  assert.equal(c.json().status, 'canceled');
+  assert.equal((await spend(id)).state, 'uncertain');
+  await h.fastForward();
+  assert.equal((await jobRow(id)).motor_job_id, null, 'un trabajo cancelado no se vuelve a mandar');
+  // Ya no ocupa el producto.
+  assert.equal((await create(pid, 'tras-cancelar1')).statusCode, 202);
+});
+
+t('una caída de red al copiar piezas no cuenta como archivo dañado: se reintenta y termina bien', async () => {
+  fake.reset();
+  const pid = await newProduct();
+  const id = (await create(pid, 'red-al-copiar1')).json().id;
+  fake.finish(motorJob(id).job_id, { spent: 0.1, outputs: [{ path: 'output/imagenes/01-hero.png', kind: 'image', data: PNG }] });
+  for (let i = 0; i < 4; i++) fake.failNext('GET /archivos/:id/:id/output/imagenes/01-hero.png', { status: 0, drop: true });
+  for (let i = 0; i < 6; i++) await h.fastForward();
+  const j = await jobRow(id);
+  assert.equal(j.status, 'done', JSON.stringify(j.error));
+  assert.equal((await pool.query(`SELECT count(*)::int n FROM creative_assets WHERE job_id = $1`, [id])).rows[0].n, 1);
+});
+
+t('importar la marca: un solo trabajo de marca abierto por cuenta', async () => {
+  fake.reset();
+  fake.estimate = { ...fake.estimate, usd: 0.02, worst_usd: 0.05 };
+  const imp = (key: string) => admin('POST', '/api/creative/brand/import', { url: 'https://perfumes-norte.example.com', confirm_usd: 0.05, idempotency_key: key });
+  const first = await imp('marca-una-001');
+  assert.equal(first.statusCode, 200, first.body);
+  const second = await imp('marca-una-002');
+  assert.equal(second.statusCode, 409, second.body);
+  assert.equal(second.json().code, 'busy');
+  fake.finish(motorJob(first.json().id).job_id, { spent: 0 });
+  await h.fastForward();
+  assert.equal((await imp('marca-una-003')).statusCode, 200);
+  fake.finish(motorJob((await pool.query(`SELECT id FROM creative_jobs WHERE idempotency_key = 'marca-una-003'`)).rows[0].id).job_id, { spent: 0 });
+  await h.fastForward();
+});
+
+t('la URL de la marca no puede apuntar a la red interna aunque se disfrace', async () => {
+  for (const url of ['http://motor.:8790/', 'http://db./', 'http://100.64.0.1/', 'http://198.18.0.1/', 'http://metadata.google.internal/', 'http://tienda.local/', 'http://127.0.0.1.nip.io/', 'https://tienda.example.com:6379/']) {
+    const r = await admin('POST', '/api/creative/estimate', { kind: 'marca', options: { url } });
+    assert.equal(r.statusCode, 400, `${url}: ${r.body}`);
+  }
+});

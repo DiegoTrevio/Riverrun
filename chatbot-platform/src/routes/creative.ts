@@ -13,7 +13,7 @@ import { COPILOT_BLOCKED, fromCopilot, stepUp } from '../identity/step-up.js';
 import { limited } from '../identity/rate-limit.js';
 import { logEvent } from '../logs.js';
 import { assertUploadAllowed } from '../billing/limits.js';
-import { BrandProfile, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
+import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
 import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, removeRel, writeNew } from '../creative/files.js';
 import { CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob } from '../creative/jobs.js';
@@ -136,6 +136,21 @@ export async function creativeRoutes(api: FastifyInstance) {
     const saved = await setLogo(accountId, rel, r.name || `logo${type.ext}`);
     if (before.logo_path) await removeRel(before.logo_path);
     return publicBrand(saved);
+  });
+
+  /** Quitar el logo: se borra la copia de Riverrun y el motor lo quita (`"logo": ""`); si no responde, se manda después. */
+  api.delete('/api/creative/brand/logo', { preHandler: [admin, ready] }, async (req: any) => {
+    const accountId = await enabledAccount(req);
+    const { brand, previous } = await clearLogo(accountId);
+    if (previous) await removeRel(previous);
+    let sync_error: string | undefined;
+    try {
+      await pushBrand(accountId);
+    } catch (e) {
+      if (!(e instanceof MotorError)) throw e;
+      sync_error = e.message;
+    }
+    return { ...publicBrand(brand), synced: !sync_error, ...(sync_error ? { sync_error } : {}) };
   });
 
   api.get('/api/creative/brand/logo', async (req: any, reply) => {

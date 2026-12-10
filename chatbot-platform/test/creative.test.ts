@@ -187,7 +187,7 @@ t('marca: editar confirma el campo y al motor solo van los confirmados; importac
   await pool.query(`UPDATE creative_brand SET profile = jsonb_set(profile, '{description}', '"Inventado por la importación"'), confirmed = confirmed || '{"description": false}' WHERE account_id = $1`, [a.id]);
   await adminA('PUT', '/api/creative/brand', { profile: {} });
   const sent = fake.requests.filter((x) => x.method === 'PUT' && x.path.endsWith('/marca')).at(-1)!;
-  assert.deepEqual(sent.body, { name: 'Tenis Monterrey', colors: { primary: '#112233' } });
+  assert.deepEqual(sent.body, { name: 'Tenis Monterrey', colors: { primary: '#112233' }, logo: '' }, 'sin logo confirmado se manda vacío para que el motor no conserve uno viejo');
   const c = await adminA('PUT', '/api/creative/brand', { confirm: ['description'] });
   assert.equal(c.json().confirmed.description, true);
   assert.equal((fake.requests.filter((x) => x.path.endsWith('/marca')).at(-1)!.body as any).description, 'Inventado por la importación');
@@ -247,4 +247,79 @@ t('anuncios sin generar sin fondos: el motor lo bloquea como inválido y no se a
   assert.equal(r.statusCode, 400, r.body);
   assert.equal(r.json().code, 'invalid');
   assert.equal((await pool.query(`SELECT count(*)::int n FROM creative_jobs WHERE idempotency_key = 'sin-fondos-01'`)).rows[0].n, 0);
+});
+
+const lastBrandPut = () => fake.requests.filter((x) => x.method === 'PUT' && x.path === `/cuentas/${a.id}/marca`).at(-1)?.body as Record<string, any> | undefined;
+
+t('marca hacia el motor: solo campos que el motor acepta (las fuentes van en `fonts`) y nunca más de sus topes', async () => {
+  fake.reset();
+  const r = await adminA('PUT', '/api/creative/brand', { profile: { web_fonts: ['Figtree', 'Inter'], fonts: { titulos: 'Playfair Display' } } });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().synced, true, r.body);
+  const sent = lastBrandPut()!;
+  assert.equal('web_fonts' in sent, false, 'el motor rechaza campos desconocidos');
+  assert.deepEqual(sent.fonts, ['Playfair Display', 'Figtree', 'Inter']);
+  // Más de lo que el motor acepta: se rechaza al guardar, en español, en lugar de guardarse y fallar al copiarse.
+  for (const profile of [
+    { voice: { tone: Array.from({ length: 13 }, (_, i) => `tono ${i}`) } },
+    { voice: { formality: 'x'.repeat(41) } },
+    { contact: { hours: 'x'.repeat(201) } },
+    { offer: { shipping: 'x'.repeat(301) } },
+    { web_fonts: Array.from({ length: 9 }, (_, i) => `Fuente ${i}`) },
+    { contact: { socials: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`red${i}`, `https://red${i}.example.com`])) } },
+  ]) {
+    const bad = await adminA('PUT', '/api/creative/brand', { profile });
+    assert.equal(bad.statusCode, 400, JSON.stringify(profile));
+  }
+  // Fuentes repartidas entre `fonts` y `web_fonts` que juntas pasan de 8: tampoco se guardan.
+  const mixed = await adminA('PUT', '/api/creative/brand', { profile: { web_fonts: Array.from({ length: 5 }, (_, i) => `Web ${i}`), fonts: Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`f${i}`, `Propia ${i}`])) } });
+  assert.equal(mixed.statusCode, 400, mixed.body);
+});
+
+t('logo: subirlo lo manda al motor por su nombre; quitarlo manda `logo: ""` y borra la copia de Riverrun', async () => {
+  fake.reset();
+  const up = await upload(adminA, '/api/creative/brand/logo', PNG);
+  assert.equal(up.statusCode, 200, up.body);
+  assert.equal(up.json().has_logo, true);
+  await adminA('PUT', '/api/creative/brand', { profile: {} });
+  assert.equal(lastBrandPut()!.logo, 'logo.png');
+  const path = (await pool.query(`SELECT logo_path FROM creative_brand WHERE account_id = $1`, [a.id])).rows[0].logo_path;
+  const del = await adminA('DELETE', '/api/creative/brand/logo');
+  assert.equal(del.statusCode, 200, del.body);
+  assert.equal(del.json().has_logo, false);
+  assert.equal(lastBrandPut()!.logo, '', 'el motor quita su logo');
+  assert.equal((await adminA('GET', '/api/creative/brand/logo')).statusCode, 404);
+  const { attachmentAbsolutePath } = await import('../src/attachments.js');
+  const fs = await import('node:fs');
+  assert.equal(fs.existsSync(attachmentAbsolutePath(path)), false, 'la copia del logo se borró');
+  // Un agente no puede quitarlo.
+  assert.equal((await agentA('DELETE', '/api/creative/brand/logo')).statusCode, 403);
+});
+
+t('producto hacia el motor: especificaciones y textos dentro de los topes del motor', async () => {
+  fake.reset();
+  const spec = (label: string, value: string) => ({ label, value });
+  for (const body of [
+    { title: 'Tenis', specs: Array.from({ length: 9 }, (_, i) => spec(`Dato ${i}`, 'Sí')) },
+    { title: 'Tenis', specs: [spec('x'.repeat(41), 'Sí')] },
+    { title: 'Tenis', specs: [spec('Material', 'x'.repeat(61))] },
+    { title: 'Tenis', copy: { subtitle: 'x'.repeat(201) } },
+  ]) {
+    const r = await adminA('POST', '/api/creative/products', body);
+    assert.equal(r.statusCode, 400, JSON.stringify(body).slice(0, 120));
+  }
+  const ok8 = await adminA('POST', '/api/creative/products', { title: 'Tenis Modelo 5', specs: Array.from({ length: 8 }, (_, i) => spec(`Dato ${i}`, 'Sí')) });
+  assert.equal(ok8.statusCode, 200, ok8.body);
+  assert.equal(ok8.json().synced, true, 'el motor lo aceptó');
+});
+
+t('opciones con ids que el motor no acepta (guion bajo) se rechazan antes de hablar con el motor', async () => {
+  fake.reset();
+  const p = await adminA('POST', '/api/creative/products', { title: 'Tenis Modelo 6' });
+  const before = fake.requests.length;
+  const r = await adminA('POST', '/api/creative/estimate', { kind: 'disenos', product_id: p.json().id, options: { plantillas: ['post_feed'] } });
+  assert.equal(r.statusCode, 400, r.body);
+  assert.equal(fake.requests.slice(before).some((x) => x.path === '/estimar'), false);
+  const good = await adminA('POST', '/api/creative/estimate', { kind: 'disenos', product_id: p.json().id, options: { plantillas: ['post-feed'] } });
+  assert.equal(good.statusCode, 200, good.body);
 });

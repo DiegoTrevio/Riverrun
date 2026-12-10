@@ -147,6 +147,13 @@ lo pasa al panel con su propio control de acceso; el navegador nunca habla con e
   Su json (`marca_extraida/perfil.json`, `{"profile": …, "products": […]}`) se aplica así: el perfil entra «por
   revisar» sin pisar lo que el negocio ya confirmó, y los productos se crean como `shopify` sin fotos, una vez por
   `handle`.
+- **Marca hacia el motor:** `PUT …/marca` lleva solo lo confirmado y se manda siempre (el motor reemplaza su perfil con
+  lo que recibe). Las fuentes del sitio (`web_fonts`) y las del negocio (`fonts`) van juntas en `fonts` (máximo 8), y
+  `logo` va siempre: el nombre del logo confirmado o `""`. `DELETE /api/creative/brand/logo` quita el logo en los dos
+  lados. El logo se sube en PNG, JPG o WEBP (Riverrun no acepta SVG porque sirve una copia desde el dominio del panel).
+- **Topes:** Riverrun valida con los mismos topes que el motor (`vidios/service_models.py`, que rechaza campos
+  desconocidos): listas de voz, público y oferta, horarios, redes (12), especificaciones (8, etiqueta de 40 y valor de 60
+  caracteres) e ids de plantilla, imagen y toma (minúsculas, números y guiones). Así nada guardado falla al copiarse.
 - **Llave de idempotencia hacia el motor:** el id del trabajo en Riverrun (`creative_jobs.id`). El negocio manda la suya
   (`idempotency_key` o el encabezado `Idempotency-Key`), única por cuenta; repetirla devuelve el mismo trabajo sin apartar
   otra vez. Si `POST /trabajos` se cae sin respuesta, el sondeo lo reenvía con la misma llave.

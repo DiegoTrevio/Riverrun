@@ -82,6 +82,10 @@ CREATE INDEX IF NOT EXISTS creative_jobs_spend ON creative_jobs (ai_spend_id) WH
 CREATE INDEX IF NOT EXISTS creative_jobs_user ON creative_jobs (created_by) WHERE created_by IS NOT NULL;
 -- Un solo trabajo abierto por producto (el motor también lo exige: `busy`).
 CREATE UNIQUE INDEX IF NOT EXISTS creative_jobs_one_open ON creative_jobs (product_id) WHERE status IN ('queued', 'running') AND product_id IS NOT NULL;
+-- Una sola importación de marca abierta por cuenta (no tiene producto, así que el índice de arriba no la cubre).
+CREATE UNIQUE INDEX IF NOT EXISTS creative_jobs_one_brand ON creative_jobs (account_id) WHERE kind = 'marca' AND status IN ('queued', 'running');
+-- La revisión periódica busca trabajos abiertos sin su tarea de sondeo pendiente (creative/jobs.ts, ensurePolls).
+CREATE INDEX IF NOT EXISTS jobs_creative_poll ON jobs ((payload->>'creative_job_id')) WHERE type = 'creative_poll' AND status IN ('pending', 'running');
 
 -- Piezas que produjo un trabajo, copiadas del motor a la carpeta de la cuenta (con su huella verificada).
 CREATE TABLE IF NOT EXISTS creative_assets (

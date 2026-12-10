@@ -29,16 +29,26 @@ export const MAX_DOWNLOAD_FAILURES = 3;
 // Tiempo de copia por pasada: con una descarga en curso (hasta MOTOR_DOWNLOAD_TIMEOUT_MS) no debe pasar JOB_TIMEOUT_MS.
 const POLL_BUDGET_MS = 30_000;
 
-const Slug = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/, 'Nombre inválido');
-const PRIVATE_HOST = /^(localhost|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[|[^.]+$)/i;
-const PublicUrl = z.string().trim().max(500).refine((s) => {
+/** Ids de plantilla, imagen o toma: los mismos que acepta el motor (ID_RE en vidios/service_models.py). */
+const Slug = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,59}$/, 'Nombre inválido');
+/**
+ * Primera barrera contra pedir al motor páginas de la red interna (servicios de Docker, metadatos de la nube): IPs
+ * privadas o reservadas, nombres sin punto o con punto final (`motor.`), dominios internos y servicios que traducen un
+ * nombre a una IP privada (nip.io, sslip.io…). Solo puertos web. No sustituye revisar la IP resuelta en el motor.
+ */
+const PRIVATE_HOST = /^(localhost|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|198\.1[89]\.|192\.0\.[02]\.|22[4-9]\.|2[3-5]\d\.|\[|[^.]+$)/i;
+const INTERNAL_SUFFIX = /(\.|^)(local|localhost|internal|intranet|lan|home|corp|arpa|test|invalid|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/i;
+export function isPublicSiteUrl(s: string): boolean {
   try {
     const u = new URL(s);
-    return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password && !PRIVATE_HOST.test(u.hostname);
+    const host = u.hostname.toLowerCase();
+    return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password && ['', '80', '443'].includes(u.port)
+      && !host.endsWith('.') && !PRIVATE_HOST.test(host) && !INTERNAL_SUFFIX.test(host);
   } catch {
     return false;
   }
-}, 'Escribe la dirección pública de tu sitio (https://…)');
+}
+const PublicUrl = z.string().trim().max(500).refine(isPublicSiteUrl, 'Escribe la dirección pública de tu sitio (https://…)');
 const Objective = z.enum(['whatsapp', 'formulario', 'visita', 'sitio']);
 
 /** Opciones por tipo de trabajo (las del contrato). */
@@ -131,6 +141,7 @@ export async function createJob(accountId: string, userId: string | null, input:
   } catch (err) {
     await noticeBlocked(accountId, err);
     const pg = err as { code?: string; constraint?: string };
+    if (pg.code === '23505' && pg.constraint === 'creative_jobs_one_brand') throw new HttpError(409, 'Ya se está importando la marca. Espera a que termine.', undefined, { code: 'busy' });
     if (pg.code === '23505' && pg.constraint === 'creative_jobs_one_open') throw new HttpError(409, 'Ya hay un trabajo en curso para este producto. Espera a que termine.', undefined, { code: 'busy' });
     if (pg.code === '23505') {
       const raced = await queryOne<JobRow>(`SELECT * FROM creative_jobs WHERE account_id = $1 AND idempotency_key = $2`, [accountId, c.idempotency_key]);
@@ -157,10 +168,18 @@ const motorStatus = (code: string) => new MotorError((motor.MOTOR_CODES as reado
 async function submit(job: JobRow): Promise<JobRow> {
   try {
     const r = await motor.createJob({ ...request(job.account_id, { kind: job.kind, product_id: job.product_id, options: job.options } as JobInputT), budget_usd: Number(job.reserved_usd), idempotency_key: job.id });
-    return (await queryOne<JobRow>(`UPDATE creative_jobs SET motor_job_id = $2, poll_failures = 0 WHERE id = $1 RETURNING *`, [job.id, r.job_id]))!;
+    // Se guarda aunque el trabajo se haya cancelado mientras tanto: así el sondeo sabe a quién preguntar lo gastado.
+    const saved = (await queryOne<JobRow>(`UPDATE creative_jobs SET motor_job_id = $2, poll_failures = 0 WHERE id = $1 RETURNING *`, [job.id, r.job_id]))!;
+    if (saved.status === 'canceled') {
+      // Se canceló mientras se enviaba: se pide al motor que pare; el sondeo liquida lo que haya gastado.
+      await motor.cancelJob(r.job_id).catch((err: unknown) => logEvent({ level: 'warn', source: 'system', message: 'Contenido: no se pudo pedir al motor que cancele un trabajo ya cancelado', accountId: job.account_id, details: { creative_job_id: job.id, code: err instanceof MotorError ? err.code : 'error' } }));
+    }
+    return saved;
   } catch (e) {
     if (!(e instanceof MotorError)) throw e;
-    if (e.transient) return (await queryOne<JobRow>(`UPDATE creative_jobs SET poll_failures = poll_failures + 1 WHERE id = $1 RETURNING *`, [job.id]))!;
+    // Caída de red o una respuesta que no se entiende (p. ej. 202 sin job_id): el motor pudo haberlo creado, así que no
+    // se libera nada; el sondeo lo reenvía con la misma llave y el motor devuelve el mismo trabajo.
+    if (e.transient || e.code === 'motor_bad_response') return (await queryOne<JobRow>(`UPDATE creative_jobs SET poll_failures = poll_failures + 1 WHERE id = $1 RETURNING *`, [job.id]))!;
     // El motor lo rechazó sin empezar (402 presupuesto, 409 recorte u ocupado, 400): no gastó nada.
     await rejectCreative(job.ai_spend_id);
     return (await queryOne<JobRow>(
@@ -209,6 +228,12 @@ export async function pollJob(jobId: string): Promise<void> {
   if (st.status === 'done') {
     const complete = await downloadOutputs(job, st.outputs);
     if (complete === 'later') return schedulePoll(job.id, 1, job.account_id);
+    if (complete === 'unreachable') {
+      // Red caída al copiar: no es un archivo dañado. Se reintenta con espera creciente; el motor guarda las piezas 30 días.
+      const s = (await queryOne<JobRow>(`UPDATE creative_jobs SET poll_failures = poll_failures + 1 WHERE id = $1 RETURNING *`, [job.id]))!;
+      if (s.poll_failures < MAX_POLL_FAILURES) return schedulePoll(job.id, backoff(s.poll_failures), job.account_id);
+      return finish(job, 'error', st.spent_usd ?? 0, { code: 'download_failed', message: 'No se pudieron copiar las piezas del servicio de contenido. Vuelve a intentarlo.' });
+    }
     if (complete === 'failed') {
       const s = (await queryOne<JobRow>(`UPDATE creative_jobs SET poll_failures = poll_failures + 1 WHERE id = $1 RETURNING *`, [job.id]))!;
       if (s.poll_failures < MAX_DOWNLOAD_FAILURES) return schedulePoll(job.id, backoff(s.poll_failures), job.account_id);
@@ -254,10 +279,11 @@ async function finish(job: JobRow, status: 'done' | 'error' | 'canceled', spent:
  * Copia al almacenamiento de Riverrun las piezas que falten, verificando tamaño y SHA-256. `later`: queda trabajo
  * (para no pasar el tiempo de la tarea); `failed`: alguna pieza no coincidió o no se pudo bajar.
  */
-async function downloadOutputs(job: JobRow, outputs: MotorOutput[]): Promise<'ok' | 'later' | 'failed'> {
+async function downloadOutputs(job: JobRow, outputs: MotorOutput[]): Promise<'ok' | 'later' | 'failed' | 'unreachable'> {
   const have = new Set((await query<{ motor_output_id: string }>(`SELECT motor_output_id FROM creative_assets WHERE job_id = $1`, [job.id])).map((r) => r.motor_output_id));
   const started = Date.now();
   let failed = false;
+  let unreachable = false;
   for (const o of outputs) {
     if (have.has(o.id)) continue;
     if (Date.now() - started > POLL_BUDGET_MS) return 'later';
@@ -280,11 +306,12 @@ async function downloadOutputs(job: JobRow, outputs: MotorOutput[]): Promise<'ok
       if (!row) await fs.rm(dest, { force: true });
     } catch (e) {
       if (!(e instanceof MotorError)) throw e;
-      failed = true;
+      if (e.transient) unreachable = true;
+      else failed = true;
       await logEvent({ level: 'warn', source: 'system', message: `Contenido: no se pudo copiar una pieza del motor (${e.code})`, accountId: job.account_id, details: { creative_job_id: job.id, output_id: o.id } });
     }
   }
-  return failed ? 'failed' : 'ok';
+  return failed ? 'failed' : unreachable ? 'unreachable' : 'ok';
 }
 
 /** Trabajo `marca`: el perfil importado entra «por revisar» y los productos de la tienda se crean (sin fotos). */
@@ -313,12 +340,19 @@ async function applyBrandOutputs(job: JobRow): Promise<void> {
 export async function cancelJob(accountId: string, id: string): Promise<JobRow> {
   const job = await getJob(accountId, id);
   if (!['queued', 'running'].includes(job.status)) throw new HttpError(409, 'Este trabajo ya terminó.', undefined, { code: 'finished' });
-  if (!job.motor_job_id) {
-    await rejectCreative(job.ai_spend_id);
-    await query(`UPDATE creative_jobs SET status = 'canceled', spent_usd = 0, charged_usd = 0, finished_at = now(), settled_at = now() WHERE id = $1 AND settled_at IS NULL`, [job.id]);
+  // Sin id del motor: el envío falló sin respuesta, así que no se sabe si el motor lo recibió. Se cancela aquí (ya no se
+  // reenvía) y la reserva queda en revisión, como cuando el motor no responde: ni se cobra ni se libera a ciegas.
+  const local = job.motor_job_id ? null : await queryOne<JobRow>(
+    `UPDATE creative_jobs SET status = 'canceled', error = $2, finished_at = now() WHERE id = $1 AND motor_job_id IS NULL AND settled_at IS NULL AND status IN ('queued', 'running') RETURNING *`,
+    [job.id, JSON.stringify({ code: 'canceled_unknown', message: 'Se canceló antes de saber si el servicio de contenido lo recibió. Lo apartado queda en revisión.' })],
+  );
+  if (local) {
+    if (job.ai_spend_id) await query(`UPDATE ai_spend SET state = 'uncertain', finished_at = now() WHERE id = $1 AND state = 'reserved'`, [job.ai_spend_id]);
   } else {
+    const motorJobId = job.motor_job_id ?? (await getJob(accountId, id)).motor_job_id; // el envío pudo terminar mientras tanto
+    if (!motorJobId) throw new HttpError(409, 'Este trabajo ya terminó.', undefined, { code: 'finished' });
     try {
-      await motor.cancelJob(job.motor_job_id);
+      await motor.cancelJob(motorJobId);
     } catch (e) {
       if (!(e instanceof MotorError) || e.code !== 'not_found') throw e;
     }

@@ -4,9 +4,11 @@
  * que no revisó el negocio llega a sus anuncios.
  */
 import { z } from 'zod';
+import { HttpError } from '../access.js';
 import { queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import * as motor from './motor-client.js';
+import { PRODUCTS_PER_ACCOUNT } from './service.js';
 
 /** Los campos confirmables del motor (brand_dna.FIELDS) más `fonts`, que solo edita el negocio. */
 export const BRAND_FIELDS = [
@@ -21,22 +23,28 @@ export const BRAND_FIELDS = [
 export type BrandField = (typeof BRAND_FIELDS)[number];
 const FIELD_SET = new Set<string>(BRAND_FIELDS);
 
+/**
+ * Topes del motor (vidios/service_models.py, pydantic con `extra="forbid"`): lo que se guarda aquí siempre se puede
+ * mandar al motor, así un perfil guardado nunca falla después al copiarse.
+ */
+export const MOTOR_BRAND_LIMITS = { fonts: 8, socials: 12 } as const;
 const Text = (max: number) => z.string().trim().max(max);
-const List = z.array(Text(300)).max(30);
+const List = (max: number) => z.array(Text(300)).max(max);
 const Color = z.string().trim().regex(/^(#[0-9a-fA-F]{6})?$/, 'Usa un color como #1A2B3C');
 const Url = z.string().trim().max(300).refine((s) => s === '' || /^https?:\/\/[^\s]+$/i.test(s), 'Usa una dirección que empiece con https://');
+const FONTS_MAX = 'Máximo 8 fuentes';
 
 export const BrandProfile = z.object({
-  name: Text(120), description: Text(1000), website: Url, logo: Text(200),
+  name: Text(120), description: Text(1000), website: Url, logo: Text(120),
   colors: z.object({ primary: Color, on_primary: Color, accent: Color, on_accent: Color, text: Color, muted: Color }).partial(),
-  web_fonts: z.array(Text(80)).max(10),
-  fonts: z.record(z.string().max(40), Text(80)).refine((o) => Object.keys(o).length <= 10, 'Máximo 10 fuentes'),
-  voice: z.object({ tone: List, words_use: List, words_avoid: List, formality: Text(80), examples: List }).partial(),
-  audience: z.object({ who: Text(500), pains: List, motives: List, objections: List }).partial(),
-  offer: z.object({ value_props: List, guarantees: List, shipping: Text(500) }).partial(),
+  web_fonts: z.array(Text(80)).max(MOTOR_BRAND_LIMITS.fonts, FONTS_MAX),
+  fonts: z.record(z.string().max(40), Text(80)).refine((o) => Object.keys(o).length <= MOTOR_BRAND_LIMITS.fonts, FONTS_MAX),
+  voice: z.object({ tone: List(12), words_use: List(30), words_avoid: List(30), formality: Text(40), examples: List(10) }).partial(),
+  audience: z.object({ who: Text(500), pains: List(12), motives: List(12), objections: List(12) }).partial(),
+  offer: z.object({ value_props: List(12), guarantees: List(12), shipping: Text(300) }).partial(),
   contact: z.object({
-    whatsapp: Text(40), phone: Text(40), email: z.union([z.literal(''), z.string().trim().email().max(200)]), address: Text(300), hours: Text(300), website: Url,
-    socials: z.record(z.string().max(40), Url).refine((o) => Object.keys(o).length <= 15, 'Máximo 15 redes'),
+    whatsapp: Text(40), phone: Text(40), email: z.union([z.literal(''), z.string().trim().email().max(200)]), address: Text(300), hours: Text(200), website: Url,
+    socials: z.record(z.string().max(40), Url).refine((o) => Object.keys(o).length <= MOTOR_BRAND_LIMITS.socials, 'Máximo 12 redes'),
   }).partial(),
 }).partial();
 export type BrandProfileT = z.infer<typeof BrandProfile>;
@@ -80,6 +88,24 @@ export function confirmedProfile(row: Pick<BrandRow, 'profile' | 'confirmed'>): 
   return out;
 }
 
+/** Las fuentes del perfil (las del sitio y las que eligió el negocio), sin repetir. */
+function fontNames(fonts: unknown, webFonts: unknown): string[] {
+  const own = fonts && typeof fonts === 'object' && !Array.isArray(fonts) ? Object.values(fonts as Record<string, unknown>) : [];
+  const web = Array.isArray(webFonts) ? webFonts : [];
+  return [...new Set([...own, ...web].map((v) => String(v).trim()).filter(Boolean))];
+}
+
+/**
+ * El cuerpo de `PUT /cuentas/{id}/marca`: solo los campos confirmados, con las fuentes juntas en `fonts` (el motor no
+ * conoce `web_fonts`) y siempre con `logo` (vacío si no hay uno confirmado: así el motor no conserva un logo viejo).
+ */
+export function motorBrand(row: Pick<BrandRow, 'profile' | 'confirmed'>): Record<string, unknown> {
+  const { web_fonts: webFonts, fonts, logo, ...rest } = confirmedProfile(row);
+  const names = fontNames(fonts, webFonts);
+  // Una importación puede traer fuentes del sitio que, junto con las del negocio, pasan del tope: van las primeras.
+  return { ...rest, ...(names.length ? { fonts: names.slice(0, MOTOR_BRAND_LIMITS.fonts) } : {}), logo: typeof logo === 'string' ? logo : '' };
+}
+
 export async function getBrand(accountId: string): Promise<BrandRow> {
   const row = await queryOne<BrandRow>(`SELECT * FROM creative_brand WHERE account_id = $1`, [accountId]);
   return row ?? { account_id: accountId, profile: {}, confirmed: {}, sources: {}, logo_path: '', updated_at: null };
@@ -114,6 +140,7 @@ export async function saveBrand(accountId: string, patch: BrandProfileT, o: { co
     if (JSON.stringify(v) !== JSON.stringify(getField(profile, f) ?? null)) profile = withField(profile, f, v);
     confirmed[f] = true;
   }
+  if (fontNames(profile.fonts, profile.web_fonts).length > MOTOR_BRAND_LIMITS.fonts) throw new HttpError(400, 'Máximo 8 fuentes en total (las del sitio y las tuyas)');
   for (const f of o.confirm ?? []) if (FIELD_SET.has(f)) confirmed[f] = true;
   for (const f of o.unconfirm ?? []) if (FIELD_SET.has(f)) confirmed[f] = false;
   return store({ ...cur, profile, confirmed });
@@ -124,13 +151,20 @@ export async function setLogo(accountId: string, relPath: string, motorName: str
   return store({ ...cur, logo_path: relPath, profile: withField(cur.profile, 'logo', motorName), confirmed: { ...cur.confirmed, logo: true } });
 }
 
-/** Manda al motor los campos confirmados. Sin ninguno confirmado no hay nada que mandar. */
-export async function pushBrand(accountId: string): Promise<boolean> {
-  const b = await getBrand(accountId);
-  const profile = confirmedProfile(b);
-  if (!Object.keys(profile).length) return false;
-  await motor.putBrand(accountId, profile);
-  return true;
+/** Quita el logo: el perfil queda sin logo (y el motor lo quita en el siguiente envío). Devuelve el archivo que tenía. */
+export async function clearLogo(accountId: string): Promise<{ brand: BrandRow; previous: string }> {
+  const cur = await getBrand(accountId);
+  const { logo: _drop, ...profile } = cur.profile;
+  const { logo: _was, ...confirmed } = cur.confirmed;
+  return { brand: await store({ ...cur, logo_path: '', profile, confirmed }), previous: cur.logo_path };
+}
+
+/**
+ * Manda al motor el perfil confirmado. Se manda siempre (aunque no haya nada confirmado): el motor reemplaza su perfil
+ * con lo que recibe, así nada que el negocio dejó de confirmar se queda en sus anuncios.
+ */
+export async function pushBrand(accountId: string): Promise<void> {
+  await motor.putBrand(accountId, motorBrand(await getBrand(accountId)));
 }
 
 /** Lo que trae el trabajo `marca` (brand.yaml del motor): entra como «por revisar», sin pisar lo ya confirmado. */
@@ -172,8 +206,12 @@ const ImportedProduct = z.object({
 
 export async function importStoreProducts(accountId: string, data: unknown): Promise<number> {
   if (!Array.isArray(data)) return 0;
+  // Respeta el tope de productos por cuenta (el mismo que al crearlos a mano).
+  const have = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM creative_products WHERE account_id = $1`, [accountId]))?.n ?? 0;
+  const room = Math.max(0, PRODUCTS_PER_ACCOUNT - have);
   let created = 0;
-  for (const item of data.slice(0, 500)) {
+  for (const item of data.slice(0, PRODUCTS_PER_ACCOUNT)) {
+    if (created >= room) break;
     const p = ImportedProduct.safeParse(item);
     if (!p.success) continue;
     const ref = (p.data.handle || String(p.data.id ?? '')).slice(0, 300);

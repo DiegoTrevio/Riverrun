@@ -114,9 +114,10 @@ export async function settleCreative(accountId: string, spendId: string | null, 
   if (!spendId) return 0;
   return withTransaction(async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`ai-budget:${accountId}`]);
-    const cur = (await client.query(`SELECT state, reserved_usd, charged_usd FROM ai_spend WHERE id = $1 AND account_id = $2 FOR UPDATE`, [spendId, accountId])).rows[0];
+    const cur = (await client.query(`SELECT state, reserved_usd, charged_usd, cost_source FROM ai_spend WHERE id = $1 AND account_id = $2 FOR UPDATE`, [spendId, accountId])).rows[0];
     if (!cur) return 0;
-    if (!['reserved', 'uncertain'].includes(cur.state)) return Number(cur.charged_usd ?? 0);
+    // Ya liquidada, o confirmada a mano por la plataforma en Consumo de IA: un sondeo tardío no la cambia.
+    if (!['reserved', 'uncertain'].includes(cur.state) || cur.cost_source === 'confirmed') return Number(cur.charged_usd ?? 0);
     const charged = round6(Math.min(Math.max(0, Number.isFinite(spent) ? spent : 0), Number(cur.reserved_usd ?? 0)));
     await client.query(`UPDATE ai_spend SET state = 'settled', charged_usd = $2, cost_source = 'reported', finished_at = now() WHERE id = $1`, [spendId, charged]);
     return charged;

@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { HttpError, notFound } from '../access.js';
-import { query, queryOne } from '../db.js';
+import { query, queryOne, withTransaction } from '../db.js';
 import { logEvent } from '../logs.js';
 import { attachmentAbsolutePath } from '../attachments.js';
 import fs from 'node:fs/promises';
@@ -33,8 +33,9 @@ export const ProductBody = z.object({
   price_before: Text(60).default(''),
   currency: z.union([z.literal(''), z.string().regex(/^[A-Z]{3}$/, 'Moneda de 3 letras, como MXN')]).default(''),
   subject_type: z.string().trim().max(40).regex(/^[a-z0-9_-]*$/, 'Tipo de producto inválido').default(''),
-  copy: z.object({ title: Text(200).default(''), subtitle: Text(300).default(''), cta: Text(80).default('') }).default({ title: '', subtitle: '', cta: '' }),
-  specs: z.array(z.object({ label: Text(60).min(1), value: Text(120).min(1) })).max(30).default([]),
+  copy: z.object({ title: Text(200).default(''), subtitle: Text(200).default(''), cta: Text(80).default('') }).default({ title: '', subtitle: '', cta: '' }),
+  // Topes del motor (vidios/service_models.py): hasta 8, etiqueta de 40 y valor de 60 caracteres.
+  specs: z.array(z.object({ label: Text(40).min(1), value: Text(60).min(1) })).max(8, 'Máximo 8 especificaciones').default([]),
 });
 export const ProductPatch = ProductBody.partial();
 
@@ -119,14 +120,27 @@ async function assertNoOpenJob(productId: string) {
 export async function deleteProduct(accountId: string, id: string): Promise<void> {
   const p = await getProduct(accountId, id);
   await assertNoOpenJob(p.id);
-  try {
-    await motor.deleteProduct(accountId, p.id);
-  } catch (e) {
-    // Lo que el motor no tiene (o un motor apagado) no impide borrar lo de Riverrun; una falla del motor sí.
-    if (!(e instanceof MotorError) || !['not_found', 'motor_not_configured'].includes(e.code)) throw e;
-  }
-  const jobs = await query<{ id: string }>(`SELECT DISTINCT job_id AS id FROM creative_assets WHERE product_id = $1`, [p.id]);
-  await query(`DELETE FROM creative_products WHERE id = $1 AND account_id = $2`, [p.id, accountId]);
+  // El producto queda bloqueado mientras se borra (un trabajo nuevo espera) y se revisa otra vez que no tenga uno
+  // abierto. Si aun así choca con la regla de la tabla (un trabajo abierto necesita su producto), se responde «ocupado».
+  const busy = () => new HttpError(409, 'Este producto tiene un trabajo en curso. Espera a que termine o cancélalo.', undefined, { code: 'busy' });
+  const jobs = await withTransaction(async (client) => {
+    const locked = await client.query(`SELECT id FROM creative_products WHERE id = $1 AND account_id = $2 FOR UPDATE`, [p.id, accountId]);
+    if (!locked.rowCount) throw notFound('Producto no encontrado');
+    const open = await client.query(`SELECT 1 FROM creative_jobs WHERE product_id = $1 AND status IN ('queued', 'running') LIMIT 1`, [p.id]);
+    if (open.rowCount) throw busy();
+    try {
+      await motor.deleteProduct(accountId, p.id);
+    } catch (e) {
+      // Lo que el motor no tiene (o un motor apagado) no impide borrar lo de Riverrun; una falla del motor sí.
+      if (!(e instanceof MotorError) || !['not_found', 'motor_not_configured'].includes(e.code)) throw e;
+    }
+    const used = (await client.query<{ id: string }>(`SELECT DISTINCT job_id AS id FROM creative_assets WHERE product_id = $1`, [p.id])).rows;
+    await client.query(`DELETE FROM creative_products WHERE id = $1 AND account_id = $2`, [p.id, accountId]);
+    return used;
+  }).catch((e: unknown) => {
+    if ((e as { code?: string })?.code === '23514') throw busy();
+    throw e;
+  });
   await removeRel(productDir(accountId, p.id), true);
   for (const j of jobs) {
     const left = await queryOne(`SELECT 1 FROM creative_assets WHERE job_id = $1 LIMIT 1`, [j.id]);

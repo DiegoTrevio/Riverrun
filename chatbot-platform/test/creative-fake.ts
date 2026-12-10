@@ -48,6 +48,56 @@ export const fake = {
   },
 };
 
+/**
+ * Lo que el motor real acepta (pydantic con `extra="forbid"`, vidios/service_models.py): campos desconocidos o más
+ * largos que su tope dan 400 `invalid`. El simulado lo revisa igual para que Riverrun no mande algo que el motor rechaza.
+ */
+type Shape = { [k: string]: number | Shape | 'fonts' | 'socials' | 'specs' | 'bool' };
+const BRAND: Shape = {
+  name: 200, description: 2000, website: 300, logo: 120, fonts: 'fonts',
+  colors: { primary: 7, on_primary: 7, accent: 7, on_accent: 7, text: 7, muted: 7 },
+  voice: { tone: -12, words_use: -30, words_avoid: -30, formality: 40, examples: -10 },
+  audience: { who: 500, pains: -12, motives: -12, objections: -12 },
+  offer: { value_props: -12, guarantees: -12, shipping: 300 },
+  contact: { whatsapp: 40, phone: 40, email: 200, address: 300, hours: 200, website: 300, socials: 'socials' },
+};
+const PRODUCT: Shape = { title: 200, description: 5000, price: 60, price_before: 60, subject_type: 40, copy: { title: 200, subtitle: 200, cta: 80 }, specs: 'specs', variants: 'bool' };
+export function motorRejects(shape: Shape, body: unknown, at = ''): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return `${at || 'cuerpo'}: no es un objeto`;
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    const rule = shape[k];
+    const where = at ? `${at}.${k}` : k;
+    if (rule === undefined) return `${where}: campo desconocido`;
+    if (typeof rule === 'number') {
+      // positivo: texto de hasta N; negativo: lista de hasta -N textos.
+      if (rule > 0 ? typeof v !== 'string' || v.length > rule : !Array.isArray(v) || v.length > -rule || v.some((x) => typeof x !== 'string')) return `${where}: fuera de tope`;
+    } else if (rule === 'fonts') {
+      const names = Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : null;
+      if (!names || names.length > 8 || names.some((n) => String(n).length > 80)) return `${where}: máximo 8 fuentes`;
+    } else if (rule === 'socials') {
+      if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 12) return `${where}: máximo 12 redes`;
+    } else if (rule === 'specs') {
+      if (!Array.isArray(v) || v.length > 8) return `${where}: máximo 8`;
+      for (const s of v) if (typeof s !== 'string' && (typeof s !== 'object' || String(s.label ?? '').length > 40 || String(s.value ?? '').length > 60 || Object.keys(s).some((x) => !['label', 'value'].includes(x)))) return `${where}: especificación fuera de tope`;
+    } else if (rule === 'bool') {
+      if (typeof v !== 'number' || v < 1 || v > 10) return `${where}: fuera de rango`;
+    } else {
+      const inner = motorRejects(rule, v, where);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+/** Ids de plantilla, toma, imagen y plataforma del motor (ID_RE). */
+const MOTOR_ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
+function optionsRejected(options: any): string | null {
+  for (const key of ['solo', 'plantillas', 'plataformas', 'tomas']) {
+    const list = options?.[key];
+    if (Array.isArray(list) && list.some((x) => !MOTOR_ID.test(String(x)))) return `${key}: id no válido`;
+  }
+  return null;
+}
+
 const send = (res: http.ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -71,9 +121,15 @@ const server = http.createServer((req, res) => {
     if (forced) return forced.code ? err(res, forced.status, forced.code, forced.message ?? 'falla simulada') : send(res, forced.status, { detail: 'sin código' });
     let m: RegExpMatchArray | null;
     if (path === '/salud') return send(res, 200, { ok: true, version: 'prueba', higgsfield: true, claude: true, ffmpeg: true, rembg: true, workers: 1, queued: 0, running: 0 });
-    if (req.method === 'PUT' && /^\/cuentas\/[^/]+\/marca$/.test(path)) return send(res, 200, { ok: true });
+    if (req.method === 'PUT' && /^\/cuentas\/[^/]+\/marca$/.test(path)) {
+      const bad = motorRejects(BRAND, body);
+      return bad ? err(res, 400, 'invalid', bad) : send(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && /^\/cuentas\/[^/]+\/marca\/logo$/.test(path)) return send(res, 200, { ok: true, name: 'logo.png' });
-    if (req.method === 'PUT' && /^\/cuentas\/[^/]+\/productos\/[^/]+$/.test(path)) return send(res, 200, { ok: true, refs: 0 });
+    if (req.method === 'PUT' && /^\/cuentas\/[^/]+\/productos\/[^/]+$/.test(path)) {
+      const bad = motorRejects(PRODUCT, body);
+      return bad ? err(res, 400, 'invalid', bad) : send(res, 200, { ok: true, refs: 0 });
+    }
     if (req.method === 'DELETE' && /^\/cuentas\/[^/]+\/productos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
     if (req.method === 'POST' && /\/fotos$/.test(path)) return send(res, 200, { name: `${String(++fake.photoN).padStart(2, '0')}-foto.jpg`, refs: fake.photoN });
     if (req.method === 'DELETE' && /\/fotos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
@@ -81,6 +137,10 @@ const server = http.createServer((req, res) => {
     if (req.method === 'POST' && /\/recorte\/aprobar$/.test(path)) {
       fake.cutout = { ...fake.cutout, status: body?.foto ? 'review' : body?.aprobar ? 'approved' : 'rejected', hero_ref: body?.foto ?? fake.cutout.hero_ref };
       return send(res, 200, fake.cutout);
+    }
+    if ((req.method === 'POST' && path === '/estimar') || (req.method === 'POST' && path === '/trabajos')) {
+      const bad = optionsRejected(body?.options);
+      if (bad) return err(res, 400, 'invalid', bad);
     }
     if (req.method === 'POST' && path === '/estimar') return send(res, 200, fake.estimate);
     if (req.method === 'POST' && path === '/trabajos') {
