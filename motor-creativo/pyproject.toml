@@ -18,6 +18,7 @@ fiel = [                          # modo fiel: recorte exacto del producto + arc
     "rembg>=2.0.50",
     "onnxruntime>=1.17",
     "pytoshop>=1.2",               # PSD con capas
+    "six>=1.16",                   # pytoshop lo importa sin declararlo
 ]
 app = [                           # app web local: python -m vidios app
     "fastapi>=0.110",
