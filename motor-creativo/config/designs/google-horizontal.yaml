@@ -1,0 +1,20 @@
+# Google Display / Demand Gen / Performance Max horizontal 1.91:1, 1200x628. Contenido en el 80% central
+# (ads.safe_zones.google). Ojo: Google no acepta texto ni logos encima de la imagen en Display/Demand Gen; esta versión
+# con texto es para Performance Max, y el paquete también saca la versión limpia (<formato>-limpia) sin texto.
+label: Google horizontal 1.91:1
+group: Anuncios
+size: [1200, 628]
+safe_zone: google
+cta_detail: none
+background:
+  aspect_ratio: "16:9"
+  product_box: [0.55, 0.12, 0.35, 0.76]
+  layout: >-
+    the {noun} placed in the right third of the frame, the left half of the image is clean, dark, empty negative
+    space with no objects
+scrim: {side: left, size: 0.62, opacity: 0.6}
+elements:
+  - {kind: logo,     box: [0.1, 0.11, 0.2, 0.1],   align: left}
+  - {kind: title,    box: [0.1, 0.26, 0.42, 0.3],  size: 0.1,  align: left, color: text, weight: bold}
+  - {kind: price,    box: [0.1, 0.59, 0.42, 0.1],  size: 0.06, align: left, color: text, weight: bold}
+  - {kind: cta,      box: [0.1, 0.74, 0.36, 0.12], size: 0.045, align: left, weight: bold}

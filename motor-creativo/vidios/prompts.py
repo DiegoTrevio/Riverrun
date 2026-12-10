@@ -1,0 +1,506 @@
+"""Turns (vehicle + style + shot + project overrides) into a director-style prompt and a model payload.
+
+Prompt order follows what video models obey best:
+  references -> subject -> action -> camera -> environment/light -> look -> physics -> realism -> constraints
+One action and one camera move per shot.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .config import Project
+
+
+def _clean(text: str | None) -> str:
+    return " ".join(str(text or "").split())
+
+
+class _Keep(dict):
+    def __missing__(self, key):  # leave unknown {placeholders} untouched
+        return "{" + key + "}"
+
+
+def fill(text: str, project: Project | None) -> str:
+    """Replace {noun}, {interaction}, {label}… in shot/style text with the subject profile's values."""
+    if not project or "{" not in text:
+        return text
+    values = _Keep({k: _clean(v) for k, v in project.vehicle.items() if isinstance(v, (str, int, float))})
+    try:
+        return text.format_map(values)
+    except (ValueError, IndexError):
+        return text
+
+
+def pick_for_type(value: Any, subject_type: str, category: str | None = None, project: Project | None = None) -> str:
+    """`action`/`camera` can be a string or a dict keyed by subject type, then category, then 'default'."""
+    if isinstance(value, dict):
+        value = value.get(subject_type) or (value.get(category) if category else None) or value.get("default") or ""
+    return fill(_clean(value), project)
+
+
+def pick(project: Project, value: Any) -> str:
+    return pick_for_type(value, project.subject_type, project.category, project)
+
+
+def reference_tags(project: Project, count: int, start: int = 1) -> list[str]:
+    syntax = project.settings.get("reference_syntax", "@Image{n}")
+    return [syntax.format(n=i) for i in range(start, start + count)]
+
+
+def style_value(project: Project, key: str) -> str:
+    """style[key], overridable per subject type or category via style[f'{key}_overrides']."""
+    style = project.style
+    overrides = style.get(f"{key}_overrides") or {}
+    value = overrides.get(project.subject_type) or overrides.get(project.category) or style.get(key)
+    return fill(_clean(value), project)
+
+
+def environment_for(project: Project) -> str:
+    return style_value(project, "environment")
+
+
+def noun_of(project: Project) -> str:
+    return project.vehicle.get("noun") or ("vehicle" if project.category == "vehicle" else "product")
+
+
+def subject_line(project: Project, description: str) -> str:
+    v = project.vehicle
+    noun = noun_of(project)
+    desc = _clean(description)
+    subject = f"{desc} ({noun})" if desc and noun.lower() not in desc.lower() else (desc or noun)
+    where = "opening frame" if project.model.get("input") == "image" else "reference images"
+    line = f"The hero subject is the exact {subject} shown in the {where}."
+    if v.get("rider"):
+        rider = _clean(v.get("rider_description")) or "a rider in full protective gear and a helmet"
+        line += f" It is ridden by {rider}."
+    return line
+
+
+def video_tags(project: Project, count: int) -> list[str]:
+    syntax = project.settings.get("video_reference_syntax", "@Video{n}")
+    return [syntax.format(n=i) for i in range(1, count + 1)]
+
+
+
+def look_of(style: dict) -> str:
+    """camera_look + grade as two clean sentences (never 'precision rich deep blacks')."""
+    parts = [_clean(style.get("camera_look")), _clean(style.get("grade"))]
+    parts = [x.rstrip(" .,;") for x in parts if x]
+    return ". ".join(x[:1].upper() + x[1:] for x in parts)
+
+
+def physics_for(project: Project, shot: dict | None = None, still: bool = False) -> str:
+    """Material physics always; motion physics (drift, splash, lean…) only for shots that move the subject.
+
+    Mixing motion physics into a static shot contradicts its action and is a classic source of AI artifacts
+    (a rider that appears, a splash from nowhere). Profiles without physics_motion keep their old behavior."""
+    base = _clean(project.vehicle.get("physics"))
+    motion = _clean(project.vehicle.get("physics_motion"))
+    if still or not motion:
+        return base
+    moving = (shot or {}).get("motion", project.category == "vehicle")
+    if isinstance(moving, dict):
+        moving = pick_for_type(moving, project.subject_type, project.category, project)
+    return f"{base} {motion}".strip() if moving else base
+
+def build_prompt(
+    project: Project,
+    shot: dict,
+    description: str,
+    n_refs: int,
+    has_keyframe: bool = False,
+    n_videos: int = 0,
+    video_mode: str = "motion",   # "motion" = copy camera move of a reference clip; "draft" = re-render approved draft
+    fix_hint: str = "",
+) -> str:
+    style = project.style
+    settings = project.settings
+    noun = noun_of(project)
+
+    if project.model.get("input") == "image":
+        # image-to-video: the model only sees the opening frame (the REAL product already composited in it)
+        refs = (f"Animate the provided opening frame. The {noun} in it is the real product: keep its exact shape, "
+                "proportions, colors, materials, labels and printed text in every frame; never redesign, replace "
+                "or duplicate it.")
+    elif has_keyframe:
+        kf_tag = reference_tags(project, 1)[0]
+        tags = reference_tags(project, n_refs, start=2)
+        refs = (
+            f"{kf_tag} is the opening frame and composition of this shot. "
+            f"{', '.join(tags)} show the exact {noun} from several angles; match it precisely."
+        )
+    else:
+        tags = reference_tags(project, n_refs)
+        refs = f"Use {', '.join(tags)} as the exact visual reference for the {noun}; match it precisely."
+    if n_videos:
+        vt = ", ".join(video_tags(project, n_videos))
+        if video_mode == "draft":
+            refs += (
+                f" {vt} is an approved low-resolution draft of this exact shot: keep its camera movement, timing, "
+                "composition and action, and render it at full quality with finer detail."
+            )
+        else:
+            refs += (
+                f" Match the camera movement, framing and pacing of {vt}, but do not copy its subject, people, "
+                "text or logos."
+            )
+
+    # (label, text, priority) — lower priority is dropped first if the prompt is too long for the model
+    sections: list[tuple[str, str, int]] = [
+        ("", refs, 9),
+        ("", subject_line(project, description), 9),
+        ("Action", pick(project, shot.get("action")), 9),
+        ("Camera", pick(project, shot.get("camera")), 9),
+        ("Setting", environment_for(project), 8),
+        ("Lighting", style_value(project, "light"), 7),
+        ("Look", look_of(style), 4),
+        ("Physics", physics_for(project, shot), 6),
+        ("Realism", _clean(settings.get("realism")), 5),
+    ]
+    if project.fmt.get("audio") and project.vehicle.get("sound"):
+        sections.append(("Sound", _clean(project.vehicle.get("sound")), 2))
+    extra = _clean(f"{project.data.get('extra_prompt') or ''} {shot.get('extra') or ''}")
+    if extra:
+        sections.append(("Notes", extra, 8))
+    if fix_hint:
+        sections.append(("Important fix", _clean(fix_hint), 9))
+    extra_c = _clean(project.vehicle.get("extra_constraints"))
+    extra_c = extra_c[:1].upper() + extra_c[1:]
+    constraints = fill(_clean(f"{settings.get('constraints') or ''} {extra_c}"), project)
+    sections.append(("Constraints", constraints, 8))
+
+    limit = int(project.model.get("prompt_max_chars", 4000))
+
+    def sentence(text: str) -> str:
+        return text if text.endswith((".", "!", "?")) else text + "."
+
+    def render(parts):
+        return " ".join(sentence(f"{label}: {text}" if label else text) for label, text, _ in parts if text)
+
+    parts = list(sections)
+    prompt = render(parts)
+    while len(prompt) > limit:
+        droppable = [p for p in parts if p[2] < 9]
+        if not droppable:
+            return prompt[:limit]
+        parts.remove(min(droppable, key=lambda p: p[2]))
+        prompt = render(parts)
+    return prompt
+
+
+def build_payload(
+    project: Project,
+    shot: dict,
+    prompt: str,
+    ref_urls: list[str],
+    keyframe_url: str | None = None,
+    video_urls: list[str] | None = None,
+) -> dict:
+    m = project.model
+    fields = m.get("fields") or {}
+    fmt = project.fmt
+    payload: dict[str, Any] = {"prompt": prompt}
+
+    refs = ([keyframe_url] if keyframe_url else []) + list(ref_urls)
+    refs = refs[: int(m.get("max_refs", len(refs) or 1))]
+    if refs:
+        payload[m.get("refs_field", "image_urls")] = refs
+    if video_urls and m.get("video_refs_field"):
+        payload[m["video_refs_field"]] = list(video_urls)[: int(m.get("max_video_refs", len(video_urls)))]
+    if keyframe_url and m.get("first_frame_field"):
+        payload[m["first_frame_field"]] = keyframe_url
+
+    duration = shot_duration(m, shot)
+    if fields.get("duration"):
+        payload[fields["duration"]] = duration
+    if fields.get("aspect_ratio"):
+        payload[fields["aspect_ratio"]] = fmt["aspect_ratio"]
+    if fields.get("resolution") and fmt.get("resolution"):
+        payload[fields["resolution"]] = fmt["resolution"]
+    if fields.get("audio"):
+        on = bool(fmt.get("audio", True))
+        values = m.get("audio_values")
+        payload[fields["audio"]] = (values[0] if on else values[1]) if values else on
+
+    payload.update(m.get("defaults") or {})
+    payload.update(project.data.get("model_args") or {})   # project-wide raw overrides
+    payload.update(shot.get("model_args") or {})           # per-shot raw overrides
+    return payload
+
+
+def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs: int) -> str:
+    """Still-image prompt for the optional keyframe step: the first frame of the shot."""
+    style = project.style
+    tags = reference_tags(project, n_refs)
+    return " ".join(
+        [
+            f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the {noun_of(project)}; "
+            "keep its shape, colors, materials and every detail identical.",
+            subject_line(project, description),
+            f"Moment: the first frame of this shot, {pick(project, shot.get('action'))}.",
+            f"Framing: {pick(project, shot.get('camera'))}.",
+            f"Setting: {environment_for(project)}.",
+            f"Lighting: {style_value(project, 'light')}.",
+            f"Look: {look_of(style)}.",
+            "Real photograph, no CGI, no text, no logos added, no watermark.",
+        ]
+    )
+
+
+def shot_duration(model: dict, shot: dict) -> int:
+    """The shot's duration as the model allows it: a fixed list (Hailuo 6|10) → closest value; a range → clamped."""
+    d = int(shot.get("duration", 5))
+    allowed = [int(x) for x in model.get("durations") or []]
+    if allowed:
+        return min(allowed, key=lambda a: (abs(a - d), a))
+    return max(int(model.get("min_duration", d)), min(int(model.get("max_duration", d)), d))
+
+
+def first_frame_needed(project: Project) -> bool:
+    """Image-to-video models always start from a keyframe; reference models only if keyframes are enabled."""
+    return project.model.get("input") == "image" or bool((project.settings.get("keyframes") or {}).get("enabled"))
+
+
+def keyframe_cost(project: Project) -> float:
+    kf = project.settings.get("keyframes") or {}
+    if kf.get("mode", "composite") == "composite":
+        return float(scene_model(project)[1].get("price_per_image_usd", 0))
+    return float(kf.get("price_per_image_usd", 0))
+
+
+def shot_cost(project: Project, shot: dict) -> float:
+    return shot_duration(project.model, shot) * project.price_per_second
+
+
+def estimate_cost(project: Project, takes: int | None = None, shots: list[dict] | None = None) -> float:
+    """Cost of one pass (no QC retries), including the first frames of image-to-video shots."""
+    takes = takes or project.takes
+    shots = shots if shots is not None else project.shots()
+    total = sum(shot_cost(project, s) for s in shots) * takes
+    if first_frame_needed(project):
+        total += len(shots) * keyframe_cost(project) * takes
+    return round(total, 2)
+
+
+# ============================================================================ still images
+def image_model(project: Project, key: str | None = None) -> tuple[str, dict]:
+    """Resolve the image model (project 'image_model' > settings default)."""
+    from .config import ConfigError
+
+    models = project.settings.get("image_models") or {}
+    key = key or project.data.get("image_model") or project.settings.get("default_image_model")
+    if key not in models:
+        raise ConfigError(f"Modelo de imagen '{key}' no está en settings.image_models. Opciones: {', '.join(models)}")
+    return key, models[key]
+
+
+def _with_style(project: Project, style_name: str | None) -> Project:
+    if not style_name:
+        return project
+    from dataclasses import replace
+
+    from .config import load_named
+
+    return replace(project, style=load_named("styles", style_name, project.dir))
+
+
+def build_image_prompt(
+    project: Project,
+    shot: dict,
+    description: str,
+    n_refs: int,
+    layout: str = "",
+    fix_hint: str = "",
+    model_cfg: dict | None = None,
+) -> str:
+    """Prompt for a photorealistic still: same subject/style system as the videos, photographed instead of filmed."""
+    p = _with_style(project, shot.get("style_override"))
+    noun = noun_of(p)
+    syntax = (model_cfg or {}).get("reference_syntax") or p.settings.get("reference_syntax", "@Image{n}")
+    tags = ", ".join(syntax.format(n=i) for i in range(1, n_refs + 1))
+    scene = pick(p, shot.get("scene"))
+    parts: list[tuple[str, str, int]] = [
+        ("", "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render.", 9),
+        ("", f"Use {tags} as the exact visual reference for the {noun}; reproduce it faithfully." if n_refs else "", 9),
+        ("", subject_line(p, description), 9),
+        ("Composition", pick(p, shot.get("framing")), 9),
+        ("Scene", scene, 9),
+        ("Layout", fill(_clean(layout), p), 9),
+        ("Setting", environment_for(p), 7),
+        ("Lighting", style_value(p, "light"), 7),
+        ("Look", look_of(p.style), 4),
+        ("Materials", physics_for(p, shot, still=True), 5),
+        ("Notes", _clean(f"{p.data.get('extra_prompt') or ''} {shot.get('extra') or ''}"), 8),
+        ("Important fix", _clean(fix_hint), 9),
+    ]
+    extra_c = _clean(p.vehicle.get("extra_constraints"))
+    extra_c = extra_c[:1].upper() + extra_c[1:]
+    constraints = fill(_clean(
+        f"{p.settings.get('constraints') or ''} {extra_c} The image contains no added text, letters, captions or "
+        "watermarks beyond what is printed on the real product."), p)
+    parts.append(("Constraints", constraints, 8))
+
+    limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
+
+    def render(items):
+        out = []
+        for label, text, _ in items:
+            if text:
+                s = f"{label}: {text}" if label else text
+                out.append(s if s.endswith((".", "!", "?")) else s + ".")
+        return " ".join(out)
+
+    prompt = render(parts)
+    while len(prompt) > limit:
+        droppable = [x for x in parts if x[2] < 9 and x[1]]
+        if not droppable:
+            return prompt[:limit]
+        parts.remove(min(droppable, key=lambda x: x[2]))
+        prompt = render(parts)
+    return prompt
+
+
+def build_image_payload(project: Project, model_cfg: dict, prompt: str, ref_urls: list[str],
+                        aspect_ratio: str, resolution: str | None = None) -> dict:
+    fields = model_cfg.get("fields") or {}
+    payload: dict[str, Any] = {"prompt": prompt}
+    max_refs = int(model_cfg.get("max_refs", len(ref_urls) or 1))
+    refs = list(ref_urls)[:max_refs] if max_refs > 0 else []
+    if refs:
+        payload[model_cfg.get("refs_field", "image_urls")] = refs
+    supported = model_cfg.get("aspect_ratios") or []
+    if fields.get("aspect_ratio"):
+        if supported and aspect_ratio not in supported:
+            aspect_ratio = _closest_ratio(aspect_ratio, supported)
+        payload[fields["aspect_ratio"]] = aspect_ratio
+    if fields.get("resolution"):
+        payload[fields["resolution"]] = pick_resolution(model_cfg, resolution or (project.settings.get("images") or {}).get("resolution"))
+    if fields.get("num_images"):
+        payload[fields["num_images"]] = 1
+    payload.update(model_cfg.get("defaults") or {})
+    payload.update(project.data.get("image_model_args") or {})
+    return payload
+
+
+def pick_resolution(model_cfg: dict, wanted: str | None) -> str | None:
+    """The model's own spelling of the wanted tier ("2K" → "2k"), else its default, else its best."""
+    allowed = [str(r) for r in model_cfg.get("resolutions") or []]
+    if not allowed:
+        return wanted
+    if wanted:
+        for r in allowed:
+            if r.lower() == str(wanted).lower():
+                return r
+    default = model_cfg.get("default_resolution")
+    return str(default) if default in allowed else allowed[-1]
+
+
+def validate_payload(model_key: str, model_cfg: dict, payload: dict) -> None:
+    """Check a payload against the model's documented schema BEFORE sending it (no spend, clear message).
+
+    Many Higgsfield endpoints set additionalProperties: false, so one unknown field fails the whole request."""
+    from .config import ConfigError
+
+    problems = []
+    allowed = model_cfg.get("allowed_fields")
+    if allowed:
+        extra = sorted(set(payload) - set(allowed))
+        if extra:
+            problems.append(f"campos que el modelo no acepta: {', '.join(extra)}")
+    if not str(payload.get("prompt") or "").strip():
+        problems.append("prompt vacío")
+    limit = model_cfg.get("prompt_max_chars")
+    if limit and len(str(payload.get("prompt", ""))) > int(limit):
+        problems.append(f"prompt de {len(payload['prompt'])} caracteres (máximo {limit})")
+    if model_cfg.get("input") == "image" and not payload.get(model_cfg.get("first_frame_field", "image_url")):
+        problems.append("falta el primer cuadro (modelo de imagen a video)")
+    refs = payload.get(model_cfg.get("refs_field", "image_urls")) or []
+    if len(refs) < int(model_cfg.get("min_refs", 0)):
+        problems.append(f"necesita al menos {model_cfg['min_refs']} foto(s) de referencia")
+    if model_cfg.get("max_refs") is not None and len(refs) > int(model_cfg["max_refs"]):
+        problems.append(f"{len(refs)} referencias (máximo {model_cfg['max_refs']})")
+    fields = model_cfg.get("fields") or {}
+    checks = (("aspect_ratio", "aspect_ratios"), ("resolution", "resolutions"))
+    for concept, key in checks:
+        f, opts = fields.get(concept), [str(o) for o in model_cfg.get(key) or []]
+        if f and f in payload and opts and str(payload[f]) not in opts:
+            problems.append(f"{f}={payload[f]} no es válido (opciones: {', '.join(opts)})")
+    dur_field = fields.get("duration")
+    if dur_field and dur_field in payload and model_cfg.get("durations"):
+        if int(payload[dur_field]) not in [int(x) for x in model_cfg["durations"]]:
+            problems.append(f"duración {payload[dur_field]} s no permitida (solo {model_cfg['durations']})")
+    elif dur_field and dur_field in payload:
+        lo, hi = model_cfg.get("min_duration"), model_cfg.get("max_duration")
+        if (lo is not None and payload[dur_field] < lo) or (hi is not None and payload[dur_field] > hi):
+            problems.append(f"duración {payload[dur_field]} s fuera de rango ({lo}–{hi} s)")
+    if problems:
+        raise ConfigError(f"El pedido para {model_key} ({model_cfg.get('path')}) no pasaría en Higgsfield: "
+                          + "; ".join(problems) + ". Corrígelo en config/settings.yaml (no se gastó nada).")
+
+
+def _ratio(r: str) -> float:
+    w, h = (float(x) for x in r.split(":"))
+    return w / h
+
+
+def _closest_ratio(wanted: str, options: list[str]) -> str:
+    target = _ratio(wanted)
+    return min(options, key=lambda o: abs(_ratio(o) - target))
+
+
+def scene_model(project: Project) -> tuple[str, dict]:
+    """Model for EMPTY scenes in faithful mode (text-to-image; the real product is composited afterwards)."""
+    key = project.data.get("scene_model") or project.settings.get("default_scene_model")
+    return image_model(project, key)
+
+
+def _placement_text(box: list[float] | None, anchor: str = "bottom") -> str:
+    if not box:
+        return "the center of the frame"
+    x, y, w, h = box
+    cx, bottom = round((x + w / 2) * 100), round((y + h) * 100)
+    if anchor == "center":
+        return f"an area centered at {cx}% from the left and {round((y + h / 2) * 100)}% from the top"
+    return (f"a flat surface whose front edge is at about {bottom}% of the frame height, centered at {cx}% from "
+            f"the left, with empty space above it up to {round(y * 100)}% of the height")
+
+
+def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: str = "",
+                       model_cfg: dict | None = None) -> str:
+    """Prompt for an EMPTY scene: same style/lighting as everything else, with clear room where the real product goes."""
+    p = _with_style(project, job.get("style_override"))
+    noun = noun_of(p)
+    default_empty = ("an empty pedestal or surface prepared for a product shot, nothing standing on it"
+                     if p.category == "product" else "an empty stretch of ground where a vehicle will be placed")
+    empty = pick(p, job.get("empty_scene")) or default_empty
+    parts = [
+        "Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
+        "a real camera, not CGI.",
+        f"Scene: {empty}.",
+        f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
+        f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
+        f"a {noun}.",
+        f"Composition: {pick(p, job.get('framing'))}." if job.get("framing") else "",
+        f"Layout: {fill(_clean(layout), p)}." if layout else "",
+        f"Setting: {environment_for(p)}.",
+        (f"Camera: match the product photo exactly ({_clean((job.get('view') or {}).get('camera'))}); the floor and "
+         "horizon must be seen from that same height, angle and lens so the product sits on it naturally."
+         if (job.get("view") or {}).get("camera") else ""),
+        f"Lighting: {style_value(p, 'light')}.",
+        (f"The key light must come from the same direction as on the product photo ({_clean((job.get('view') or {}).get('light'))}), "
+         "so shadows on the floor fall the same way." if (job.get("view") or {}).get("light") else ""),
+        f"Look: {look_of(p.style)}.",
+        f"Notes: {_clean(job.get('extra'))}." if job.get("extra") else "",
+        f"Edit request: {_clean(job.get('edit'))}." if job.get("edit") else "",
+        f"Important fix: {_clean(fix_hint)}." if fix_hint else "",
+        f"Constraints: no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, "
+        "no logos, no watermarks; a believable real location with natural perspective.",
+    ]
+    prompt = " ".join(x for x in parts if x)
+    limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
+    return prompt[:limit]
+
+
+def image_cost(model_cfg: dict, count: int) -> float:
+    return round(float(model_cfg.get("price_per_image_usd", 0)) * count, 4)

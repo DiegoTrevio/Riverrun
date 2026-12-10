@@ -1,0 +1,55 @@
+# Proyecto de ejemplo: muestra TODO lo que se puede personalizar.
+# Copia tus fotos a projects/ejemplo-moto/refs/ y corre:
+#   python -m vidios plan ejemplo-moto --describir
+#   python -m vidios todo ejemplo-moto
+
+name: ejemplo-moto
+
+vehicle:
+  type: moto                      # moto | carro | racer | uno tuyo en config/vehicles/
+  # Déjalo vacío para que Claude lo describa desde tus fotos, o escríbelo tú en inglés:
+  description: ""
+  references: ["refs/*"]          # fotos del vehículo (3-6, varios ángulos, buena luz)
+  rider: true                     # con piloto
+  rider_description: >-
+    a rider in a black and red leather racing suit and a matte black helmet with a dark visor
+
+style: noche-azul                 # noche-azul | atardecer-dorado | ciudad-lluvia | uno tuyo
+shotlist: comercial-5-tomas
+model: seedance-2.5-ref           # o kling-o3-ref (ver config/settings.yaml)
+
+format:
+  aspect_ratio: "9:16"            # 9:16 Reels/TikTok · 16:9 YouTube · 1:1 feed
+  # resolución y audio los decide el nivel: --calidad borrador (480p) | final (720p) | hd (1080p)
+
+# takes: 2                        # descomenta para forzar 2 variaciones por toma en todos los niveles
+#                                 # (normalmente no hace falta: el control de calidad reintenta solo lo que falla)
+
+# Texto que se agrega a todas las tomas (en inglés funciona mejor)
+extra_prompt: ""
+
+# Personaliza tomas por id (cualquier campo de config/shotlists/comercial-5-tomas.yaml)
+shots:
+  01-dron-drift:
+    duration: 6
+    extra: a thin line of orange light still glowing on the horizon
+  04-detalle-faro:
+    skip: true                    # quitar una toma
+  06-salida-final:                # agregar una toma nueva solo en este proyecto
+    name: Arrancón y se aleja
+    duration: 5
+    camera: static low-angle rear shot at ground level, the camera does not move
+    action: >-
+      the motorcycle launches away from camera, rear tire biting and spitting gravel, it shrinks into the
+      misty distance with its red tail light glowing
+
+# Parámetros crudos del modelo si quieres forzar algo (se mandan tal cual a la API)
+model_args: {}
+
+edit:
+  music: ""                       # ruta a un .mp3/.wav, p. ej. musica/beat.mp3
+  music_volume: 0.8
+  engine_volume: 0.6              # volumen del sonido de motor de cada toma
+  crossfade: 0.25                 # segundos de transición entre tomas (0 = corte seco)
+  title: ""                       # texto al inicio, p. ej. "Ducati Panigale V4"
+  outro_text: ""                  # texto al final, p. ej. "@tumarca"

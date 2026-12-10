@@ -1,0 +1,16 @@
+# Anuncio cuadrado 1080x1080 (1:1): feed de Meta (Facebook/Instagram) y anuncios responsivos de Google (súbelo
+# también como imagen cuadrada). Meta recomienda poco texto sobre la imagen: título corto + botón.
+label: Anuncio cuadrado 1:1 (Meta / Google)
+size: [1080, 1080]
+background:
+  aspect_ratio: "1:1"
+  product_box: [0.24, 0.36, 0.52, 0.5]
+  layout: >-
+    the {noun} placed in the lower-middle of the frame, the upper 32% of the image is clean, dark, empty negative
+    space with no objects, for a short headline
+scrim: {side: top, size: 0.5, opacity: 0.55}
+elements:
+  - {kind: logo,     box: [0.06, 0.05, 0.18, 0.07],  align: left}
+  - {kind: title,    box: [0.06, 0.13, 0.88, 0.16],  size: 0.08,  align: center, color: text, weight: bold}
+  - {kind: price,    box: [0.06, 0.885, 0.4, 0.07],  size: 0.05,  align: left, color: text, weight: bold}
+  - {kind: cta,      box: [0.54, 0.885, 0.4, 0.07],  size: 0.033, align: right, weight: bold}

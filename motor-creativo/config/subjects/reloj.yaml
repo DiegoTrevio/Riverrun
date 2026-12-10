@@ -1,0 +1,14 @@
+label: Reloj / joyería
+category: product
+default_shotlist: producto-5-tomas
+campaign_styles: [estudio-negro, noche-azul, atardecer-dorado, ciudad-lluvia]
+noun: watch
+physics: >-
+  Real horology macro physics: polished steel and gold show sharp specular highlights, brushed metal shows fine directional grain, the sapphire crystal reflects and refracts light.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  The seconds hand sweeps smoothly at real speed, the bracelet links articulate with real weight, highlights glide across the case as it moves.
+interaction: >-
+  a thin beam of light sweeps across the dial and case, sparkling off the polished bezel while fine mist
+  drifts behind the watch
+sound: precise mechanical ticking, soft metallic shimmer, deep bass pulse
+extra_constraints: keep the exact case shape, dial layout, indices, hands, logo, bezel and bracelet; the time shown stays consistent; no extra hands.

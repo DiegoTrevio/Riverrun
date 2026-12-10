@@ -51,8 +51,12 @@ case "$*" in
   *"exec -T backend node dist/cli/rekey-secrets.js"*) [[ -f FALLA_REKEY ]] && exit 1; echo "Secretos re-cifrados: 2" ;;
   *"backup sh -c"*) echo "/backups/riverrun-20261010-120000.tar.enc" ;;
   *"images -q backend"*) echo "sha256:abc123" ;;
+  # Motor creativo: corre si existe MOTOR_RUNNING; su salud de Docker es MOTOR_HEALTH (healthy si no existe).
+  *"images -q motor"*) echo "sha256:motor1" ;;
+  "compose ps -q motor") [[ -f MOTOR_RUNNING ]] && echo "motor-contenedor" ;;
+  "inspect --format {{if .State.Health}}"*"motor-contenedor") cat MOTOR_HEALTH 2>/dev/null || echo healthy ;;
   "compose config evolution") printf 'services:\n  evolution:\n    image: %s\n  redis:\n    image: redis:7-alpine\n' "$(target)" ;;
-  *"config --images"*) echo "plataforma-backend"; cat PG_IMAGE 2>/dev/null || echo "postgres:16-alpine" ;;
+  *"config --images"*) echo "plataforma-backend"; echo "plataforma-motor"; cat PG_IMAGE 2>/dev/null || echo "postgres:16-alpine" ;;
   "compose ps -q evolution") [[ -f EVO_RUNNING ]] && echo "evo-contenedor" ;;
   "inspect --format {{.Config.Image}} evo-contenedor") cat EVO_RUNNING ;;
   "inspect --format {{.Image}} evo-contenedor") echo "id-$(cat EVO_RUNNING)" ;;
@@ -98,7 +102,7 @@ git init -q --bare "$work/origin.git"
 git clone -q "$work/origin.git" "$work/app" 2>/dev/null
 cd "$work/app"
 # Estado del docker simulado y .env: nunca entran en los commits de prueba (EVO_IMAGE sí: es "código").
-printf '%s\n' .env EVO_RUNNING EVO_MIG EVO_PLAN_RC EVO_VERIFY_RC PULLED MIGRA_AL_ARRANCAR CONFIG_MALA PULL_FALLA FALLA_RESPALDO FALLA_PREVIA SIN_FUNCIONAL CONFIG_NO_CORRE HEALTH_N FALLA_TARDIA FALLA_SOSTENIDA REKEY_IN FALLA_REKEY ROLES_IN FALLA_ROLES CI_RESPUESTA CI_CODIGO PG_DIGESTS > .gitignore
+printf '%s\n' .env EVO_RUNNING EVO_MIG EVO_PLAN_RC EVO_VERIFY_RC PULLED MIGRA_AL_ARRANCAR CONFIG_MALA PULL_FALLA FALLA_RESPALDO FALLA_PREVIA SIN_FUNCIONAL CONFIG_NO_CORRE HEALTH_N FALLA_TARDIA FALLA_SOSTENIDA REKEY_IN FALLA_REKEY ROLES_IN FALLA_ROLES CI_RESPUESTA CI_CODIGO PG_DIGESTS MOTOR_RUNNING MOTOR_HEALTH > .gitignore
 cp "$here/riverrun" . && mkdir -p docker && cp "$here/docker/db-roles.sql" docker/ && echo "v1" > VERSION && git add -A && git commit -qm "v1" && git push -q origin HEAD:main 2>/dev/null
 git branch -q --set-upstream-to=origin/main 2>/dev/null || git branch -q -u origin/main
 # Publica una versión nueva en el "origin" y deja la copia local donde estaba. $3 = imagen de Evolution del código nuevo.
@@ -774,5 +778,46 @@ if [[ "$(id -u)" != 0 ]]; then
 fi
 mv .env.harden .env
 ./riverrun help | grep -q "harden" || { echo "ERROR: la ayuda no menciona harden"; exit 1; }
+
+echo "== motor creativo: opcional; se activa solo con llaves de Higgsfield, que nunca se imprimen"
+mo="$work/motor"; mkdir -p "$mo"; cp "$here/riverrun" "$here/.env.example" "$mo/"
+mget() { sed -n "s/^$1=//p" "$mo/.env" | tail -n 1; }
+(cd "$mo" && env -u HF_API_KEY_ID -u HF_API_KEY_SECRET -u ANTHROPIC_API_KEY RIVERRUN_DOMAIN=bot.ejemplo.com RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx \
+  ./riverrun install --non-interactive --no-start > "$work/out" 2>&1) || { cat "$work/out"; echo "ERROR: install sin motor falló"; exit 1; }
+[[ "$(mget COMPOSE_PROFILES)" == "https" && -z "$(mget MOTOR_TOKEN)" ]] \
+  || { cat "$mo/.env"; echo "ERROR: sin llaves el motor debía quedar apagado (y sin token: el backend apaga el módulo)"; exit 1; }
+rm -f "$mo/.env"
+(cd "$mo" && HF_API_KEY_ID=prueba-hf-id HF_API_KEY_SECRET=prueba-hf-secreto ANTHROPIC_API_KEY=prueba-anthropic RIVERRUN_DOMAIN=bot.ejemplo.com \
+  RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx ./riverrun install --non-interactive --no-start > "$work/out" 2>&1) || { cat "$work/out"; echo "ERROR: install con motor falló"; exit 1; }
+[[ "$(mget COMPOSE_PROFILES)" == "https,motor" && "$(mget MOTOR_TOKEN)" =~ ^[0-9a-f]{64}$ && "$(mget HF_API_KEY_SECRET)" == prueba-hf-secreto ]] \
+  || { cat "$mo/.env"; echo "ERROR: con llaves el motor debía quedar activo"; exit 1; }
+! grep -qE "prueba-hf-secreto|prueba-anthropic|$(mget MOTOR_TOKEN)" "$work/out" || { cat "$work/out"; echo "ERROR: install imprimió una llave del motor"; exit 1; }
+# Cambiar el dominio (o quitarlo) no apaga el motor, ni el motor apaga HTTPS.
+(cd "$mo" && ./riverrun domain otra.ejemplo.com --no-restart > /dev/null 2>&1)
+[[ "$(mget COMPOSE_PROFILES)" == "https,motor" ]] || { cat "$mo/.env"; echo "ERROR: domain borró el perfil del motor"; exit 1; }
+(cd "$mo" && RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx RIVERRUN_DOMAIN=localhost ./riverrun install --non-interactive --no-start > /dev/null 2>&1)
+[[ "$(mget COMPOSE_PROFILES)" == "motor" ]] || { cat "$mo/.env"; echo "ERROR: quitar el dominio debía dejar solo el motor"; exit 1; }
+# Apagado a propósito: reinstalar con las llaves que ya están en .env lo respeta.
+sed -i 's/^MOTOR_TOKEN=.*/MOTOR_TOKEN=/; s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' "$mo/.env"
+(cd "$mo" && env -u HF_API_KEY_ID -u HF_API_KEY_SECRET RIVERRUN_ADMIN_EMAIL=dueno@ejemplo.mx ./riverrun install --non-interactive --no-start > "$work/out" 2>&1)
+[[ -z "$(mget MOTOR_TOKEN)" && "$(mget COMPOSE_PROFILES)" != *motor* ]] && grep -q "desactivado a propósito" "$work/out" \
+  || { cat "$work/out"; echo "ERROR: reinstalar volvió a encender un motor apagado a propósito"; exit 1; }
+(cd "$mo" && ./riverrun motor estado > "$work/out" 2>&1) && grep -q "Desactivado" "$work/out" || { cat "$work/out"; echo "ERROR: motor estado"; exit 1; }
+set +e; (cd "$mo" && ./riverrun logs motor > "$work/out" 2>&1); rc=$?; set -e
+[[ "$rc" != 0 ]] && grep -q "desactivado" "$work/out" || { cat "$work/out"; echo "ERROR: logs motor con el motor apagado"; exit 1; }
+
+echo "== motor creativo en update: se construye con lo demás y vuelve atrás junto con el backend"
+printf 'COMPOSE_PROFILES=motor\n' >> .env; touch MOTOR_RUNNING; rm -f MOTOR_HEALTH
+newcommit v-motor-1; : > "$LOG"
+./riverrun update > "$work/out" 2>&1 || { cat "$work/out"; echo "ERROR: update con motor falló"; exit 1; }
+[[ "$(cat VERSION)" == v-motor-1 ]] && grep -q "compose build --pull backend backup motor" "$LOG" && grep -q "docker tag sha256:motor1 riverrun-motor:previous" "$LOG" \
+  || { cat "$LOG"; echo "ERROR: update no construyó ni guardó la imagen del motor"; exit 1; }
+grep -q '^MOTOR_TOKEN=.\{64\}' .env || { echo "ERROR: update no generó MOTOR_TOKEN con el motor activo"; exit 1; }
+echo unhealthy > MOTOR_HEALTH; newcommit v-motor-2; : > "$LOG"
+set +e; ./riverrun update > "$work/out" 2>&1; rc=$?; set -e
+[[ "$rc" != 0 && "$(cat VERSION)" == v-motor-1 ]] && grep -q "no quedó sano" "$work/out" && grep -q "docker tag riverrun-motor:previous plataforma-motor" "$LOG" \
+  && grep -q "up -d --no-build --no-deps motor" "$LOG" || { cat "$work/out"; cat "$LOG"; echo "ERROR: un motor enfermo debía revertir la actualización"; exit 1; }
+rm -f MOTOR_RUNNING MOTOR_HEALTH; sed -i '/^COMPOSE_PROFILES=motor$/d; /^MOTOR_TOKEN=/d' .env
+no_session_loss
 
 echo "OK: el flujo de actualización funciona"

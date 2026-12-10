@@ -1,0 +1,14 @@
+label: Bebida / botella / lata
+category: product
+default_shotlist: producto-5-tomas
+campaign_styles: [noche-azul, estudio-negro, atardecer-dorado, ciudad-lluvia]
+noun: bottle
+physics: >-
+  Real beverage photography physics: cold condensation droplets bead on the surface, the liquid inside refracts and glows with backlight, glass and aluminum show crisp reflections.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  Condensation droplets slowly run down the surface, splashes follow real fluid dynamics with individual droplets frozen in slow motion.
+interaction: >-
+  a splash of ice-cold water crashes around the bottle in slow motion, droplets and ice shards flying
+  outward and catching the light
+sound: cold liquid splash, ice clinking, fizz, deep bass hit
+extra_constraints: keep the exact container shape, cap, label design, text and colors; the label stays legible and undistorted.

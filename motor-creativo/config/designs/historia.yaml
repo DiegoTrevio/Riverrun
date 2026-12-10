@@ -1,0 +1,16 @@
+# Historia / Reel cover 1080x1920 (9:16). Deja libres arriba ~12% y abajo ~18% (zonas de la interfaz de IG/TikTok).
+label: Historia 9:16
+size: [1080, 1920]
+background:
+  aspect_ratio: "9:16"
+  product_box: [0.2, 0.4, 0.6, 0.31]      # modo fiel: tu producto real entre 40% y 71% de la altura
+  layout: >-
+    the {noun} placed in the middle of the frame between 40% and 70% of the height, the top third of the image is
+    clean, dark, empty negative space with no objects, for a headline, and the bottom quarter is a calm dark surface
+scrim: {side: top, size: 0.5, opacity: 0.6}
+elements:
+  - {kind: logo,     box: [0.08, 0.13, 0.2, 0.05],  align: left}
+  - {kind: title,    box: [0.08, 0.19, 0.84, 0.13], size: 0.058, align: left, color: text, weight: bold}
+  - {kind: subtitle, box: [0.08, 0.325, 0.8, 0.06], size: 0.026, align: left, color: muted}
+  - {kind: price,    box: [0.08, 0.745, 0.84, 0.05], size: 0.036, align: center, color: text, weight: bold}
+  - {kind: cta,      box: [0.2, 0.805, 0.6, 0.055],  size: 0.025, align: center, weight: bold}

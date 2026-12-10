@@ -1,0 +1,229 @@
+"""Request bodies and per-kind job options of the motor service (pydantic, strict: unknown fields are rejected)."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from typing import Literal, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial")
+Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial"]
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")          # template / shot / image ids of the engine
+IDEM_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+Short = Field(default="", max_length=200)
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+def canonical_uuid(value: str, field: str = "id") -> str:
+    """Canonical lowercase UUID or ValueError naming the field (paths are built from it: never trust the client)."""
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError(f"{field} debe ser un UUID") from exc
+
+
+def _ids(values: Optional[list[str]], what: str) -> Optional[list[str]]:
+    if values is None:
+        return None
+    for v in values:
+        if not ID_RE.fullmatch(v):
+            raise ValueError(f"{what} no válido: {v[:40]!r}")
+    return values
+
+
+# ----------------------------------------------------------------------------- brand
+class Colors(Strict):
+    primary: str = ""
+    on_primary: str = ""
+    accent: str = ""
+    on_accent: str = ""
+    text: str = ""
+    muted: str = ""
+
+    @field_validator("*")
+    @classmethod
+    def _hex(cls, v: str) -> str:
+        if v and not HEX_RE.fullmatch(v):
+            raise ValueError("los colores van en formato #RRGGBB")
+        return v.upper() if v else v
+
+
+class Voice(Strict):
+    tone: list[str] = Field(default_factory=list, max_length=12)
+    words_use: list[str] = Field(default_factory=list, max_length=30)
+    words_avoid: list[str] = Field(default_factory=list, max_length=30)
+    formality: str = Field(default="", max_length=40)
+    examples: list[str] = Field(default_factory=list, max_length=10)
+
+
+class Audience(Strict):
+    who: str = Field(default="", max_length=500)
+    pains: list[str] = Field(default_factory=list, max_length=12)
+    motives: list[str] = Field(default_factory=list, max_length=12)
+    objections: list[str] = Field(default_factory=list, max_length=12)
+
+
+class Offer(Strict):
+    value_props: list[str] = Field(default_factory=list, max_length=12)
+    guarantees: list[str] = Field(default_factory=list, max_length=12)
+    shipping: str = Field(default="", max_length=300)
+
+
+class Contact(Strict):
+    whatsapp: str = Field(default="", max_length=40)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=200)
+    address: str = Field(default="", max_length=300)
+    hours: str = Field(default="", max_length=200)
+    website: str = Field(default="", max_length=300)
+    socials: dict[str, str] = Field(default_factory=dict, max_length=12)
+
+
+class BrandBody(Strict):
+    name: str = Short
+    description: str = Field(default="", max_length=2000)
+    website: str = Field(default="", max_length=300)
+    logo: Optional[str] = Field(default=None, max_length=120)
+    colors: Colors = Field(default_factory=Colors)
+    fonts: Union[list[str], dict[str, str]] = Field(default_factory=list)
+    voice: Voice = Field(default_factory=Voice)
+    audience: Audience = Field(default_factory=Audience)
+    offer: Offer = Field(default_factory=Offer)
+    contact: Contact = Field(default_factory=Contact)
+
+    @field_validator("fonts")
+    @classmethod
+    def _fonts(cls, v):
+        names = list(v.values()) if isinstance(v, dict) else list(v)
+        if len(names) > 8 or any(len(str(n)) > 80 for n in names):
+            raise ValueError("máximo 8 fuentes de hasta 80 caracteres")
+        return v
+
+
+# ----------------------------------------------------------------------------- product
+class ProductCopy(Strict):
+    title: str = Short
+    subtitle: str = Short
+    cta: str = Field(default="", max_length=80)
+
+
+class Spec(Strict):
+    label: str = Field(default="", max_length=40)
+    value: str = Field(max_length=60)
+
+
+class ProductBody(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    title: str = Short
+    description: str = Field(default="", max_length=5000)
+    price: str = Field(default="", max_length=60)
+    price_before: str = Field(default="", max_length=60)
+    subject_type: str = Field(default="", max_length=40)
+    copy_: ProductCopy = Field(default_factory=ProductCopy, alias="copy")
+    specs: list[Union[Spec, str]] = Field(default_factory=list, max_length=8)
+    variants: int = Field(default=1, ge=1, le=10)
+
+
+class CutoutDecision(Strict):
+    aprobar: bool = True
+    foto: Optional[str] = Field(default=None, max_length=120)
+
+
+# ----------------------------------------------------------------------------- jobs
+class MarcaOpts(Strict):
+    url: str = Field(min_length=4, max_length=500)
+
+
+class RecorteOpts(Strict):
+    forzar: bool = False
+
+
+class ImagenesOpts(Strict):
+    solo: Optional[list[str]] = Field(default=None, max_length=20)
+
+    @field_validator("solo")
+    @classmethod
+    def _check_solo(cls, v):
+        return _ids(v, "imagen")
+
+
+class DisenosOpts(Strict):
+    plantillas: Optional[list[str]] = Field(default=None, max_length=30)
+    sin_generar: bool = False
+
+    @field_validator("plantillas")
+    @classmethod
+    def _check_plantillas(cls, v):
+        return _ids(v, "plantilla")
+
+
+class AnunciosOpts(Strict):
+    plataformas: Optional[list[str]] = Field(default=None, max_length=5)
+    objetivo: Optional[str] = Field(default=None, max_length=30)
+    variantes: Optional[int] = Field(default=None, ge=1, le=20)
+    sin_generar: bool = False
+
+    @field_validator("plataformas")
+    @classmethod
+    def _check_plataformas(cls, v):
+        return _ids(v, "plataforma")
+
+
+class VideoAnuncioOpts(Strict):
+    objetivo: Optional[str] = Field(default=None, max_length=30)
+    duracion: Optional[float] = None
+
+
+class ComercialOpts(Strict):
+    calidad: str = Field(default="borrador", max_length=20)
+    tomas: Optional[list[str]] = Field(default=None, max_length=20)
+
+    @field_validator("tomas")
+    @classmethod
+    def _check_tomas(cls, v):
+        return _ids(v, "toma")
+
+
+OPTIONS = {"marca": MarcaOpts, "recorte": RecorteOpts, "imagenes": ImagenesOpts, "disenos": DisenosOpts,
+           "anuncios": AnunciosOpts, "video_anuncio": VideoAnuncioOpts, "comercial": ComercialOpts}
+
+
+class EstimateBody(Strict):
+    account_id: str
+    product_id: Optional[str] = None
+    kind: Kind
+    options: dict = Field(default_factory=dict)
+
+    @field_validator("account_id")
+    @classmethod
+    def _acc(cls, v: str) -> str:
+        return canonical_uuid(v, "account_id")
+
+    @field_validator("product_id")
+    @classmethod
+    def _prod(cls, v: Optional[str]) -> Optional[str]:
+        return canonical_uuid(v, "product_id") if v else None
+
+
+class JobBody(EstimateBody):
+    budget_usd: float = Field(default=0.0, ge=0)
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _idem(cls, v: Optional[str]) -> Optional[str]:
+        if v and not IDEM_RE.fullmatch(v):
+            raise ValueError("idempotency_key solo admite letras, números y . _ : -")
+        return v or None
+
+
+def parse_options(kind: str, options: dict):
+    return OPTIONS[kind].model_validate(options or {})

@@ -1,0 +1,45 @@
+[project]
+name = "vidios"
+version = "0.1.0"
+description = "Comerciales, fotos y diseños ultra realistas de cualquier producto o vehículo con la API de Higgsfield"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "pillow>=10",          # convertir/redimensionar fotos de referencia
+    "pillow-heif>=0.16",   # fotos HEIC del iPhone
+]
+
+[project.optional-dependencies]
+director = ["anthropic>=0.40"]   # director (descripción del vehículo) + control de calidad automático
+fiel = [                          # modo fiel: recorte exacto del producto + archivos editables
+    "rembg>=2.0.50",
+    "onnxruntime>=1.17",
+    "pytoshop>=1.2",               # PSD con capas
+    "six>=1.16",                   # pytoshop lo importa sin declararlo
+]
+app = [                           # app web local: python -m vidios app
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "python-multipart>=0.0.9",
+]
+dev = ["pytest>=8", "fastapi>=0.110", "python-multipart>=0.0.9"]
+
+[project.scripts]
+vidios = "vidios.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["vidios"]
+
+[tool.setuptools.package-data]
+vidios = ["web/*.html", "fonts/*.ttf", "fonts/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

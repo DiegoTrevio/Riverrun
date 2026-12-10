@@ -10,6 +10,7 @@
 #   ./riverrun backup      respaldo inmediato (corre solo cada noche)
 #   ./riverrun restore [archivo|latest]   restaura un respaldo (en un servidor nuevo: pasa la ruta del archivo)
 #   ./riverrun semantic    activa la búsqueda semántica (pgvector) para catálogos grandes
+#   ./riverrun motor [activar|desactivar|estado]   motor creativo opcional (fotos, anuncios y videos con Higgsfield)
 #   ./riverrun logs [servicio]            registros en vivo
 #   ./riverrun restart     aplica cambios hechos a .env
 #   ./riverrun rotate-secret   cambia SESSION_SECRET (respaldo antes, confirmación, consecuencias avisadas)
@@ -29,6 +30,7 @@
 #   --non-interactive  --no-start
 #   --nip-io | --sslip-io   sin dominio propio: usa <IP-del-servidor>.nip.io (o sslip.io) con HTTPS, para probar
 #   RIVERRUN_DOMAIN (o nip.io / sslip.io)  RIVERRUN_PUBLIC_IP (si no se detecta sola)  RIVERRUN_ADMIN_EMAIL  RIVERRUN_ADMIN_PASSWORD  OPENROUTER_API_KEY  SMTP_URL
+#   HF_API_KEY_ID  HF_API_KEY_SECRET  ANTHROPIC_API_KEY   (motor creativo: con las dos de Higgsfield se activa)
 set -Eeuo pipefail
 
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -61,6 +63,30 @@ ask() { # prompt default → respuesta
     read -r -p "$prompt${def:+ [$def]}: " ans || true
   fi
   printf '%s' "${ans:-$def}"
+}
+ask_secret() { # prompt → respuesta sin eco en la pantalla (llaves)
+  local ans=""
+  if [[ "${INTERACTIVE:-1}" == "1" ]]; then
+    read -r -s -p "$1: " ans || true
+    printf '\n' >&2
+  fi
+  printf '%s' "$ans"
+}
+
+# Perfiles de Compose en COMPOSE_PROFILES (separados por comas): https (Caddy) y motor (motor creativo) son
+# independientes; cambiar uno nunca borra el otro.
+profile_has() { [[ ",$(env_get COMPOSE_PROFILES)," == *",$1,"* ]]; }
+profile_add() {
+  profile_has "$1" && return 0
+  local cur; cur="$(env_get COMPOSE_PROFILES)"
+  env_set COMPOSE_PROFILES "${cur:+$cur,}$1"
+}
+profile_del() {
+  local cur out="" p arr=()
+  cur="$(env_get COMPOSE_PROFILES)"
+  IFS=',' read -r -a arr <<< "$cur"
+  for p in "${arr[@]}"; do [[ -n "$p" && "$p" != "$1" ]] && out="${out:+$out,}$p"; done
+  env_set COMPOSE_PROFILES "$out"
 }
 
 app_url() {
@@ -323,11 +349,136 @@ restore_backend_image() { # vuelve a etiquetar la imagen anterior del backend co
   return 0
 }
 
-# Se detiene antes de aplicar nada: vuelve el código (y la imagen del backend ya construida) a como estaban.
+restore_motor_image() { # lo mismo para el motor creativo (solo si estaba activo al empezar)
+  [[ -n "${PREV_MOTOR:-}" ]] || return 0
+  local img; img="$(dc config --images 2>/dev/null | grep -i motor | head -n 1)"
+  [[ -n "$img" ]] && docker tag riverrun-motor:previous "$img"
+  return 0
+}
+
+# Se detiene antes de aplicar nada: vuelve el código (y las imágenes ya construidas) a como estaban.
 abort_update() {
   git reset -q --hard "$OLD_HEAD"
   restore_backend_image
+  restore_motor_image
   die "$1"
+}
+
+# ------------------------------------------------------------------ motor creativo (opcional)
+# Servicio «motor» del compose (perfil motor): fotos, diseños, anuncios y videos con Higgsfield. Activo = «motor» en
+# COMPOSE_PROFILES (lo arranca Compose) y MOTOR_TOKEN definido (el backend ofrece el módulo solo con token; el motor no
+# arranca sin él). Las llaves de Higgsfield y Anthropic solo van al contenedor del motor; aquí nunca se muestran.
+# Contrato: docs/motor-creativo.md.
+motor_enabled() { profile_has motor; }
+
+ensure_motor_token() {
+  [[ -n "$(env_get MOTOR_TOKEN)" ]] && return 0
+  env_set MOTOR_TOKEN "$(rand 32)"
+  ok "Token del motor creativo generado (MOTOR_TOKEN en .env; no se muestra)"
+}
+motor_enable_env()  { ensure_motor_token; profile_add motor; }
+# Sin token el backend apaga el módulo; al volver a activar se genera otro (los dos lados se reinician juntos).
+motor_disable_env() { profile_del motor; env_set MOTOR_TOKEN ""; }
+
+# Salud del contenedor según Docker (healthy, starting, unhealthy…); vacío si no corre.
+motor_container_health() {
+  local c; c="$(dc ps -q motor 2>/dev/null | head -n 1 || true)"
+  [[ -n "$c" ]] || return 0
+  docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null || echo "?"
+}
+# GET /salud desde dentro del contenedor (con su propio MOTOR_TOKEN). Solo trae booleanos y contadores, nunca llaves.
+motor_health_json() {
+  dc exec -T motor python -c "import os,sys,urllib.request as u; t=os.environ.get('MOTOR_TOKEN',''); r=u.Request('http://127.0.0.1:8790/salud', headers={'Authorization':'Bearer '+t} if t else {}); sys.stdout.write(u.urlopen(r, timeout=5).read().decode())" 2>/dev/null || true
+}
+json_field() { printf '%s' "$1" | grep -oE "\"$2\": *[^,}]*" | head -n 1 | sed -E 's/^[^:]*: *//; s/"//g'; }
+yes_no() { [[ "$1" == true ]] && echo "sí" || echo "no"; }
+
+# Espera a que Docker vea sano al motor. 0 si no está activo (no hay nada que esperar).
+motor_wait_healthy() {
+  motor_enabled || return 0
+  local limit="${RIVERRUN_WAIT_SECONDS:-${1:-120}}" poll="${RIVERRUN_POLL:-3}" i=0 h=""
+  while (( i < limit )); do
+    h="$(motor_container_health)"
+    [[ "$h" == healthy ]] && return 0
+    sleep "$poll"; i=$((i + poll))
+  done
+  warn "El motor creativo no quedó sano (${h:-no corre}). Detalle: ./riverrun logs motor"
+  return 1
+}
+
+motor_status() {
+  say; say "${B}Motor creativo${N}"
+  if ! motor_enabled; then
+    say "  Desactivado (opcional). Para activarlo: ./riverrun motor activar"
+    [[ -n "$(env_get MOTOR_TOKEN)" ]] && warn "Hay MOTOR_TOKEN pero «motor» no está en COMPOSE_PROFILES: el panel ofrecería el módulo sin servicio. Corrige con ./riverrun motor activar o desactivar."
+    return 0
+  fi
+  local h j
+  h="$(motor_container_health)"
+  case "$h" in
+    healthy) ok "Sano" ;;
+    starting) warn "Arrancando (la primera vez tarda un poco más)" ;;
+    "") warn "Activado pero no está corriendo: ./riverrun restart (detalle: ./riverrun logs motor)"; return 0 ;;
+    *) warn "No sano ($h): ./riverrun logs motor" ;;
+  esac
+  j="$(motor_health_json)"
+  if [[ "$j" != *'"ok"'* ]]; then warn "No respondió a /salud"; return 0; fi
+  say "  Versión:  $(json_field "$j" version)"
+  say "  Trabajos: $(json_field "$j" running) corriendo, $(json_field "$j" queued) en cola (a la vez: $(json_field "$j" workers))"
+  say "  Llaves:   Higgsfield $(yes_no "$(json_field "$j" higgsfield)") · Anthropic $(yes_no "$(json_field "$j" claude)")"
+  say "  Herramientas: ffmpeg $(yes_no "$(json_field "$j" ffmpeg)") · recorte (rembg) $(yes_no "$(json_field "$j" rembg)")"
+  [[ "$(json_field "$j" higgsfield)" == true ]] || warn "Faltan las llaves de Higgsfield: ningún trabajo con costo puede correr (./riverrun motor activar)."
+  say "  Saldo y gasto en Higgsfield: en tu cuenta de Higgsfield (no se consulta desde aquí)."
+}
+
+motor_activate() {
+  [[ -f "$ENV_FILE" ]] || die "No hay .env: primero ./riverrun install"
+  INTERACTIVE=1; [[ -t 0 ]] || INTERACTIVE=0
+  local id sec an
+  id="${HF_API_KEY_ID:-$(env_get HF_API_KEY_ID)}"; sec="${HF_API_KEY_SECRET:-$(env_get HF_API_KEY_SECRET)}"; an="${ANTHROPIC_API_KEY:-$(env_get ANTHROPIC_API_KEY)}"
+  if [[ "$INTERACTIVE" == "1" ]]; then
+    [[ -n "$id" && -n "$sec" ]] || say "Llaves de la API de Higgsfield (en tu cuenta de Higgsfield, sección API). No se muestran al escribirlas."
+    [[ -n "$id" ]] || id="$(ask_secret 'HF_API_KEY_ID')"
+    [[ -n "$sec" ]] || sec="$(ask_secret 'HF_API_KEY_SECRET')"
+    [[ -n "$an" ]] || an="$(ask_secret 'ANTHROPIC_API_KEY (recomendada; Enter para omitir)')"
+  fi
+  [[ -n "$id" && -n "$sec" ]] || die "Faltan las llaves de Higgsfield (HF_API_KEY_ID y HF_API_KEY_SECRET): escríbelas aquí o ponlas en .env. No se cambió nada."
+  need_docker || die "Docker no está disponible"
+  export APP_VERSION; APP_VERSION="$(version)"
+  say "Construyendo el motor creativo (la primera vez tarda varios minutos: dependencias y modelo de recorte)…"
+  # Se construye antes de tocar .env: si falla, todo queda como estaba.
+  dc --profile motor build motor || die "No se pudo construir el motor (arriba el error). No se cambió nada."
+  env_set HF_API_KEY_ID "$id"; env_set HF_API_KEY_SECRET "$sec"
+  [[ -n "$an" ]] && env_set ANTHROPIC_API_KEY "$an"
+  motor_enable_env
+  # El backend se recrea para recibir MOTOR_TOKEN (las respuestas en curso terminan antes).
+  dc up -d motor backend
+  wait_healthy 180 || die "El backend no respondió después de activar el motor: ./riverrun logs backend"
+  motor_wait_healthy 180 || die "El motor creativo no arrancó sano. Revisa ./riverrun logs motor (para apagarlo: ./riverrun motor desactivar)."
+  ok "Motor creativo activo (llaves guardadas en .env, solo en el entorno del motor)"
+  [[ -n "$(env_get ANTHROPIC_API_KEY)" ]] || warn "Sin ANTHROPIC_API_KEY el motor no revisa la calidad ni escribe textos de anuncios por su cuenta."
+}
+
+motor_deactivate() {
+  [[ -f "$ENV_FILE" ]] || die "No hay .env: primero ./riverrun install"
+  need_docker || die "Docker no está disponible"
+  motor_disable_env
+  dc --profile motor stop motor >/dev/null 2>&1 || true
+  dc --profile motor rm -f motor >/dev/null 2>&1 || true
+  export APP_VERSION; APP_VERSION="$(version)"
+  dc up -d backend
+  wait_healthy 180 || die "El backend no respondió: ./riverrun logs backend"
+  ok "Motor creativo desactivado. Sus datos (volumen motordata) se conservan y se siguen respaldando; las llaves quedan en .env."
+}
+
+cmd_motor() {
+  local action="${1:-estado}"
+  case "$action" in
+    activar) motor_activate ;;
+    desactivar) motor_deactivate ;;
+    estado) need_docker || die "Docker no está disponible"; motor_status ;;
+    *) die "Uso: ./riverrun motor activar|desactivar|estado" ;;
+  esac
 }
 
 # ------------------------------------------------------------------ install
@@ -699,10 +850,10 @@ expand_ip_domain() {
 apply_domain() {
   local domain="$1" old mail; old="$(env_get DOMAIN)"; mail="$(env_get MAIL_FROM)"
   if [[ -z "$domain" ]]; then
-    env_set SECURE_COOKIES false; env_set COMPOSE_PROFILES ""; env_set DOMAIN "localhost"; env_set PUBLIC_BASE_URL "http://127.0.0.1:3000"
+    env_set SECURE_COOKIES false; profile_del https; env_set DOMAIN "localhost"; env_set PUBLIC_BASE_URL "http://127.0.0.1:3000"
     return 0
   fi
-  env_set DOMAIN "$domain"; env_set SECURE_COOKIES true; env_set COMPOSE_PROFILES https; env_set PUBLIC_BASE_URL "https://$domain"
+  env_set DOMAIN "$domain"; env_set SECURE_COOKIES true; profile_add https; env_set PUBLIC_BASE_URL "https://$domain"
   # El remitente solo se cambia si es el de ejemplo o el del dominio anterior: uno ya verificado en Resend se respeta.
   # Con nip.io/sslip.io no se pone: nadie puede verificar esos dominios en un proveedor de correo.
   if ! is_ip_domain "$domain" && [[ -z "$mail" || "$mail" == *@tudominio.com* || ( -n "$old" && ( "$mail" == *"@$old>"* || "$mail" == *"@$old" ) ) ]]; then
@@ -738,6 +889,41 @@ cmd_domain() {
     warn "Los canales conectados con $old (Telegram, redes, webhooks) siguen avisando a esa dirección: vuelve a conectarlos en el panel."
   fi
   if (( restart )); then cmd_restart; else say "Para aplicarlo: ./riverrun restart"; fi
+}
+
+# Motor creativo en la instalación: opcional. Se activa si se dan llaves de Higgsfield (escritas aquí o en el entorno) o si
+# ya estaba activo. Llaves en .env con el motor apagado = desactivado a propósito: se respeta. Sin llaves, todo lo demás
+# se instala igual.
+install_motor() {
+  local id sec an asked=0
+  id="${HF_API_KEY_ID:-$(env_get HF_API_KEY_ID)}"; sec="${HF_API_KEY_SECRET:-$(env_get HF_API_KEY_SECRET)}"; an="${ANTHROPIC_API_KEY:-$(env_get ANTHROPIC_API_KEY)}"
+  if [[ -z "$id" && "$NEW" == "1" && "$INTERACTIVE" == "1" ]]; then
+    say; say "Motor creativo (opcional): fotos de producto, diseños, anuncios y videos con Higgsfield."
+    say "Cada trabajo gasta saldo de tu cuenta de Higgsfield. Llaves en tu cuenta de Higgsfield (sección API); no se muestran al escribirlas."
+    say "Enter para omitirlo: se puede activar después con ./riverrun motor activar."
+    id="$(ask_secret 'HF_API_KEY_ID (Enter para omitir)')"
+    if [[ -n "$id" ]]; then
+      asked=1
+      sec="$(ask_secret 'HF_API_KEY_SECRET')"
+      [[ -n "$an" ]] || an="$(ask_secret 'ANTHROPIC_API_KEY (recomendada: revisa la calidad y escribe los textos; Enter para omitir)')"
+    fi
+  fi
+  [[ -n "${HF_API_KEY_ID:-}${HF_API_KEY_SECRET:-}" ]] && asked=1
+  [[ -n "$id" ]] && env_set HF_API_KEY_ID "$id"
+  [[ -n "$sec" ]] && env_set HF_API_KEY_SECRET "$sec"
+  [[ -n "$an" ]] && env_set ANTHROPIC_API_KEY "$an"
+  if [[ -z "$id" || -z "$sec" ]]; then
+    [[ -n "$id$sec" ]] && warn "Motor creativo: falta HF_API_KEY_ID o HF_API_KEY_SECRET; queda desactivado (./riverrun motor activar)."
+    return 0
+  fi
+  if [[ "$asked" == 0 && "$NEW" != 1 ]] && ! motor_enabled; then
+    say "Motor creativo: desactivado a propósito (hay llaves en .env, pero no está activo); se respeta. Para encenderlo: ./riverrun motor activar"
+    return 0
+  fi
+  motor_enable_env
+  ok "Motor creativo activado (sus llaves solo llegan al contenedor del motor)"
+  [[ -n "$(env_get ANTHROPIC_API_KEY)" ]] || warn "Sin ANTHROPIC_API_KEY el motor no revisa la calidad ni escribe textos de anuncios por su cuenta."
+  return 0
 }
 
 cmd_install() {
@@ -842,6 +1028,7 @@ cmd_install() {
     env_set SIGNUP_REQUIRE_EMAIL false
     warn "Sin SMTP_URL no se envían correos: la confirmación de correo queda desactivada (puedes activarla después)."
   fi
+  install_motor
   ok "Configuración guardada en .env"
 
   if (( ! START )); then
@@ -863,6 +1050,10 @@ cmd_install() {
   say "Esperando a que el sistema responda…"
   wait_healthy 180 || { dc logs --tail 40 backend || true; die "El sistema no respondió a tiempo. Revisa los registros de arriba o corre ./riverrun logs backend"; }
   ok "El sistema está funcionando"
+  if motor_enabled; then
+    say "Esperando al motor creativo…"
+    motor_wait_healthy 180 && ok "Motor creativo funcionando" || warn "El resto funciona; revisa el motor con ./riverrun logs motor (o apágalo: ./riverrun motor desactivar)."
+  fi
   # Ya creó al superadministrador: la contraseña inicial no se queda en .env (se cambia en el panel o con admin-password).
   if [[ -n "$(env_get ADMIN_PASSWORD)" ]]; then env_set ADMIN_PASSWORD ""; fi
 
@@ -907,6 +1098,7 @@ cmd_status() {
   say "  Imagen configurada: $(evo_target_image)"
   if evo_change_pending; then warn "La imagen configurada no es la que corre: aplícala con ./riverrun update"; fi
   dc exec -T backend node dist/cli/evolution-check.js status 2>/dev/null || warn "No se pudo consultar Evolution desde el backend (revisa el panel → Sistema)"
+  motor_status
   say; say "${B}Versión${N}  $(version)"
   if git rev-parse --git-dir >/dev/null 2>&1 && git fetch -q origin 2>/dev/null; then
     local behind; behind="$(git rev-list --count HEAD..'@{u}' 2>/dev/null || echo 0)"
@@ -924,7 +1116,7 @@ cmd_backup() {
 cmd_restore() {
   need_docker || die "Docker no está disponible"
   local target="${1:-latest}" extra=()
-  say "${R}${B}Restaurar reemplaza TODOS los datos actuales (conversaciones, cuentas, fotos, sesiones de WhatsApp).${N}"
+  say "${R}${B}Restaurar reemplaza TODOS los datos actuales (conversaciones, cuentas, fotos, sesiones de WhatsApp y datos del motor creativo).${N}"
   if [[ -f "$target" ]]; then
     # Archivo traído de fuera (p. ej. bajado de la nube a un servidor nuevo).
     local host; host="$(readlink -f "$target")"
@@ -939,6 +1131,8 @@ cmd_restore() {
   say "Haciendo un respaldo de seguridad de lo que hay ahora…"
   dc exec -T -e BACKUP_PREFIX=prerestore backup /usr/local/bin/backup.sh now >/dev/null 2>&1 && ok "Respaldo de seguridad hecho" || warn "No se pudo (¿instalación nueva?). Continúo."
   dc stop backend evolution redis >/dev/null 2>&1 || true
+  # El motor no debe escribir en su volumen mientras se restaura (si no está activo, no hay nada que detener).
+  dc --profile motor stop motor >/dev/null 2>&1 || true
   dc up -d postgres >/dev/null
   dc run --rm "${extra[@]}" restore restore "$target"
   # Las claves de las sesiones de WhatsApp (Redis): se cargan con el propio Redis antes de arrancar Evolution.
@@ -1030,7 +1224,8 @@ update_verify_target() {
   # El CI corre solo cuando cambia la plataforma: se comprueba el último commit del rango que la cambió (es el código
   # que se va a desplegar). Si en el rango no cambió nada de la plataforma, no hay código nuevo que probar.
   top="$(git rev-parse --show-toplevel)"
-  checked="$(git log -1 --format=%H "HEAD..$sha" -- . "$top/.github/workflows/${RIVERRUN_CI_WORKFLOW:-ci.yml}")"
+  # El motor creativo (motor-creativo/, al lado) también se despliega con update: sus cambios también piden CI.
+  checked="$(git log -1 --format=%H "HEAD..$sha" -- . "$top/motor-creativo" "$top/.github/workflows/${RIVERRUN_CI_WORKFLOW:-ci.yml}")"
   if [[ -z "$checked" ]]; then ok "Los cambios no tocan la plataforma: no hay CI que comprobar"; return 0; fi
   # Solo el flujo de CI (las pruebas, las imágenes y los scripts), no otros flujos que no deciden si se despliega.
   # GitHub corre el CI del último commit de cada push: se busca primero ese (la punta) y, si no tiene corrida, el último
@@ -1075,6 +1270,12 @@ update_snapshot() {
   # Guarda la imagen actual para poder volver si la nueva falla.
   PREV_BACKEND="$(dc images -q backend 2>/dev/null | head -n 1 || true)"
   [[ -n "$PREV_BACKEND" ]] && docker tag "$PREV_BACKEND" riverrun-backend:previous
+  # La del motor creativo también (solo si está activo y ya tenía imagen).
+  PREV_MOTOR=""
+  if motor_enabled; then
+    PREV_MOTOR="$(dc images -q motor 2>/dev/null | head -n 1 || true)"
+    [[ -n "$PREV_MOTOR" ]] && docker tag "$PREV_MOTOR" riverrun-motor:previous
+  fi
   EVO_BEFORE="$(evo_running_ref)"; EVO_CHANGES=0; EVO_STAYS=0; EVO_ABORT=""; EVO_TARGET=""
   EVO_PIN="$(evo_running_pin)"; EVO_ENV_BEFORE="$(env_get EVOLUTION_IMAGE)"
   if [[ -n "$EVO_BEFORE" ]]; then EVO_MIG_BEFORE="$(evo_db_migration)"; EVO_OPEN="$(evo_open_instances)"; else EVO_MIG_BEFORE="-"; EVO_OPEN=""; fi
@@ -1116,7 +1317,9 @@ update_preflight() {
   # --pull: descarga exactamente el digest de las imágenes base que fijan los Dockerfile (Node y la del respaldo), si aún
   # no está. Los parches de seguridad ya no llegan por aquí: llegan como PRs de Dependabot con el digest nuevo, pasados
   # por el CI (INF-3, INF-17).
-  dc build --pull backend backup || abort_update "No se pudo construir la versión nueva. No se aplicó nada."
+  # El motor creativo, si está activo, se construye con lo demás (su base de Python fijada en motor-creativo/Dockerfile).
+  local build_svcs=(backend backup); motor_enabled && build_svcs+=(motor)
+  dc build --pull "${build_svcs[@]}" || abort_update "No se pudo construir la versión nueva. No se aplicó nada."
   # Redis, Caddy y el convertidor de PDF: se descarga exactamente el digest que fija el compose (los parches llegan como
   # PRs de Dependabot, ya pasados por el CI). Se descargan aquí y se aplican con el resto; PostgreSQL no: cambiar su imagen sobre un volumen existente tiene su propio procedimiento.
   dc pull --quiet redis caddy pdf >/dev/null 2>&1 || warn "No se pudieron descargar las imágenes nuevas de Redis, Caddy o del convertidor de PDF; se sigue con las que hay."
@@ -1175,6 +1378,10 @@ update_rollback() {
   else
     APP_VERSION="$(version)" dc up -d --build
   fi
+  if [[ -n "${PREV_MOTOR:-}" ]]; then
+    restore_motor_image
+    APP_VERSION="$(version)" dc up -d --no-build --no-deps motor || warn "No se pudo volver a levantar el motor creativo anterior: ./riverrun logs motor"
+  fi
   if (( EVO_CHANGES && ! EVO_STAYS )); then
     say "El esquema de Evolution no cambió: se vuelve a la imagen anterior (es seguro)."
     APP_VERSION="$(version)" dc up -d --no-deps evolution || true
@@ -1214,8 +1421,10 @@ cmd_update() {
   db_roles || abort_update "No se pudieron crear los usuarios de PostgreSQL (arriba el error). No se aplicó la versión nueva."
   ensure_redis_password
   ensure_data_key || true
+  if motor_enabled; then ensure_motor_token; fi
   local pbw; pbw="$(panel_bind_warning)"; [[ -z "$pbw" ]] || warn "$pbw"
-  if dc up -d --build && wait_healthy 180 && evolution_verify && no_new_failures && observe_window; then
+  # Con el motor creativo activo, también debe quedar sano; si no, se vuelve atrás todo junto (backend y motor).
+  if dc up -d --build && wait_healthy 180 && motor_wait_healthy 180 && evolution_verify && no_new_failures && observe_window; then
     ok "Actualizado a $APP_VERSION"
     (( EVO_CHANGES )) && ok "Evolution: $EVO_TARGET"
     docker image prune -f >/dev/null 2>&1 || true
@@ -1246,7 +1455,11 @@ cmd_semantic() {
   ok "Búsqueda semántica activada"
 }
 
-cmd_logs()    { need_docker || die "Docker no está disponible"; dc logs -f --tail 100 "$@"; }
+cmd_logs() {
+  need_docker || die "Docker no está disponible"
+  if [[ " $* " == *" motor "* ]] && ! motor_enabled; then die "El motor creativo está desactivado (./riverrun motor activar)."; fi
+  dc logs -f --tail 100 "$@"
+}
 cmd_restart() {
   need_docker || die "Docker no está disponible"
   guard_evolution_change
@@ -1341,9 +1554,10 @@ PF_BLOCK=0; PF_WARN=0; PF_UNVERIFIED=0
 # docker-compose.yml). restore queda fuera: solo corre al restaurar.
 mem_limits_mb() {
   local total=0 pair key def v n
-  for pair in POSTGRES_MEM_LIMIT:1g REDIS_MEM_LIMIT:512m EVOLUTION_MEM_LIMIT:1g BACKEND_MEM_LIMIT:1536m PDF_MEM_LIMIT:1g BACKUP_MEM_LIMIT:512m CADDY_MEM_LIMIT:256m; do
+  for pair in POSTGRES_MEM_LIMIT:1g REDIS_MEM_LIMIT:512m EVOLUTION_MEM_LIMIT:1g BACKEND_MEM_LIMIT:1536m PDF_MEM_LIMIT:1g BACKUP_MEM_LIMIT:512m CADDY_MEM_LIMIT:256m MOTOR_MEM_LIMIT:1536m; do
     key="${pair%%:*}"; def="${pair#*:}"
     [[ "$key" == CADDY_MEM_LIMIT && "$(env_get COMPOSE_PROFILES)" != *https* ]] && continue
+    [[ "$key" == MOTOR_MEM_LIMIT ]] && ! motor_enabled && continue
     v="$(env_get "$key")"; v="${v:-$def}"
     # Como Docker: 1.5g, 1536m, 1536M, 1610612736 (bytes). Lo que no se entiende no se suma.
     n="$(printf '%s' "$v" | awk '{ v = tolower($0); sub(/b$/, "", v); u = substr(v, length(v)); if (u ~ /[kmg]/) v = substr(v, 1, length(v) - 1); else u = "";
@@ -1511,6 +1725,15 @@ cmd_preflight() {
   else pf_warn "update no exige firma (UPDATE_ALLOWED_SIGNERS). Ver docs/produccion.md, «Firma de las actualizaciones»."; fi
   if [[ -n "$(env_get HEALTH_TOKEN)" ]]; then pf_ok "HEALTH_TOKEN definido (/health/functional y /metrics activos)"
   else pf_warn "HEALTH_TOKEN vacío: /health/functional y /metrics no existen. Lo genera ./riverrun update."; fi
+  # Motor creativo (opcional): si está activo, necesita sus llaves y el token; las dos marcas deben coincidir.
+  if motor_enabled; then
+    if [[ -n "$(env_get HF_API_KEY_ID)" && -n "$(env_get HF_API_KEY_SECRET)" && -n "$(env_get MOTOR_TOKEN)" ]]; then pf_ok "Motor creativo activo (llaves de Higgsfield y MOTOR_TOKEN definidos)"
+    else pf_warn "Motor creativo activo, pero falta HF_API_KEY_ID, HF_API_KEY_SECRET o MOTOR_TOKEN: ./riverrun motor activar"; fi
+  elif [[ -n "$(env_get MOTOR_TOKEN)" ]]; then
+    pf_warn "Hay MOTOR_TOKEN pero «motor» no está en COMPOSE_PROFILES: el panel ofrecería el módulo sin servicio (./riverrun motor activar o desactivar)."
+  else
+    pf_ok "Motor creativo: desactivado (opcional)"
+  fi
 
   # Versiones
   if need_docker && [[ -f "$ENV_FILE" ]]; then evo_img="$(evo_target_image || true)"; else evo_img=""; fi
@@ -1557,6 +1780,7 @@ case "${1:-help}" in
   domain) shift; cmd_domain "$@" ;;
   preflight) shift; cmd_preflight "$@" ;;
   semantic) shift; cmd_semantic "$@" ;;
+  motor) shift; cmd_motor "$@" ;;
   help|-h|--help) usage ;;
   *) usage; exit 1 ;;
 esac

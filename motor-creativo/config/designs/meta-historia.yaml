@@ -1,0 +1,22 @@
+# Anuncio de Meta en Stories / Reels 9:16, 1440x2560. La interfaz tapa ~14% arriba, ~35% abajo y 6% a los lados
+# (ads.safe_zones.meta_stories): todo el texto, el logo, el precio y el botón van entre el 14% y el 65% de la altura.
+# El fondo se comparte con la plantilla tiktok (un solo fondo 9:16 para las dos plataformas).
+label: Meta Stories/Reels 9:16
+group: Anuncios
+size: [1440, 2560]
+safe_zone: meta_stories
+cta_detail: inline            # inline = el dato de contacto va dentro del botón (no hay espacio para otra línea)
+background:
+  aspect_ratio: "9:16"
+  product_box: [0.16, 0.335, 0.68, 0.212]
+  layout: >-
+    the {noun} placed in the center of the frame between 34% and 56% of the height, the area between 14% and 33% of
+    the height is clean, dark, empty negative space with no objects, for a headline, and the bottom 40% is a calm,
+    dark, empty surface
+scrim: {side: top, size: 0.42, opacity: 0.6}
+elements:
+  - {kind: logo,     box: [0.08, 0.15, 0.26, 0.04],   align: left}
+  - {kind: title,    box: [0.08, 0.2, 0.84, 0.09],    size: 0.042, align: left, color: text, weight: bold}
+  - {kind: subtitle, box: [0.08, 0.293, 0.84, 0.035], size: 0.019, align: left, color: muted}
+  - {kind: price,    box: [0.08, 0.565, 0.84, 0.036], size: 0.03,  align: center, color: text, weight: bold}
+  - {kind: cta,      box: [0.1, 0.606, 0.8, 0.038],   size: 0.019, align: center, weight: bold}

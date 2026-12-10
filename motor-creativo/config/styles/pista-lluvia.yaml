@@ -1,0 +1,16 @@
+# Pista mojada con tormenta: el look de póster de motos deportivas (asfalto espejo, cielo gris, pianos rojo/blanco).
+label: Pista mojada con tormenta
+floor_reflection: true     # en modo fiel, la moto se refleja en el asfalto mojado
+environment: >-
+  an empty professional racetrack straight right after the rain, dark wet asphalt that mirrors the sky, red and
+  white curbs at the edge, an empty grandstand softly out of focus in the background, puddles on the track
+environment_overrides:
+  product: >-
+    the wet asphalt of an empty racetrack right after the rain, red and white curbs, a soft blurred grandstand
+light: >-
+  heavy overcast stormy sky with dark dramatic clouds, soft diffuse light from above, cool silver highlights on
+  the wet surfaces, low contrast mist on the horizon
+camera_look: >-
+  low camera close to the ground, 35mm lens, deep focus on the subject, slight background blur
+grade: >-
+  desaturated cool gray palette with deep blacks and small red accents, crisp commercial poster look

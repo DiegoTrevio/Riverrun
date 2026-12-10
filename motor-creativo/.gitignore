@@ -1,0 +1,21 @@
+# secretos
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# lo que se genera por proyecto (videos, estado, fotogramas)
+projects/*/output/
+
+# fotos de tus vehículos/clientes: no se suben por defecto (quita esta línea si quieres versionarlas)
+projects/*/refs/*
+!projects/*/refs/.gitkeep
+
+# perfiles de marca extraídos de sitios de clientes (Brand DNA): nunca se suben
+marcas/
+
+.DS_Store

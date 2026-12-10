@@ -1,0 +1,488 @@
+# Configuración global de Vidios.
+# Todo lo de aquí se puede sobrescribir por proyecto en projects/<nombre>/project.yaml (clave settings:)
+
+# Modelo de video que se usa si el proyecto no dice otro.
+default_model: seedance-2.5-ref
+
+# Cómo se citan las referencias dentro del prompt. {n} = 1, 2, 3… en el orden en que se envían.
+reference_syntax: "@Image{n}"
+video_reference_syntax: "@Video{n}"
+
+# Catálogo de modelos de video de Higgsfield.
+# Para agregar uno nuevo: búscalo en https://console.higgsfield.ai, copia su "path" y describe sus campos.
+models:
+  seedance-2.5-ref:
+    label: "Seedance 2.5 · referencia a video (recomendado: fiel y el más barato por segundo)"
+    path: bytedance/seedance-2.5/reference-to-video
+    refs_field: image_urls       # fotos del vehículo
+    video_refs_field: video_urls # videos de referencia de movimiento / borrador aprobado
+    max_refs: 30
+    max_video_refs: 10
+    min_duration: 4
+    max_duration: 30
+    aspect_ratios: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"]
+    resolutions: ["480p", "720p", "1080p"]
+    prompt_max_chars: 4000
+    fields:
+      duration: duration
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      audio: generate_audio      # true/false
+    defaults:
+      bitrate_mode: high
+    # esquema documentado (additionalProperties: false): cualquier otro campo se rechaza
+    allowed_fields: [prompt, duration, image_urls, video_urls, audio_urls, resolution, aspect_ratio, bitrate_mode,
+                     generate_audio]
+    # USD por segundo. open.higgsfield.ai/pricing (dic 2026) publica "desde $0.118/s" en 480p; 720p y 1080p salen
+    # de la proporción de créditos 24:56:128 (≈ $0.26/s a 720p, lo mismo que se reportó el 5-dic-2026).
+    price_per_second_usd: {480p: 0.118, 720p: 0.275, 1080p: 0.63}
+
+  kling-o3-ref:
+    label: "Kling O3 · referencia a video (alternativa si Seedance deforma el producto)"
+    path: kling-video/o3/image-reference
+    refs_field: image_urls
+    first_frame_field: first_frame_url
+    max_refs: 7
+    min_duration: 3
+    max_duration: 15
+    aspect_ratios: ["16:9", "9:16", "1:1"]
+    resolutions: []                      # Kling usa "mode" en vez de resolución
+    prompt_max_chars: 2500
+    fields:
+      duration: duration
+      aspect_ratio: aspect_ratio
+      audio: sound                       # "on"/"off"
+    audio_values: ["on", "off"]
+    defaults:
+      mode: pro
+    allowed_fields: [prompt, image_urls, first_frame_url, last_frame_url, elements, mode, sound, duration,
+                     aspect_ratio, shot_type, multi_shots, multi_prompt]                          # std | pro | 4k
+    price_per_second_usd: 0.112          # aproximado (Kling 3.0 publicado); confirma en la consola
+
+  # ── Modo ECONÓMICO: imagen a video. La toma arranca de un cuadro con TU PRODUCTO REAL pegado pixel exacto en una
+  #    escena barata (ver keyframes.mode: composite), así el producto sale fiel sin pagar Seedance.
+  #    input: image = el modelo no recibe tus fotos, solo ese primer cuadro (first_frame_field).
+  hailuo-2.3-i2v:
+    label: "MiniMax Hailuo 2.3 · imagen a video (el más barato; 768p fijo, 6 o 10 s)"
+    path: minimax/hailuo-2.3/standard/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    durations: [6, 10]              # solo estos valores: cada toma se ajusta al más cercano
+    aspect_ratios: []               # sigue la proporción del primer cuadro
+    resolutions: []                 # 768p fijo
+    fields:
+      duration: duration
+    defaults:
+      prompt_optimizer: false       # que no reescriba nuestro prompt (una acción + un movimiento)
+    allowed_fields: [prompt, duration, image_url, prompt_optimizer]
+    price_per_second_usd: 0.0467    # precio de lista publicado (con descuento llegó a $0.0117/s)
+  wan-3-i2v:
+    label: "Wan 3.0 · imagen a video (barato, 480p–1080p, 2–30 s)"
+    path: alibaba/wan-3.0/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    min_duration: 2
+    max_duration: 30
+    aspect_ratios: ["16:9", "4:3", "1:1", "3:4", "9:16"]
+    resolutions: ["480p", "720p", "1080p"]
+    fields:
+      duration: duration
+      resolution: resolution
+      aspect_ratio: aspect_ratio
+      audio: generate_audio
+    defaults: {}
+    allowed_fields: [prompt, image_url, end_image_url, duration, resolution, aspect_ratio, generate_audio,
+                     enable_thinking, seed]
+    # publicado "desde $0.038/s"; 720p/1080p estimados con la misma proporción que Seedance (confírmalos)
+    price_per_second_usd: {480p: 0.038, 720p: 0.089, 1080p: 0.2}
+  kling-2.5-turbo-i2v:
+    label: "Kling 2.5 Turbo Pro · imagen a video (barato, 5 o 10 s)"
+    path: kling-video/v2.5-turbo/pro/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    durations: [5, 10]
+    aspect_ratios: []
+    resolutions: []
+    fields:
+      duration: duration
+    defaults:
+      negative_prompt: "morphing, warping, melting, deformed product, extra parts, text, watermark"
+    allowed_fields: [prompt, image_url, duration, cfg_scale, negative_prompt]
+    price_per_second_usd: 0.042     # precio de lista publicado
+
+# Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio, takes y modelo (model:).
+#   borrador: barato para explorar un vehículo/estilo nuevo (≈1/5 del costo de 1080p)
+#   final:    entrega estándar para Reels/TikTok
+#   hd:       1080p para clientes o tomas héroe
+tiers:
+  borrador: {resolution: 480p, audio: false, takes: 1}
+  final:    {resolution: 720p, audio: true, takes: 1}
+  hd:       {resolution: 1080p, audio: true, takes: 1}
+  # económico: tu producto real pegado en una escena barata + imagen a video con un modelo barato.
+  # Un comercial de 5 tomas ≈ $1.5 (vs ≈ $7 en final con Seedance). Cambia "model" por wan-3-i2v o kling-2.5-turbo-i2v.
+  economico: {model: hailuo-2.3-i2v, resolution: 720p, audio: false, takes: 1}
+default_tier: final
+# Orden de calidad (mejor primero): 'montar' y 'elegir' sin --calidad usan la mejor toma disponible en este orden.
+tier_priority: [hd, final, economico, borrador]
+
+# Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
+# movimiento (video_urls) para que el resultado se parezca a lo que aprobaste. Requiere modelo con video_refs_field.
+use_draft_as_reference: true
+
+# Control de calidad automático con Claude: revisa cuadros de cada take contra tus fotos, califica fidelidad,
+# deformaciones y realismo; reintenta automáticamente las tomas que no pasan y elige el mejor take.
+qc:
+  enabled: true
+  model: claude-sonnet-5-5
+  min_score: 7           # 0-10; debajo de esto la toma se reintenta
+  max_retries: 2         # reintentos automáticos por toma (cada uno cuesta una generación)
+  frames: 4              # cuadros que se revisan por take
+
+# Tope de gasto en USD por proyecto y nivel (estimado con price_per_second_usd). Se detiene antes de pasarse.
+budget:
+  max_usd: 15
+
+# ─────────────────────────── IMÁGENES Y DISEÑOS ───────────────────────────
+# Modelos de imagen de Higgsfield, con rutas y campos tomados de docs.higgsfield.ai (diciembre 2026).
+# "fields" mapea los conceptos de Vidios a los campos del modelo; "allowed_fields" son TODOS los campos que el
+# modelo acepta: Vidios revisa el payload antes de enviarlo (varios modelos rechazan cualquier campo extra).
+# price_verified: false = precio no publicado en la documentación; se usa un valor alto para que el presupuesto
+# nunca se quede corto. Después de la primera corrida, compara con tu consola y ajústalo.
+image_models:
+  marketing-studio-image:
+    uses: [foto, escena]    # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
+    label: "Marketing Studio Image 2.0 · campañas de producto con referencias (hasta 16 fotos)"
+    path: marketing-studio/image
+    verified: true          # ruta y campos según docs.higgsfield.ai/docs/models/marketing-studio-image
+    refs_field: image_urls
+    max_refs: 16
+    aspect_ratios: ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"]
+    resolutions: ["1k", "2k", "4k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults:
+      quality: high
+    allowed_fields: [prompt, quality, preset_id, image_urls, moderation, resolution, aspect_ratio, enhance_prompt]
+    price_per_image_usd: 0.0126   # precio publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  marketing-studio-flare:
+    uses: [foto, escena]
+    label: "Marketing Studio Image 2.5 Flare · campañas de producto, más calidad"
+    path: marketing-studio/image/flare
+    verified: true
+    refs_field: image_urls
+    max_refs: 16
+    aspect_ratios: ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"]
+    resolutions: ["1k", "2k", "4k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults:
+      quality: high
+    allowed_fields: [prompt, image_urls, preset_id, enhance_prompt, resolution, aspect_ratio, quality, moderation]
+    price_per_image_usd: 0.06
+    price_verified: false
+  qwen-image-3-edit:
+    uses: [foto]
+    label: "Qwen Image 3 · edición con 1 a 3 fotos de referencia"
+    path: alibaba/qwen-image-3/edit
+    verified: true
+    refs_field: image_urls
+    min_refs: 1
+    max_refs: 3
+    aspect_ratios: ["1:1", "2:3", "3:2", "3:4", "4:3", "7:9", "9:7", "9:16", "16:9", "21:9"]
+    resolutions: ["1k", "2k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults: {}
+    allowed_fields: [seed, prompt, image_urls, resolution, aspect_ratio, prompt_extend, enable_thinking,
+                     negative_prompt, prompt_extend_mode]
+    price_per_image_usd: 0.06
+    price_verified: false
+  soul-cinema:
+    uses: [escena]
+    label: "Soul Cinema · texto a imagen con look cinematográfico (escenas vacías)"
+    path: higgsfield-ai/soul/cinema
+    verified: true
+    max_refs: 0
+    aspect_ratios: ["9:16", "16:9", "4:3", "3:4", "1:1", "2:3", "3:2"]
+    resolutions: ["720p", "1080p"]
+    default_resolution: 1080p
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: batch_size
+    defaults: {}
+    allowed_fields: [prompt, aspect_ratio, enhance_prompt, resolution, custom_reference_id,
+                     custom_reference_strength, seed, batch_size]
+    price_per_image_usd: 0.04
+    price_verified: false
+  soul-2:
+    uses: [escena]
+    label: "Higgsfield Soul 2 · texto a imagen (el más barato)"
+    path: higgsfield-ai/soul/v2/standard
+    verified: true
+    max_refs: 0
+    aspect_ratios: ["9:16", "16:9", "4:3", "3:4", "1:1", "2:3", "3:2"]
+    resolutions: ["720p", "1080p"]
+    default_resolution: 1080p
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: batch_size
+    defaults: {}
+    allowed_fields: [prompt, aspect_ratio, resolution, enhance_prompt, custom_reference_id,
+                     custom_reference_strength, style_id, style_strength, seed, batch_size]
+    price_per_image_usd: 0.0032
+    price_verified: false
+default_image_model: marketing-studio-image   # fotos con tu producto (lifestyle, en uso, cenital…)
+default_scene_model: soul-cinema              # escenas vacías del modo fiel (tu producto real se pega encima)
+
+# ─────────────────────────── FIDELIDAD DEL PRODUCTO ───────────────────────────
+# composite = MODO FIEL: tu producto real se recorta de tu foto y se compone en una escena generada por IA.
+#             Los pixeles del producto son los tuyos: etiquetas, letras, logos y colores 100 % exactos.
+# generate  = la IA redibuja el producto a partir de tus fotos (permite poses imposibles, como un tenis puesto,
+#             pero puede alterar detalles finos; el QC es más estricto).
+# Cada foto del set dice su modo (mode:) y su lugar (product_box:); aquí se decide el modo por defecto.
+fidelity:
+  match_camera: true         # la escena se genera con la misma altura/ángulo de cámara y luz que tu foto
+  default_mode: composite
+
+cutout:
+  method: auto                # auto | rembg | colorkey | alpha (PNG ya transparente)
+  model: isnet-general-use    # modelo local de rembg (se descarga una vez); u2netp = rápido y ligero
+  # Recorte sin IA (colorkey): solo con fondo liso. Si 3 de los 4 lados no son al menos este tanto de un color
+  # (garaje, mesa, ladrillo…), se detiene con un aviso en vez de pegar pedazos del fondo con el producto.
+  min_plain_border: 0.95
+
+composite:
+  # Realismo sin redibujar el producto: forma, etiqueta, logos y texto quedan idénticos a tu foto.
+  harmonize: 0.5              # exposición y balance de blancos GLOBALES hacia la luz de la escena (0 = pixeles exactos)
+  light_wrap: 0.3             # un poco de la luz de la escena envuelve los bordes (como un lente real)
+  grain: auto                 # iguala el grano de cámara de la escena · número (0-12) · 0 = sin grano
+  clean_cutout: true          # quita restos sueltos del fondo original
+  defringe: true              # quita el halo del fondo original en los bordes
+  occlusion: 0.75             # línea oscura justo donde toca el piso (en cada punto de contacto)
+  shadow_opacity: 0.55        # sombra bajo el producto, siguiendo sus puntos de contacto reales
+  cast_shadow: 0.28           # sombra larga hacia el lado contrario de la luz principal
+  light_from: auto            # auto (se mide en la escena) · left · right · front
+  ambient_shadow: 0.25        # sombra suave alrededor
+  reflection: auto            # auto = sí en estilos con piso brillante (floor_reflection: true) · true · false
+  reflection_opacity: 0.22
+  max_upscale: 1.5            # aviso si tu foto se tiene que ampliar más que esto (se vería suave): sube una más grande
+
+editable:
+  formats: [capas, psd, svg, editor]   # editor = editor.html (mover producto, cambiar textos/colores, exportar)
+
+images:
+  imageset: fotos-producto   # config/imagesets/<nombre>.yaml
+  resolution: 2K             # 1K más barato · 4K para impresión
+  max_usd: 5                 # tope de gasto en imágenes por proyecto/variante
+  # Fotos en modo generate (la IA redibuja el producto): exigir más fidelidad que en video
+  qc_floors: {vehicle_match: 8, artifacts: 6}
+
+designs:
+  # plantillas de config/designs/ que se generan por defecto (post de feed, historia, banner)
+  templates: [post-feed, historia, banner]
+  copy_language: es          # idioma del texto que escribe Claude si no le das título/subtítulo/CTA
+
+# Paso opcional: fotograma clave (imagen fija) por toma antes del video.
+keyframes:
+  enabled: false          # true = fotograma clave también con modelos de referencias (Seedance/Kling O3)
+  # composite = el primer cuadro es TU PRODUCTO REAL pegado en una escena vacía (barata) · generate = la IA lo dibuja.
+  # Los modelos de imagen a video (input: image) siempre usan composite.
+  mode: composite
+  default_box: [0.15, 0.36, 0.7, 0.5]   # dónde va el producto si la toma no define keyframe_box
+  reuse_on_retry: true    # si el control de calidad repite una toma, reutiliza su primer cuadro (no se paga otra escena)
+  model_path: marketing-studio/image   # edición con referencias (ver image_models)
+  refs_field: image_urls
+  fields:
+    aspect_ratio: aspect_ratio
+  defaults: {}
+  price_per_image_usd: 0.04
+
+# Director con Claude: mira tus fotos y escribe una descripción exacta del vehículo. Necesita ANTHROPIC_API_KEY.
+director:
+  enabled: true
+  model: claude-sonnet-5-5
+
+# Brand DNA desde un link (python -m vidios marca <url>): perfil de marca en marcas/<slug>/brand.yaml.
+# Nada se inventa: lo que no aparece en el sitio queda vacío y cada dato guarda su cita y URL en sources.
+brand_dna:
+  timeout_seconds: 20
+  max_pages: 6                 # home + páginas clave (nosotros, contacto, envíos…)
+  max_page_bytes: 3000000
+  max_products: 2000           # catálogo Shopify vía /products.json
+  max_product_pages: 20        # 250 productos por página
+  max_logo_downloads: 5        # PNG candidatos a descargar para elegir el más grande
+  user_agent: "Mozilla/5.0 (compatible; VidiosBrandDNA/1.0)"
+  model: claude-sonnet-5-5     # voz, audiencia y oferta (necesita ANTHROPIC_API_KEY; sin llave se omite)
+  max_text_chars: 30000        # texto del sitio que se manda a Claude
+  require_verbatim_quotes: true   # descarta campos de Claude cuya cita no aparece tal cual en el sitio
+  # Palabras en la URL que delatan páginas clave (se buscan en los enlaces del home y en el sitemap)
+  page_keywords: [nosotros, quienes, about, contact, contacto, historia, envio, shipping, garantia, devolucion, faq, preguntas]
+  # Rutas que se prueban si no aparecen enlazadas
+  pages: [/pages/nosotros, /pages/about-us, /pages/contacto, /pages/contact, /nosotros, /quienes-somos, /about, /contacto, /contact]
+  # Proyectos con `marca: <slug>` heredan la marca. true = solo los campos confirmados (confirmed: true) en brand.yaml;
+  # una marca recién extraída no cambia nada hasta que la confirmas. false = hereda todo lo extraído.
+  use_only_confirmed: true
+  # Pantalla Marcas de la app y `marca-confirmar`: revisar y corregir el perfil campo por campo
+  logo_max_bytes: 5000000       # tope del logo que subes desde la app (PNG, JPG o WEBP)
+  products_preview: 12          # miniaturas de productos que muestra la pantalla Marcas
+  edit_max_text_chars: 400      # campos de texto que escribes (descripción, público, dirección…)
+  edit_max_list_items: 15       # elementos por lista (tono, palabras, motivos…)
+  edit_max_item_chars: 240      # largo de cada elemento de una lista
+
+# Catálogo por marca (python -m vidios catalogo importar <marca>): cada producto de marcas/<slug>/fuente/productos.json
+# se vuelve un proyecto normal projects/<marca>-<handle>/ con `marca: <slug>` (todos los comandos funcionan igual).
+catalog:
+  max_photos_per_product: 6     # fotos que se descargan a refs/ por producto (en el orden de la tienda)
+  project_name_max: 60          # largo máximo del nombre de proyecto (se recorta con un sufijo único)
+  download_timeout_seconds: 30
+  max_image_bytes: 25000000
+  variants: 1                   # comerciales por producto importado (1 = barato; súbelo por producto si quieres)
+  classify_with_claude: true    # si type_map no reconoce el producto: Claude mira las fotos (con ANTHROPIC_API_KEY)
+  default_type: producto        # sin llave o sin coincidencia
+  keep_stale_photos: true       # fotos que la tienda ya no tiene se quedan en refs/ (nunca se borra nada)
+  drop_template_brand_on_link: true   # al vincular: quita del brand: del proyecto los valores de la plantilla (no tuyos)
+  price_format: "{symbol}{amount} {currency}"   # p. ej. "$899 MXN"; sin moneda queda "$899"
+  currency_symbols: {MXN: "$", USD: "$", CAD: "$", COP: "$", CLP: "$", ARS: "$", EUR: "€", GBP: "£"}
+  # Recorte en lote con revisión (catalogo recortar|aprobar; app: Marcas → Catálogo). Gratis, nunca llama a Higgsfield.
+  # La revisión se guarda en projects/<p>/output/cutouts/review.json; la foto principal en subject.hero_ref.
+  auto_cutout: true             # recortar cada producto justo después de 'catalogo importar' (--sin-recorte lo salta)
+  cutout_workers: 1             # recortes a la vez (rembg usa mucho CPU; 1 = uno por uno)
+  require_cutout_approval: true # recorte rechazado o sin aprobar = no se genera en modo fiel (solo productos revisados)
+  # Tipo de perfil (config/subjects/) según product_type, etiquetas o título de Shopify (palabras completas,
+  # sin acentos). Se revisa product_type, luego etiquetas, luego título; el primer tipo que coincide gana.
+  type_map:
+    calzado: [tenis, zapato, zapatos, calzado, sneaker, sneakers, bota, botas, sandalia, sandalias, huarache, huaraches, shoes]
+    reloj: [reloj, relojes, watch, joyeria, anillo, anillos, collar, collares, pulsera, pulseras, arete, aretes, jewelry]
+    perfume: [perfume, perfumes, fragancia, fragancias, colonia, cosmetico, cosmeticos, maquillaje, crema, skincare, labial]
+    bebida: [bebida, bebidas, vino, vinos, cerveza, tequila, mezcal, licor, whisky, cafe, jugo, refresco, agua]
+    tecnologia: [audifonos, celular, celulares, smartphone, bocina, bocinas, laptop, tablet, gadget, cargador, electronica, tecnologia]
+    moto: [moto, motos, motocicleta, motocicletas, scooter, cuatrimoto, motorcycle]
+    carro: [auto, autos, carro, carros, coche, camioneta, suv, car]
+
+# Fotos de referencia: se convierten automáticamente a JPEG (HEIC del iPhone, archivos enormes, etc.)
+references:
+  max_side_px: 2048
+  min_side_px: 512        # avisa si una foto es más chica que esto
+
+polling:
+  every_seconds: 6
+  timeout_seconds: 2400
+
+# Bloque que se agrega a TODAS las tomas para empujar realismo.
+realism: >-
+  Photorealistic live-action footage shot on a real cinema camera, not CGI, not a render, not a video game.
+  Real-world physics: correct weight, scale and inertia, natural motion blur, true reflections of the
+  environment on every glossy surface, real depth of field.
+
+# Se combinan con extra_constraints del perfil (moto/carro/perfume/...). {noun} = el sustantivo del perfil.
+constraints: >-
+  Keep the {noun} identical to the reference images in every frame: same shape, proportions, colors,
+  materials, finish and details. No morphing, no warping, no melting or bent geometry, no duplicated
+  objects, no added logos, no new text, no watermarks, no people unless described.
+
+# Anuncios (Fase 1). Compartido por el paquete de anuncios y el video de anuncio de 15 s.
+ads:
+  default_objective: whatsapp
+  # Botón y cierre por objetivo. {whatsapp}, {address}, {website}, {phone} salen de brand.contact (nunca se inventan;
+  # si falta el dato, el botón usa solo el texto sin el dato).
+  objectives:
+    whatsapp:   {cta: "Escríbenos por WhatsApp", detail: "{whatsapp}"}
+    formulario: {cta: "Pide informes", detail: ""}
+    visita:     {cta: "Visítanos", detail: "{address}"}
+    sitio:      {cta: "Ver más", detail: "{website}"}
+  # Zonas seguras como fracción del lienzo (lo que tapa la interfaz de cada plataforma). Texto, logo, precio y botón
+  # deben quedar dentro. verified: false = revisar contra la guía oficial antes de confiar.
+  safe_zones:
+    meta_feed:    {top: 0.0,  bottom: 0.0,  left: 0.0,  right: 0.0,  verified: true}
+    meta_stories: {top: 0.14, bottom: 0.35, left: 0.06, right: 0.06, verified: true}   # Stories y Reels unificados (mar 2026)
+    tiktok:       {top: 0.08, bottom: 0.22, left: 0.06, right: 0.13, verified: false}
+    # TikTok (revisado dic 2026): su guía oficial (ads.tiktok.com/help/article/video-ads-specifications) NO publica los
+    # márgenes en texto, solo plantillas .zip. Medición de esas plantillas (manypixels.co, nov 2026, In-Feed Standard
+    # 1080x1920): 240 px arriba (0.125), 660 abajo (0.344), 120 a los lados (0.111) y columna de botones de 180 px a la
+    # derecha en los 1080 px de abajo. No es fuente oficial: sigue verified: false; la plantilla tiktok ya deja el
+    # texto dentro de esa medición, más estricta.
+    google:       {top: 0.10, bottom: 0.10, left: 0.10, right: 0.10, verified: true}   # contenido en el 80% central
+  # ---- paquete de anuncios (comando anuncios) ----
+  # Formatos por plataforma = plantillas de config/designs/. max_kb: tamaño máximo por imagen (se baja la calidad JPG
+  # hasta que quepa). clean_images: además una versión sin texto ni logo (<formato>-limpia): Google no acepta texto ni
+  # logos encima de la imagen en Display/Demand Gen (solo Performance Max, y recomienda una limpia por proporción).
+  platforms:
+    meta:   {formats: [meta-feed, meta-cuadrado, meta-historia], max_kb: 30720}
+    tiktok: {formats: [tiktok], max_kb: 30720}
+    google: {formats: [google-horizontal, google-cuadrado], max_kb: 5120, clean_images: true, logos: true}
+  variants: 1               # variantes de encabezado/texto por formato (--variantes); se recomponen gratis
+  app_max_variants: 5       # máximo de variantes que la app deja pedir
+  debug_overlay: false      # true = dibuja la zona segura encima (solo para revisar; no subir esas imágenes)
+  editable: false           # true = también editor.html / PSD / SVG por anuncio (más lento)
+  jpg_quality: 92           # calidad inicial; se baja de 5 en 5 hasta min_jpg_quality si pasa de max_kb
+  min_jpg_quality: 40
+  copy_language: es
+  # Límites de caracteres (dic 2026). Meta: texto principal ~125 visibles, encabezado 27–40, descripción ~30.
+  # Google RSA/Demand Gen/PMax: 5 títulos cortos de 30, título largo 90, descripciones 90, nombre del negocio 25.
+  # TikTok: texto del anuncio hasta 100.
+  copy_limits:
+    meta:   {primary_text: 125, headline: 40, description: 30}
+    google: {headline: 30, long_headline: 90, description: 90, business_name: 25}
+    tiktok: {text: 100, headline: 40}
+  google_headlines: 5       # títulos cortos de Google (todos distintos)
+  google_descriptions: 2    # descripciones de Google (hasta 5)
+  # Logos para Google (1200x1200 y 1200x300) a partir de brand.logo: margen interior y fondo (transparent o un color
+  # de la marca: primary, dark… o #RRGGBB).
+  google_logos:
+    sizes: [[1200, 1200], [1200, 300]]
+    padding: 0.12
+    background: transparent
+
+# Video de anuncio 9:16 (comando video-anuncio). Gratis: reutiliza las tomas ya generadas (take elegido, mejor
+# calidad disponible o --calidad). Un proyecto lo cambia con video_ad: en project.yaml (o por variante).
+video_ad:
+  duration: 15              # segundos totales (cuerpo + cierre); --duracion lo cambia
+  end_card_seconds: 3       # cierre con producto, precio (solo copy.price) y botón según el objetivo
+  fit: crop                 # tomas horizontales: crop = recorte al centro · blur_pad = cuadro completo sobre fondo difuminado
+  blur_pad: {blur: 40, darken: 0.15}
+  trim: center              # cómo recortar las tomas 2..N: center (parte media) | start; la primera siempre desde 0 (gancho)
+  min_clip_seconds: 1.5     # si no caben todas las tomas, se dejan fuera las últimas antes que cortarlas más
+  crossfade: 0.3            # fundido entre tomas y hacia el cierre (s)
+  push_in: 1.04             # acercamiento suave del cierre (1 = sin movimiento)
+  hook_text: ""             # texto gancho en los primeros segundos (vacío = sin texto); dentro de la zona segura
+  hook_seconds: 2.5
+  hook: {box: [0.1, 0.17, 0.8, 0.12], size: 0.055, font: display, color: text}
+  safe_zones: [meta_stories, tiktok]   # el cierre y el gancho respetan la más estricta de cada lado
+  audio_fade: 1.2           # el audio del comercial (y edit.music si hay) se desvanece al final
+  loudness_lufs: -14        # normalización de volumen para redes (vacío = sin normalizar)
+  template: cierre-video    # plantilla de config/designs/ para el cierre (personalizable como los demás diseños)
+  size: [1080, 1920]
+  fps: 30
+  crf: 18
+
+# ─────────────────────────── SERVICIO INTERNO (Riverrun) ───────────────────────────
+# python -m vidios servicio: el motor como servicio HTTP interno (contrato en chatbot-platform/docs/motor-creativo.md).
+# Token, carpeta de datos, hilos y retención son variables de entorno (MOTOR_TOKEN, MOTOR_DATA_DIR, MOTOR_WORKERS,
+# MOTOR_JOB_RETENTION_DAYS); aquí solo lo ajustable del comportamiento.
+service:
+  log_lines: 50                  # líneas de registro que se guardan y devuelven por trabajo
+  max_photo_bytes: 15000000      # foto de producto (JPG/PNG/WEBP/HEIC)
+  max_logo_bytes: 5000000        # logo de la marca (PNG/JPG/WEBP/SVG)
+  max_photos: 12                 # fotos por producto
+  max_variants: 3                # comerciales distintos por producto (variants del PUT)
+  allowed_tiers: [borrador, economico, final]   # calidades que acepta el trabajo "comercial"
+  max_budget_usd: 200            # tope absoluto de budget_usd por trabajo
+  max_resumes: 2                 # reinicios del motor que un trabajo puede retomar antes de terminar en error
+  video_ad_seconds: [6, 60]      # duración permitida del video de anuncio
+  svg_logo_px: 1200              # un logo SVG se convierte a PNG de este ancho (rsvg-convert); los diseños usan PNG
+  svg_rasterizer: rsvg-convert   # programa para convertir SVG; si no está instalado, el SVG se rechaza con un mensaje claro
+  classify_type: true            # subject_type vacío: Claude deduce el tipo de producto con las fotos (con ANTHROPIC_API_KEY)
+  default_type: producto         # tipo si no se puede deducir
+  progress_step: 0.04            # avance aproximado por línea de registro mientras corre (best effort)

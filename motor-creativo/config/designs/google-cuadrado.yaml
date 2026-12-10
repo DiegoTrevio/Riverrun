@@ -1,0 +1,20 @@
+# Google Display / Demand Gen / Performance Max cuadrado 1:1, 1200x1200. Contenido en el 80% central. Comparte fondo
+# con meta-cuadrado. Igual que google-horizontal: también sale la versión limpia sin texto.
+label: Google cuadrado 1:1
+group: Anuncios
+size: [1200, 1200]
+safe_zone: google
+cta_detail: none
+background_from: meta-cuadrado
+background:
+  aspect_ratio: "1:1"
+  product_box: [0.27, 0.31, 0.46, 0.47]
+  layout: >-
+    the {noun} placed in the center of the lower two thirds of the frame, the upper 30% of the image is clean, dark,
+    empty negative space with no objects, for a headline, and the bottom 15% is a calm dark surface
+scrim: {side: top, size: 0.48, opacity: 0.55}
+elements:
+  - {kind: logo,     box: [0.1, 0.1, 0.22, 0.07],   align: left}
+  - {kind: title,    box: [0.1, 0.18, 0.8, 0.12],   size: 0.07, align: center, color: text, weight: bold}
+  - {kind: price,    box: [0.1, 0.8, 0.38, 0.08],   size: 0.05, align: left, color: text, weight: bold}
+  - {kind: cta,      box: [0.5, 0.8, 0.4, 0.08],    size: 0.032, align: right, weight: bold}

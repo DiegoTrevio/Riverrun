@@ -1,0 +1,14 @@
+label: Tecnología / gadget
+category: product
+default_shotlist: producto-5-tomas
+campaign_styles: [estudio-negro, ciudad-lluvia, noche-azul, atardecer-dorado]
+noun: device
+physics: >-
+  Real tech product physics: precise machined edges catch thin rim highlights, glass and screens show
+  controlled reflections, anodized aluminum has fine texture, LEDs and screens emit their own glow that
+  lights nearby surfaces, everything perfectly rigid with no flexing.
+interaction: >-
+  thin lines of light trace the edges of the device and its screen or indicator lights glow on, casting
+  colored light onto the surface below
+sound: subtle electronic power-up tone, soft digital shimmer, deep bass hit
+extra_constraints: keep the exact form factor, buttons, ports, camera layout, screen proportions, logos and color; no extra buttons or lenses.

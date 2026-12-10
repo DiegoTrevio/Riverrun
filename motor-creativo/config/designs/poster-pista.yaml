@@ -1,0 +1,21 @@
+# Póster de pista 1080x1920 (9:16): moto enorme en 3/4 sobre asfalto mojado con reflejo, cielo de tormenta, nombre
+# del modelo gigante con letra gastada e inclinada, y una frase corta con /// en el color de acento.
+# Textos: copy.model (o copy.title) y copy.tagline. Todo el texto lo escribe Vidios con tipografía real.
+label: Póster de pista 9:16
+group: Redes
+size: [1080, 1920]
+style_override: pista-lluvia
+composite: {reflection: true, reflection_opacity: 0.32}
+background:
+  aspect_ratio: "9:16"
+  product_box: [0.04, 0.33, 0.93, 0.44]
+  layout: >-
+    the {noun} big in the lower-middle of the frame, the upper 30% of the image is open stormy sky with no objects,
+    for a large headline
+scrim: {side: top, size: 0.32, opacity: 0.35}
+elements:
+  - {kind: logo,    box: [0.06, 0.04, 0.26, 0.05], align: left}
+  - {kind: model,   box: [0.06, 0.14, 0.88, 0.12], size: 0.12, align: center, color: text, font: display, upper: true,
+     effect: grunge, grunge: 0.7, skew: -0.16, fit: width}
+  - {kind: tagline, box: [0.46, 0.82, 0.48, 0.06], size: 0.034, align: right, color: text, font: italic, upper: true,
+     marks: "///", skew: -0.1}
