@@ -25,4 +25,5 @@ CREATE TABLE IF NOT EXISTS creative_ideas (
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (job_id, position)
 );
-CREATE INDEX IF NOT EXISTS creative_ideas_product ON creative_ideas (account_id, product_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS creative_ideas_account ON creative_ideas (account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS creative_ideas_product ON creative_ideas (product_id) WHERE product_id IS NOT NULL;
