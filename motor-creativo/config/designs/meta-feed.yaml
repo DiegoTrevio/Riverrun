@@ -2,6 +2,7 @@
 # Poco texto sobre la imagen: título corto (la variante del encabezado), precio y botón según el objetivo.
 # El texto largo (texto principal, encabezado, descripción) va en output/anuncios/meta/textos.csv.
 label: Meta feed 4:5
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 group: Anuncios
 size: [1440, 1800]
 safe_zone: meta_feed          # settings.yaml → ads.safe_zones (todo texto, logo, precio y botón queda dentro)

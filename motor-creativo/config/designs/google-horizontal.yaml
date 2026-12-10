@@ -2,6 +2,7 @@
 # (ads.safe_zones.google). Ojo: Google no acepta texto ni logos encima de la imagen en Display/Demand Gen; esta versión
 # con texto es para Performance Max, y el paquete también saca la versión limpia (<formato>-limpia) sin texto.
 label: Google horizontal 1.91:1
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 group: Anuncios
 size: [1200, 628]
 safe_zone: google

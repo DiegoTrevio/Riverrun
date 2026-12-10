@@ -2,6 +2,7 @@
 # (ads.safe_zones.meta_stories): todo el texto, el logo, el precio y el botón van entre el 14% y el 65% de la altura.
 # El fondo se comparte con la plantilla tiktok (un solo fondo 9:16 para las dos plataformas).
 label: Meta Stories/Reels 9:16
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 group: Anuncios
 size: [1440, 2560]
 safe_zone: meta_stories

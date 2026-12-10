@@ -176,6 +176,22 @@ final usa el borrador aprobado como referencia de movimiento.
 
 Ejemplos completos: `projects/ejemplo-perfume/` (producto con 3 variantes) y `projects/ejemplo-moto/` (vehículo).
 
+## 3b. Que cada pieza sea lo que pidió el cliente
+
+Escribe en `project.yaml` lo que quieres ver, en tus palabras:
+
+```yaml
+brief: "En una terraza al atardecer, para Día de las Madres, ambiente cálido con flores"
+```
+
+Claude lo vuelve dirección de arte (lugar, luz, ambiente, utilería, colores y qué evitar) y la usan todas las fotos,
+escenas y tomas de video, para que la campaña se vea como una sola sesión. El control de calidad revisa que se cumpla.
+Si cambias el pedido, lo que se hizo con el anterior se vuelve a generar (el estimado lo incluye); la foto de catálogo
+con fondo limpio no cambia. Sin llave de Anthropic el pedido llega a los modelos tal cual.
+
+Para el video más real y fiel usa `--calidad realista`: cada toma arranca de tu producto real pegado en la escena que
+pediste y Seedance 2.5 solo le da movimiento (mismo precio por segundo que `final` más ~$0.04 por toma).
+
 ## 4. Imágenes y diseños
 
 **Fotos de producto** (`imagenes`): se usan las mismas fotos de referencia, el mismo perfil y el mismo estilo que en los videos.

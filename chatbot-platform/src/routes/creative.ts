@@ -1,5 +1,7 @@
 /**
  * Contenido (motor creativo, docs/motor-creativo.md): marca, productos, recortes, estimados, trabajos y piezas.
+ * Publicidad (`/api/advertising`: anuncios por plataforma y video de anuncio) es un apartado propio con sus trabajos y
+ * piezas; comparte con Contenido la marca, los productos, el complemento y el tope de gasto.
  * Leer: cualquier persona de la cuenta. Editar y gastar: administradores (y el superadmin con `account_id`).
  * Sin MOTOR_TOKEN el módulo responde 503; sin el complemento activo, 402 (`creative_disabled`).
  */
@@ -16,7 +18,7 @@ import { assertUploadAllowed } from '../billing/limits.js';
 import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
 import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, removeRel, writeNew } from '../creative/files.js';
-import { CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob } from '../creative/jobs.js';
+import { AD_KINDS, CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob, sectionOf, type JobRow, type Section } from '../creative/jobs.js';
 import * as motor from '../creative/motor-client.js';
 import { MotorError, NOT_CONFIGURED, motorConfigured } from '../creative/motor-client.js';
 import * as products from '../creative/service.js';
@@ -88,7 +90,96 @@ function serve(req: FastifyRequest, reply: FastifyReply, relPath: string, mime: 
 }
 
 interface AssetRow { id: string; account_id: string; job_id: string; product_id: string | null; kind: string; platform: string; format: string; file_path: string; sha256: string; bytes: string; meta: Record<string, unknown>; created_at: Date }
-const publicAsset = (a: AssetRow) => ({ id: a.id, job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `/api/creative/assets/${a.id}/file` });
+const PREFIX: Record<Section, string> = { creative: '/api/creative', advertising: '/api/advertising' };
+const publicAsset = (section: Section) => (a: AssetRow) => ({ id: a.id, job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `${PREFIX[section]}/assets/${a.id}/file` });
+
+const WRONG_SECTION: Record<Section, string> = {
+  creative: 'Los anuncios y el video de anuncio se piden en Publicidad.',
+  advertising: 'Publicidad solo pide anuncios y videos de anuncio; lo demás se pide en Contenido.',
+};
+
+/** Un tipo de trabajo que es del otro apartado: 400 con el apartado correcto. */
+function assertSection(section: Section, kind: string) {
+  if (sectionOf(kind) !== section) throw new HttpError(400, WRONG_SECTION[section], undefined, { code: section === 'creative' ? 'use_advertising' : 'use_creative' });
+}
+
+/** Un trabajo de otro apartado responde como si no existiera (cada apartado ve solo lo suyo). */
+async function sectionJob(section: Section, accountId: string, id: string): Promise<JobRow> {
+  const job = await getJob(accountId, id);
+  if (sectionOf(job.kind) !== section) throw notFound('Trabajo no encontrado');
+  return job;
+}
+
+/**
+ * Estimados, trabajos y piezas de un apartado. Contenido (`/api/creative`) y Publicidad (`/api/advertising`) comparten
+ * el motor, el complemento, el tope de gasto y los límites por hora, pero cada uno pide y ve solo sus tipos de trabajo.
+ */
+function sectionRoutes(api: FastifyInstance, section: Section) {
+  const admin = requireRole('admin');
+  const base = PREFIX[section];
+  const ads = section === 'advertising';
+
+  // El apartado se decide por el tipo antes de validar y de contar el pedido en el límite por hora.
+  api.post(`${base}/estimate`, { preHandler: [admin, ready] }, async (req: any) => {
+    if (typeof req.body?.kind === 'string') assertSection(section, req.body.kind);
+    const accountId = await spendingAccount(req, 'estimates');
+    const input = parse(JobInput, req.body);
+    assertSection(section, input.kind);
+    return estimate(accountId, input);
+  });
+
+  api.post(`${base}/jobs`, { preHandler: [admin, ready] }, async (req: any, reply) => {
+    if (typeof req.body?.kind === 'string') assertSection(section, req.body.kind);
+    const accountId = await spendingAccount(req, 'jobs');
+    const input = parse(JobInput, req.body);
+    assertSection(section, input.kind);
+    const c = parse(CreateJob, { ...req.body, idempotency_key: req.body?.idempotency_key ?? req.headers['idempotency-key'] });
+    const r = await createJob(accountId, req.user.id, input, c);
+    return reply.code(r.replay ? 200 : 202).send({ ...publicJob(r.job), replay: r.replay });
+  });
+
+  api.get(`${base}/jobs`, async (req: any) => {
+    const q = parse(z.object({ product_id: z.string().uuid().optional(), status: z.enum(['queued', 'running', 'done', 'error', 'canceled']).optional() }), { product_id: req.query.product_id, status: req.query.status });
+    return (await listJobs(await accountOf(req), { ...q, section })).map(publicJob);
+  });
+
+  api.get(`${base}/jobs/:id`, async (req: any) => publicJob(await sectionJob(section, await accountOf(req), parse(Id, req.params).id)));
+
+  api.post(`${base}/jobs/:id/cancel`, { preHandler: admin }, async (req: any) => {
+    const accountId = await accountOf(req);
+    const id = parse(Id, req.params).id;
+    await sectionJob(section, accountId, id); // 404 antes que 503: no se revela si existe en otra cuenta
+    if (!motorConfigured()) throw new HttpError(503, NOT_CONFIGURED, undefined, { code: 'motor_not_configured' });
+    return publicJob(await cancelJob(accountId, id));
+  });
+
+  /* Piezas: solo las de los trabajos de este apartado. */
+  api.get(`${base}/assets`, async (req: any) => {
+    const accountId = await accountOf(req);
+    const q = parse(z.object({ product_id: z.string().uuid().optional(), job_id: z.string().uuid().optional(), platform: z.string().max(40).optional(), kind: z.enum(['image', 'video', 'zip', 'csv', 'json']).optional() }),
+      { product_id: req.query.product_id, job_id: req.query.job_id, platform: req.query.platform, kind: req.query.kind });
+    const rows = await query<AssetRow>(
+      `SELECT a.* FROM creative_assets a JOIN creative_jobs j ON j.id = a.job_id
+       WHERE a.account_id = $1 AND ($2::uuid IS NULL OR a.product_id = $2) AND ($3::uuid IS NULL OR a.job_id = $3) AND ($4::text IS NULL OR a.platform = $4) AND ($5::text IS NULL OR a.kind = $5)
+         AND (j.kind = ANY($6::text[])) = $7
+       ORDER BY a.created_at DESC LIMIT 500`,
+      [accountId, q.product_id ?? null, q.job_id ?? null, q.platform ?? null, q.kind ?? null, [...AD_KINDS], ads],
+    );
+    return rows.map(publicAsset(section));
+  });
+
+  api.get(`${base}/assets/:id/file`, async (req: any, reply) => {
+    const accountId = await accountOf(req);
+    const a = await queryOne<AssetRow & { job_kind: string }>(
+      `SELECT a.*, j.kind AS job_kind FROM creative_assets a JOIN creative_jobs j ON j.id = a.job_id WHERE a.id = $1 AND a.account_id = $2`,
+      [parse(Id, req.params).id, accountId],
+    );
+    if (!a || sectionOf(a.job_kind) !== section) throw notFound('Pieza no encontrada');
+    const download = req.query.download === '1' || !['image', 'video'].includes(a.kind);
+    return serve(req, reply, a.file_path, assetMime(a.file_path), download ? `${a.format || a.kind}-${a.id.slice(0, 8)}${a.file_path.slice(a.file_path.lastIndexOf('.'))}` : undefined);
+  });
+}
+
 
 export async function creativeRoutes(api: FastifyInstance) {
   const admin = requireRole('admin');
@@ -233,55 +324,6 @@ export async function creativeRoutes(api: FastifyInstance) {
     return products.reviewCutout(accountId, id, b);
   });
 
-  /* ------------------------------ Estimados y trabajos ------------------------------ */
-
-  api.post('/api/creative/estimate', { preHandler: [admin, ready] }, async (req: any) => {
-    const accountId = await spendingAccount(req, 'estimates');
-    return estimate(accountId, parse(JobInput, req.body));
-  });
-
-  api.post('/api/creative/jobs', { preHandler: [admin, ready] }, async (req: any, reply) => {
-    const accountId = await spendingAccount(req, 'jobs');
-    const input = parse(JobInput, req.body);
-    const c = parse(CreateJob, { ...req.body, idempotency_key: req.body?.idempotency_key ?? req.headers['idempotency-key'] });
-    const r = await createJob(accountId, req.user.id, input, c);
-    return reply.code(r.replay ? 200 : 202).send({ ...publicJob(r.job), replay: r.replay });
-  });
-
-  api.get('/api/creative/jobs', async (req: any) => {
-    const q = parse(z.object({ product_id: z.string().uuid().optional(), status: z.enum(['queued', 'running', 'done', 'error', 'canceled']).optional() }), { product_id: req.query.product_id, status: req.query.status });
-    return (await listJobs(await accountOf(req), q)).map(publicJob);
-  });
-
-  api.get('/api/creative/jobs/:id', async (req: any) => publicJob(await getJob(await accountOf(req), parse(Id, req.params).id)));
-
-  api.post('/api/creative/jobs/:id/cancel', { preHandler: admin }, async (req: any) => {
-    const accountId = await accountOf(req);
-    const id = parse(Id, req.params).id;
-    await getJob(accountId, id); // 404 antes que 503: no se revela si existe en otra cuenta
-    if (!motorConfigured()) throw new HttpError(503, NOT_CONFIGURED, undefined, { code: 'motor_not_configured' });
-    return publicJob(await cancelJob(accountId, id));
-  });
-
-  /* ------------------------------ Piezas ------------------------------ */
-
-  api.get('/api/creative/assets', async (req: any) => {
-    const accountId = await accountOf(req);
-    const q = parse(z.object({ product_id: z.string().uuid().optional(), job_id: z.string().uuid().optional(), platform: z.string().max(40).optional(), kind: z.enum(['image', 'video', 'zip', 'csv', 'json']).optional() }),
-      { product_id: req.query.product_id, job_id: req.query.job_id, platform: req.query.platform, kind: req.query.kind });
-    const rows = await query<AssetRow>(
-      `SELECT * FROM creative_assets WHERE account_id = $1 AND ($2::uuid IS NULL OR product_id = $2) AND ($3::uuid IS NULL OR job_id = $3) AND ($4::text IS NULL OR platform = $4) AND ($5::text IS NULL OR kind = $5)
-       ORDER BY created_at DESC LIMIT 500`,
-      [accountId, q.product_id ?? null, q.job_id ?? null, q.platform ?? null, q.kind ?? null],
-    );
-    return rows.map(publicAsset);
-  });
-
-  api.get('/api/creative/assets/:id/file', async (req: any, reply) => {
-    const accountId = await accountOf(req);
-    const a = await queryOne<AssetRow>(`SELECT * FROM creative_assets WHERE id = $1 AND account_id = $2`, [parse(Id, req.params).id, accountId]);
-    if (!a) throw notFound('Pieza no encontrada');
-    const download = req.query.download === '1' || !['image', 'video'].includes(a.kind);
-    return serve(req, reply, a.file_path, assetMime(a.file_path), download ? `${a.format || a.kind}-${a.id.slice(0, 8)}${a.file_path.slice(a.file_path.lastIndexOf('.'))}` : undefined);
-  });
+  sectionRoutes(api, 'creative');
+  sectionRoutes(api, 'advertising');
 }

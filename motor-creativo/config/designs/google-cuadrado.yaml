@@ -1,6 +1,7 @@
 # Google Display / Demand Gen / Performance Max cuadrado 1:1, 1200x1200. Contenido en el 80% central. Comparte fondo
 # con meta-cuadrado. Igual que google-horizontal: también sale la versión limpia sin texto.
 label: Google cuadrado 1:1
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 group: Anuncios
 size: [1200, 1200]
 safe_zone: google

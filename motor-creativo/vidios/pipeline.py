@@ -179,6 +179,10 @@ def approved_draft_url(project: Project, state: State, sid: str, client: Higgsfi
     t = next((x for x in shot["takes"] if x["take"] == shot.get("selected") and x.get("url")), None)
     if not t:
         return None
+    from .brief import is_current
+
+    if not is_current(project, t):
+        return None  # the draft was made for another brief: its scene no longer matches what the client asks
     qc = t.get("qc") or {}
     if qc and not qc.get("passed") and not shot.get("manual"):
         return None  # don't propagate a draft that failed QC unless you chose it yourself
@@ -227,14 +231,19 @@ def make_keyframe(project, client, state, shot, n, description, ref_urls, log, r
     kf = project.settings.get("keyframes") or {}
     if not prompts.first_frame_needed(project):
         return None
+    from .brief import take_key
+
+    wanted = take_key(project)                   # a first frame made for another brief is never reused
     existing = state.take(shot["id"], n) or {}
-    if existing.get("keyframe_url") and not redo:
+    if existing.get("keyframe_url") and not redo and str(existing.get("keyframe_direction") or "") == wanted:
         return existing["keyframe_url"]
     if not redo and kf.get("reuse_on_retry", True):
         # QC retries are almost always about motion, not the frame: reuse the shot's first frame (no new spend)
-        prev = next((t for t in reversed(state.shot(shot["id"])["takes"]) if t.get("keyframe_url")), None)
+        prev = next((t for t in reversed(state.shot(shot["id"])["takes"])
+                     if t.get("keyframe_url") and str(t.get("keyframe_direction") or "") == wanted), None)
         if prev:
-            state.set_take(shot["id"], n, keyframe_url=prev["keyframe_url"], keyframe_file=prev.get("keyframe_file"))
+            state.set_take(shot["id"], n, keyframe_url=prev["keyframe_url"], keyframe_file=prev.get("keyframe_file"),
+                           keyframe_direction=wanted)
             return prev["keyframe_url"]
     if kf.get("mode", "composite") == "composite" or project.model.get("input") == "image":
         from .images import shot_keyframe
@@ -260,7 +269,8 @@ def make_keyframe(project, client, state, shot, n, description, ref_urls, log, r
         raise HiggsfieldError(f"El fotograma clave no devolvió imagen: {result}")
     dest = project.output_dir / project.tier / "keyframes" / f"{shot['id']}_t{n}.png"
     client.download(urls[0], dest)
-    state.set_take(shot["id"], n, keyframe_url=urls[0], keyframe_file=str(dest.relative_to(project.dir)))
+    state.set_take(shot["id"], n, keyframe_url=urls[0], keyframe_file=str(dest.relative_to(project.dir)),
+                   keyframe_direction=take_key(project))
     return urls[0]
 
 
@@ -286,7 +296,10 @@ def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, descrip
     video = project.dir / t["file"]
     try:
         frames = extract_frames(video, project.output_dir / project.tier / "qc_frames", int(qc.get("frames", 4)))
-        shot_text = f"{prompts.pick(project, shot.get('action'))}. Camera: {prompts.pick(project, shot.get('camera'))}"
+        from .brief import direction_of, qc_text
+
+        shot_text = (f"{prompts.pick(project, shot.get('action'))}. Camera: {prompts.pick(project, shot.get('camera'))}"
+                     + qc_text(direction_of(project)))
         result = review_take(frames, ref_paths, description, shot_text, qc.get("model", "claude-sonnet-5-5"),
                              float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project))
     except Exception as exc:  # QC must never kill a run
@@ -361,6 +374,9 @@ def generate(
             require_approved(project)            # catalog review: rejected/pending cut-outs never spend
         except CutoutError as exc:
             raise HiggsfieldError(f"Modo económico/fiel: {exc}") from exc
+    from .brief import ensure_direction, is_current, take_key as direction_key
+
+    ensure_direction(project, log)                      # what the client asked for → art direction (cached)
     ref_urls, ref_paths = upload_references(project, client, state, log)
     description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = _now() if redo else ""
@@ -399,7 +415,7 @@ def generate(
         state.charge(sid, n, cost)
         state.set_take(sid, n, request_id=sub.request_id, status="queued", prompt=prompt, model=project.model_key,
                        resolution=fmt.get("resolution"), file=None, url=None, error=None, qc=None, fix_hint=fix_hint,
-                       draft_ref=bool(draft))
+                       draft_ref=bool(draft), direction=direction_key(project))
         log(f"  → enviado {sid} take {n}{' (con borrador aprobado)' if draft else ''}{' (corrigiendo)' if fix_hint else ''}")
         return sid, n, sub.request_id
 
@@ -407,6 +423,15 @@ def generate(
         for shot in shots:
             state.tier_data()["shots"][shot["id"]] = {"selected": 1, "takes": []}
         state.save()
+    else:     # takes made for another brief never compete with the new ones (files stay on disk; spend stays in ledger)
+        from .brief import is_current as _current
+
+        stale = [s for s in shots if any(not _current(project, t) for t in state.shot(s["id"])["takes"])]
+        for shot in stale:
+            state.tier_data()["shots"][shot["id"]] = {"selected": 1, "takes": []}
+        if stale:
+            state.save()
+            log(f"  ↻ el pedido del cliente cambió: se rehacen {len(stale)} toma(s)")
 
     # ---- round 0: base takes
     pending: list[tuple[str, int, str]] = []
@@ -414,11 +439,12 @@ def generate(
         for shot in shots:
             for n in range(1, takes + 1):
                 t = state.take(shot["id"], n) or {}
-                if not redo and t.get("status") == "completed" and t.get("file"):
+                fresh = is_current(project, t)          # made for the brief in effect (else: redo it)
+                if not redo and fresh and t.get("status") == "completed" and t.get("file"):
                     if qc_on and not t.get("qc") and (project.dir / t["file"]).exists():  # interrupted before QC
                         run_qc(project, state, shot["id"], n, shot, description, ref_paths, qc_client, log)
                     continue
-                if not redo and t.get("request_id") and t.get("status") not in ("completed", *BAD):
+                if not redo and fresh and t.get("request_id") and t.get("status") not in ("completed", *BAD):
                     log(f"  ↻ retomando {shot['id']} take {n}")
                     pending.append((shot["id"], n, t["request_id"]))
                     continue

@@ -12,6 +12,15 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   extras de redes (`src/billing/social-extras.ts`).
 - **Nada inventado:** precios, especificaciones y reseñas solo salen de lo que el negocio dio. El motor ya lo cumple
   (Brand DNA verifica citas, los textos de anuncio descartan precios que no son el del producto).
+- **Cada pieza se adapta a lo que pide el negocio:** el producto lleva un `brief` (lo que el negocio quiere ver, en sus
+  palabras) y cada trabajo puede traer el suyo. El motor lo vuelve dirección de arte (lugar, luz, ambiente, utilería,
+  paleta y qué evitar) para fotos, escenas, primeros cuadros y tomas de video, y el control de calidad revisa que se
+  cumpla. Si el pedido cambia, lo hecho con el pedido anterior cuenta como pendiente (se rehace y se cobra en el estimado).
+  La foto de catálogo con fondo limpio no cambia con el pedido. La IA nunca escribe textos, precios ni logos en la imagen.
+- **Publicidad es un apartado propio:** los trabajos `anuncios` y `video_anuncio` (y sus plantillas, marcadas
+  `section: publicidad` en `config/designs/`) son de Publicidad, no de Contenido. Comparten marca, productos, complemento
+  y tope de gasto (decisión de Diego, 2026-12-10); en Riverrun viven en `/api/advertising/...` y `disenos` rechaza esas
+  plantillas.
 
 ## Red y seguridad
 
@@ -55,9 +64,11 @@ phone, email, address, hours, website, socials}). Riverrun manda **solo los camp
 Crea o actualiza el producto. Cuerpo:
 ```json
 {"title": "Tenis Modelo 2", "description": "Piel genuina", "price": "$899 MXN", "price_before": "$1,199 MXN",
- "subject_type": "calzado", "copy": {"title": "", "subtitle": "", "cta": ""}, "specs": [], "variants": 1}
+ "subject_type": "calzado", "copy": {"title": "", "subtitle": "", "cta": ""}, "specs": [], "variants": 1,
+ "brief": "En una terraza al atardecer, para Día de las Madres, ambiente cálido"}
 ```
-`price` es texto tal cual lo muestra el negocio ("" = sin precio). `subject_type` vacío = el motor lo deduce.
+`price` es texto tal cual lo muestra el negocio ("" = sin precio). `subject_type` vacío = el motor lo deduce. `brief`
+(hasta 1500 caracteres, "" = sin pedido) es lo que el negocio quiere ver en las fotos y videos.
 Respuesta: `{"ok": true, "refs": n}`.
 
 ### `POST /cuentas/{account_id}/productos/{product_id}/fotos`
@@ -90,10 +101,15 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `marca` | null | `{"url": "https://…"}` | Perfil de marca + productos de la tienda (`outputs` json) |
 | `recorte` | sí | `{"forzar": bool}` | Recorte del producto para revisar (gratis) |
 | `imagenes` | sí | `{"solo": ["01-hero"]}` (opcional) | Fotos de producto |
-| `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` | Diseños editables |
-| `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP |
-| `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) |
-| `comercial` | sí | `{"calidad": "borrador|economico|final", "tomas": ["01"]}` (tomas opcional) | Tomas + `final.mp4` |
+| `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` (sin plantillas de Publicidad) | Diseños editables |
+| `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad) |
+| `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) (Publicidad) |
+| `comercial` | sí | `{"calidad": "borrador|economico|final|realista", "tomas": ["01"]}` (tomas opcional) | Tomas + `final.mp4` |
+
+`imagenes`, `disenos`, `anuncios` y `comercial` aceptan además `"brief": "…"` (hasta 1500 caracteres): reemplaza el
+pedido del producto solo en ese trabajo. Calidad `realista`: cada toma arranca de un cuadro con el producto real
+(recorte aprobado) en la escena del pedido y Seedance 2.5 le da movimiento; cuesta lo mismo por segundo que `final`
+más una escena por toma, y necesita el recorte aprobado como `economico`.
 
 ### `GET /trabajos/{job_id}`
 ```json
@@ -121,7 +137,7 @@ lo pasa al panel con su propio control de acceso; el navegador nunca habla con e
   `marca_extraida/perfil.json`, que trae el perfil y los productos). Extraer la marca nunca sobrescribe la confirmada.
 - `PUT …/marca`: sin la clave `logo` se conserva el actual; `"logo": ""` lo quita. Un logo SVG se convierte a PNG y se
   rechaza si trae scripts o enlaces externos.
-- `comercial` acepta `borrador`, `economico` y `final` (no `hd`).
+- `comercial` acepta `borrador`, `economico`, `final` y `realista` (no `hd`).
 - `anuncios` con `sin_generar` y fondos faltantes: `/estimar` responde `blocked: {"code": "invalid"}` y `POST /trabajos`, 400.
 - `idempotency_key` es por cuenta; reutilizarla para otro tipo de trabajo da 400.
 
@@ -169,6 +185,11 @@ lo pasa al panel con su propio control de acceso; el navegador nunca habla con e
 - **Piezas:** se copian a `uploads/<cuenta>/creative/jobs/<trabajo>/`, verificando tamaño y SHA-256 (si no coincide, se
   reintenta 3 veces y el trabajo termina en `download_failed`, cobrando lo gastado). Solo JPG/PNG/WEBP, MP4/MOV/WEBM, ZIP,
   CSV y JSON; cuentan para el almacenamiento del plan.
+- **Publicidad** (`/api/advertising/estimate`, `/jobs`, `/jobs/:id`, `/jobs/:id/cancel`, `/assets`, `/assets/:id/file`):
+  mismas reglas que Contenido, pero solo `anuncios` y `video_anuncio`. Contenido (`/api/creative/...`) responde 400
+  `use_advertising` a esos tipos y Publicidad 400 `use_creative` a los demás; cada apartado lista solo sus trabajos y
+  piezas, y un trabajo o pieza del otro apartado responde 404. Marca y productos se editan en `/api/creative/...`.
+- **Pedido del negocio:** `creative_products.brief` (migración 131) se manda en `PUT …/productos/{id}`.
 - **Rutas** (`src/routes/creative.ts`): leer, cualquier persona de la cuenta; editar, administradores; gastar
   (`/estimate`, `/jobs`, `/brand/import`), administradores, nunca el Copiloto, con tope por hora. El complemento lo
   enciende el superadmin en `PUT /api/creative/addon`. Sin `MOTOR_TOKEN`, 503 `motor_not_configured`.

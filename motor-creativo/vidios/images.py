@@ -182,6 +182,9 @@ def _review(project: Project, state: State, job: dict, n: int, description: str,
         text = f"{prompts.pick(project, job.get('framing'))}. {prompts.pick(project, job.get('scene'))}"
         if job.get("layout"):
             text += f". Layout: {prompts.fill(job['layout'], project)}"
+        from .brief import direction_of, qc_text
+
+        text += qc_text(direction_of(project, job))
         result = review_take([project.dir / t["file"]], ref_paths, description, text,
                              qc.get("model", "claude-sonnet-5-5"), float(qc.get("min_score", 7)),
                              client=qc_client, noun=prompts.noun_of(project),
@@ -258,6 +261,9 @@ def generate_images(
             for j in jobs:
                 if modes[j["id"]] == "composite" and view:
                     j["view"] = view
+    from .brief import ensure_direction, is_current, take_key
+
+    ensure_direction(project, log)                      # what the client asked for → art direction (cached)
     ref_urls, ref_paths = upload_references(project, client, state, log)
     description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = str(time.time()) if redo else ""
@@ -266,6 +272,13 @@ def generate_images(
         for j in jobs:
             state.tier_data()["shots"][j["id"]] = {"selected": 1, "takes": []}
         state.save()
+    else:     # takes made for another brief never compete with the new ones (files stay on disk; spend stays in ledger)
+        stale = [j for j in jobs if any(not is_current(project, t, j) for t in state.shot(j["id"])["takes"])]
+        for j in stale:
+            state.tier_data()["shots"][j["id"]] = {"selected": 1, "takes": []}
+        if stale:
+            state.save()
+            log(f"  ↻ el pedido del cliente cambió: se rehacen {len(stale)} imagen(es)")
 
     def submit(job: dict, n: int, fix_hint: str = "") -> tuple[str, int, str] | None:
         model_key, model_cfg = model_for(job)
@@ -299,6 +312,7 @@ def generate_images(
             return None
         state.charge(job["id"], n, unit, "image")
         state.set_take(job["id"], n, request_id=sub.request_id, status="queued", prompt=prompt, model=model_key,
+                       direction=take_key(project, job),
                        aspect_ratio=payload.get((model_cfg.get("fields") or {}).get("aspect_ratio", ""), aspect),
                        file=None, url=None, error=None, qc=None, fix_hint=fix_hint)
         log(f"  → enviada {job['id']} take {n}{' (corrigiendo)' if fix_hint else ''}")
@@ -308,11 +322,12 @@ def generate_images(
     try:
         for job in jobs:
             t = state.take(job["id"], 1) or {}
-            if not redo and t.get("file") and (project.dir / t["file"]).exists():
+            fresh = is_current(project, t, job)       # made for the brief in effect (else: redo it)
+            if not redo and fresh and t.get("file") and (project.dir / t["file"]).exists():
                 if qc_on and not t.get("qc"):
                     _review(project, state, job, 1, description, ref_paths, qc_client, log)
                 continue
-            if not redo and t.get("request_id") and t.get("status") not in ("completed", *BAD):
+            if not redo and fresh and t.get("request_id") and t.get("status") not in ("completed", *BAD):
                 pending.append((job["id"], 1, t["request_id"]))
                 continue
             got = submit(job, 1)
@@ -455,7 +470,10 @@ def shot_keyframe(project: Project, client: HiggsfieldClient, state, shot: dict,
     client.download(urls[0], scene)
     frame = compose_take(project, job, scene, folder / f"{shot['id']}_t{n}.png", log)
     url = client.upload_file(frame)
+    from .brief import take_key
+
     state.set_take(shot["id"], n, keyframe_url=url, keyframe_file=str(frame.relative_to(project.dir)),
+                   keyframe_direction=take_key(project),
                    keyframe_scene=str(scene.relative_to(project.dir)))
     return url
 

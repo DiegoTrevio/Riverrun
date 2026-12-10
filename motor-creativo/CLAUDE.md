@@ -123,6 +123,20 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `MOTOR_JOB_RETENTION_DAYS`). `budget_usd` = tope de la corrida (gastado = delta del `ledger` de todos los state.json
   del producto); cancelar = el cliente de Higgsfield ya no sube ni envía nada. Modo fiel sin recorte aprobado →
   `blocked_cutout`. Opciones en `settings.yaml → service:`. Pruebas: `tests/test_service.py`.
+- **Dirección creativa** (`vidios/brief.py`): `brief` del proyecto (o de un trabajo del servicio, `with_brief`) → Claude
+  (`settings.direction`) lo vuelve `environment/light/mood/props/palette/avoid` en inglés, caché `output/direccion.json`
+  por hash del brief; sin llave va como nota. `prompts.style_value` usa lugar y luz del brief; `art_direction` y
+  `constraints_for` (con `avoid` y `anti_ai_look`) entran en fotos, escenas, primeros cuadros y video. Trabajos con
+  `style_override` (catálogo neutral) lo ignoran (`_with_style` pone `_no_direction`). Cada take guarda `direction` (y
+  los primeros cuadros `keyframe_direction`): `brief.is_current` hace que lo de otro brief cuente como pendiente en
+  `generate`, `generate_images`, `_image_todo` y `_est_comercial`; un borrador de otro brief no se usa de referencia. El QC
+  recibe `qc_text` para revisar que se cumpla el pedido.
+- **Realismo**: `realism` (video), `realism_photo`, `realism_scene`, `photo_camera` y `lens:` por foto del set (lenguaje
+  de cámara real en vez de adjetivos), `anti_ai_look` en las restricciones. Escenas: `default_scene_model: grok-image-2`
+  (Grok Imagine Image 2.0, `xai/grok-imagine-image-2.0`, $0.04, esquema verificado dic 2026). Nivel `realista`:
+  `seedance-2.5-i2v` (`bytedance/seedance-2.5/image-to-video`, `image_url` + `end_image_url`) desde el primer cuadro fiel.
+- **Publicidad aparte**: plantillas con `section: publicidad` (Meta, TikTok, Google, `ad-cuadrado`, `cierre-video`); el
+  trabajo `disenos` del servicio las rechaza (`service_kinds.is_ad_template`), solo salen por `anuncios`/`video_anuncio`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
@@ -158,7 +172,7 @@ comercial. `keyframes.mode: composite`, `keyframe_box/anchor/framing` por toma, 
 4. **Modelos de imagen verificados contra docs.higgsfield.ai (dic 2026)**: Nano Banana Pro y Seedream 4.5 NO están en
    el catálogo de la API (se quitaron). Ahora: `marketing-studio-image` (`marketing-studio/image`, default fotos),
    `marketing-studio-flare`, `qwen-image-3-edit` (`alibaba/qwen-image-3/edit`, 1–3 refs), `soul-cinema`
-   (`higgsfield-ai/soul/cinema`, default escenas), `soul-2` (`higgsfield-ai/soul/v2/standard`). Soul usa
+   (`higgsfield-ai/soul/cinema`, antes default de escenas; ahora `grok-image-2`), `soul-2` (`higgsfield-ai/soul/v2/standard`). Soul usa
    `resolution: 720p|1080p` y `batch_size`; Marketing/Qwen `1k|2k|4k`; ninguno acepta 4:5. Cada modelo tiene
    `allowed_fields` y `prompts.validate_payload` revisa antes de enviar (varios son `additionalProperties: false`).
    Precios con `price_verified: false` son estimados altos: confirmarlos con la consola tras la primera corrida.
@@ -175,6 +189,10 @@ comercial. `keyframes.mode: composite`, `keyframe_box/anchor/framing` por toma, 
 4b. Revisar visualmente los primeros diseños reales: que los fondos respeten el espacio libre del `layout` y que
    las cajas de texto de `config/designs/` no tapen el producto; ajustar `box`/`layout` si hace falta.
 4d. App: probada en navegador con Higgsfield simulado; falta la primera corrida real desde la app.
+4f. Pendiente de probar con la API real: que Grok Imagine 2.0 deje libre el `product_box` y respete cámara/luz, y que
+   `seedance-2.5-i2v` mantenga el producto del primer cuadro (si deforma, subir `bitrate_mode` o volver a `final`).
+   Candidato siguiente de video: Kling 4.0 (`kling-video/v4.0/reference-to-video`, hasta 10 fotos y 5 videos de
+   referencia, 3–30 s); sus campos no están publicados en texto, por eso no está en el catálogo.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield
    (`https://mcp.higgsfield.ai/mcp`, créditos del plan, sin API key); integración con Viralize para publicar.
 

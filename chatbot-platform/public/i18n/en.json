@@ -6387,5 +6387,8 @@
  "No se pudieron copiar algunas piezas del servicio de contenido (el archivo no coincidía). Vuelve a intentarlo.": "Some pieces couldn't be copied from the content service (the file didn't match). Try again.",
  "El trabajo no se pudo terminar.": "The job couldn't be finished.",
  "MOTOR_TOKEN está definido pero el perfil «motor» no está en COMPOSE_PROFILES: el módulo de contenido aparece en el panel sin el servicio que lo atiende.": "MOTOR_TOKEN is set but the «motor» profile is not in COMPOSE_PROFILES: the content module shows in the panel without the service behind it.",
- "Actívalo con `./riverrun motor activar` (agrega «motor» a COMPOSE_PROFILES) o borra MOTOR_TOKEN si no lo usarás.": "Enable it with `./riverrun motor activar` (adds «motor» to COMPOSE_PROFILES) or remove MOTOR_TOKEN if you won't use it."
+ "Actívalo con `./riverrun motor activar` (agrega «motor» a COMPOSE_PROFILES) o borra MOTOR_TOKEN si no lo usarás.": "Enable it with `./riverrun motor activar` (adds «motor» to COMPOSE_PROFILES) or remove MOTOR_TOKEN if you won't use it.",
+ "Los anuncios y el video de anuncio se piden en Publicidad.": "Ads and the ad video are requested in Advertising.",
+ "Ya hay un trabajo en curso para este producto (en Contenido o en Publicidad). Espera a que termine.": "This product already has a job in progress (in Content or Advertising). Wait for it to finish.",
+ "Publicidad solo pide anuncios y videos de anuncio; lo demás se pide en Contenido.": "Advertising only requests ads and ad videos; everything else is requested in Content."
 }

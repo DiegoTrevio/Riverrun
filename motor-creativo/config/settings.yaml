@@ -37,6 +37,32 @@ models:
     # de la proporción de créditos 24:56:128 (≈ $0.26/s a 720p, lo mismo que se reportó el 5-dic-2026).
     price_per_second_usd: {480p: 0.118, 720p: 0.275, 1080p: 0.63}
 
+  # ── Nivel REALISTA: tu producto real (pixeles exactos) en el primer cuadro + Seedance 2.5, el modelo de movimiento
+  #    mejor calificado que ofrece Higgsfield (2.º en el ranking de imagen a video de Artificial Analysis, dic 2026).
+  #    El producto no lo redibuja la IA: arranca idéntico a tu foto y solo se le da movimiento.
+  #    Esquema: docs.higgsfield.ai/docs/models/seedance-2-5/image-to-video (additionalProperties: false).
+  seedance-2.5-i2v:
+    label: "Seedance 2.5 · imagen a video desde tu producto real (el más realista y fiel)"
+    path: bytedance/seedance-2.5/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    min_duration: 4
+    max_duration: 30
+    aspect_ratios: []                    # sigue la proporción del primer cuadro
+    resolutions: ["480p", "720p", "1080p"]
+    prompt_max_chars: 4000
+    fields:
+      duration: duration
+      resolution: resolution
+      audio: generate_audio
+    defaults:
+      bitrate_mode: high
+    allowed_fields: [prompt, duration, image_url, end_image_url, resolution, bitrate_mode, generate_audio]
+    # higgsfield.ai/higgsfield-api (9-dic-2026) publica una sola tarifa de Seedance 2.5 para texto, imagen o
+    # referencias ($0.1177/s); 720p/1080p con la misma proporción que seedance-2.5-ref.
+    price_per_second_usd: {480p: 0.118, 720p: 0.275, 1080p: 0.63}
+
   kling-o3-ref:
     label: "Kling O3 · referencia a video (alternativa si Seedance deforma el producto)"
     path: kling-video/o3/image-reference
@@ -124,9 +150,12 @@ tiers:
   # económico: tu producto real pegado en una escena barata + imagen a video con un modelo barato.
   # Un comercial de 5 tomas ≈ $1.5 (vs ≈ $7 en final con Seedance). Cambia "model" por wan-3-i2v o kling-2.5-turbo-i2v.
   economico: {model: hailuo-2.3-i2v, resolution: 720p, audio: false, takes: 1}
+  # realista: el primer cuadro es tu producto real pegado en la escena que pidió el cliente, y Seedance 2.5 le da
+  # movimiento. Mismo precio por segundo que final, más una escena vacía por toma (~$0.04).
+  realista: {model: seedance-2.5-i2v, resolution: 720p, audio: true, takes: 1}
 default_tier: final
 # Orden de calidad (mejor primero): 'montar' y 'elegir' sin --calidad usan la mejor toma disponible en este orden.
-tier_priority: [hd, final, economico, borrador]
+tier_priority: [hd, realista, final, economico, borrador]
 
 # Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
 # movimiento (video_urls) para que el resultado se parezca a lo que aprobaste. Requiere modelo con video_refs_field.
@@ -152,6 +181,26 @@ budget:
 # price_verified: false = precio no publicado en la documentación; se usa un valor alto para que el presupuesto
 # nunca se quede corto. Después de la primera corrida, compara con tu consola y ajústalo.
 image_models:
+  grok-image-2:
+    uses: [foto, escena]
+    label: "Grok Imagine Image 2.0 · el más fotorrealista del catálogo (hasta 10 fotos de referencia)"
+    path: xai/grok-imagine-image-2.0
+    verified: true          # esquema en docs.higgsfield.ai/docs/models/grok-image-2/generate-and-edit (dic 2026)
+    refs_field: image_urls
+    max_refs: 10
+    aspect_ratios: ["1:1", "1:2", "2:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"]
+    resolutions: ["1k", "2k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults:
+      quality: medium       # low | medium (el más alto que acepta)
+    allowed_fields: [prompt, quality, image_urls, resolution, aspect_ratio]
+    # higgsfield.ai/higgsfield-api (9-dic-2026): $0.04 por imagen. En las pruebas públicas de nov-2026 empata con
+    # Nano Banana 2 como el retrato y la foto de producto más convincentes (teamday.ai).
+    price_per_image_usd: 0.04
+    price_verified: true
   marketing-studio-image:
     uses: [foto, escena]    # app: escena = fondos del modo fiel · foto = fotos generadas con tu producto
     label: "Marketing Studio Image 2.0 · campañas de producto con referencias (hasta 16 fotos)"
@@ -244,7 +293,9 @@ image_models:
     price_per_image_usd: 0.0032
     price_verified: false
 default_image_model: marketing-studio-image   # fotos con tu producto (lifestyle, en uso, cenital…)
-default_scene_model: soul-cinema              # escenas vacías del modo fiel (tu producto real se pega encima)
+# Escenas vacías del modo fiel y primeros cuadros (tu producto real se pega encima): Grok Imagine 2.0 da escenas que
+# parecen fotografiadas, no ilustradas; soul-cinema queda como alternativa de look más cinematográfico.
+default_scene_model: grok-image-2
 
 # ─────────────────────────── FIDELIDAD DEL PRODUCTO ───────────────────────────
 # composite = MODO FIEL: tu producto real se recorta de tu foto y se compone en una escena generada por IA.
@@ -380,11 +431,36 @@ polling:
   every_seconds: 6
   timeout_seconds: 2400
 
-# Bloque que se agrega a TODAS las tomas para empujar realismo.
+# Bloque que se agrega a TODAS las tomas de video para empujar realismo. Lenguaje de cámara real (sensor, lente,
+# obturador) en vez de adjetivos: los modelos de video obedecen mejor lo físico que "ultra realista" u "8k".
 realism: >-
-  Photorealistic live-action footage shot on a real cinema camera, not CGI, not a render, not a video game.
-  Real-world physics: correct weight, scale and inertia, natural motion blur, true reflections of the
-  environment on every glossy surface, real depth of field.
+  Photorealistic live-action footage shot on a real cinema camera (large-format sensor, spherical prime lens,
+  180-degree shutter at 24 fps), not CGI, not a render, not a video game. Real-world physics: correct weight,
+  scale and inertia, natural motion blur, true reflections of the environment on every glossy surface, real
+  depth of field with natural focus falloff, subtle handheld or dolly micro-movement, gentle highlight roll-off.
+
+# Fotos y escenas: mismo principio, con lenguaje de fotografía de producto real.
+realism_photo: >-
+  Photorealistic high-end commercial product photograph taken with a real full-frame camera and a prime lens,
+  not CGI, not a render, not an illustration. Natural light falloff and real contact shadows, accurate
+  reflections of the surroundings, true-to-life material texture (micro-scratches, fibers, fine dust where
+  natural), realistic depth of field and subtle lens character.
+realism_scene: >-
+  Real location or real studio set photographed with a full-frame camera; natural textures, believable
+  scale and perspective, light that comes from visible or plausible sources.
+# Cámara por omisión de una foto que no dice `lens:` en su set (config/imagesets/).
+photo_camera: full-frame camera, 85mm prime lens at f/8, ISO 100, product in sharp focus edge to edge
+# Lo que delata una imagen hecha con IA: se agrega a las restricciones de fotos, escenas y videos.
+anti_ai_look: >-
+  No plastic or waxy surfaces, no over-smoothed or airbrushed textures, no oversaturated HDR glow, no
+  impossible or mismatched reflections, no floating objects, no warped background lines, props at true scale.
+
+# Dirección creativa: lo que pide el cliente (brief, en sus palabras) se vuelve dirección de arte para todos los
+# prompts (lugar, luz, ambiente, utilería, paleta y qué evitar). Necesita ANTHROPIC_API_KEY; sin ella el pedido
+# llega a los prompts tal cual. Se guarda en output/direccion.json y cambiar el pedido rehace solo lo afectado.
+direction:
+  enabled: true
+  model: claude-sonnet-5-5
 
 # Se combinan con extra_constraints del perfil (moto/carro/perfume/...). {noun} = el sustantivo del perfil.
 constraints: >-
@@ -477,7 +553,7 @@ service:
   max_logo_bytes: 5000000        # logo de la marca (PNG/JPG/WEBP/SVG)
   max_photos: 12                 # fotos por producto
   max_variants: 3                # comerciales distintos por producto (variants del PUT)
-  allowed_tiers: [borrador, economico, final]   # calidades que acepta el trabajo "comercial"
+  allowed_tiers: [borrador, economico, final, realista]   # calidades que acepta el trabajo "comercial"
   max_budget_usd: 200            # tope absoluto de budget_usd por trabajo
   max_resumes: 2                 # reinicios del motor que un trabajo puede retomar antes de terminar en error
   video_ad_seconds: [6, 60]      # duración permitida del video de anuncio

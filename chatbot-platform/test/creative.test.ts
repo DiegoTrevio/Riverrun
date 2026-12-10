@@ -168,14 +168,59 @@ t('errores del motor: recorte sin aprobar, presupuesto excedido y sin saldo en H
 });
 
 t('validación de opciones por tipo de trabajo', async () => {
-  const r1 = await adminA('POST', '/api/creative/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['myspace'], objetivo: 'whatsapp' } });
+  const r1 = await adminA('POST', '/api/advertising/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['myspace'], objetivo: 'whatsapp' } });
   assert.equal(r1.statusCode, 400);
   const r2 = await adminA('POST', '/api/creative/estimate', { kind: 'comercial', product_id: productA, options: { calidad: 'hd' } });
   assert.equal(r2.statusCode, 400);
   const r3 = await adminA('POST', '/api/creative/brand/import', { url: 'http://localhost:3000/admin', confirm_usd: 1, idempotency_key: 'marca-local-1' });
   assert.equal(r3.statusCode, 400, 'no se importa una dirección interna');
-  const r4 = await adminA('POST', '/api/creative/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['meta'], objetivo: 'whatsapp', ruta: '../../etc' } });
+  const r4 = await adminA('POST', '/api/advertising/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['meta'], objetivo: 'whatsapp', ruta: '../../etc' } });
   assert.equal(r4.statusCode, 400, 'opciones desconocidas no pasan');
+});
+
+t('pedido del negocio (brief): se guarda, va al motor con el producto y un trabajo puede traer el suyo', async () => {
+  fake.reset();
+  const brief = 'En una terraza al atardecer, para Día de las Madres, ambiente cálido con flores';
+  const r = await adminA('PUT', `/api/creative/products/${productA}`, { brief });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().brief, brief);
+  const put = fake.requests.filter((x) => x.method === 'PUT' && x.path === `/cuentas/${a.id}/productos/${productA}`).at(-1)!;
+  assert.equal((put.body as any).brief, brief);
+  const long = await adminA('PUT', `/api/creative/products/${productA}`, { brief: 'x'.repeat(1501) });
+  assert.equal(long.statusCode, 400);
+  assert.equal((await adminA('GET', `/api/creative/products/${productA}`)).json().brief, brief, 'lo inválido no se guarda');
+  const title = await adminA('PUT', `/api/creative/products/${productA}`, { title: 'Tenis Modelo 2 (nuevo)' });
+  assert.equal(title.json().brief, brief, 'cambiar solo el nombre no borra el pedido');
+  assert.equal(title.json().description, 'Piel genuina', 'ni la descripción');
+  assert.equal(title.json().price, '$899 MXN', 'ni el precio');
+  await adminA('PUT', `/api/creative/products/${productA}`, { title: 'Tenis Modelo 2' });
+
+  fake.reset();
+  const est = await adminA('POST', '/api/creative/estimate', { kind: 'imagenes', product_id: productA, options: { brief: 'Fondo de playa con arena blanca' } });
+  assert.equal(est.statusCode, 200, est.body);
+  const sent = fake.requests.find((x) => x.method === 'POST' && x.path === '/estimar')!;
+  assert.deepEqual((sent.body as any).options, { brief: 'Fondo de playa con arena blanca' });
+  const real = await adminA('POST', '/api/creative/estimate', { kind: 'comercial', product_id: productA, options: { calidad: 'realista' } });
+  assert.equal(real.statusCode, 200, 'la calidad realista (producto real + Seedance 2.5) se puede pedir');
+  const tooLong = await adminA('POST', '/api/creative/estimate', { kind: 'imagenes', product_id: productA, options: { brief: 'y'.repeat(1501) } });
+  assert.equal(tooLong.statusCode, 400);
+});
+
+t('Publicidad es un apartado aparte: Contenido no pide anuncios y Publicidad no pide lo demás', async () => {
+  fake.reset();
+  const ad = await adminA('POST', '/api/creative/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['meta'], objetivo: 'whatsapp' } });
+  assert.equal(ad.statusCode, 400, ad.body);
+  assert.equal(ad.json().code, 'use_advertising');
+  assert.match(ad.json().error, /Publicidad/);
+  const video = await adminA('POST', '/api/creative/jobs', { kind: 'video_anuncio', product_id: productA, confirm_usd: 0, idempotency_key: 'video-en-contenido' });
+  assert.equal(video.json().code, 'use_advertising');
+  const photos = await adminA('POST', '/api/advertising/estimate', { kind: 'imagenes', product_id: productA });
+  assert.equal(photos.json().code, 'use_creative');
+  assert.equal(fake.requests.filter((x) => x.path === '/estimar').length, 0, 'nada llegó al motor');
+  const ok = await adminA('POST', '/api/advertising/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['meta'], objetivo: 'whatsapp' } });
+  assert.equal(ok.statusCode, 200, ok.body);
+  assert.equal((await agentA('POST', '/api/advertising/estimate', { kind: 'anuncios', product_id: productA, options: { plataformas: ['meta'], objetivo: 'whatsapp' } })).statusCode, 403);
+  assert.equal((await agentA('GET', '/api/advertising/jobs')).statusCode, 200, 'cualquiera de la cuenta ve los trabajos');
 });
 
 t('marca: editar confirma el campo y al motor solo van los confirmados; importación entra por revisar', async () => {
@@ -243,7 +288,7 @@ t('anuncios sin generar sin fondos: el motor lo bloquea como inválido y no se a
   fake.reset();
   const p = await adminA('POST', '/api/creative/products', { title: 'Tenis Modelo 4' });
   fake.estimate = { ...fake.estimate, blocked: { code: 'invalid', message: 'sin_generar: faltan fondos; genera los diseños primero' } };
-  const r = await adminA('POST', '/api/creative/jobs', { kind: 'anuncios', product_id: p.json().id, options: { plataformas: ['meta'], objetivo: 'whatsapp', sin_generar: true }, confirm_usd: 1, idempotency_key: 'sin-fondos-01' });
+  const r = await adminA('POST', '/api/advertising/jobs', { kind: 'anuncios', product_id: p.json().id, options: { plataformas: ['meta'], objetivo: 'whatsapp', sin_generar: true }, confirm_usd: 1, idempotency_key: 'sin-fondos-01' });
   assert.equal(r.statusCode, 400, r.body);
   assert.equal(r.json().code, 'invalid');
   assert.equal((await pool.query(`SELECT count(*)::int n FROM creative_jobs WHERE idempotency_key = 'sin-fondos-01'`)).rows[0].n, 0);

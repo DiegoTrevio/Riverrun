@@ -61,7 +61,7 @@ const BRAND: Shape = {
   offer: { value_props: -12, guarantees: -12, shipping: 300 },
   contact: { whatsapp: 40, phone: 40, email: 200, address: 300, hours: 200, website: 300, socials: 'socials' },
 };
-const PRODUCT: Shape = { title: 200, description: 5000, price: 60, price_before: 60, subject_type: 40, copy: { title: 200, subtitle: 200, cta: 80 }, specs: 'specs', variants: 'bool' };
+const PRODUCT: Shape = { title: 200, description: 5000, price: 60, price_before: 60, subject_type: 40, copy: { title: 200, subtitle: 200, cta: 80 }, specs: 'specs', variants: 'bool', brief: 1500 };
 export function motorRejects(shape: Shape, body: unknown, at = ''): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return `${at || 'cuerpo'}: no es un objeto`;
   for (const [k, v] of Object.entries(body as Record<string, unknown>)) {

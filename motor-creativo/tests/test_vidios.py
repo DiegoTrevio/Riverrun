@@ -604,8 +604,8 @@ def test_commands_act_on_every_variant_and_pick_the_right_tier(monkeypatch, tmp_
     p = cfg.load_project("camp", "borrador", names[0])
     sid = p.shots()[0]["id"]
     assert pl.load_state(p).shot(sid).get("manual") is True
-    # best quality first: economico never wins over hd/final when assembling
-    assert pl.tier_order(p)[:3] == ["hd", "final", "economico"]
+    # best quality first: realista (product exact + Seedance) after hd; economico never wins over hd/final
+    assert pl.tier_order(p)[:4] == ["hd", "realista", "final", "economico"]
 
 
 # ----------------------------------------------------------------------------- images & designs
@@ -673,7 +673,7 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     qc = FakeClaude(reviews)
     logs = []
     generate_images(p, make_client(fake), log=logs.append, sleep=lambda s: None, qc_client=qc)
-    scenes = [b for u, b in fake.submits if u.endswith("/higgsfield-ai/soul/cinema")]
+    scenes = [b for u, b in fake.submits if u.endswith("/xai/grok-imagine-image-2.0")]
     edits = [b for u, b in fake.submits if u.endswith("/marketing-studio/image")]
     # 01, 06, 07 + 3 design backgrounds are faithful (empty scene, NO product photos sent); 02-05 are generated
     assert len(edits) == 4 and all(len(b["image_urls"]) == 3 for b in edits)
@@ -707,10 +707,10 @@ def test_unverified_image_path_gives_actionable_error(project_dir):
 
     _product_project(project_dir, "reloj")
     p = cfg.load_project("prueba")
-    fake = FakeHiggsfield(missing_paths=("/marketing-studio/image", "/higgsfield-ai/soul/cinema"))
+    fake = FakeHiggsfield(missing_paths=("/marketing-studio/image", "/xai/grok-imagine-image-2.0"))
     logs = []
     st = generate_images(p, make_client(fake), only=["01", "02"], designs=[], log=logs.append, sleep=lambda s: None)
-    for jid, model in (("01-hero", "soul-cinema"), ("02-detalle", "marketing-studio-image")):
+    for jid, model in (("01-hero", "grok-image-2"), ("02-detalle", "marketing-studio-image")):
         err = st.take(jid, 1)["error"]
         assert "404" in err and "console.higgsfield.ai" in err and "no está disponible para tu cuenta" in err and model in err
     assert st.spent == 0
@@ -930,7 +930,7 @@ def test_edit_image_faithful_and_generated(project_dir):
 
     t = edit_image(p, client, "01", "white marble floor", log=lambda s: None)
     url, body = fake.submits[-1]
-    assert url.endswith("/higgsfield-ai/soul/cinema") and "image_urls" not in body   # product never sent to the AI
+    assert url.endswith("/xai/grok-imagine-image-2.0") and "image_urls" not in body   # product never sent to the AI
     assert "white marble floor" in body["prompt"] and t["composite"] and t["take"] == 2
     t2 = edit_image(p, client, "01", "add morning fog", log=lambda s: None)
     assert "white marble floor; add morning fog" in fake.submits[-1][1]["prompt"]  # edits accumulate
@@ -1371,7 +1371,7 @@ def test_economico_tier_uses_faithful_first_frame_and_cheap_model(project_dir, t
     fake = FakeHiggsfield(video_bytes=tiny_mp4)
     qc = FakeClaude([BAD] + [GOOD] * 20)                                         # first take of 01 fails QC once
     generate(p, make_client(fake), only=["01", "02"], log=lambda s: None, sleep=lambda s: None, qc_client=qc)
-    scenes = [(u, b) for u, b in fake.submits if u.endswith("/higgsfield-ai/soul/cinema")]
+    scenes = [(u, b) for u, b in fake.submits if u.endswith("/xai/grok-imagine-image-2.0")]
     videos = [(u, b) for u, b in fake.submits if u.endswith("/minimax/hailuo-2.3/standard/image-to-video")]
     assert len(scenes) == 2                                   # one faithful first frame per shot, reused on retry
     assert all("image_urls" not in b and "EMPTY scene" in b["prompt"] for _, b in scenes)

@@ -4,6 +4,7 @@
 # Meta Stories/Reels y TikTok (ads.safe_zones): ~14%–65% de la altura y 13%–87% del ancho. Si mueves una caja fuera,
 # video_ad la regresa adentro sola. El precio solo sale de copy.price (nunca se inventa); sin precio no hay línea.
 label: Cierre de video 9:16
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 size: [1080, 1920]
 video_only: true
 background:

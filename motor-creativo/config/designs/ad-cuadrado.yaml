@@ -1,6 +1,7 @@
 # Anuncio cuadrado 1080x1080 (1:1): feed de Meta (Facebook/Instagram) y anuncios responsivos de Google (súbelo
 # también como imagen cuadrada). Meta recomienda poco texto sobre la imagen: título corto + botón.
 label: Anuncio cuadrado 1:1 (Meta / Google)
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 size: [1080, 1080]
 background:
   aspect_ratio: "1:1"

@@ -183,6 +183,7 @@ def put_product(ws: Workspace, account_id: str, product_id: str, body: ProductBo
     data.pop("marca", None)
     data.setdefault("brand", {})
     data["product"] = {**(data.get("product") or {}), "title": body.title, "description": body.description}
+    data["brief"] = body.brief                     # what the client asks for: brief.py turns it into art direction
     copy_ = dict(data.get("copy") or {})
     copy_.update(title=body.copy_.title, subtitle=body.copy_.subtitle, cta=body.copy_.cta, price=body.price,
                  price_before=body.price_before, specs=_specs(body.specs))

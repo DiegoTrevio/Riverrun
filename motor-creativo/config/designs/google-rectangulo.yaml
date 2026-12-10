@@ -1,6 +1,7 @@
 # Google Display "rectángulo mediano" 300x250, el tamaño con más inventario en la red de display.
 # Muy chico: solo título corto, producto y botón. El texto se ajusta solo a su caja.
 label: Google Display 300x250
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 size: [300, 250]
 background:
   aspect_ratio: "4:3"

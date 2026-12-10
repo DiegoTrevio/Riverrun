@@ -15,11 +15,13 @@ import * as motor from './motor-client.js';
 import { MotorError } from './motor-client.js';
 
 export const PRODUCTS_PER_ACCOUNT = 500;
+/** Tope del pedido del negocio (el mismo del motor: BRIEF_MAX en vidios/service_models.py). */
+export const BRIEF_MAX = 1500;
 
 export interface Photo { id: string; name: string; file_path: string; sha256: string; mime: string; size: number }
 export interface ProductRow {
   id: string; account_id: string; title: string; description: string; price: string; price_before: string; currency: string;
-  subject_type: string; copy: Record<string, string>; specs: { label: string; value: string }[]; photos: Photo[];
+  subject_type: string; copy: Record<string, string>; specs: { label: string; value: string }[]; photos: Photo[]; brief: string;
   source: 'manual' | 'shopify' | 'motor'; source_ref: string; cutout_status: string; cutout_approved: boolean; motor_synced: boolean;
   created_at: Date; updated_at: Date;
 }
@@ -36,13 +38,20 @@ export const ProductBody = z.object({
   copy: z.object({ title: Text(200).default(''), subtitle: Text(200).default(''), cta: Text(80).default('') }).default({ title: '', subtitle: '', cta: '' }),
   // Topes del motor (vidios/service_models.py): hasta 8, etiqueta de 40 y valor de 60 caracteres.
   specs: z.array(z.object({ label: Text(40).min(1), value: Text(60).min(1) })).max(8, 'Máximo 8 especificaciones').default([]),
+  /** Lo que pide el negocio para las fotos y videos, en sus palabras; el motor lo vuelve dirección de arte. */
+  brief: Text(BRIEF_MAX).default(''),
 });
-export const ProductPatch = ProductBody.partial();
+/**
+ * Editar: solo cambia lo que viene. Sin los valores por omisión (Zod 4 los aplica aunque el campo sea opcional), un PUT
+ * con solo `title` borraría el pedido, la descripción o el precio guardados.
+ */
+const withoutDefault = (s: z.ZodType) => (s instanceof z.ZodDefault ? (s.unwrap() as z.ZodType) : s);
+export const ProductPatch = z.object(Object.fromEntries(Object.entries(ProductBody.shape).map(([k, s]) => [k, withoutDefault(s as z.ZodType).optional()]))) as unknown as ReturnType<typeof ProductBody.partial>;
 
 export const publicPhoto = (productId: string) => (p: Photo) => ({ id: p.id, name: p.name, sha256: p.sha256, mime: p.mime, size: p.size, synced: !!p.name, url: `/api/creative/products/${productId}/photos/${p.id}/file` });
 export const publicProduct = (p: ProductRow) => ({
   id: p.id, account_id: p.account_id, title: p.title, description: p.description, price: p.price, price_before: p.price_before, currency: p.currency,
-  subject_type: p.subject_type, copy: p.copy, specs: p.specs, photos: p.photos.map(publicPhoto(p.id)), source: p.source, source_ref: p.source_ref,
+  subject_type: p.subject_type, copy: p.copy, specs: p.specs, brief: p.brief ?? '', photos: p.photos.map(publicPhoto(p.id)), source: p.source, source_ref: p.source_ref,
   cutout_status: p.cutout_status, cutout_approved: p.cutout_approved, synced: p.motor_synced && p.photos.every((ph) => !!ph.name),
   created_at: p.created_at, updated_at: p.updated_at,
 });
@@ -61,6 +70,7 @@ export async function listProducts(accountId: string): Promise<ProductRow[]> {
 const motorProduct = (p: ProductRow): motor.MotorProduct => ({
   title: p.title, description: p.description, price: p.price, price_before: p.price_before, subject_type: p.subject_type,
   copy: { title: p.copy?.title ?? '', subtitle: p.copy?.subtitle ?? '', cta: p.copy?.cta ?? '' }, specs: p.specs ?? [], variants: 1,
+  brief: p.brief ?? '',
 });
 
 /** Copia al motor los datos y las fotos que le falten. Lanza el error del motor si no se puede. */
@@ -95,8 +105,8 @@ export async function createProduct(accountId: string, body: z.infer<typeof Prod
   const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM creative_products WHERE account_id = $1`, [accountId]))?.n ?? 0;
   if (n >= PRODUCTS_PER_ACCOUNT) throw new HttpError(400, `Máximo ${PRODUCTS_PER_ACCOUNT} productos por cuenta`);
   const p = (await queryOne<ProductRow>(
-    `INSERT INTO creative_products (account_id, title, description, price, price_before, currency, subject_type, copy, specs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-    [accountId, body.title, body.description, body.price, body.price_before, body.currency, body.subject_type, JSON.stringify(body.copy), JSON.stringify(body.specs)],
+    `INSERT INTO creative_products (account_id, title, description, price, price_before, currency, subject_type, copy, specs, brief) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [accountId, body.title, body.description, body.price, body.price_before, body.currency, body.subject_type, JSON.stringify(body.copy), JSON.stringify(body.specs), body.brief],
   ))!;
   return trySync(p);
 }
@@ -105,9 +115,9 @@ export async function updateProduct(accountId: string, id: string, patch: z.infe
   const cur = await getProduct(accountId, id);
   const next = ProductBody.parse({ ...cur, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
   const p = (await queryOne<ProductRow>(
-    `UPDATE creative_products SET title=$3, description=$4, price=$5, price_before=$6, currency=$7, subject_type=$8, copy=$9, specs=$10, motor_synced=false, updated_at=now()
+    `UPDATE creative_products SET title=$3, description=$4, price=$5, price_before=$6, currency=$7, subject_type=$8, copy=$9, specs=$10, brief=$11, motor_synced=false, updated_at=now()
      WHERE id=$1 AND account_id=$2 RETURNING *`,
-    [id, accountId, next.title, next.description, next.price, next.price_before, next.currency, next.subject_type, JSON.stringify(next.copy), JSON.stringify(next.specs)],
+    [id, accountId, next.title, next.description, next.price, next.price_before, next.currency, next.subject_type, JSON.stringify(next.copy), JSON.stringify(next.specs), next.brief],
   ))!;
   return trySync(p);
 }

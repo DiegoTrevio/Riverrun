@@ -71,6 +71,33 @@ t('aparta el peor caso, liquida exactamente lo gastado y libera el resto; las pi
   assert.deepEqual(await spend(id), { state: 'settled', reserved: 0.32, charged: 0.12 });
 });
 
+t('Publicidad tiene sus propios trabajos y piezas; Contenido no los ve', async () => {
+  fake.reset();
+  const pid = await newProduct();
+  const r = await admin('POST', '/api/advertising/jobs', { kind: 'anuncios', product_id: pid, options: { plataformas: ['meta'], objetivo: 'whatsapp' }, confirm_usd: 0.32, idempotency_key: 'publicidad-0001' });
+  assert.equal(r.statusCode, 202, r.body);
+  const id = r.json().id;
+  assert.equal(motorJob(id).kind, 'anuncios');
+  assert.deepEqual(await spend(id), { state: 'reserved', reserved: 0.32, charged: null }, 'mismo presupuesto que Contenido');
+  fake.finish(motorJob(id).job_id, { spent: 0.1, outputs: [{ path: 'output/anuncios/meta/meta-feed-1.png', kind: 'image', data: PNG, platform: 'meta', format: 'meta-feed' }] });
+  await h.fastForward();
+  assert.equal((await admin('GET', `/api/advertising/jobs/${id}`)).json().status, 'done');
+  assert.ok((await admin('GET', '/api/advertising/jobs')).json().some((j: any) => j.id === id));
+  assert.ok(!(await admin('GET', '/api/creative/jobs')).json().some((j: any) => j.id === id), 'Contenido no lista anuncios');
+  assert.equal((await admin('GET', `/api/creative/jobs/${id}`)).statusCode, 404);
+  assert.equal((await admin('POST', `/api/creative/jobs/${id}/cancel`)).statusCode, 404);
+  const assets = (await admin('GET', `/api/advertising/assets?job_id=${id}`)).json();
+  assert.equal(assets.length, 1);
+  assert.match(assets[0].url, /^\/api\/advertising\/assets\//);
+  assert.equal((await admin('GET', assets[0].url)).statusCode, 200);
+  assert.deepEqual((await admin('GET', `/api/creative/assets?job_id=${id}`)).json(), []);
+  assert.equal((await admin('GET', `/api/creative/assets/${assets[0].id}/file`)).statusCode, 404);
+  // Y al revés: lo de Contenido no aparece en Publicidad.
+  const own = (await create(pid, 'contenido-0001')).json().id;
+  assert.equal((await admin('GET', `/api/advertising/jobs/${own}`)).statusCode, 404);
+  assert.ok(!(await admin('GET', '/api/advertising/jobs')).json().some((j: any) => j.id === own));
+});
+
 t('si el motor informa más de lo apartado, se cobra solo lo apartado', async () => {
   fake.reset();
   const pid = await newProduct();

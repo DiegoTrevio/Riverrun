@@ -18,7 +18,7 @@ import { assertAddonEnabled, noticeBlocked, rejectCreative, reserveCreative, set
 import { ASSET_MAX_BYTES, assetExt, assetPath, prepareDest } from './files.js';
 import * as motor from './motor-client.js';
 import { MotorError, type CreativeKind, type MotorJob, type MotorOutput } from './motor-client.js';
-import { getProduct, syncProduct } from './service.js';
+import { BRIEF_MAX, getProduct, syncProduct } from './service.js';
 import fs from 'node:fs/promises';
 
 const EPS = 0.000001;
@@ -50,16 +50,27 @@ export function isPublicSiteUrl(s: string): boolean {
 }
 const PublicUrl = z.string().trim().max(500).refine(isPublicSiteUrl, 'Escribe la dirección pública de tu sitio (https://…)');
 const Objective = z.enum(['whatsapp', 'formulario', 'visita', 'sitio']);
+/** Lo que pide el negocio para este trabajo; vacío = el pedido del producto (BRIEF_MAX en vidios/service_models.py). */
+const Brief = z.string().trim().max(BRIEF_MAX).optional();
+
+/**
+ * Publicidad es un apartado propio (rutas `/api/advertising/...`): sus trabajos no se piden ni se listan en Contenido.
+ * Usa el mismo complemento y el mismo tope de gasto que Contenido.
+ */
+export const AD_KINDS = ['anuncios', 'video_anuncio'] as const satisfies readonly CreativeKind[];
+export type Section = 'creative' | 'advertising';
+export const isAdKind = (kind: string) => (AD_KINDS as readonly string[]).includes(kind);
+export const sectionOf = (kind: string): Section => (isAdKind(kind) ? 'advertising' : 'creative');
 
 /** Opciones por tipo de trabajo (las del contrato). */
 export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('marca'), options: z.object({ url: PublicUrl }).strict() }),
   z.object({ kind: z.literal('recorte'), product_id: z.string().uuid(), options: z.object({ forzar: z.boolean().default(false) }).strict().default({ forzar: false }) }),
-  z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional() }).strict().default({}) }),
-  z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false) }).strict().default({ sin_generar: false }) }),
-  z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false) }).strict() }),
+  z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief }).strict().default({}) }),
+  z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief }).strict().default({ sin_generar: false }) }),
+  z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
-  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: z.enum(['borrador', 'economico', 'final']), tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional() }).strict() }),
+  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: z.enum(['borrador', 'economico', 'final', 'realista']), tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), brief: Brief }).strict() }),
 ]);
 export type JobInputT = z.infer<typeof JobInput>;
 export const CreateJob = z.object({
@@ -91,10 +102,12 @@ export async function getJob(accountId: string, id: string): Promise<JobRow> {
   return j;
 }
 
-export async function listJobs(accountId: string, o: { product_id?: string; status?: string } = {}): Promise<JobRow[]> {
+export async function listJobs(accountId: string, o: { product_id?: string; status?: string; section?: Section } = {}): Promise<JobRow[]> {
+  const ads = o.section === undefined ? null : o.section === 'advertising';
   return query<JobRow>(
-    `SELECT * FROM creative_jobs WHERE account_id = $1 AND ($2::uuid IS NULL OR product_id = $2) AND ($3::text IS NULL OR status = $3) ORDER BY created_at DESC LIMIT 200`,
-    [accountId, o.product_id ?? null, o.status ?? null],
+    `SELECT * FROM creative_jobs WHERE account_id = $1 AND ($2::uuid IS NULL OR product_id = $2) AND ($3::text IS NULL OR status = $3)
+       AND ($4::boolean IS NULL OR (kind = ANY($5::text[])) = $4) ORDER BY created_at DESC LIMIT 200`,
+    [accountId, o.product_id ?? null, o.status ?? null, ads, [...AD_KINDS]],
   );
 }
 
@@ -142,7 +155,7 @@ export async function createJob(accountId: string, userId: string | null, input:
     await noticeBlocked(accountId, err);
     const pg = err as { code?: string; constraint?: string };
     if (pg.code === '23505' && pg.constraint === 'creative_jobs_one_brand') throw new HttpError(409, 'Ya se está importando la marca. Espera a que termine.', undefined, { code: 'busy' });
-    if (pg.code === '23505' && pg.constraint === 'creative_jobs_one_open') throw new HttpError(409, 'Ya hay un trabajo en curso para este producto. Espera a que termine.', undefined, { code: 'busy' });
+    if (pg.code === '23505' && pg.constraint === 'creative_jobs_one_open') throw new HttpError(409, 'Ya hay un trabajo en curso para este producto (en Contenido o en Publicidad). Espera a que termine.', undefined, { code: 'busy' });
     if (pg.code === '23505') {
       const raced = await queryOne<JobRow>(`SELECT * FROM creative_jobs WHERE account_id = $1 AND idempotency_key = $2`, [accountId, c.idempotency_key]);
       if (raced) return { job: sameRequest(raced, input), replay: true };
