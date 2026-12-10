@@ -19,6 +19,7 @@ import { ASSET_MAX_BYTES, assetExt, assetPath, prepareDest } from './files.js';
 import * as motor from './motor-client.js';
 import { MotorError, type CreativeKind, type MotorJob, type MotorOutput } from './motor-client.js';
 import { BRIEF_MAX, getProduct, syncProduct } from './service.js';
+import { applyIdeaOutputs, ideaBrief } from './studio.js';
 import fs from 'node:fs/promises';
 
 const EPS = 0.000001;
@@ -53,6 +54,12 @@ const Objective = z.enum(['whatsapp', 'formulario', 'visita', 'sitio']);
 /** Lo que pide el negocio para este trabajo; vacío = el pedido del producto (BRIEF_MAX en vidios/service_models.py). */
 const Brief = z.string().trim().max(BRIEF_MAX).optional();
 
+const StudioFormat = z.enum(['1:1', '4:5', '9:16', '16:9']).default('4:5');
+/** Nombre que el motor dio a una imagen de referencia subida (`POST /api/creative/products/:id/style-references`). */
+const StyleRef = z.string().regex(/^[0-9a-f]{8}\.(jpg|png|webp)$/, 'Sube primero la imagen de referencia');
+/** Idiomas a los que se traducen los diseños (studio.languages en config/settings.yaml del motor). */
+export const STUDIO_LANGUAGES = ['es', 'en', 'pt', 'fr'] as const;
+
 /**
  * Publicidad es un apartado propio (rutas `/api/advertising/...`): sus trabajos no se piden ni se listan en Contenido.
  * Usa el mismo complemento y el mismo tope de gasto que Contenido.
@@ -71,6 +78,12 @@ export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
   z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: z.enum(['borrador', 'economico', 'final', 'realista']), tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), brief: Brief }).strict() }),
+  // Estudio de imagen (vidios/studio.py). `idea_id`: una idea guardada; Riverrun pone su pedido como `brief` antes de mandarlo.
+  z.object({ kind: z.literal('ideas'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(6), tema: z.string().trim().max(300).optional(), brief: Brief }).strict().default({ cantidad: 6 }) }),
+  z.object({ kind: z.literal('variaciones'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, idea_id: z.string().uuid().optional() }).strict().default({ cantidad: 4, formato: '4:5', nuevas: false }) }),
+  z.object({ kind: z.literal('clonar'), product_id: z.string().uuid(), options: z.object({ referencia: StyleRef, cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('traducir'), product_id: z.string().uuid(), options: z.object({ idioma: z.enum(STUDIO_LANGUAGES), plantillas: z.array(Slug).min(1).max(20).optional() }).strict() }),
+  z.object({ kind: z.literal('editar'), product_id: z.string().uuid(), options: z.object({ pieza: Slug, instruccion: z.string().trim().min(3).max(300) }).strict() }),
 ]);
 export type JobInputT = z.infer<typeof JobInput>;
 export const CreateJob = z.object({
@@ -95,6 +108,17 @@ export const publicJob = (j: JobRow) => ({
 
 const request = (accountId: string, input: JobInputT): motor.MotorJobRequest => ({ account_id: accountId, product_id: 'product_id' in input ? input.product_id : null, kind: input.kind, options: input.options });
 
+/**
+ * Variaciones con `idea_id`: la idea debe ser de la cuenta y del producto; su pedido se vuelve el `brief` del trabajo
+ * (un `brief` escrito a mano gana). Lo que se guarda y se manda al motor ya no lleva `idea_id`.
+ */
+async function withIdea(accountId: string, input: JobInputT): Promise<JobInputT> {
+  if (input.kind !== 'variaciones' || !input.options.idea_id) return input;
+  const { idea_id, ...rest } = input.options;
+  const idea = await ideaBrief(accountId, input.product_id, idea_id);
+  return { ...input, options: { ...rest, brief: rest.brief || idea } };
+}
+
 export async function getJob(accountId: string, id: string): Promise<JobRow> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound('Trabajo no encontrado');
   const j = await queryOne<JobRow>(`SELECT * FROM creative_jobs WHERE id = $1 AND account_id = $2`, [id, accountId]);
@@ -117,8 +141,9 @@ async function prepare(accountId: string, input: JobInputT): Promise<void> {
   await pushBrand(accountId);
 }
 
-export async function estimate(accountId: string, input: JobInputT) {
+export async function estimate(accountId: string, raw: JobInputT) {
   await assertAddonEnabled(accountId);
+  const input = await withIdea(accountId, raw);
   await prepare(accountId, input);
   const e = await motor.estimate(request(accountId, input));
   return { usd: e.usd, worst_usd: e.free ? 0 : e.worst_usd, free: e.free, items: e.items, blocked: e.blocked ?? null };
@@ -129,9 +154,11 @@ export async function estimate(accountId: string, input: JobInputT) {
  * motor lo rechaza de entrada, se libera lo apartado y se responde su error; si no se sabe si lo recibió (caída de
  * red), queda en la cola y el sondeo lo vuelve a enviar con la misma llave.
  */
-export async function createJob(accountId: string, userId: string | null, input: JobInputT, c: z.infer<typeof CreateJob>): Promise<{ job: JobRow; replay: boolean }> {
+export async function createJob(accountId: string, userId: string | null, raw: JobInputT, c: z.infer<typeof CreateJob>): Promise<{ job: JobRow; replay: boolean }> {
   const existing = await queryOne<JobRow>(`SELECT * FROM creative_jobs WHERE account_id = $1 AND idempotency_key = $2`, [accountId, c.idempotency_key]);
-  if (existing) return { job: sameRequest(existing, input), replay: true };
+  // Antes de resolver la idea: un reintento con la misma llave devuelve el trabajo aunque la idea ya se haya descartado.
+  if (existing) return { job: sameRequest(existing, raw), replay: true };
+  const input = await withIdea(accountId, raw);
   await assertAddonEnabled(accountId);
   await prepare(accountId, input);
   const e = await motor.estimate(request(accountId, input));
@@ -253,6 +280,7 @@ export async function pollJob(jobId: string): Promise<void> {
       return finish(job, 'error', st.spent_usd ?? 0, { code: 'download_failed', message: 'No se pudieron copiar algunas piezas del servicio de contenido (el archivo no coincidía). Vuelve a intentarlo.' });
     }
     if (job.kind === 'marca') await applyBrandOutputs(job);
+    if (job.kind === 'ideas') await applyIdeaOutputs(job);
     return finish(job, 'done', st.spent_usd ?? 0, null);
   }
   return finish(job, st.status, st.spent_usd ?? 0, st.error ?? (st.status === 'error' ? { code: 'motor_error', message: 'El trabajo no se pudo terminar.' } : null));

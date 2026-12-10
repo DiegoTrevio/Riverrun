@@ -6390,5 +6390,9 @@
  "Actívalo con `./riverrun motor activar` (agrega «motor» a COMPOSE_PROFILES) o borra MOTOR_TOKEN si no lo usarás.": "Enable it with `./riverrun motor activar` (adds «motor» to COMPOSE_PROFILES) or remove MOTOR_TOKEN if you won't use it.",
  "Los anuncios y el video de anuncio se piden en Publicidad.": "Ads and the ad video are requested in Advertising.",
  "Ya hay un trabajo en curso para este producto (en Contenido o en Publicidad). Espera a que termine.": "This product already has a job in progress (in Content or Advertising). Wait for it to finish.",
- "Publicidad solo pide anuncios y videos de anuncio; lo demás se pide en Contenido.": "Advertising only requests ads and ad videos; everything else is requested in Content."
+ "Publicidad solo pide anuncios y videos de anuncio; lo demás se pide en Contenido.": "Advertising only requests ads and ad videos; everything else is requested in Content.",
+ "Idea no encontrada": "Idea not found",
+ "Esa idea está descartada; guárdala primero si quieres usarla.": "That idea is discarded; save it first if you want to use it.",
+ "La imagen supera 15 MB": "The image is larger than 15 MB",
+ "Formato no válido o imagen dañada: usa una imagen JPG, PNG o WEBP completa": "Invalid format or damaged image: use a complete JPG, PNG or WEBP image"
 }

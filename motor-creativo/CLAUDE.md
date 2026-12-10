@@ -137,6 +137,17 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `seedance-2.5-i2v` (`bytedance/seedance-2.5/image-to-video`, `image_url` + `end_image_url`) desde el primer cuadro fiel.
 - **Publicidad aparte**: plantillas con `section: publicidad` (Meta, TikTok, Google, `ad-cuadrado`, `cierre-video`); el
   trabajo `disenos` del servicio las rechaza (`service_kinds.is_ad_template`), solo salen por `anuncios`/`video_anuncio`.
+- **Estudio de imagen** (`vidios/studio.py`, trabajos `ideas`, `variaciones`, `clonar`, `traducir`, `editar`; pruebas en
+  `tests/test_studio.py`): ideas = Claude → `output/estudio/ideas-<trabajo>.json` (sin cifras fuera de los datos del
+  producto, `pedido` pasa por `brief._scrub`). Variaciones/clones = trabajos fieles extra (`images.image_jobs(extra=)`,
+  `generate_images(extra_jobs=)`) con id `var|clon-<clave>-<n>`, clave = prefijo+formato+hash del pedido(+referencia,
+  +id del trabajo si `nuevas`); se guardan en `output/estudio/piezas.json` con su `brief` para que `edit_image` los
+  encuentre y los edite con su propio look. Clonar: referencia en `<producto>/estilo/<sha8>.<ext>` (`POST …/referencias`),
+  Claude visión → `estilo-<sha8>.json` → `studio.clone_brief`. Traducir: `translate_project_copy` (en memoria, caché
+  `traduccion-<idioma>-<hash>.json`, un número distinto = se deja el original, precios nunca se mandan) +
+  `render_designs(out_dir=output/traducciones/<idioma>)`. Editar: `plan_edit` (Claude) → textos/color en
+  `design_overrides.<plantilla>` (`copy` por plantilla gana sobre el copy del producto en `render_designs`) y escena con
+  `images.edit_image`. Ajustes en `settings.yaml → studio`. Sin `ANTHROPIC_API_KEY`, `/estimar` los bloquea (menos variaciones).
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 

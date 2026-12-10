@@ -135,7 +135,8 @@ def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, 
 
 
 def image_jobs(project: Project, only: list[str] | None = None, designs: list[str] | None = None,
-               include_set: bool = True) -> list[dict]:
+               include_set: bool = True, extra: list[dict] | None = None) -> list[dict]:
+    """Image set + one background per design + `extra` jobs (studio variations/clones, see studio.py)."""
     jobs: list[dict] = []
     if include_set:
         overrides = project.data.get("images_shots") or {}
@@ -154,6 +155,7 @@ def image_jobs(project: Project, only: list[str] | None = None, designs: list[st
         job = background_shot(project, name, tpl)
         job["id"] = background_id(project, name)
         jobs.append(job)
+    jobs.extend(dict(j) for j in extra or [])
     if only:
         jobs = [j for j in jobs if j["id"] in only or j["id"].split("-")[0] in only]
     return jobs
@@ -219,9 +221,10 @@ def generate_images(
     qc_client: Any = None,
     budget: float | None = None,
     max_retries: int | None = None,
+    extra_jobs: list[dict] | None = None,
 ) -> State:
     state = images_state(project)
-    jobs = image_jobs(project, only, designs, include_set)
+    jobs = image_jobs(project, only, designs, include_set, extra_jobs)
     if not jobs:
         raise HiggsfieldError("No hay imágenes que generar (revisa el set de imágenes, --solo o los diseños)")
     gen_key, gen_cfg = prompts.image_model(project)
@@ -506,7 +509,9 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     """
     from .pipeline import _upload_cached
 
-    jobs = {j["id"]: j for j in image_jobs(project, None, all_design_names(project))}
+    from .studio import saved_jobs
+
+    jobs = {j["id"]: j for j in image_jobs(project, None, all_design_names(project), extra=saved_jobs(project))}
     from .design import background_id, design_of_background
 
     alias = design_of_background(project, job_id)

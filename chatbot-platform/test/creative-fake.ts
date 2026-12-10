@@ -91,6 +91,7 @@ export function motorRejects(shape: Shape, body: unknown, at = ''): string | nul
 /** Ids de plantilla, toma, imagen y plataforma del motor (ID_RE). */
 const MOTOR_ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
 function optionsRejected(options: any): string | null {
+  if (options && 'idea_id' in options) return 'idea_id: campo desconocido';
   for (const key of ['solo', 'plantillas', 'plataformas', 'tomas']) {
     const list = options?.[key];
     if (Array.isArray(list) && list.some((x) => !MOTOR_ID.test(String(x)))) return `${key}: id no válido`;
@@ -131,6 +132,7 @@ const server = http.createServer((req, res) => {
       return bad ? err(res, 400, 'invalid', bad) : send(res, 200, { ok: true, refs: 0 });
     }
     if (req.method === 'DELETE' && /^\/cuentas\/[^/]+\/productos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
+    if (req.method === 'POST' && /\/referencias$/.test(path)) return send(res, 200, { name: `${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 8)}.png` });
     if (req.method === 'POST' && /\/fotos$/.test(path)) return send(res, 200, { name: `${String(++fake.photoN).padStart(2, '0')}-foto.jpg`, refs: fake.photoN });
     if (req.method === 'DELETE' && /\/fotos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
     if (req.method === 'GET' && /\/recorte$/.test(path)) return send(res, 200, fake.cutout);

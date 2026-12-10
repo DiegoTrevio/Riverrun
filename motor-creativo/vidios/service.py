@@ -34,7 +34,7 @@ from .service_models import (
     BrandBody, CutoutDecision, EstimateBody, JobBody, ProductBody, canonical_uuid, parse_options,
 )
 from .service_work import (
-    ServiceError, Workspace, add_photo, cutout_decide, cutout_status, delete_photo, delete_product, ensure_type,
+    ServiceError, Workspace, add_photo, add_style_reference, cutout_decide, cutout_status, delete_photo, delete_product, ensure_type,
     ledger_total, put_brand, put_logo, put_product, resolve_served, service_settings,
 )
 
@@ -45,7 +45,12 @@ FAILED = {"marca": "No se pudo leer el sitio de la marca. Revisa el link e inten
           "disenos": "No se pudieron crear los diseños. Intenta de nuevo.",
           "anuncios": "No se pudieron crear los anuncios. Intenta de nuevo.",
           "video_anuncio": "No se pudo crear el video de anuncio. Intenta de nuevo.",
-          "comercial": "No se pudo generar el comercial. Intenta de nuevo."}
+          "comercial": "No se pudo generar el comercial. Intenta de nuevo.",
+          "ideas": "No se pudieron preparar las ideas. Intenta de nuevo.",
+          "variaciones": "No se pudieron generar las variaciones. Intenta de nuevo.",
+          "clonar": "No se pudo clonar el estilo de esa imagen. Intenta de nuevo o prueba con otra.",
+          "traducir": "No se pudieron traducir los diseños. Intenta de nuevo.",
+          "editar": "No se pudo aplicar la edición. Intenta de nuevo."}
 PUBLIC_JOB_KEYS = ("job_id", "account_id", "product_id", "kind", "status", "progress", "log", "estimate_usd",
                    "spent_usd", "outputs", "error", "created_at", "started_at", "finished_at")
 BUSY_MESSAGE = "Ya hay un trabajo corriendo para este producto; espera a que termine."
@@ -63,6 +68,7 @@ def map_error(exc: BaseException, kind: str) -> dict:
     """Engine exception -> contract error. Details go to the server log only."""
     from .cutout import CutoutError
     from .higgsfield import HiggsfieldError
+    from .studio import StudioError
 
     seen = set()
     cur: BaseException | None = exc
@@ -70,6 +76,8 @@ def map_error(exc: BaseException, kind: str) -> dict:
         seen.add(id(cur))
         if isinstance(cur, ServiceError):
             return {"code": cur.code, "message": cur.message}
+        if isinstance(cur, StudioError):                 # its message is already written for the business
+            return {"code": "invalid", "message": str(cur)}
         if isinstance(cur, HiggsfieldError):
             code = getattr(cur, "status_code", None)
             if code == 401 or str(cur).startswith("Faltan credenciales de Higgsfield"):
@@ -424,6 +432,14 @@ def create_app(service: Service | None = None, token: Any = _UNSET):
         service.ws.product(acc, pid)
         service.require_idle(acc, pid)
         return cutout_decide(service.ws, acc, pid, body.aprobar, body.foto)
+
+    @app.post("/cuentas/{account_id}/productos/{product_id}/referencias")
+    def style_reference_add(account_id: str, product_id: str, request: Request, file: UploadFile = File(...)):
+        """An image whose look the business likes (job `clonar`). Never a product photo: it is not in refs/."""
+        acc, pid = ids(account_id, product_id)
+        service.ws.product(acc, pid)
+        name, content = read_upload(request, file, int(service.settings["max_reference_bytes"]))
+        return add_style_reference(service.ws, acc, pid, name, content)
 
     # -------------------------------------------------------------- jobs
     @app.post("/estimar")

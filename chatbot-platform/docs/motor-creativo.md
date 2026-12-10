@@ -105,11 +105,43 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad) |
 | `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) (Publicidad) |
 | `comercial` | sí | `{"calidad": "borrador|economico|final|realista", "tomas": ["01"]}` (tomas opcional) | Tomas + `final.mp4` |
+| `ideas` | sí | `{"cantidad": 1-8, "tema": "…"?}` | Ideas para elegir (`outputs` json), gratis (Claude) |
+| `variaciones` | sí | `{"cantidad": 1-4, "formato": "1:1|4:5|9:16|16:9", "nuevas": bool}` | Imágenes del pedido con el producto real |
+| `clonar` | sí | `{"referencia": "ab12cd34.png", "cantidad": 1-4, "formato": "…", "nuevas": bool}` | Imágenes con el estilo de una referencia |
+| `traducir` | sí | `{"idioma": "es|en|pt|fr", "plantillas": [...]?}` | Diseños en otro idioma, gratis (Claude) |
+| `editar` | sí | `{"pieza": "post-feed" o id de imagen, "instruccion": "…"}` | La pieza editada (textos gratis; escena nueva se cobra) |
 
 `imagenes`, `disenos`, `anuncios` y `comercial` aceptan además `"brief": "…"` (hasta 1500 caracteres): reemplaza el
 pedido del producto solo en ese trabajo. Calidad `realista`: cada toma arranca de un cuadro con el producto real
 (recorte aprobado) en la escena del pedido y Seedance 2.5 le da movimiento; cuesta lo mismo por segundo que `final`
 más una escena por toma, y necesita el recorte aprobado como `economico`.
+
+### Estudio de imagen (`vidios/studio.py`)
+
+Funciones de un estudio de anuncios con IA, hechas sobre las reglas del motor (producto real pegado, nada inventado):
+
+- **`ideas`:** Claude propone conceptos para el producto: `{"titulo", "angulo", "pedido", "texto": {"title",
+  "subtitle", "cta"}}` en `output/estudio/ideas-<trabajo>.json`. El `pedido` nunca pide letreros, precios ni logos, y
+  un texto con una cifra que no está en los datos del producto se descarta. No necesita fotos. Sin `ANTHROPIC_API_KEY`
+  en el motor, `/estimar` lo bloquea (`invalid`).
+- **`variaciones`:** cada imagen es una escena vacía + el producto real (modo fiel, necesita el recorte aprobado), con
+  una composición distinta (`studio.twists`) y el lugar del producto según el formato (`studio.formats`). El mismo
+  pedido y formato reutilizan lo hecho sin cobrar; pedir más cantidad solo cobra las nuevas; `nuevas: true` hace otra
+  tanda. Los ids de pieza son `var-<clave>-<n>`. Acepta `brief`.
+- **`clonar`:** primero se sube la imagen con `POST /cuentas/{account_id}/productos/{product_id}/referencias`
+  (multipart `file`, JPG/PNG/WEBP ≤ 15 MB, se guarda en `estilo/<sha8>.<ext>`, no en `refs/`) → `{"name": "ab12cd34.png"}`.
+  Claude describe una vez su lugar, luz, ambiente, utilería, paleta y composición (nunca textos, logos, marcas, personas
+  ni el producto de la referencia) y eso se vuelve el pedido de unas variaciones (`clon-<clave>-<n>`). `brief` aquí son
+  notas que se suman al estilo.
+- **`traducir`:** vuelve a armar los diseños (sin plantillas de Publicidad) en `output/traducciones/<idioma>/` sin
+  llamar a Higgsfield. Precios no se mandan a traducir, y un texto traducido que cambia cualquier número se deja como
+  estaba. Necesita diseños ya hechos.
+- **`editar`:** Claude separa el pedido en textos (`title`, `subtitle`, `cta`, `tag`, `tagline`), color del título y
+  cambio de escena. Textos y color se guardan solo para esa plantilla (`design_overrides.<plantilla>` del proyecto) y
+  son gratis; un texto con cifras que no están en el producto se rechaza (queda en el registro). Un cambio de escena
+  rehace solo la escena (el producto sigue siendo la foto real) y cuesta una imagen: el estimado siempre trae ese costo
+  como máximo. Funciona con diseños y con cualquier imagen (`01-hero`, `var-…`, `clon-…`); una variación conserva su
+  propio pedido al editarse.
 
 ### `GET /trabajos/{job_id}`
 ```json
@@ -190,6 +222,13 @@ lo pasa al panel con su propio control de acceso; el navegador nunca habla con e
   `use_advertising` a esos tipos y Publicidad 400 `use_creative` a los demás; cada apartado lista solo sus trabajos y
   piezas, y un trabajo o pieza del otro apartado responde 404. Marca y productos se editan en `/api/creative/...`.
 - **Pedido del negocio:** `creative_products.brief` (migración 131) se manda en `PUT …/productos/{id}`.
+- **Estudio de imagen** (migración 132): `ideas`, `variaciones`, `clonar`, `traducir` y `editar` son trabajos de
+  Contenido con el mismo flujo de dinero. Al terminar un trabajo `ideas`, su json se guarda en `creative_ideas` (estado
+  `new`); `GET /api/creative/ideas?product_id=&status=` las lista y `PATCH /api/creative/ideas/:id {"status":
+  "saved|discarded|new"}` las guarda o descarta (administradores). `variaciones` acepta `idea_id`: Riverrun pone el
+  pedido de esa idea como `brief` (uno escrito a mano gana) y no la manda al motor; una idea descartada responde 400
+  `idea_discarded`. `POST /api/creative/products/:id/style-references` (multipart, JPG/PNG/WEBP ≤ 15 MB) pasa la imagen
+  de referencia al motor y devuelve su `name` para `clonar`; Riverrun no la guarda.
 - **Rutas** (`src/routes/creative.ts`): leer, cualquier persona de la cuenta; editar, administradores; gastar
   (`/estimate`, `/jobs`, `/brand/import`), administradores, nunca el Copiloto, con tope por hora. El complemento lo
   enciende el superadmin en `PUT /api/creative/addon`. Sin `MOTOR_TOKEN`, 503 `motor_not_configured`.
