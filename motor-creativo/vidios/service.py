@@ -45,7 +45,13 @@ FAILED = {"marca": "No se pudo leer el sitio de la marca. Revisa el link e inten
           "disenos": "No se pudieron crear los diseños. Intenta de nuevo.",
           "anuncios": "No se pudieron crear los anuncios. Intenta de nuevo.",
           "video_anuncio": "No se pudo crear el video de anuncio. Intenta de nuevo.",
-          "comercial": "No se pudo generar el comercial. Intenta de nuevo."}
+          "comercial": "No se pudo generar el comercial. Intenta de nuevo.",
+          "video_ideas": "No se pudieron escribir las ideas de guion. Intenta de nuevo.",
+          "video_guion": "No se pudo generar el video. Intenta de nuevo.",
+          "video_presentador": "No se pudo generar el video con presentador. Intenta de nuevo.",
+          "video_clonar": "No se pudo rehacer el video de referencia. Intenta de nuevo.",
+          "video_variaciones": "No se pudieron generar las variaciones del video. Intenta de nuevo.",
+          "video_traducir": "No se pudo traducir el video. Intenta de nuevo."}
 PUBLIC_JOB_KEYS = ("job_id", "account_id", "product_id", "kind", "status", "progress", "log", "estimate_usd",
                    "spent_usd", "outputs", "error", "created_at", "started_at", "finished_at")
 BUSY_MESSAGE = "Ya hay un trabajo corriendo para este producto; espera a que termine."
@@ -411,6 +417,17 @@ def create_app(service: Service | None = None, token: Any = _UNSET):
         service.ws.product(acc, pid)
         service.require_idle(acc, pid)
         return delete_photo(service.ws, acc, pid, name)
+
+    @app.post("/cuentas/{account_id}/productos/{product_id}/videos-referencia")
+    def reference_video_add(account_id: str, product_id: str, request: Request, file: UploadFile = File(...)):
+        """A video the business uploads so the studio can copy its structure (video_clonar / video_ideas)."""
+        from .video_studio import save_reference_video, studio_settings
+
+        acc, pid = ids(account_id, product_id)
+        pdir = service.ws.product(acc, pid)
+        cap = int((studio_settings().get("referencia_video") or {}).get("max_bytes", 50_000_000))
+        _, content = read_upload(request, file, cap)
+        return save_reference_video(pdir, content)
 
     @app.get("/cuentas/{account_id}/productos/{product_id}/recorte")
     def cutout_get(account_id: str, product_id: str):

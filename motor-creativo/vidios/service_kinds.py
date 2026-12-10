@@ -225,6 +225,14 @@ def _stale_backgrounds(project, designs: list[str]) -> set[str]:
 
 
 # ============================================================================ estimates
+def _est_video_studio(kind: str):
+    def est_fn(ws, project, opts, est: Estimate) -> None:
+        from . import video_studio
+
+        video_studio.estimate(project, kind, opts, est)
+    return est_fn
+
+
 def estimate(ws: Workspace, account_id: str, product_id: str | None, kind: str, opts) -> dict:
     est = Estimate()
     if kind == "marca":
@@ -500,5 +508,16 @@ def run_comercial(ctx: RunContext) -> list[dict]:
     return outs
 
 
+def _run_video_studio(kind: str):
+    def run_fn(ctx: RunContext) -> list[dict]:
+        from . import video_studio
+
+        return video_studio.run(kind, ctx)
+    return run_fn
+
+
 RUNNERS = {"marca": run_marca, "recorte": run_recorte, "imagenes": run_imagenes, "disenos": run_disenos,
            "anuncios": run_anuncios, "video_anuncio": run_video_anuncio, "comercial": run_comercial}
+VIDEO_STUDIO = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones", "video_traducir")
+ESTIMATORS.update({k: _est_video_studio(k) for k in VIDEO_STUDIO})
+RUNNERS.update({k: _run_video_studio(k) for k in VIDEO_STUDIO})

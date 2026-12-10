@@ -137,6 +137,16 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `seedance-2.5-i2v` (`bytedance/seedance-2.5/image-to-video`, `image_url` + `end_image_url`) desde el primer cuadro fiel.
 - **Publicidad aparte**: plantillas con `section: publicidad` (Meta, TikTok, Google, `ad-cuadrado`, `cierre-video`); el
   trabajo `disenos` del servicio las rechaza (`service_kinds.is_ad_template`), solo salen por `anuncios`/`video_anuncio`.
+- **Estudio de video** (`vidios/video_studio.py` + `video_scripts.py` + `video_studio_models.py`, ajustes en
+  `config/video_studio.yaml`; kinds `video_ideas|video_guion|video_presentador|video_clonar|video_variaciones|
+  video_traducir`, inspirados en las funciones de video de Holo con nombres e interfaz propios). Guion = escenas
+  `{visual (inglés), voz}` + `cierre`; Seedance 2.5 por referencias (o `seedance-2.5-i2v` con `foto` como primer cuadro),
+  diálogo entre comillas en el prompt y `generate_audio`. Presentadores ficticios con retrato generado una vez por
+  cuenta (`cuentas/<c>/presentadores/<id>.png`, Grok Imagine) y pasado como `@Image1`. Clonar sube el video
+  (`POST …/videos-referencia`, ≤30 s) como `video_urls` y Claude describe su estructura (caché
+  `output/estudio-video/referencias/`). Variaciones/traducción parten de `videos/<run>/meta.json` y usan el video base
+  como referencia. Bloqueos antes de gastar: palabras > `palabras_por_segundo` × duración y precios que no estén escritos
+  igual que `copy.price`. Pruebas: `tests/test_video_studio.py`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
@@ -193,6 +203,9 @@ comercial. `keyframes.mode: composite`, `keyframe_box/anchor/framing` por toma, 
    `seedance-2.5-i2v` mantenga el producto del primer cuadro (si deforma, subir `bitrate_mode` o volver a `final`).
    Candidato siguiente de video: Kling 4.0 (`kling-video/v4.0/reference-to-video`, hasta 10 fotos y 5 videos de
    referencia, 3–30 s); sus campos no están publicados en texto, por eso no está en el catálogo.
+4g. Estudio de video, sin probar con la API real: que Seedance 2.5 diga el diálogo entre comillas en español con
+   labios sincronizados, que respete `@Image1` como el presentador y `@Video1` como referencia, y si las referencias
+   de video cambian el precio por segundo (hoy se cobra igual). Primera corrida: `video_guion` de 5 s a 480p.
 5. Ideas siguientes: versión artifact en claude.ai usando el conector MCP de Higgsfield
    (`https://mcp.higgsfield.ai/mcp`, créditos del plan, sin API key); integración con Viralize para publicar.
 

@@ -8,8 +8,12 @@ from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial")
-Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial"]
+VIDEO_STUDIO_KINDS = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
+                      "video_traducir")      # estudio de video: opciones en video_studio_models.py
+KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial", *VIDEO_STUDIO_KINDS)
+Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial",
+               "video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
+               "video_traducir"]
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")          # template / shot / image ids of the engine
 IDEM_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -233,4 +237,8 @@ class JobBody(EstimateBody):
 
 
 def parse_options(kind: str, options: dict):
+    if kind in VIDEO_STUDIO_KINDS:
+        from .video_studio_models import VIDEO_OPTIONS
+
+        return VIDEO_OPTIONS[kind].model_validate(options or {})
     return OPTIONS[kind].model_validate(options or {})

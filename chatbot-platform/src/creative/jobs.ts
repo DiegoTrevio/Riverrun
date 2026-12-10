@@ -62,6 +62,32 @@ export type Section = 'creative' | 'advertising';
 export const isAdKind = (kind: string) => (AD_KINDS as readonly string[]).includes(kind);
 export const sectionOf = (kind: string): Section => (isAdKind(kind) ? 'advertising' : 'creative');
 
+// Estudio de video (vidios/video_studio.py): guiones, video desde guion o foto, presentador, clonar, variaciones, traducir.
+const VideoFormat = z.enum(['vertical', 'cuadrado', 'horizontal', 'retrato']);
+const VideoLanguage = z.enum(['es', 'en', 'pt', 'fr']);
+const VideoResolution = z.enum(['480p', '720p', '1080p']);
+const VideoSeconds = z.number().int().min(4).max(30);
+const VideoCount = z.number().int().min(1).max(4);
+const Presenter = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'Presentador inválido');
+const StudioVideoId = z.string().regex(/^v-[0-9a-f]{8}-[1-9]$/, 'Video inválido');
+const ReferenceVideo = z.string().regex(/^[0-9a-f]{16}\.(mp4|mov|webm)$/, 'Video de referencia inválido');
+export const VideoScript = z.object({
+  titulo: z.string().trim().max(80).default(''),
+  angulo: z.string().trim().max(160).default(''),
+  escenas: z.array(z.object({ visual: z.string().trim().max(300).default(''), voz: z.string().trim().max(220).default('') }).strict()).min(1).max(6),
+  cierre: z.string().trim().max(160).default(''),
+}).strict().refine((s) => s.escenas.some((e) => e.visual || e.voz), { message: 'El guion necesita al menos una escena con texto', path: ['escenas'] });
+const fromScript = { guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
+const pid = { product_id: z.string().uuid() };
+export const VIDEO_STUDIO_INPUTS = [
+  z.object({ kind: z.literal('video_ideas'), ...pid, options: z.object({ cantidad: z.number().int().min(1).max(5).default(3), duracion: VideoSeconds.default(15), voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), idioma: VideoLanguage.default('es'), presentador: Presenter.optional(), referencia: ReferenceVideo.optional(), video: StudioVideoId.optional(), brief: Brief }).strict().default({ cantidad: 3, duracion: 15, voz: 'narrador', idioma: 'es' }) }),
+  z.object({ kind: z.literal('video_guion'), ...pid, options: z.object({ ...fromScript, voz: z.enum(['narrador', 'sin_voz']).default('narrador'), foto: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).optional() }).strict() }),
+  z.object({ kind: z.literal('video_presentador'), ...pid, options: z.object({ ...fromScript, presentador: Presenter }).strict() }),
+  z.object({ kind: z.literal('video_clonar'), ...pid, options: z.object({ ...fromScript, referencia: ReferenceVideo, voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), presentador: Presenter.optional() }).strict() }),
+  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('video_traducir'), ...pid, options: z.object({ video: StudioVideoId, idioma: VideoLanguage, resolucion: VideoResolution.optional() }).strict() }),
+] as const;
+
 /** Opciones por tipo de trabajo (las del contrato). */
 export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('marca'), options: z.object({ url: PublicUrl }).strict() }),
@@ -71,6 +97,7 @@ export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
   z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: z.enum(['borrador', 'economico', 'final', 'realista']), tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), brief: Brief }).strict() }),
+  ...VIDEO_STUDIO_INPUTS,
 ]);
 export type JobInputT = z.infer<typeof JobInput>;
 export const CreateJob = z.object({

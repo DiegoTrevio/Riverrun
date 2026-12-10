@@ -17,7 +17,7 @@ import { logEvent } from '../logs.js';
 import { assertUploadAllowed } from '../billing/limits.js';
 import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
-import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, removeRel, writeNew } from '../creative/files.js';
+import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, REFERENCE_VIDEO_MAX_BYTES, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
 import { AD_KINDS, CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob, sectionOf, type JobRow, type Section } from '../creative/jobs.js';
 import * as motor from '../creative/motor-client.js';
 import { MotorError, NOT_CONFIGURED, motorConfigured } from '../creative/motor-client.js';
@@ -291,6 +291,17 @@ export async function creativeRoutes(api: FastifyInstance) {
     await assertUploadAllowed(accountId, buffer.length);
     const r = await products.addPhoto(accountId, id, buffer);
     return { ...products.publicProduct(r.product), ...(r.sync_error ? { sync_error: r.sync_error } : {}) };
+  });
+
+  // Video de referencia para el estudio de video (clonar su estructura). Vive solo en el motor: si se pierde, se sube otra vez.
+  api.post('/api/creative/products/:id/reference-videos', { preHandler: admin }, async (req: any) => {
+    const { accountId, id } = await ownedProduct(req);
+    const buffer = await readFile(req, REFERENCE_VIDEO_MAX_BYTES);
+    const type = referenceVideoType(buffer);
+    if (!type) throw new HttpError(400, 'Sube el video en MP4, MOV o WebM');
+    await assertUploadAllowed(accountId, buffer.length);
+    await products.syncProduct(await products.getProduct(accountId, id));
+    return motor.uploadReferenceVideo(accountId, id, { buffer, filename: `referencia${type.ext}`, mime: type.mime });
   });
 
   api.delete('/api/creative/products/:id/photos/:photoId', { preHandler: admin }, async (req: any) => {
