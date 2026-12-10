@@ -5,11 +5,13 @@
 #
 # mode: composite → MODO FIEL: la IA genera la escena VACÍA y se compone tu producto REAL (pixeles exactos)
 #                   en product_box [x, y, ancho, alto] (0-1). anchor: bottom (apoyado en una superficie) | center.
+# lens: cámara y lente de esa foto (lenguaje de fotógrafo; da más realismo que los adjetivos).
 # mode: generate  → la IA redibuja el producto con tus fotos como referencia (para poses que tu foto no tiene).
 label: Fotos de producto (7)
 shots:
   - id: "01-hero"
     name: Foto héroe (producto real)
+    lens: full-frame camera, 85mm prime at f/8, low eye-level angle, tack-sharp focus
     mode: composite
     aspect_ratio: "4:5"
     product_box: [0.18, 0.16, 0.64, 0.66]
@@ -23,6 +25,7 @@ shots:
 
   - id: "02-detalle"
     name: Macro de detalle
+    lens: 100mm macro lens at f/5.6, focus stacked on the detail
     mode: generate
     aspect_ratio: "4:5"
     framing: extreme macro close-up on the most distinctive detail of the {noun}, very shallow depth of field
@@ -32,6 +35,7 @@ shots:
 
   - id: "03-lifestyle"
     name: En contexto de uso
+    lens: 35mm prime at f/2, shallow depth of field, editorial candid feel
     mode: generate          # puesto en el pie / muñeca: necesita que la IA lo redibuje (QC estricto)
     aspect_ratio: "4:5"
     framing: natural editorial composition, eye-level, the {noun} in sharp focus with a softly blurred background
@@ -46,6 +50,7 @@ shots:
 
   - id: "04-interaccion"
     name: Interacción congelada
+    lens: 70-200mm at f/5.6, high-speed strobe freezing motion at 1/8000s, crisp droplets or particles
     mode: generate
     aspect_ratio: "4:5"
     framing: dynamic close-up, frozen high-speed photography, 1/8000s shutter
@@ -55,6 +60,7 @@ shots:
 
   - id: "05-cenital"
     name: Composición cenital
+    lens: 50mm prime at f/11 straight overhead, even focus across the frame
     mode: generate          # vista desde arriba: tu foto normalmente es de frente
     aspect_ratio: "1:1"
     framing: perfectly top-down overhead shot, clean graphic composition
@@ -64,6 +70,7 @@ shots:
 
   - id: "06-catalogo"
     name: Foto de catálogo (producto real, fondo limpio)
+    lens: 100mm at f/11, true-to-life color
     mode: composite
     product_box: [0.14, 0.1, 0.72, 0.78]
     empty_scene:
@@ -76,6 +83,7 @@ shots:
 
   - id: "07-ambiente"
     name: Producto real en ambiente amplio
+    lens: 24mm wide prime at f/5.6, natural perspective, the scene in deep focus
     mode: composite
     aspect_ratio: "16:9"
     product_box: [0.58, 0.34, 0.26, 0.5]

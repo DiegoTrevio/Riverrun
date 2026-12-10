@@ -153,7 +153,7 @@ export const health = async () => json(await call('GET', '/salud'), Health);
 export const putBrand = async (accountId: string, profile: Record<string, unknown>) => json(await call('PUT', `${acct(accountId)}/marca`, { json: profile }), Ok);
 export const uploadBrandLogo = async (accountId: string, f: MotorFile) => json(await call('POST', `${acct(accountId)}/marca/logo`, { form: form(f) }), z.object({ name: z.string().max(200).optional() }).passthrough());
 
-export interface MotorProduct { title: string; description: string; price: string; price_before: string; subject_type: string; copy: Record<string, string>; specs: unknown[]; variants: number }
+export interface MotorProduct { title: string; description: string; price: string; price_before: string; subject_type: string; copy: Record<string, string>; specs: unknown[]; variants: number; brief: string }
 export const putProduct = async (accountId: string, productId: string, p: MotorProduct) => json(await call('PUT', prod(accountId, productId), { json: p }), z.object({ ok: z.literal(true), refs: z.number().int().min(0).optional() }).passthrough());
 export const uploadPhoto = async (accountId: string, productId: string, f: MotorFile) => json(await call('POST', `${prod(accountId, productId)}/fotos`, { form: form(f), timeoutMs: config.motor.downloadTimeoutMs }), z.object({ name: z.string().min(1).max(200).regex(/^[^/\\]+$/), refs: z.number().int().min(0) }));
 export const deletePhoto = async (accountId: string, productId: string, name: string) => {

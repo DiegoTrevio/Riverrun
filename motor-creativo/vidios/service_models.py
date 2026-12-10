@@ -15,6 +15,7 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")          # template / shot / im
 IDEM_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 Short = Field(default="", max_length=200)
+BRIEF_MAX = 1500          # what the client asks for, in their words (brief.py turns it into art direction)
 
 
 class Strict(BaseModel):
@@ -130,6 +131,7 @@ class ProductBody(Strict):
     copy_: ProductCopy = Field(default_factory=ProductCopy, alias="copy")
     specs: list[Union[Spec, str]] = Field(default_factory=list, max_length=8)
     variants: int = Field(default=1, ge=1, le=10)
+    brief: str = Field(default="", max_length=BRIEF_MAX)
 
 
 class CutoutDecision(Strict):
@@ -146,7 +148,12 @@ class RecorteOpts(Strict):
     forzar: bool = False
 
 
-class ImagenesOpts(Strict):
+class WithBrief(Strict):
+    """A job may bring its own brief: it replaces the product's brief for that run only (empty = the product's)."""
+    brief: Optional[str] = Field(default=None, max_length=BRIEF_MAX)
+
+
+class ImagenesOpts(WithBrief):
     solo: Optional[list[str]] = Field(default=None, max_length=20)
 
     @field_validator("solo")
@@ -155,7 +162,7 @@ class ImagenesOpts(Strict):
         return _ids(v, "imagen")
 
 
-class DisenosOpts(Strict):
+class DisenosOpts(WithBrief):
     plantillas: Optional[list[str]] = Field(default=None, max_length=30)
     sin_generar: bool = False
 
@@ -165,7 +172,7 @@ class DisenosOpts(Strict):
         return _ids(v, "plantilla")
 
 
-class AnunciosOpts(Strict):
+class AnunciosOpts(WithBrief):
     plataformas: Optional[list[str]] = Field(default=None, max_length=5)
     objetivo: Optional[str] = Field(default=None, max_length=30)
     variantes: Optional[int] = Field(default=None, ge=1, le=20)
@@ -182,7 +189,7 @@ class VideoAnuncioOpts(Strict):
     duracion: Optional[float] = None
 
 
-class ComercialOpts(Strict):
+class ComercialOpts(WithBrief):
     calidad: str = Field(default="borrador", max_length=20)
     tomas: Optional[list[str]] = Field(default=None, max_length=20)
 

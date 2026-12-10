@@ -757,7 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_calidad(s):
-        s.add_argument("--calidad", default=None, help="borrador (480p) | final (720p) | hd (1080p)")
+        s.add_argument("--calidad", default=None, help="borrador (480p) | economico | final (720p) | realista (tu producto real + Seedance) | hd (1080p)")
 
     def add_variante(s):
         s.add_argument("--variante", default=None, help="nombre de una variante del proyecto")

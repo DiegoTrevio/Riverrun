@@ -2,6 +2,7 @@
 # en texto (solo en plantillas descargables); por eso aquí el texto queda además dentro de lo medido en su plantilla
 # "In-Feed Standard": ~12.5% arriba, ~34% abajo, ~11% a los lados y la columna de botones a la derecha.
 label: TikTok 9:16
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 group: Anuncios
 size: [1080, 1920]
 safe_zone: tiktok

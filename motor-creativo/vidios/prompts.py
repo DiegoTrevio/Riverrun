@@ -49,7 +49,15 @@ def reference_tags(project: Project, count: int, start: int = 1) -> list[str]:
 
 
 def style_value(project: Project, key: str) -> str:
-    """style[key], overridable per subject type or category via style[f'{key}_overrides']."""
+    """style[key], overridable per subject type or category via style[f'{key}_overrides'].
+
+    The client's brief wins for setting and light (brief.direction_of), except in jobs with their own style_override."""
+    if key in ("environment", "light"):
+        from .brief import direction_of
+
+        wanted = direction_of(project).get(key)
+        if wanted:
+            return fill(_clean(wanted), project)
     style = project.style
     overrides = style.get(f"{key}_overrides") or {}
     value = overrides.get(project.subject_type) or overrides.get(project.category) or style.get(key)
@@ -81,6 +89,31 @@ def video_tags(project: Project, count: int) -> list[str]:
     syntax = project.settings.get("video_reference_syntax", "@Video{n}")
     return [syntax.format(n=i) for i in range(1, count + 1)]
 
+
+
+def art_direction(project: Project) -> str:
+    """Mood, props and palette from the client's brief ('' without a brief)."""
+    from .brief import art_direction_text, direction_of
+
+    return fill(_clean(art_direction_text(direction_of(project))), project)
+
+
+def constraints_for(project: Project, extra: str = "") -> str:
+    """Global constraints + profile constraints + what the brief says to avoid + the anti-'AI look' list."""
+    from .brief import direction_of
+
+    settings = project.settings
+    extra_c = _clean(project.vehicle.get("extra_constraints"))
+    extra_c = extra_c[:1].upper() + extra_c[1:]
+    avoid = _clean(direction_of(project).get("avoid"))
+    parts = [settings.get("constraints") or "", extra_c, _clean(settings.get("anti_ai_look")),
+             f"Avoid: {avoid.rstrip('.')}." if avoid else "", extra]
+    return fill(_clean(" ".join(p for p in parts if p)), project)
+
+
+def camera_spec(project: Project, job: dict) -> str:
+    """Real-camera language for a still (lens, aperture, light setup): per job `lens`, else settings.photo_camera."""
+    return pick(project, job.get("lens")) or _clean(project.settings.get("photo_camera"))
 
 
 def look_of(style: dict) -> str:
@@ -154,6 +187,7 @@ def build_prompt(
         ("Camera", pick(project, shot.get("camera")), 9),
         ("Setting", environment_for(project), 8),
         ("Lighting", style_value(project, "light"), 7),
+        ("Art direction", art_direction(project), 8),
         ("Look", look_of(style), 4),
         ("Physics", physics_for(project, shot), 6),
         ("Realism", _clean(settings.get("realism")), 5),
@@ -165,10 +199,7 @@ def build_prompt(
         sections.append(("Notes", extra, 8))
     if fix_hint:
         sections.append(("Important fix", _clean(fix_hint), 9))
-    extra_c = _clean(project.vehicle.get("extra_constraints"))
-    extra_c = extra_c[:1].upper() + extra_c[1:]
-    constraints = fill(_clean(f"{settings.get('constraints') or ''} {extra_c}"), project)
-    sections.append(("Constraints", constraints, 8))
+    sections.append(("Constraints", constraints_for(project), 8))
 
     limit = int(project.model.get("prompt_max_chars", 4000))
 
@@ -233,19 +264,20 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
     """Still-image prompt for the optional keyframe step: the first frame of the shot."""
     style = project.style
     tags = reference_tags(project, n_refs)
-    return " ".join(
-        [
-            f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the {noun_of(project)}; "
-            "keep its shape, colors, materials and every detail identical.",
-            subject_line(project, description),
-            f"Moment: the first frame of this shot, {pick(project, shot.get('action'))}.",
-            f"Framing: {pick(project, shot.get('camera'))}.",
-            f"Setting: {environment_for(project)}.",
-            f"Lighting: {style_value(project, 'light')}.",
-            f"Look: {look_of(style)}.",
-            "Real photograph, no CGI, no text, no logos added, no watermark.",
-        ]
-    )
+    art = art_direction(project)
+    lines = [
+        f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the {noun_of(project)}; "
+        "keep its shape, colors, materials and every detail identical.",
+        subject_line(project, description),
+        f"Moment: the first frame of this shot, {pick(project, shot.get('action'))}.",
+        f"Framing: {pick(project, shot.get('camera'))}.",
+        f"Setting: {environment_for(project)}.",
+        f"Lighting: {style_value(project, 'light')}.",
+        f"Art direction: {art}." if art else "",
+        f"Look: {look_of(style)}.",
+        "Real photograph, no CGI, no text, no logos added, no watermark.",
+    ]
+    return " ".join(x for x in lines if x)
 
 
 def shot_duration(model: dict, shot: dict) -> int:
@@ -302,7 +334,9 @@ def _with_style(project: Project, style_name: str | None) -> Project:
 
     from .config import load_named
 
-    return replace(project, style=load_named("styles", style_name, project.dir))
+    # a job with its own look (catalog on a clean background, a poster style) ignores the client's brief
+    return replace(project, style=load_named("styles", style_name, project.dir),
+                   data={**project.data, "_no_direction": True})
 
 
 def build_image_prompt(
@@ -320,25 +354,26 @@ def build_image_prompt(
     syntax = (model_cfg or {}).get("reference_syntax") or p.settings.get("reference_syntax", "@Image{n}")
     tags = ", ".join(syntax.format(n=i) for i in range(1, n_refs + 1))
     scene = pick(p, shot.get("scene"))
+    realism = _clean(p.settings.get("realism_photo")) or (
+        "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render.")
     parts: list[tuple[str, str, int]] = [
-        ("", "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render.", 9),
+        ("", realism, 9),
         ("", f"Use {tags} as the exact visual reference for the {noun}; reproduce it faithfully." if n_refs else "", 9),
         ("", subject_line(p, description), 9),
         ("Composition", pick(p, shot.get("framing")), 9),
         ("Scene", scene, 9),
         ("Layout", fill(_clean(layout), p), 9),
+        ("Camera", camera_spec(p, shot), 6),
         ("Setting", environment_for(p), 7),
         ("Lighting", style_value(p, "light"), 7),
+        ("Art direction", art_direction(p), 8),
         ("Look", look_of(p.style), 4),
         ("Materials", physics_for(p, shot, still=True), 5),
         ("Notes", _clean(f"{p.data.get('extra_prompt') or ''} {shot.get('extra') or ''}"), 8),
         ("Important fix", _clean(fix_hint), 9),
     ]
-    extra_c = _clean(p.vehicle.get("extra_constraints"))
-    extra_c = extra_c[:1].upper() + extra_c[1:]
-    constraints = fill(_clean(
-        f"{p.settings.get('constraints') or ''} {extra_c} The image contains no added text, letters, captions or "
-        "watermarks beyond what is printed on the real product."), p)
+    constraints = constraints_for(p, "The image contains no added text, letters, captions or watermarks beyond what "
+                                     "is printed on the real product.")
     parts.append(("Constraints", constraints, 8))
 
     limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
@@ -469,6 +504,8 @@ def _placement_text(box: list[float] | None, anchor: str = "bottom") -> str:
 def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: str = "",
                        model_cfg: dict | None = None) -> str:
     """Prompt for an EMPTY scene: same style/lighting as everything else, with clear room where the real product goes."""
+    from .brief import direction_of
+
     p = _with_style(project, job.get("style_override"))
     noun = noun_of(p)
     default_empty = ("an empty pedestal or surface prepared for a product shot, nothing standing on it"
@@ -477,6 +514,7 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
     parts = [
         "Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
         "a real camera, not CGI.",
+        _clean(p.settings.get("realism_scene")),
         f"Scene: {empty}.",
         f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
         f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
@@ -487,7 +525,10 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
         (f"Camera: match the product photo exactly ({_clean((job.get('view') or {}).get('camera'))}); the floor and "
          "horizon must be seen from that same height, angle and lens so the product sits on it naturally."
          if (job.get("view") or {}).get("camera") else ""),
+        f"Camera and lens: {camera_spec(p, job)}." if camera_spec(p, job) and not (job.get("view") or {}).get("camera")
+        else "",
         f"Lighting: {style_value(p, 'light')}.",
+        f"Art direction: {art_direction(p)}; keep every prop out of the clear product area." if art_direction(p) else "",
         (f"The key light must come from the same direction as on the product photo ({_clean((job.get('view') or {}).get('light'))}), "
          "so shadows on the floor fall the same way." if (job.get("view") or {}).get("light") else ""),
         f"Look: {look_of(p.style)}.",
@@ -496,6 +537,8 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
         f"Important fix: {_clean(fix_hint)}." if fix_hint else "",
         f"Constraints: no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, "
         "no logos, no watermarks; a believable real location with natural perspective.",
+        _clean(p.settings.get("anti_ai_look")),
+        (f"Avoid: {_clean(direction_of(p).get('avoid')).rstrip('.')}." if direction_of(p).get("avoid") else ""),
     ]
     prompt = " ".join(x for x in parts if x)
     limit = int((model_cfg or {}).get("prompt_max_chars", 3000))

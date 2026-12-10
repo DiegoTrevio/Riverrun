@@ -106,6 +106,14 @@ def _qc_retries(project) -> int:
     return int(qc.get("max_retries", 0)) if on else 0
 
 
+def with_brief(project, opts):
+    """A job's own `brief` (what the client asks for this time) replaces the product's brief for this run only."""
+    brief = getattr(opts, "brief", None)
+    if brief:
+        project.data["brief"] = brief
+    return project
+
+
 def _no_refs(project) -> dict | None:
     if not project.references:
         return {"code": "invalid", "message": "Sube al menos una foto del producto"}
@@ -113,10 +121,11 @@ def _no_refs(project) -> dict | None:
 
 
 def _image_todo(project, jobs: list[dict]) -> list[dict]:
+    from .brief import is_current
     from .images import images_state
 
     state = images_state(project)
-    return [j for j in jobs if not any(t.get("status") == "completed" and t.get("file")
+    return [j for j in jobs if not any(t.get("status") == "completed" and t.get("file") and is_current(project, t, j)
                                        for t in state.shot(j["id"])["takes"])]
 
 
@@ -145,11 +154,22 @@ def _variant_project(ws: Workspace, ctx_ids: tuple[str, str], tier: str | None =
     return ws.load(acc, pid, tier, names[0]) if names else base
 
 
+AD_SECTION = "publicidad"
+
+
+def is_ad_template(project, name: str) -> bool:
+    """Ad formats (Meta, TikTok, Google, end card of the ad video) live in the Publicidad section, not in Diseños."""
+    return str(cfg.load_named("designs", name, project.dir).get("section") or "") == AD_SECTION
+
+
 def _check_designs(project, names: list[str]) -> None:
     known = set(cfg.list_named("designs", project.dir))
     bad = [n for n in names if n not in known]
     if bad:
         raise ServiceError("invalid", f"plantillas: no existe {', '.join(bad)}")
+    ads_only = [n for n in names if is_ad_template(project, n)]
+    if ads_only:
+        raise ServiceError("invalid", f"plantillas: {', '.join(ads_only)} es de Publicidad; pídela como anuncio")
 
 
 def _has_background(project, design: str) -> bool:
@@ -185,7 +205,23 @@ def _missing_ad_designs(project, plats: list[str]) -> list[str]:
     except CutoutError as exc:
         raise ServiceError("invalid", "No se pudo recortar el producto: elige otra foto principal con fondo liso") from exc
     srcs = {ads.background_source(project, f) for f in missing}
-    return [d for d in ads.backgrounds_needed(project, plats) if d in srcs]
+    needed = ads.backgrounds_needed(project, plats)
+    return [d for d in needed if d in srcs or d in _stale_backgrounds(project, needed)]
+
+
+def _stale_backgrounds(project, designs: list[str]) -> set[str]:
+    """Designs whose generated background was made for another brief (it exists, so missing_backgrounds misses it)."""
+    from .brief import is_current
+    from .design import background_id
+    from .images import image_jobs, images_state
+
+    state = images_state(project)
+    stale_ids = set()
+    for j in image_jobs(project, None, designs, False):
+        done = [t for t in state.shot(j["id"])["takes"] if t.get("status") == "completed" and t.get("file")]
+        if done and not any(is_current(project, t, j) for t in done):
+            stale_ids.add(j["id"])
+    return {d for d in designs if background_id(project, d) in stale_ids}
 
 
 # ============================================================================ estimates
@@ -196,7 +232,7 @@ def estimate(ws: Workspace, account_id: str, product_id: str | None, kind: str, 
         return est.as_dict()
     if not product_id:
         raise ServiceError("invalid", "product_id es obligatorio para este trabajo")
-    project = ws.load(account_id, product_id)
+    project = with_brief(ws.load(account_id, product_id), opts)
     est.blocked = _no_refs(project) if kind != "video_anuncio" else None
     if kind != "recorte":
         ESTIMATORS[kind](ws, project, opts, est)
@@ -269,7 +305,12 @@ def _comercial_projects(ws: Workspace, project, calidad: str) -> list:
         raise ServiceError("invalid", f"calidad: usa {', '.join(allowed)}")
     acc = project.data["motor"]["account_id"]
     names = cfg.variant_names(project.data) or [None]
-    return [ws.load(acc, project.dir.name, calidad, v) for v in names]
+    brief = project.data.get("brief")
+    out = [ws.load(acc, project.dir.name, calidad, v) for v in names]
+    for p in out:                                   # the job's brief (if any) reaches every variant
+        if brief:
+            p.data["brief"] = brief
+    return out
 
 
 def _est_comercial(ws, project, opts, est: Estimate) -> None:
@@ -284,6 +325,8 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
         shots = match_shots(p, opts.tomas or None)
         if not shots:
             raise ServiceError("invalid", "tomas: ninguna toma coincide")
+        from .brief import is_current
+
         state = load_state(p)
         retries = _qc_retries(p)
         kf = prompts.keyframe_cost(p) if prompts.first_frame_needed(p) else 0.0
@@ -291,9 +334,11 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
         for shot in shots:
             for n in range(1, p.takes + 1):
                 t = state.take(shot["id"], n) or {}
-                if t.get("status") == "completed" and t.get("file"):
+                if not is_current(p, t):
+                    pass                                # made for another brief: it is redone (and paid)
+                elif t.get("status") == "completed" and t.get("file"):
                     continue
-                if t.get("request_id") and t.get("status") not in ("completed", *BAD):
+                elif t.get("request_id") and t.get("status") not in ("completed", *BAD):
                     continue                            # already submitted and charged: it is re-polled, not paid
                 est.add(f"toma {label}{shot['id']} ({p.tier})", prompts.shot_cost(p, shot) + kf, retries)
         composite_kf = (p.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
@@ -364,7 +409,7 @@ def _gen_images(ctx: RunContext, project, todo_designs: list[str] | None, includ
 def run_imagenes(ctx: RunContext) -> list[dict]:
     from .images import image_jobs, selected_image
 
-    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     jobs = image_jobs(project, ctx.opts.solo or None, designs=[], include_set=True)
     if _image_todo(project, jobs):
         _gen_images(ctx, project, [], True, ctx.opts.solo or None)
@@ -382,7 +427,7 @@ def run_disenos(ctx: RunContext) -> list[dict]:
     from .design import render_designs
     from .images import design_names, image_jobs, recompose
 
-    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     names = ctx.opts.plantillas or design_names(project)
     _check_designs(project, names)
     if not ctx.opts.sin_generar and _image_todo(project, image_jobs(project, None, names, False)):
@@ -405,7 +450,7 @@ def run_anuncios(ctx: RunContext) -> list[dict]:
     from . import ads
     from .images import image_jobs
 
-    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     plats, objective, n = _ads_args(project, ctx.opts)
     designs = _missing_ad_designs(project, plats)
     if designs and not ctx.opts.sin_generar and _image_todo(project, image_jobs(project, None, designs, False)):
@@ -437,7 +482,7 @@ def run_comercial(ctx: RunContext) -> list[dict]:
     from .assemble import assemble
     from .pipeline import generate, load_state, selected_clips
 
-    base = ctx.ws.load(ctx.account_id, ctx.product_id)
+    base = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     outs = []
     for p in _comercial_projects(ctx.ws, base, ctx.opts.calidad):
         ctx.check_cancel()

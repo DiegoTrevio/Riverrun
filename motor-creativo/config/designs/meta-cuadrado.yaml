@@ -1,5 +1,6 @@
 # Anuncio de Meta (Facebook / Instagram) cuadrado 1:1, 1440x1440. También sirve de fondo para google-cuadrado.
 label: Meta cuadrado 1:1
+section: publicidad   # apartado Publicidad (trabajos anuncios / video_anuncio), no Diseños
 group: Anuncios
 size: [1440, 1440]
 safe_zone: meta_feed
