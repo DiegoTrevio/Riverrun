@@ -76,11 +76,18 @@ def _ffbin(name: str) -> str:
     return exe
 
 
+FF_TIMEOUT = 60          # seconds: a crafted or broken file must never hang a worker
+
+
 def video_duration(path: Path) -> float:
-    out = subprocess.run(
-        [_ffbin("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True, text=True,
-    )
+    try:
+        out = subprocess.run(
+            [_ffbin("ffprobe"), "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration",
+             "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=FF_TIMEOUT, stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise MediaError(f"Video ilegible o corrupto: {path.name}") from exc
     try:
         return float(out.stdout.strip())
     except ValueError as exc:
@@ -97,11 +104,14 @@ def extract_frames(video: Path, out_dir: Path, count: int = 4, max_side: int = 7
     for i in range(count):
         t = dur * (i + 0.5) / count
         dest = out_dir / f"{video.stem}_f{i}.jpg"
-        subprocess.run(
-            [_ffbin("ffmpeg"), "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
-             "-vf", f"scale='min({max_side},iw)':-2", "-q:v", "3", str(dest)],
-            check=True,
-        )
+        try:
+            subprocess.run(
+                [_ffbin("ffmpeg"), "-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file", "-ss", f"{t:.3f}",
+                 "-i", str(video), "-frames:v", "1", "-vf", f"scale='min({max_side},iw)':-2", "-q:v", "3", str(dest)],
+                check=True, timeout=FF_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise MediaError(f"No pude extraer cuadros de {video.name}") from exc
         if dest.exists():
             frames.append(dest)
     if not frames:

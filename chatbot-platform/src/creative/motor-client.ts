@@ -12,7 +12,8 @@ import { HttpError } from '../access.js';
 import { config } from '../config.js';
 
 export const CREATIVE_KINDS = ['marca', 'recorte', 'imagenes', 'disenos', 'anuncios', 'video_anuncio', 'comercial',
-  'ideas', 'variaciones', 'clonar', 'traducir', 'editar'] as const;
+  'ideas', 'variaciones', 'clonar', 'traducir', 'editar',
+  'video_ideas', 'video_guion', 'video_presentador', 'video_clonar', 'video_variaciones', 'video_traducir'] as const;
 export type CreativeKind = (typeof CREATIVE_KINDS)[number];
 export const MOTOR_CODES = ['auth', 'invalid', 'not_found', 'busy', 'blocked_cutout', 'budget_exceeded', 'higgsfield_auth', 'higgsfield_balance', 'motor_error'] as const;
 export type MotorCode = (typeof MOTOR_CODES)[number] | 'motor_unreachable' | 'motor_not_configured' | 'motor_bad_response';
@@ -163,6 +164,10 @@ export const deletePhoto = async (accountId: string, productId: string, name: st
   if (!/^[^/\\]{1,200}$/.test(name) || name === '..' || name === '.') throw new MotorError('invalid', 'Foto inválida');
   await call('DELETE', `${prod(accountId, productId)}/fotos/${encodeURIComponent(name)}`);
 };
+/** Video que sube el negocio para que el estudio copie su estructura (`video_clonar`, `video_ideas`). */
+export const uploadReferenceVideo = async (accountId: string, productId: string, f: MotorFile) =>
+  json(await call('POST', `${prod(accountId, productId)}/videos-referencia`, { form: form(f), timeoutMs: config.motor.downloadTimeoutMs }),
+    z.object({ name: z.string().regex(/^[0-9a-f]{16}\.(mp4|mov|webm)$/), seconds: z.number().min(0) }));
 export const deleteProduct = async (accountId: string, productId: string) => { await call('DELETE', prod(accountId, productId)); };
 export const getCutout = async (accountId: string, productId: string) => json(await call('GET', `${prod(accountId, productId)}/recorte`), Cutout);
 export const approveCutout = async (accountId: string, productId: string, body: { aprobar: boolean; foto?: string }) => json(await call('POST', `${prod(accountId, productId)}/recorte/aprobar`, { json: body }), Cutout.partial().passthrough());

@@ -948,12 +948,16 @@ def build_brand(url: str, name: str | None = None, transport: httpx.BaseTranspor
         srcs["logo"] = _src(chosen["quote"], chosen["url"] or chosen["page"])
 
     if client is None and os.getenv("ANTHROPIC_API_KEY"):
-        import anthropic
-
-        client = anthropic.Anthropic()
+        try:
+            import anthropic
+        except ImportError:  # the `director` extra is optional: keep the deterministic profile
+            log("  ! Falta el paquete anthropic (pip install '.[director]'): no analicé voz, audiencia ni oferta.")
+        else:
+            client = anthropic.Anthropic()
     if client is None:
-        log("  ! Sin ANTHROPIC_API_KEY: no analicé voz, audiencia ni oferta (quedan vacías). "
-            "Define la llave en .env y vuelve a correr el comando.")
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            log("  ! Sin ANTHROPIC_API_KEY: no analicé voz, audiencia ni oferta (quedan vacías). "
+                "Define la llave en .env y vuelve a correr el comando.")
     else:
         facts = {"name": profile["name"], "description": profile["description"],
                  "products": [p["title"] for p in (products or [])[:40]]}

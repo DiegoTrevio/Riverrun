@@ -1,0 +1,71 @@
+# ─────────────────────────── ESTUDIO DE VIDEO ───────────────────────────
+# Videos hechos desde un guion (vidios/video_studio.py): ideas de guion, video desde guion o desde una foto,
+# presentador con IA, clonar el estilo de un video, variaciones y traducción. Todo va por Higgsfield.
+# Los modelos son claves de `models:` en settings.yaml (sus precios y campos salen de ahí).
+
+models:
+  referencias: seedance-2.5-ref      # producto (y presentador / video de referencia) como referencias
+  primer_cuadro: seedance-2.5-i2v    # "desde foto": la foto real del producto es el primer cuadro
+retrato_modelo: grok-image-2         # clave de image_models: retrato del presentador (una vez por cuenta)
+
+formatos:                            # nombre que manda Riverrun → proporción de Seedance
+  vertical: "9:16"
+  cuadrado: "1:1"
+  horizontal: "16:9"
+  retrato: "3:4"
+duracion: {min: 4, max: 30, defecto: 15}      # segundos (Seedance 2.5 acepta 4–30)
+resoluciones: ["480p", "720p", "1080p"]
+resolucion_defecto: 720p
+cantidad_max: 4                      # videos por trabajo
+ideas_max: 5                         # guiones por trabajo de ideas
+escenas_max: 6
+palabras_por_segundo: 2.6            # lo que cabe hablado; un guion más largo se rechaza antes de gastar
+referencia_video:                    # video que sube el negocio para clonar su estilo
+  max_bytes: 50000000
+  max_segundos: 30                   # Seedance normaliza las referencias de video a 30 s en total
+  cuadros_analisis: 6                # cuadros que Claude mira para sacar la estructura
+  max_archivos: 10                   # videos de referencia que se guardan por producto (los más viejos se borran)
+
+idiomas:                             # código → cómo se le pide al modelo
+  es: "Spanish (Mexico)"
+  en: "English (US)"
+  pt: "Portuguese (Brazil)"
+  fr: "French"
+
+voces:                               # cómo suena el video según quién habla
+  narrador: >-
+    A warm, confident off-screen narrator speaks the lines clearly over the images, natural pacing,
+    with soft background music under the voice.
+  presentador: >-
+    The presenter speaks the lines directly to camera with natural lip movement, like a real customer
+    recording a review on a phone; clear voice, light room tone, no music under the speech.
+  sin_voz: >-
+    No speech at all: only music and natural sound effects that match the images.
+
+# Presentadores originales (personas ficticias, ninguna se parece a alguien real). Su retrato se genera una sola vez
+# por cuenta con `retrato_modelo` y se reutiliza en cada video para que la misma persona aparezca siempre igual.
+presentadores:
+  - id: sofia
+    nombre: Sofía
+    descripcion: "a Latin American woman in her late twenties, shoulder-length wavy dark brown hair, warm smile, light makeup, wearing a cream knit sweater"
+    voz: "friendly, upbeat female voice, mid pitch, neutral Mexican accent"
+  - id: mateo
+    nombre: Mateo
+    descripcion: "a Latin American man in his early thirties, short black hair, trimmed beard, relaxed expression, wearing a navy casual shirt"
+    voz: "calm, confident male voice, medium-low pitch, neutral Mexican accent"
+  - id: valeria
+    nombre: Valeria
+    descripcion: "a young Latin American woman in her early twenties, long straight black hair in a ponytail, energetic expression, wearing a white t-shirt and denim jacket"
+    voz: "energetic, bright female voice, quick but clear delivery"
+  - id: andres
+    nombre: Andrés
+    descripcion: "a Latin American man in his mid forties, short salt-and-pepper hair, glasses, friendly expression, wearing a light blue button-down shirt"
+    voz: "warm, trustworthy male voice, low pitch, measured pace"
+  - id: lucia
+    nombre: Lucía
+    descripcion: "a Latin American woman in her late fifties, short silver hair, kind expression, wearing a terracotta blouse"
+    voz: "gentle, reassuring female voice, mature tone, unhurried"
+  - id: emilio
+    nombre: Emilio
+    descripcion: "a Latin American man in his late twenties, curly dark hair, athletic build, cheerful expression, wearing a grey hoodie"
+    voz: "casual, enthusiastic male voice, mid pitch, conversational"

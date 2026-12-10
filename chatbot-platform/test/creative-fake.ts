@@ -34,7 +34,7 @@ export const fake = {
     this.fail.set(route, list);
   },
   /** Termina un trabajo con piezas: guarda cada archivo y lo declara con su huella real (o una falsa si `badSha`). */
-  finish(jobId: string, o: { spent: number; outputs?: { path: string; kind: string; data: Buffer; platform?: string; format?: string; badSha?: boolean }[]; status?: 'done' | 'error' | 'canceled'; error?: { code: string; message: string } }) {
+  finish(jobId: string, o: { spent: number; outputs?: { path: string; kind: string; data: Buffer; platform?: string; format?: string; badSha?: boolean; copy?: Record<string, unknown> }[]; status?: 'done' | 'error' | 'canceled'; error?: { code: string; message: string } }) {
     const j = this.jobs.get(jobId)!;
     j.status = o.status ?? 'done';
     j.spent_usd = o.spent;
@@ -43,7 +43,7 @@ export const fake = {
     j.outputs = (o.outputs ?? []).map((x, i) => {
       this.files.set(`${j.account_id}/${j.product_id ?? 'marca'}/${x.path}`, x.data);
       const sha = crypto.createHash('sha256').update(x.data).digest('hex');
-      return { id: `out-${i + 1}`, kind: x.kind, platform: x.platform ?? 'meta', format: x.format ?? 'meta-historia', path: x.path, bytes: x.data.length, sha256: x.badSha ? 'f'.repeat(64) : sha, width: 1440, height: 2560, duration: null, copy: { headline: 'Tenis Modelo 2' } };
+      return { id: `out-${i + 1}`, kind: x.kind, platform: x.platform ?? 'meta', format: x.format ?? 'meta-historia', path: x.path, bytes: x.data.length, sha256: x.badSha ? 'f'.repeat(64) : sha, width: 1440, height: 2560, duration: null, copy: x.copy ?? { headline: 'Tenis Modelo 2' } };
     });
   },
 };
@@ -135,6 +135,7 @@ const server = http.createServer((req, res) => {
     if (req.method === 'POST' && /\/referencias$/.test(path)) return send(res, 200, { name: `${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 8)}.png` });
     if (req.method === 'POST' && /\/fotos$/.test(path)) return send(res, 200, { name: `${String(++fake.photoN).padStart(2, '0')}-foto.jpg`, refs: fake.photoN });
     if (req.method === 'DELETE' && /\/fotos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
+    if (req.method === 'POST' && /\/videos-referencia$/.test(path)) return send(res, 200, { name: '0a1b2c3d4e5f6a7b.mp4', seconds: 12.5 });
     if (req.method === 'GET' && /\/recorte$/.test(path)) return send(res, 200, fake.cutout);
     if (req.method === 'POST' && /\/recorte\/aprobar$/.test(path)) {
       fake.cutout = { ...fake.cutout, status: body?.foto ? 'review' : body?.aprobar ? 'approved' : 'rejected', hero_ref: body?.foto ?? fake.cutout.hero_ref };
