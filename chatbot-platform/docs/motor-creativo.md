@@ -109,7 +109,7 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` (sin plantillas de Publicidad) | Diseños editables |
 | `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad) |
 | `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) (Publicidad) |
-| `comercial` | sí | `{"calidad": "borrador|economico|final|realista", "tomas": ["01"]}` (tomas opcional) | Tomas + `final.mp4` |
+| `comercial` | sí | `{"calidad": "borrador|economico|final|realista|cine", "tomas": ["01"], "cine": {…}?}` (tomas opcional; `cine` solo con calidad cine) | Tomas + `final.mp4` |
 | `ideas` | sí | `{"cantidad": 1-8, "tema": "…"?}` | Ideas para elegir (`outputs` json), gratis (Claude) |
 | `variaciones` | sí | `{"cantidad": 1-4, "formato": "1:1|4:5|9:16|16:9", "nuevas": bool}` | Imágenes del pedido con el producto real |
 | `clonar` | sí | `{"referencia": "ab12cd34.png", "cantidad": 1-4, "formato": "…", "nuevas": bool}` | Imágenes con el estilo de una referencia |
@@ -121,6 +121,31 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `video_clonar` | sí | lo de `video_guion` sin `foto` + `"referencia": "…mp4"`, `"presentador"?` | Mismo ritmo y tomas que el video subido, con este producto |
 | `video_variaciones` | sí | `{"video": "v-1a2b3c4d-1", "guion": Guion, "formato"?, "duracion"?, "cantidad", "resolucion"?}` | Nuevas versiones de un video del estudio |
 | `video_traducir` | sí | `{"video": "v-1a2b3c4d-1", "idioma": "en", "resolucion"?}` | El mismo video en otro idioma (pide `ANTHROPIC_API_KEY` en el motor) |
+| `video_corregir` | sí | `{"video"│"referencia"│"comercial": …, "instruccion": "…", "resolucion"?}` | El mismo video con lo que se pidió cambiado (Seedance 2.5 video-edit) |
+| `video_alargar` | sí | `{"video"│"referencia"│"comercial": …, "duracion": 4–30, "instruccion"?, "resolucion"?}` | La misma escena continúa (Seedance 2.5 video-extend); si Higgsfield devuelve solo lo nuevo, el motor lo une al original |
+| `video_cambiar_producto` | sí | `{"video"│"referencia"│"comercial": …, "instruccion"?, "resolucion"?}` | Este producto en lugar del que sale en el video; cámara, luz y movimiento se conservan (Genjutsu object swap) |
+| `video_mover` | sí | `{"video"│"referencia"│"comercial": …, "instruccion"?, "resolucion"?}` | El movimiento y la cámara de un video, con este producto (Genjutsu motion transfer) |
+| `conceptos` | sí | `{"cantidad": 1–8, "formato": "1:1│4:5│9:16│16:9", "con_texto": bool, "idioma"}` | Ideas de anuncio dibujadas por Higgsfield Ads Studio (Publicidad). Sin texto por omisión; con `con_texto` solo el título y el botón del producto, nunca precios |
+
+**Herramientas sobre un video ya hecho** (`vidios/video_tools.py`, modelos en `settings.yaml → video_tools`). El
+video fuente es exactamente uno: `video` (un video del estudio de este producto), `referencia` (uno subido con
+`…/videos-referencia`) o `comercial` (el comercial de este producto en esa calidad). Debe durar al menos 4 s (se cobra
+hasta 30 s); Genjutsu pide además al menos 409,600 píxeles por cuadro. El resultado es un video nuevo del estudio
+(`v-…-1`), que se puede volver a corregir o alargar; uno que salió de un video sin guion no admite variaciones ni
+traducción (400). La instrucción pasa sin precios ni cantidades. Los precios de estas herramientas no están
+publicados: el motor usa estimados altos (`price_verified: false`).
+
+**Calidad `cine` y opción `cine`** (Cinema Studio 4.0): `comercial` acepta `calidad: "cine"` y `video_guion`,
+`video_presentador`, `video_clonar` y `video_variaciones` aceptan `"cine": {…}` (un objeto vacío también vale). Los
+controles son `camara`, `lente`, `camara_tipo`, `apertura`, `luz`, `ritmo`, `epoca`, `genero` y `paleta`; los valores
+permitidos están en `settings.yaml → models.cinema-studio-4.controls` y uno que no esté ahí responde `blocked`. Solo
+480p y 720p; no se combina con `foto`. `cine` con otra calidad de comercial: 400.
+
+**Revisión de los videos del estudio**: cada video sale revisado gratis con ffmpeg (que se reproduzca, que no salga en
+negro ni congelado, que tenga sonido si lleva voz) y, con `ANTHROPIC_API_KEY`, contra las fotos del producto. Si falla
+se corrige una vez con video-edit; `worst_usd` ya aparta esa corrección. Si el tope del trabajo no alcanza, el video se
+entrega con `copy.revision = {"ok": false, "problemas": [...], "corregido": false}` para que el negocio pida
+`video_corregir`.
 
 **Estudio de video** (`vidios/video_studio.py`, ajustes en `config/video_studio.yaml`). `Guion` =
 `{"titulo", "angulo", "escenas": [{"visual": "lo que se ve (inglés)", "voz": "lo que se dice"}] (1–6), "cierre"}`. Cada
@@ -182,6 +207,13 @@ ha enviado a Higgsfield.
 ### `GET /archivos/{account_id}/{product_id}/{path}`
 Devuelve un archivo de `refs/` u `output/` de ese producto (nunca `project.yaml`, `state.json` ni otra cuenta). Riverrun
 lo pasa al panel con su propio control de acceso; el navegador nunca habla con el motor.
+
+### En el panel
+Contenido (`#/contenido`) y Publicidad (`#/publicidad`) aparecen en el menú de los administradores cuando el motor está
+configurado (`creative_enabled` en `/api/meta`). Por producto: fotos y recorte, formulario de cada tipo de trabajo con
+sus opciones (`public/js/creative-kinds.js`), cotizar y confirmar el máximo, trabajos con su avance y galería. En cada
+video del estudio la galería muestra lo que encontró la revisión y botones para corregirlo, alargarlo, cambiar el
+producto, copiar su movimiento, hacer variaciones o traducirlo. Prueba en navegador: `npm run test:creative:ux`.
 
 ### Ajustes de la primera implementación
 

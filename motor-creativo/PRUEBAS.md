@@ -6,8 +6,11 @@ quedó. Toda la escalera cuesta **unos $4.50 USD** de saldo de Higgsfield.
 
 ## 0. Preparar (una vez)
 
+> En el servidor de Riverrun (Droplet) no hace falta este paso: el motor ya corre en Docker. Cambia
+> `python -m vidios` por `docker compose exec motor python -m vidios` (desde `chatbot-platform/`) en cada comando de abajo.
+
 ```bash
-git clone https://github.com/DiegoTrevio/Vidios.git && cd Vidios
+git clone https://github.com/DiegoTrevio/Riverrun.git && cd Riverrun/motor-creativo
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[director,fiel,app]"
 cp .env.example .env

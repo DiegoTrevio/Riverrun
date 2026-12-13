@@ -88,6 +88,50 @@ t('video: lo que el motor rechazaría se detiene en Riverrun sin llegar al motor
   assert.equal(ad.json().code, 'use_creative', 'el estudio de video está en Contenido, no en Publicidad');
 });
 
+t('Higgsfield completo: corregir, alargar, cambiar producto, mover, cine y conceptos llegan al motor con sus valores', async () => {
+  fake.reset();
+  const cases = [
+    ['video_corregir', { video: 'v-1a2b3c4d-1', instruccion: 'que la etiqueta no se deforme' }, { video: 'v-1a2b3c4d-1', instruccion: 'que la etiqueta no se deforme' }],
+    ['video_alargar', { video: 'v-1a2b3c4d-1' }, { video: 'v-1a2b3c4d-1', instruccion: '', duracion: 5 }],
+    ['video_cambiar_producto', { referencia: '0a1b2c3d4e5f6a7b.mp4', resolucion: '1080p' }, { referencia: '0a1b2c3d4e5f6a7b.mp4', resolucion: '1080p', instruccion: '' }],
+    ['video_mover', { comercial: 'realista' }, { comercial: 'realista', instruccion: '' }],
+    ['video_guion', { guion: GUION, cine: { camara: 'drone-orbit', paleta: 'neon-rain-at-midnight' } }, { guion: GUION, cine: { camara: 'drone-orbit', paleta: 'neon-rain-at-midnight' }, formato: 'vertical', duracion: 15, cantidad: 1, idioma: 'es', voz: 'narrador' }],
+    ['comercial', { calidad: 'cine', cine: { lente: 'anamorphic' } }, { calidad: 'cine', cine: { lente: 'anamorphic' } }],
+  ] as const;
+  for (const [kind, options, sent] of cases) {
+    const r = await admin('POST', '/api/creative/estimate', { kind, product_id: productId, options });
+    assert.equal(r.statusCode, 200, `${kind}: ${r.body}`);
+    assert.deepEqual(sentOptions(), sent, kind);
+  }
+  const ads = await admin('POST', '/api/advertising/estimate', { kind: 'conceptos', product_id: productId, options: { cantidad: 3, formato: '4:5' } });
+  assert.equal(ads.statusCode, 200, ads.body);
+  assert.deepEqual(sentOptions(), { cantidad: 3, formato: '4:5', con_texto: false, idioma: 'es' });
+  const inCreative = await admin('POST', '/api/creative/estimate', { kind: 'conceptos', product_id: productId, options: {} });
+  assert.equal(inCreative.json().code, 'use_advertising', 'los conceptos de anuncio están en Publicidad');
+});
+
+t('Higgsfield completo: lo que el motor rechazaría se detiene en Riverrun', async () => {
+  fake.reset();
+  const bad = [
+    { kind: 'video_corregir', options: { video: 'v-1a2b3c4d-1' } },
+    { kind: 'video_corregir', options: { video: 'v-1a2b3c4d-1', referencia: '0a1b2c3d4e5f6a7b.mp4', instruccion: 'más luz' } },
+    { kind: 'video_corregir', options: { instruccion: 'más luz' } },
+    { kind: 'video_alargar', options: { video: 'v-1a2b3c4d-1', duracion: 40 } },
+    { kind: 'video_cambiar_producto', options: { referencia: '../x.mp4' } },
+    { kind: 'video_mover', options: { comercial: 'premium' } },
+    { kind: 'video_guion', options: { guion: GUION, cine: { camara: 'Vuelo Loco' } } },
+    { kind: 'video_guion', options: { guion: GUION, cine: { zoom: 'x' } } },
+    { kind: 'comercial', options: { calidad: 'final', cine: { camara: 'dolly-in' } } },
+  ];
+  for (const b of bad) {
+    const r = await admin('POST', '/api/creative/estimate', { ...b, product_id: productId });
+    assert.equal(r.statusCode, 400, `${JSON.stringify(b)}: ${r.body}`);
+  }
+  const conceptos = await admin('POST', '/api/advertising/estimate', { kind: 'conceptos', product_id: productId, options: { cantidad: 9 } });
+  assert.equal(conceptos.statusCode, 400);
+  assert.equal(fake.requests.filter((x) => x.path === '/estimar').length, 0);
+});
+
 t('video de referencia: solo MP4/MOV/WebM, solo quien administra, y llega al motor', async () => {
   fake.reset();
   const url = `/api/creative/products/${productId}/reference-videos`;

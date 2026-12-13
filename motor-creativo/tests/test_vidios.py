@@ -236,7 +236,8 @@ class FakeHiggsfield:
             body = json.loads(request.content)
             rid = f"req{len(self.submits) + 1}"
             self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"]),
-                                  "image": not any(v in url for v in ("seedance", "kling-video", "-to-video"))}
+                                  "image": not any(v in url for v in ("seedance", "kling-video", "-to-video",
+                                                                         "cinema-studio", "genjutsu"))}
             self.submits.append((url, body))
             return httpx.Response(200, json={"status": "queued", "request_id": rid})
         return httpx.Response(404, text=url)
@@ -605,7 +606,7 @@ def test_commands_act_on_every_variant_and_pick_the_right_tier(monkeypatch, tmp_
     sid = p.shots()[0]["id"]
     assert pl.load_state(p).shot(sid).get("manual") is True
     # best quality first: realista (product exact + Seedance) after hd; economico never wins over hd/final
-    assert pl.tier_order(p)[:4] == ["hd", "realista", "final", "economico"]
+    assert pl.tier_order(p)[:5] == ["hd", "cine", "realista", "final", "economico"]
 
 
 # ----------------------------------------------------------------------------- images & designs

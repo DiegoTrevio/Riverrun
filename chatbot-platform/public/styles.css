@@ -1038,3 +1038,19 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 /* Dentro de lo que se desplaza o recorta, el anillo de foco va por dentro para no perderse en el borde. */
 .settings-nav :focus-visible, .inbox-list :focus-visible, .cal-card :focus-visible, .kpi-card :focus-visible, .agent-panel :focus-visible { outline-offset: -2px; }
 .btn[aria-disabled="true"] { opacity: .55; cursor: default; pointer-events: none; }
+
+/* Contenido y Publicidad (public/js/creative.js) */
+.cr-products, .cr-gallery { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.cr-product { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: inherit; }
+.cr-product img, .cr-noimg { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius, 8px); background: var(--surface-2, #f2f2f2); display: grid; place-items: center; }
+.cr-photos { display: flex; flex-wrap: wrap; gap: 8px; }
+.cr-photo { position: relative; margin: 0; }
+.cr-photo img, .cr-thumb { width: 96px; height: 96px; object-fit: cover; border-radius: var(--radius, 8px); }
+.cr-photo button { position: absolute; top: 4px; right: 4px; }
+.cr-piece { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.cr-piece img, .cr-piece video { width: 100%; border-radius: var(--radius, 8px); background: #000; }
+.cr-jobs { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.cr-jobs li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border, #e5e5e5); }
+.cr-jobs progress { width: 100%; }
+.cr-scene { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border, #e5e5e5); }
+.cr-jobs li > button { justify-self: start; }

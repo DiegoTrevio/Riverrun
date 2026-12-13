@@ -25,7 +25,7 @@ Si solo quieres una parte, usa `--que imagenes,disenos` o `--que videos`.
 ## 1. Instalación (una vez)
 
 ```bash
-git clone https://github.com/DiegoTrevio/Vidios.git && cd Vidios
+git clone https://github.com/DiegoTrevio/Riverrun.git && cd Riverrun/motor-creativo
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[director,fiel,app]"
 cp .env.example .env                                    # y pega tus llaves

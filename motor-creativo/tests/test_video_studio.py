@@ -4,6 +4,7 @@ video, variaciones y traducción. Sin red: Higgsfield simulado (FakeHiggsfield) 
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,13 @@ GUION = {"titulo": "Prueba", "angulo": "Demostración",
          "escenas": [{"visual": "Close-up of the bottle on a marble table", "voz": "Tu noche empieza aquí."},
                      {"visual": "A hand sprays the perfume on a wrist", "voz": "Ámbar y vainilla que duran."}],
          "cierre": "Escríbenos y pide el tuyo"}
+
+
+@pytest.fixture(autouse=True)
+def real_videos(request, tiny_mp4):
+    """Higgsfield answers with a real (tiny) mp4, so the free review of each video passes like in production."""
+    if "env" in request.fixturenames:
+        request.getfixturevalue("env").fake.video_bytes = tiny_mp4
 
 
 class FakeClaude:
@@ -95,6 +103,17 @@ def test_video_from_script_estimate_run_and_payload(env):
     assert len(ids) == 2 and all(o["kind"] == "video" for o in job["outputs"])
     assert job["outputs"][0]["copy"]["video_id"] == ids[0] and ids[0].endswith("-1")
     assert job["spent_usd"] == pytest.approx(est["usd"], abs=0.01)
+
+
+def test_prompt_sentences_are_closed_so_scenes_and_lines_do_not_run_together(env):
+    env.product(n_photos=1)
+    opts = {"guion": GUION, "duracion": 8, "cantidad": 1, "formato": "vertical"}
+    job = env.run("video_guion", opts, budget=env.estimate("video_guion", opts)["worst_usd"])
+    assert job["status"] == "done", job
+    prompt = video_submits(env.fake)[0][1]["prompt"]
+    assert "on a marble table. The off-screen narrator says" in prompt
+    assert "on a wrist. The off-screen narrator says" in prompt
+    assert re.search(r"[a-z0-9] (The|At the end|Keep|No subtitles|All speech|Client brief)\b", prompt) is None, prompt
 
 
 def test_script_too_long_or_with_invented_price_is_blocked_before_spending(env):

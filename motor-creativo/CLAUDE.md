@@ -158,6 +158,18 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `output/estudio-video/referencias/`). Variaciones/traducción parten de `videos/<run>/meta.json` y usan el video base
   como referencia. Bloqueos antes de gastar: palabras > `palabras_por_segundo` × duración y precios que no estén escritos
   igual que `copy.price`. Pruebas: `tests/test_video_studio.py`.
+- **Herramientas sobre un video ya hecho** (`vidios/video_tools.py`, `settings.yaml → video_tools`; kinds
+  `video_corregir` = Seedance 2.5 video-edit, `video_alargar` = video-extend (si Higgsfield devuelve solo la parte nueva
+  se une al original con ffmpeg), `video_cambiar_producto` = Genjutsu object swap, `video_mover` = Genjutsu motion
+  transfer). Fuente: `video` del estudio, `referencia` subida o `comercial` de una calidad. Precios sin publicar:
+  `price_verified: false`, estimado alto. **Revisión** de cada video del estudio (`video_studio.yaml → revision`): ffmpeg
+  gratis (reproducible, negro, congelado, sin sonido con voz) y `qc.review_take` con Claude; si falla, una corrección con
+  video-edit (`worst_usd` ya la aparta) y `copy.revision = {ok, problemas, corregido}`. Pruebas: `tests/test_video_tools.py`.
+- **Modo cine** (Cinema Studio 4.0, modelo `cinema-studio-4`, tier `cine`): referencias `<<<image_N>>>`
+  (`prompts.adapt_tags`), controles en español → campos de la API (`prompts.cine_controls`, valores en
+  `models.cinema-studio-4.controls`; el panel de Riverrun ofrece una selección y una prueba verifica que existan aquí).
+- **Conceptos de anuncio** (`vidios/ads_studio.py`, kind `conceptos`, Publicidad): Higgsfield Ads Studio, sin texto por
+  omisión; con `con_texto` solo título y botón del producto, nunca precios. Pruebas: `tests/test_ads_studio.py`.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 
