@@ -316,6 +316,12 @@ def _mode_lines(spec: dict, vtag: str, lang: str, analysis: dict | None) -> list
     return []
 
 
+def _closed(text: str) -> str:
+    """Ends a prompt piece with a period so the video model does not read two sentences as one."""
+    text = text.rstrip()
+    return text if not text or text.endswith((".", "!", "?", '"', ":")) else text + "."
+
+
 def _scene_lines(spec: dict, speaker: str, lang: str) -> str:
     script, dur = spec["guion"], int(spec["duracion"])
     scenes = script["escenas"]
@@ -323,7 +329,7 @@ def _scene_lines(spec: dict, speaker: str, lang: str) -> str:
     talk = spec["voz"] != "sin_voz"
     lines = []
     for i, sc in enumerate(scenes):
-        line = f"{i + 1}. ({i * step:.0f}-{(i + 1) * step:.0f}s) {sc.get('visual') or 'Continue the scene.'}"
+        line = f"{i + 1}. ({i * step:.0f}-{(i + 1) * step:.0f}s) {_closed(sc.get('visual') or 'Continue the scene.')}"
         if sc.get("voz") and talk:
             line += f' {speaker.capitalize()} says in {lang}: "{sc["voz"]}"'
         lines.append(line)
@@ -362,14 +368,14 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
             "Natural hands and realistic physics."]
     limit = int(_video_model(project, spec)[1].get("prompt_max_chars") or 4000)
     scenes = _scene_lines(spec, "the presenter" if actor else "the off-screen narrator", lang)
-    room = limit - len(" ".join(parts + tail)) - 1
+    room = limit - len(" ".join(_closed(p) for p in parts + tail if p)) - 2   # -2: the space and its period
     if len(scenes) > room:                      # the spoken lines and the closing rules always stay whole
         scenes = scenes[:max(0, room)].rsplit(" ", 1)[0]
     parts += [scenes] + tail
     for extra in (prompts.art_direction(project), prompts.constraints_for(project)):
-        if extra and len(" ".join(parts + [extra])) <= limit:      # brief and constraints only while they fit
+        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:   # brief/constraints only if they fit
             parts.append(extra)
-    return " ".join(p for p in parts if p)[:limit]
+    return " ".join(_closed(p) for p in parts if p)[:limit]
 
 
 def build_payload(project, spec: dict, prompt: str, image_urls: list[str], video_urls: list[str],
