@@ -326,6 +326,8 @@ def generate_images(
         for job in jobs:
             t = state.take(job["id"], 1) or {}
             fresh = is_current(project, t, job)       # made for the brief in effect (else: redo it)
+            if project.data.get("_models_chosen") and t.get("model") and t["model"] != model_for(job)[0]:
+                fresh = False                         # the business chose another model for this job
             if not redo and fresh and t.get("file") and (project.dir / t["file"]).exists():
                 if qc_on and not t.get("qc"):
                     _review(project, state, job, 1, description, ref_paths, qc_client, log)

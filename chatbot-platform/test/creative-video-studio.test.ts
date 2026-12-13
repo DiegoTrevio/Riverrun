@@ -132,6 +132,42 @@ t('Higgsfield completo: lo que el motor rechazaría se detiene en Riverrun', asy
   assert.equal(fake.requests.filter((x) => x.path === '/estimar').length, 0);
 });
 
+t('estudios de imagen de Higgsfield: fotos de estudio, fichas, anuncios gráficos, personaje y modelos llegan al motor', async () => {
+  fake.reset();
+  const creative = [
+    ['fotos_estudio', { estilo: 'lifestyle', formato: '3:4' }, { estilo: 'lifestyle', formato: '3:4', cantidad: 2 }],
+    ['marketplace', {}, { cantidad: 2, formato: '1:1' }],
+    ['personaje', { nombre: 'Luna', descripcion: 'Mujer amable', tipo: 'gato' }, { nombre: 'Luna', descripcion: 'Mujer amable', tipo: 'gato', voz: 'femenina', con_producto: false }],
+    ['imagenes', { modelo_foto: 'grok-image-2', modelo_escena: 'ideogram-4' }, { modelo_foto: 'grok-image-2', modelo_escena: 'ideogram-4' }],
+    ['variaciones', { modelo_escena: 'soul-standard' }, { cantidad: 4, formato: '4:5', nuevas: false, modelo_escena: 'soul-standard' }],
+  ] as const;
+  for (const [kind, options, sent] of creative) {
+    const r = await admin('POST', '/api/creative/estimate', { kind, product_id: productId, options });
+    assert.equal(r.statusCode, 200, `${kind}: ${r.body}`);
+    assert.deepEqual(sentOptions(), sent, kind);
+  }
+  const ads = await admin('POST', '/api/advertising/estimate', { kind: 'anuncios_graficos', product_id: productId, options: { resolucion: '4k' } });
+  assert.equal(ads.statusCode, 200, ads.body);
+  assert.deepEqual(sentOptions(), { cantidad: 2, formato: '1:1', con_texto: true, resolucion: '4k' });
+  assert.equal((await admin('POST', '/api/creative/estimate', { kind: 'anuncios_graficos', product_id: productId, options: {} })).json().code, 'use_advertising');
+  assert.equal((await admin('POST', '/api/advertising/estimate', { kind: 'fotos_estudio', product_id: productId, options: {} })).json().code, 'use_creative');
+  const before = fake.requests.filter((x) => x.path === '/estimar').length;
+  const bad = [
+    { kind: 'fotos_estudio', options: { formato: '4:5' } },
+    { kind: 'fotos_estudio', options: { cantidad: 5 } },
+    { kind: 'marketplace', options: { estilo: 'Fondo Blanco' } },
+    { kind: 'personaje', options: { nombre: 'Luna' } },
+    { kind: 'personaje', options: { nombre: 'Luna', descripcion: 'Amable', tipo: 'dragon' } },
+    { kind: 'imagenes', options: { modelo_foto: 'ideogram-4' } },
+    { kind: 'variaciones', options: { modelo_foto: 'grok-image-2' } },
+  ];
+  for (const b of bad) {
+    const r = await admin('POST', '/api/creative/estimate', { ...b, product_id: productId });
+    assert.equal(r.statusCode, 400, `${JSON.stringify(b)}: ${r.body}`);
+  }
+  assert.equal(fake.requests.filter((x) => x.path === '/estimar').length, before, 'lo inválido no llega al motor');
+});
+
 t('video de referencia: solo MP4/MOV/WebM, solo quien administra, y llega al motor', async () => {
   fake.reset();
   const url = `/api/creative/products/${productId}/reference-videos`;

@@ -30,6 +30,7 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const checks: string[] = [];
 const errors: string[] = [];
 const axe = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(32)]);
 const lastMotorJob = () => [...fake.jobs.values()].at(-1)!;
 let motorJobs = 0;
@@ -138,6 +139,78 @@ try {
   await createdOnMotor(page);
   assert.deepEqual(lastMotorJob().options, { cantidad: 4, formato: '9:16', con_texto: true, idioma: 'es' });
   checks.push('Publicidad pide conceptos de anuncio (Ads Studio) con formato y texto del producto');
+  fake.finish(lastMotorJob().job_id, { spent: 0.4 });
+  await h.fastForward();
+
+  // Publicidad: anuncios gráficos (Graphic ads) con estilo y nitidez; el texto del producto viene marcado.
+  await page.reload();
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('anuncios_graficos');
+  assert.ok(await page.getByLabel('Con el título, subtítulo y botón del producto').isChecked(), 'con texto por omisión');
+  await page.getByLabel('Estilo', { exact: true }).selectOption('elegante');
+  await page.getByLabel('Nitidez', { exact: true }).selectOption('4k');
+  fake.estimate = { usd: 1.6, worst_usd: 1.6, free: false, items: [{ what: 'Anuncios gráficos', usd: 1.6 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.equal(lastMotorJob().kind, 'anuncios_graficos');
+  assert.deepEqual(lastMotorJob().options, { estilo: 'elegante', cantidad: 2, formato: '1:1', resolucion: '4k', con_texto: true });
+  await axeClean(page, 'anuncios gráficos');
+  fake.finish(lastMotorJob().job_id, { spent: 1.5 });
+  await h.fastForward();
+  checks.push('Publicidad pide anuncios gráficos (Graphic ads) con estilo, nitidez y solo el texto del producto');
+
+  // Contenido: personaje de marca (AI Influencer) y luego un video con ese personaje desde la galería.
+  await page.goto(`${base}/#/contenido/${product.id}`);
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('personaje');
+  await page.getByLabel('Nombre del personaje', { exact: true }).fill('Luna');
+  await page.getByLabel('Cómo es', { exact: true }).fill('Mujer de 30 años, cabello rizado y sonrisa amable');
+  await page.getByLabel('Que lleve o use tu producto').check();
+  fake.estimate = { usd: 0.05, worst_usd: 0.05, free: false, items: [{ what: 'personaje', usd: 0.05 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  const pj = lastMotorJob();
+  assert.deepEqual(pj.options, { nombre: 'Luna', descripcion: 'Mujer de 30 años, cabello rizado y sonrisa amable', tipo: 'persona', voz: 'femenina', con_producto: true });
+  fake.finish(pj.job_id, { spent: 0.05, outputs: [{ path: 'output/personajes/pj-1a2b3c4d.png', kind: 'image', data: PNG_1PX, platform: '', format: 'personaje-pj-1a2b3c4d', copy: { personaje: 'pj-1a2b3c4d', nombre: 'Luna' } }] });
+  await h.fastForward();
+  await page.reload();
+  await page.getByRole('button', { name: 'Hacer un video con este personaje: Luna' }).click();
+  assert.equal(await page.getByLabel('Presentador', { exact: true }).inputValue(), 'pj-1a2b3c4d');
+  await page.getByLabel('Lo que se ve en la escena 1', { exact: true }).fill('Luna muestra el perfume');
+  await page.getByLabel('Lo que se dice en la escena 1', { exact: true }).fill('Este es mi favorito.');
+  fake.estimate = { usd: 1.2, worst_usd: 2, free: false, items: [{ what: 'video', usd: 1.2 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.equal((lastMotorJob().options as any).presentador, 'pj-1a2b3c4d');
+  fake.finish(lastMotorJob().job_id, { spent: 1 });
+  await h.fastForward();
+  checks.push('El personaje de marca se crea y, desde la galería, presenta un video con un clic');
+
+  // Contenido: fotos de estudio (Product shots) con estilo, y fotos con un modelo elegido.
+  await page.goto(`${base}/#/contenido/${product.id}`);
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('fotos_estudio');
+  await page.getByLabel('Estilo', { exact: true }).selectOption('lifestyle');
+  await page.getByLabel('Formato', { exact: true }).selectOption('3:4');
+  fake.estimate = { usd: 0.96, worst_usd: 0.96, free: false, items: [{ what: 'Fotos de estudio', usd: 0.96 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.deepEqual(lastMotorJob().options, { estilo: 'lifestyle', cantidad: 2, formato: '3:4' });
+  fake.finish(lastMotorJob().job_id, { spent: 0.9 });
+  await h.fastForward();
+  await page.reload();
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('imagenes');
+  await page.getByLabel('Modelo para los fondos (tu producto real va encima)', { exact: true }).selectOption('ideogram-4');
+  fake.estimate = { usd: 0.3, worst_usd: 0.3, free: false, items: [{ what: 'fotos', usd: 0.3 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.deepEqual(lastMotorJob().options, { modelo_escena: 'ideogram-4' });
+  await axeClean(page, 'fotos con modelo elegido');
+  fake.finish(lastMotorJob().job_id, { spent: 0.3 });
+  await h.fastForward();
+  checks.push('Contenido pide fotos de estudio (Product shots) con estilo y fotos con el modelo de Higgsfield que se elija');
 
   // Un pedido que el motor bloquea se explica y no se crea.
   fake.estimate = { usd: 0, worst_usd: 0, free: false, items: [], blocked: { code: 'blocked', message: 'resolucion: este modelo acepta 480p, 720p' } };

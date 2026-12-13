@@ -81,14 +81,22 @@ def price_per_second(model: dict, resolution: str) -> float:
     return float(pps)
 
 
-def actor_of(actor_id: str | None) -> dict | None:
+def actor_of(actor_id: str | None, project=None) -> dict | None:
+    """A catalog presenter, or (with the project) a brand character the account made with AI Influencer."""
     if not actor_id:
         return None
     actors = studio_settings().get("presentadores") or []
     for a in actors:
         if a.get("id") == actor_id:
             return a
-    raise ServiceError("invalid", f"presentador: usa {', '.join(a.get('id', '') for a in actors)}")
+    if project is not None:
+        from .ai_influencer import load_character
+
+        own = load_character(project, actor_id)
+        if own:
+            return own
+    raise ServiceError("invalid", f"presentador: usa {', '.join(a.get('id', '') for a in actors)} o un personaje "
+                                  "de tu marca")
 
 
 def studio_dir(project) -> Path:
@@ -255,7 +263,7 @@ def check_spec(project, spec: dict) -> str | None:
         return f"resolucion: usa {', '.join(st.get('resoluciones') or [])}"
     ratio_of(spec["formato"])
     language_name(spec["idioma"])
-    actor_of(spec.get("presentador"))
+    actor_of(spec.get("presentador"), project)
     if spec["voz"] == "presentador" and not spec.get("presentador"):
         return "presentador: elige quién habla en el video"
     if spec.get("foto") and spec.get("presentador"):
@@ -364,7 +372,7 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     """English prompt for the video model: format → people → product → mode → scenes with timing → audio → look."""
     st = studio_settings()
     lang = language_name(spec["idioma"])
-    actor = actor_of(spec.get("presentador"))
+    actor = actor_of(spec.get("presentador"), project)
     noun = prompts.noun_of(project)
     vtag = prompts.video_tags(project, 1)[0] if has_video else ""
     shape = "" if spec.get("foto") else f"{ratio_of(spec['formato'])} "      # image to video follows the photo's shape
@@ -434,7 +442,7 @@ def estimate(project, kind: str, opts, est) -> None:
             find_video(project, opts.video)
         if opts.referencia:
             reference_path(project, opts.referencia)
-        actor_of(opts.presentador)
+        actor_of(opts.presentador, project)
         language_name(opts.idioma)
         return                                   # free: only Claude
     if kind == "video_traducir" and not os.getenv("ANTHROPIC_API_KEY"):
@@ -446,7 +454,7 @@ def estimate(project, kind: str, opts, est) -> None:
         est.blocked = {"code": "invalid", "message": problem}
         return
     if spec.get("presentador") and not portrait_file(project, spec["presentador"]).is_file():
-        est.add(f"retrato de {actor_of(spec['presentador'])['nombre']} (una sola vez)", portrait_cost(project))
+        est.add(f"retrato de {actor_of(spec['presentador'], project)['nombre']} (una sola vez)", portrait_cost(project))
     from .video_tools import fix_cost
 
     cost, fix = take_cost(project, spec), fix_cost(project, spec)
@@ -460,7 +468,7 @@ def run_ideas(ctx, project) -> list[dict]:
     from .service_jobs import write_json_atomic
 
     st, opts = studio_settings(), ctx.opts
-    actor = actor_of(opts.presentador)
+    actor = actor_of(opts.presentador, project)
     voice = _voice(opts.voz, opts.presentador)
     base = ""
     if opts.video:
@@ -564,7 +572,7 @@ def _inputs(ctx, project, spec: dict, client, state) -> tuple[list[str], list[st
     """Upload what the model sees: (presenter urls, product urls, video urls, first frame url)."""
     from .pipeline import _upload_cached, upload_references
 
-    actor = actor_of(spec.get("presentador"))
+    actor = actor_of(spec.get("presentador"), project)
     actor_urls = [_portrait_url(ctx, project, client, state, actor)] if actor else []
     first_frame, product_urls = None, []
     if spec.get("foto"):

@@ -31,10 +31,38 @@ const PRESENTERS = [['sofia', 'Sofía'], ['mateo', 'Mateo'], ['valeria', 'Valeri
 const OBJECTIVES = [['whatsapp', 'Que te escriban por WhatsApp'], ['formulario', 'Que dejen sus datos'], ['visita', 'Que visiten tu negocio'], ['sitio', 'Que entren a tu sitio']];
 const DESIGNS = [['post-feed', 'Post de feed'], ['historia', 'Historia'], ['banner', 'Banner'], ['carrusel', 'Carrusel'], ['oferta', 'Oferta'], ['financiamiento', 'Financiamiento'], ['ficha-tecnica', 'Ficha técnica']];
 
+/** Formatos de Marketing Studio (no acepta 4:5). */
+const MS_FORMATS = [['1:1', 'Cuadrado 1:1'], ['3:4', 'Retrato 3:4 (feed)'], ['9:16', 'Vertical 9:16 (historias)'], ['16:9', 'Horizontal 16:9'], ['auto', 'El que mejor le quede al estilo']];
+const MS_RESOLUTIONS = [['', 'La recomendada (2K)'], ['1k', '1K (más barato)'], ['2k', '2K'], ['4k', '4K (para imprimir)']];
+/** Estilos de cada estudio: los mismos de motor-creativo/config/settings.yaml → marketing_studio (una prueba lo revisa). */
+export const MS_STYLES = {
+  fotos_estudio: [['estudio', 'Estudio con fondo limpio'], ['lifestyle', 'En un lugar real (lifestyle)'], ['con_modelo', 'Con una persona usándolo'], ['editorial', 'Editorial de revista']],
+  marketplace: [['fondo_blanco', 'Fondo blanco (foto principal)'], ['podio', 'Producto en podio'], ['detalle', 'Detalle y materiales'], ['en_uso', 'En uso']],
+  anuncios_graficos: [['moderno', 'Moderno y limpio'], ['llamativo', 'Llamativo y colorido'], ['elegante', 'Elegante (premium)'], ['producto_heroe', 'Producto protagonista']],
+};
+/**
+ * Modelos de imagen de Higgsfield a elegir (claves de settings.yaml → image_models; deben ser los de PHOTO_MODELS y
+ * SCENE_MODELS en src/creative/jobs.ts). El precio es por imagen.
+ */
+export const PHOTO_MODEL_OPTIONS = [['', 'El recomendado'], ['grok-image-2', 'Grok Imagine 2.0 · muy realista ($0.04)'], ['seedream-5-pro-edit', 'Seedream 5.0 Pro · producto y carteles ($0.11)'], ['qwen-image-3-edit', 'Qwen Image 3 · edición precisa'], ['marketing-studio-image', 'Marketing Studio 2.0 · campañas hasta 4K'], ['marketing-studio-flare', 'Marketing Studio 2.5 Flare · más calidad']];
+export const SCENE_MODEL_OPTIONS = [['', 'El recomendado'], ['grok-image-2', 'Grok Imagine 2.0 · el más fotográfico ($0.04)'], ['ideogram-4', 'Ideogram 4.0 · composición muy cuidada ($0.03)'], ['seedream-5-pro', 'Seedream 5.0 Pro · escenas detalladas ($0.11)'], ['soul-standard', 'Soul · moda y estilo de vida ($0.09)'], ['soul-cinema', 'Soul Cinema · look de película'], ['soul-2', 'Soul 2 · el más barato'], ['marketing-studio-image', 'Marketing Studio 2.0 · campañas']];
+export const CHARACTER_TYPES = [['persona', 'Persona'], ['gato', 'Gato'], ['perro', 'Perro'], ['ave', 'Ave'], ['capibara', 'Capibara']];
+export const CHARACTER_VOICES = [['femenina', 'Femenina cálida'], ['masculina', 'Masculina tranquila'], ['juvenil', 'Juvenil y con energía'], ['madura', 'Madura y confiable'], ['caricatura', 'De caricatura']];
+
 const brief = { key: 'brief', type: 'area', max: 1500, label: 'Qué quieres en este trabajo (opcional)', placeholder: 'Vacío = lo que pediste en los datos del producto' };
 const resolution = { key: 'resolucion', type: 'select', label: 'Nitidez', options: RESOLUTIONS, default: '' };
 const useCine = { key: 'usar_cine', type: 'check', label: 'Usar modo cine (Cinema Studio: cámara, lente, luz y colores a elegir; solo 480p o 720p)' };
 const cine = { key: 'cine', type: 'cine' };
+const photoModel = { key: 'modelo_foto', type: 'select', label: 'Modelo para las fotos que redibujan el producto', options: PHOTO_MODEL_OPTIONS, default: '' };
+const sceneModel = { key: 'modelo_escena', type: 'select', label: 'Modelo para los fondos (tu producto real va encima)', options: SCENE_MODEL_OPTIONS, default: '' };
+const msFields = (kind, max = 4) => [
+  { key: 'estilo', type: 'select', label: 'Estilo', options: [['', 'El del estudio'], ...MS_STYLES[kind]], default: '' },
+  { key: 'cantidad', type: 'number', label: `Cuántas imágenes (1 a ${max})`, min: 1, max, default: 2 },
+  { key: 'formato', type: 'select', label: 'Formato', options: MS_FORMATS, default: '1:1' },
+  { key: 'resolucion', type: 'select', label: 'Nitidez', options: MS_RESOLUTIONS, default: '' },
+];
+/** Presentadores del catálogo y los personajes de marca creados para este producto (galería). */
+const presenters = (ctx) => [...PRESENTERS, ...(ctx?.characters || [])];
 const source = { key: 'fuente', type: 'source' };
 
 /** Las opciones con valor (sin textos vacíos ni campos sin elegir). */
@@ -56,7 +84,14 @@ const voices = (withPresenter) => [['narrador', 'Narrador'], ...(withPresenter ?
 export const KINDS = {
   /* ---------------- Contenido: fotos y diseños ---------------- */
   recorte: { section: 'contenido', group: 'Fotos y diseños', label: 'Recortar el producto', help: 'Quita el fondo de tu mejor foto para usar tu producto real en diseños y comerciales. Luego apruébalo arriba.', fields: [], collect: () => ({ forzar: false }) },
-  imagenes: { section: 'contenido', group: 'Fotos y diseños', label: 'Fotos de producto', help: 'Fotos de tu producto en escenas realistas, según lo que pidas.', fields: [brief], collect: (v) => pick(v, ['brief']) },
+  imagenes: { section: 'contenido', group: 'Fotos y diseños', label: 'Fotos de producto', help: 'Fotos de tu producto en escenas realistas, según lo que pidas. Si eliges otro modelo, las fotos hechas con otro se vuelven a hacer.', fields: [brief, photoModel, sceneModel], collect: (v) => pick(v, ['brief', 'modelo_foto', 'modelo_escena']) },
+  fotos_estudio: { section: 'contenido', group: 'Fotos y diseños', label: 'Fotos de estudio (Product shots)', help: 'Fotos de campaña de tu producto con estilos de luz y composición de Higgsfield. Sin letras ni precios.',
+    fields: [...msFields('fotos_estudio'), brief], collect: (v) => pick(v, ['estilo', 'cantidad', 'formato', 'resolucion', 'brief']) },
+  marketplace: { section: 'contenido', group: 'Fotos y diseños', label: 'Fichas para tiendas en línea', help: 'Imágenes para Mercado Libre, Amazon o tu tienda en línea. Sin letras ni precios.',
+    fields: [...msFields('marketplace'), brief], collect: (v) => pick(v, ['estilo', 'cantidad', 'formato', 'resolucion', 'brief']) },
+  personaje: { section: 'contenido', group: 'Fotos y diseños', label: 'Personaje de tu marca', help: 'Un personaje ficticio (persona o mascota) con varias vistas. Luego lo eliges como presentador en «Video con presentador» y sale igual en cada video.',
+    fields: [{ key: 'nombre', type: 'text', label: 'Nombre del personaje', max: 40, placeholder: 'Ej.: Luna' }, { key: 'descripcion', type: 'area', label: 'Cómo es', max: 600, placeholder: 'Ej.: mujer de 30 años, cabello rizado, sonrisa amable, ropa casual de colores claros' }, { key: 'tipo', type: 'select', label: 'Tipo', options: CHARACTER_TYPES, default: 'persona' }, { key: 'voz', type: 'select', label: 'Voz en los videos', options: CHARACTER_VOICES, default: 'femenina' }, { key: 'con_producto', type: 'check', label: 'Que lleve o use tu producto' }],
+    collect: (v) => pick(v, ['nombre', 'descripcion', 'tipo', 'voz', 'con_producto']) },
   disenos: { section: 'contenido', group: 'Fotos y diseños', label: 'Diseños para redes', help: 'Posts, historias y banners con tu marca. El texto y el precio salen de los datos del producto.',
     fields: [{ key: 'plantillas', type: 'multi', label: 'Qué diseños (vacío = post, historia y banner)', options: DESIGNS, default: [] }, brief],
     collect: (v) => ({ ...pick(v, ['brief']), ...(v.plantillas?.length ? { plantillas: v.plantillas } : {}) }) },
@@ -64,11 +99,11 @@ export const KINDS = {
     fields: [{ key: 'cantidad', type: 'number', label: 'Cuántas ideas (1 a 8)', min: 1, max: 8, default: 6 }, { key: 'tema', type: 'text', label: 'Tema (opcional)', max: 300, placeholder: 'Ej.: Día de las madres' }, brief],
     collect: (v) => pick(v, ['cantidad', 'tema', 'brief']) },
   variaciones: { section: 'contenido', group: 'Fotos y diseños', label: 'Variaciones de foto', help: 'Varias versiones de una foto, con fondos y escenas distintas.',
-    fields: [{ key: 'cantidad', type: 'number', label: 'Cuántas (1 a 4)', min: 1, max: 4, default: 4 }, { key: 'formato', type: 'select', label: 'Formato', options: IMAGE_FORMATS, default: '4:5' }, { key: 'nuevas', type: 'check', label: 'Escenas totalmente nuevas' }, brief],
-    collect: (v) => pick(v, ['cantidad', 'formato', 'nuevas', 'brief']) },
+    fields: [{ key: 'cantidad', type: 'number', label: 'Cuántas (1 a 4)', min: 1, max: 4, default: 4 }, { key: 'formato', type: 'select', label: 'Formato', options: IMAGE_FORMATS, default: '4:5' }, { key: 'nuevas', type: 'check', label: 'Escenas totalmente nuevas' }, sceneModel, brief],
+    collect: (v) => pick(v, ['cantidad', 'formato', 'nuevas', 'modelo_escena', 'brief']) },
   clonar: { section: 'contenido', group: 'Fotos y diseños', label: 'Copiar el estilo de una imagen', help: 'Sube una imagen que te guste y se hacen fotos de tu producto con ese estilo.',
-    fields: [{ key: 'referencia', type: 'upload', label: 'Imagen de referencia', accept: 'image/jpeg,image/png,image/webp', endpoint: 'style-references' }, { key: 'cantidad', type: 'number', label: 'Cuántas (1 a 4)', min: 1, max: 4, default: 4 }, { key: 'formato', type: 'select', label: 'Formato', options: IMAGE_FORMATS, default: '4:5' }, brief],
-    collect: (v) => pick(v, ['referencia', 'cantidad', 'formato', 'brief']) },
+    fields: [{ key: 'referencia', type: 'upload', label: 'Imagen de referencia', accept: 'image/jpeg,image/png,image/webp', endpoint: 'style-references' }, { key: 'cantidad', type: 'number', label: 'Cuántas (1 a 4)', min: 1, max: 4, default: 4 }, { key: 'formato', type: 'select', label: 'Formato', options: IMAGE_FORMATS, default: '4:5' }, sceneModel, brief],
+    collect: (v) => pick(v, ['referencia', 'cantidad', 'formato', 'modelo_escena', 'brief']) },
   traducir: { section: 'contenido', group: 'Fotos y diseños', label: 'Traducir diseños', help: 'Tus diseños con el texto en otro idioma.', fields: [{ key: 'idioma', type: 'select', label: 'Idioma', options: LANGUAGES.slice(1), default: 'en' }], collect: (v) => pick(v, ['idioma']) },
   editar: { section: 'contenido', group: 'Fotos y diseños', label: 'Editar un diseño con palabras', help: 'Usa «Editar con palabras» en una imagen de la galería, o escribe el nombre del diseño.',
     fields: [{ key: 'pieza', type: 'text', label: 'Diseño', max: 120 }, { key: 'instruccion', type: 'area', label: 'Qué cambiar', max: 300, placeholder: 'Ej.: el fondo más claro y el logo más grande' }],
@@ -84,7 +119,7 @@ export const KINDS = {
   video_guion: { section: 'contenido', group: 'Videos', label: 'Video desde un guion', help: 'Tú escribes lo que se ve y lo que se dice; se hace el video con tu producto.',
     fields: [{ key: 'voz', type: 'select', label: 'Voz', options: voices(false), default: 'narrador' }, ...scriptFields], collect: scriptKind(['voz']) },
   video_presentador: { section: 'contenido', group: 'Videos', label: 'Video con presentador', help: 'Una persona presenta tu producto a cámara y dice tu guion.',
-    fields: [{ key: 'presentador', type: 'select', label: 'Presentador', options: PRESENTERS, default: 'sofia' }, ...scriptFields], collect: scriptKind(['presentador']) },
+    fields: [{ key: 'presentador', type: 'select', label: 'Presentador', options: presenters, default: 'sofia', help: 'Los personajes de tu marca aparecen aquí cuando los creas.' }, ...scriptFields], collect: scriptKind(['presentador']) },
   video_clonar: { section: 'contenido', group: 'Videos', label: 'Copiar la estructura de un video', help: 'Sube un video que te guste y se hace uno con la misma estructura, con tu producto y tu guion.',
     fields: [{ key: 'referencia', type: 'upload', label: 'Video de referencia (MP4, MOV o WebM)', accept: 'video/mp4,video/quicktime,video/webm', endpoint: 'reference-videos' }, { key: 'voz', type: 'select', label: 'Voz', options: voices(true), default: 'narrador' }, ...scriptFields],
     collect: scriptKind(['referencia', 'voz']) },
@@ -111,6 +146,9 @@ export const KINDS = {
   conceptos: { section: 'publicidad', group: 'Anuncios', label: 'Conceptos de anuncio', help: 'Ideas de anuncio ya dibujadas por Ads Studio para elegir la mejor. Sin texto, salvo que lo pidas (nunca precios).',
     fields: [{ key: 'cantidad', type: 'number', label: 'Cuántos (1 a 8)', min: 1, max: 8, default: 4 }, { key: 'formato', type: 'select', label: 'Formato', options: IMAGE_FORMATS, default: '1:1' }, { key: 'con_texto', type: 'check', label: 'Con el título y el botón del producto' }, { key: 'idioma', type: 'select', label: 'Idioma del texto', options: LANGUAGES, default: 'es' }, brief],
     collect: (v) => pick(v, ['cantidad', 'formato', 'con_texto', 'idioma', 'brief']) },
+  anuncios_graficos: { section: 'publicidad', group: 'Anuncios', label: 'Anuncios gráficos', help: 'Anuncios con diseño, letras y colores hechos por Higgsfield. Solo llevan el título, subtítulo y botón de tu producto, nunca precios: revísalos antes de publicar.',
+    fields: [...msFields('anuncios_graficos'), { key: 'con_texto', type: 'check', label: 'Con el título, subtítulo y botón del producto', default: true }, brief],
+    collect: (v) => pick(v, ['estilo', 'cantidad', 'formato', 'resolucion', 'con_texto', 'brief']) },
   video_anuncio: { section: 'publicidad', group: 'Anuncios', label: 'Video de anuncio', help: 'Un video corto pensado para anuncio pagado.',
     fields: [{ key: 'objetivo', type: 'select', label: 'Objetivo', options: OBJECTIVES, default: 'whatsapp' }, { key: 'duracion', type: 'number', label: 'Duración en segundos (6 a 60)', min: 6, max: 60, default: 15 }],
     collect: (v) => pick(v, ['objetivo', 'duracion']) },

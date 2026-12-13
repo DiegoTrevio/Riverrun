@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from '../public/js/creative-kinds.js';
-import { AD_KINDS, JobInput, sectionOf } from '../src/creative/jobs.js';
+import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, MS_STYLES, PHOTO_MODEL_OPTIONS, QUALITIES, SCENE_MODEL_OPTIONS, kindsOf } from '../public/js/creative-kinds.js';
+import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, SCENE_MODELS, sectionOf } from '../src/creative/jobs.js';
 import { CREATIVE_KINDS } from '../src/creative/motor-client.js';
 
 const PRODUCT = '6f1c1a52-2b7e-4a7e-9d0c-6a3f8a1b2c3d';
@@ -18,6 +18,7 @@ const FILLED: Record<string, Record<string, unknown>> = {
   video_alargar: { fuente: 'comercial', comercial: 'cine' },
   video_cambiar_producto: { fuente: 'referencia', referencia: '0a1b2c3d4e5f6a7b.mp4' },
   video_mover: { fuente: 'video', video: 'v-1a2b3c4d-2' },
+  personaje: { nombre: 'Luna', descripcion: 'Mujer amable de cabello rizado' },
 };
 const defaults = (kind: string) => Object.fromEntries(KINDS[kind].fields.filter((f: any) => f.default !== undefined).map((f: any) => [f.key, structuredClone(f.default)]));
 const build = (kind: string, extra: Record<string, unknown> = {}) => ({ kind, product_id: PRODUCT, options: KINDS[kind].collect({ ...defaults(kind), ...FILLED[kind], ...extra }) });
@@ -65,4 +66,45 @@ test('cada valor de cine que ofrece el panel existe en motor-creativo/config/set
   for (const [name, def] of Object.entries(CINE_CONTROLS) as [string, { values: [string, string][] }][]) {
     for (const [value] of def.values) assert.ok(motor[name].includes(value), `${name}: ${value}`);
   }
+});
+
+const SETTINGS = fs.readFileSync(new URL('../../motor-creativo/config/settings.yaml', import.meta.url), 'utf8');
+/** Bloque de settings.yaml que empieza en `start` (hasta la siguiente sección `# ─`). */
+const section = (start: string) => { const i = SETTINGS.indexOf(start); assert.ok(i >= 0, start); return SETTINGS.slice(i, SETTINGS.indexOf('# ─', i)); };
+
+test('los estilos de Marketing Studio del panel existen en el motor', () => {
+  const block = section('marketing_studio:');
+  for (const [kind, styles] of Object.entries(MS_STYLES) as [string, [string, string][]][]) {
+    const studio = block.slice(block.indexOf(`\n    ${kind}:`) + 1);
+    const next = studio.search(/\n    [a-z_]+:\n/);
+    const own = next > 0 ? studio.slice(0, next) : studio;
+    for (const [style] of styles) assert.match(own, new RegExp(`\\n        ${style}: \\{`), `${kind}: ${style}`);
+  }
+  for (const kind of ['fotos_estudio', 'marketplace', 'anuncios_graficos']) assert.ok(JobInput.safeParse(build(kind, { estilo: MS_STYLES[kind][0][0] })).success, kind);
+});
+
+test('los modelos de imagen del panel son los del servidor y existen en el motor con ese uso', () => {
+  const block = section('image_models:');
+  const usesOf = (key: string) => { const m = block.match(new RegExp(`\\n  ${key}:\\n    uses: \\[([^\\]]*)\\]`)); assert.ok(m, key); return m[1].split(',').map((x) => x.trim()); };
+  assert.deepEqual(PHOTO_MODEL_OPTIONS.map(([v]: [string]) => v).filter(Boolean).sort(), [...PHOTO_MODELS].sort());
+  assert.deepEqual(SCENE_MODEL_OPTIONS.map(([v]: [string]) => v).filter(Boolean).sort(), [...SCENE_MODELS].sort());
+  for (const k of PHOTO_MODELS) assert.ok(usesOf(k).includes('foto'), k);
+  for (const k of SCENE_MODELS) assert.ok(usesOf(k).includes('escena'), k);
+  assert.deepEqual(build('variaciones', { modelo_escena: 'ideogram-4' }).options.modelo_escena, 'ideogram-4');
+  assert.equal(build('imagenes').options.modelo_foto, undefined, 'el recomendado no viaja');
+});
+
+test('tipos y voces del personaje coinciden con el servidor y el motor', () => {
+  const block = section('ai_influencer:');
+  assert.deepEqual(CHARACTER_TYPES.map(([v]: [string]) => v), [...SERVER_TYPES]);
+  assert.deepEqual(CHARACTER_VOICES.map(([v]: [string]) => v), [...SERVER_VOICES]);
+  for (const t of SERVER_TYPES) assert.match(block, new RegExp(`[{ ]${t}: `), t);
+  for (const v of SERVER_VOICES) assert.match(block, new RegExp(`\\n    ${v}: "`), v);
+});
+
+test('el presentador ofrece los personajes de la marca del producto', () => {
+  const field = KINDS.video_presentador.fields.find((f: any) => f.key === 'presentador');
+  const opts = field.options({ characters: [['pj-1a2b3c4d', 'Luna (personaje de tu marca)']] });
+  assert.ok(opts.some(([v]: [string]) => v === 'sofia') && opts.some(([v]: [string]) => v === 'pj-1a2b3c4d'));
+  assert.ok(JobInput.safeParse(build('video_presentador', { presentador: 'pj-1a2b3c4d' })).success);
 });
