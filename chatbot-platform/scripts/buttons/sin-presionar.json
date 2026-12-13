@@ -902,6 +902,27 @@
     "admin.js|button||click|2": "Otra prueba: test:english:ux lo presiona (cambia el idioma y recarga; el recorrido lo omite)",
     "auth.js|a||click|0": "Otra prueba: test:english:ux lo presiona (cambia el idioma y recarga; el recorrido lo omite)",
     "channels.js|select||change|1": "Estado no alcanzado: select solo aparece en un estado que el recorrido no prepara",
-    "channels.js|button||click|2": "Servicio real: WhatsApp, Telegram o correo de verdad (lista manual)"
+    "channels.js|button||click|2": "Servicio real: WhatsApp, Telegram o correo de verdad (lista manual)",
+    "creative.js|button||click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|input||change|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|Aprobar recorte|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|Descartar recorte|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button||click|1": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|select||change|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|Calcular costo|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|Crear|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|select||change|1": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|input||change|1": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|input||change|2": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|select||change|2": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|input||change|3": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|Quitar escena …|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|+ Agregar escena|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|select||change|3": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|select||change|4": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|select||change|5": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|input||change|4": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button|Cancelar …|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "creative.js|button||click|2": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado"
   }
 }
