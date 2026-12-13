@@ -67,7 +67,13 @@ const PriceItemBody = z.object({
   // Para la calculadora: familia y atributos con los que se encuentra este precio (vacíos si se usa solo).
   family: z.string().trim().max(60).default(''),
   attributes: z.record(z.string().max(40), z.union([z.string(), z.number()]).transform(String)).default({}),
+  // Inventario (casas, autos): opcionales; si no vienen se conserva lo que ya tenía la unidad.
+  status: z.enum(qstore.ITEM_STATUSES).optional(),
+  location: z.string().trim().max(200).optional(),
+  listing_url: z.string().trim().max(500).optional(),
 });
+
+const PhotosBody = z.object({ photos: z.array(z.string().uuid()).max(qstore.MAX_ITEM_PHOTOS) });
 
 const SettingsBody = z.object({
   currency: z.string().trim().toUpperCase().length(3).optional(),
@@ -173,6 +179,15 @@ export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
     const item = await itemFor(req.user, req.params.id);
     const body = parse(PriceItemBody, { ...item, ...(req.body ?? {}) }) as qstore.PriceItemInput;
     const saved = await friendly(() => qstore.updatePriceItem(item.account_id, item.id, body));
+    if (!saved) throw notFound('Concepto no encontrado');
+    return saved;
+  });
+
+  /** Fotos reales de una unidad: ids de archivos de la cuenta (solo imágenes), en el orden en que se muestran. */
+  api.put('/api/price-items/:id/photos', admins, async (req: any) => {
+    const item = await itemFor(req.user, req.params.id);
+    const body = parse(PhotosBody, req.body);
+    const saved = await friendly(() => qstore.setPriceItemPhotos(item.account_id, item.id, body.photos));
     if (!saved) throw notFound('Concepto no encontrado');
     return saved;
   });

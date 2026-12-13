@@ -1,17 +1,19 @@
 /**
  * Lista de precios en CSV: cualquier negocio sube su tabla de Excel y la baja para editarla. Las columnas conocidas
  * (clave, nombre, familia, precio, IVA…) se leen como tales; cualquier otra columna es un atributo para la calculadora
- * (producto, altura, escalón, zona…). Los precios van en pesos («1,250.50», «$1250», «1.250,50»).
+ * (producto, altura, escalón, zona…). Los precios van en pesos («1,250.50», «$1250», «1.250,50»). Para inventario
+ * (casas, autos) hay además estado (disponible, apartada, vendida), ubicación y enlace; si vienen vacíos se conserva lo
+ * que ya tenía la unidad.
  */
 import { parseCsv, unprotectCell } from '../contacts/csv.js';
 import { csvRow } from '../export.js';
 import { normalizeText } from './formula.js';
 import { MAX_PRICE_CENTS, type IvaMode, type PriceMode } from './pricing.js';
-import { priceItemProblem, type PriceItem, type PriceItemInput } from '../store/quotes.js';
+import { priceItemProblem, type ItemStatus, type PriceItem, type PriceItemInput } from '../store/quotes.js';
 
 export const PRICE_CSV_MAX_ROWS = 5000;
 
-type Field = 'code' | 'name' | 'description' | 'unit' | 'family' | 'price' | 'price_max' | 'mode' | 'iva' | 'active' | 'sort';
+type Field = 'code' | 'name' | 'description' | 'unit' | 'family' | 'price' | 'price_max' | 'mode' | 'iva' | 'active' | 'sort' | 'status' | 'location' | 'listing_url';
 
 /** Encabezados aceptados (sin acentos, minúsculas, espacios como «_»). */
 const HEADERS: Record<string, Field> = {
@@ -26,10 +28,19 @@ const HEADERS: Record<string, Field> = {
   iva: 'iva', iva_mode: 'iva',
   activo: 'active', active: 'active',
   orden: 'sort', sort: 'sort',
+  estado: 'status', status: 'status', disponibilidad: 'status',
+  ubicacion: 'location', location: 'location',
+  enlace: 'listing_url', liga: 'listing_url', listing_url: 'listing_url',
 };
 
 const MODES: Record<string, PriceMode> = { exacto: 'exact', exact: 'exact', desde: 'from', from: 'from', rango: 'range', range: 'range', por_confirmar: 'tbd', tbd: 'tbd' };
 const IVAS: Record<string, IvaMode> = { mas: 'plus', mas_iva: 'plus', plus: 'plus', incluido: 'included', included: 'included', exento: 'exempt', exempt: 'exempt' };
+const STATUSES: Record<string, ItemStatus> = {
+  disponible: 'available', available: 'available',
+  apartada: 'reserved', apartado: 'reserved', reservada: 'reserved', reservado: 'reserved', reserved: 'reserved',
+  vendida: 'sold', vendido: 'sold', sold: 'sold',
+};
+const STATUS_WORD: Record<ItemStatus, string> = { available: 'disponible', reserved: 'apartada', sold: 'vendida' };
 const MODE_WORD: Record<PriceMode, string> = { exact: 'exacto', from: 'desde', range: 'rango', tbd: 'por confirmar' };
 const IVA_WORD: Record<IvaMode, string> = { plus: 'mas', included: 'incluido', exempt: 'exento' };
 
@@ -109,6 +120,8 @@ export function parsePriceCsv(text: string, defaults: { iva_mode: IvaMode }): Pr
       const ivaWord = slug(get('iva'));
       if (ivaWord && !IVAS[ivaWord]) throw new Error(`El IVA «${get('iva')}» no existe (usa mas, incluido o exento)`);
       const activeWord = slug(get('active'));
+      const statusWord = slug(get('status'));
+      if (statusWord && !STATUSES[statusWord]) throw new Error(`El estado «${get('status')}» no existe (usa disponible, apartada o vendida)`);
       const sortText = get('sort');
       const item: PriceItemInput = {
         code: get('code'),
@@ -124,6 +137,10 @@ export function parsePriceCsv(text: string, defaults: { iva_mode: IvaMode }): Pr
         active: !activeWord || !['no', 'false', '0', 'inactivo'].includes(activeWord),
         sort: sortText ? Number(sortText) : i,
       };
+      // Vacío = sin cambio: así un CSV de precios no borra el estado ni la ubicación que ya tenían las unidades.
+      if (statusWord) item.status = STATUSES[statusWord];
+      if (get('location')) item.location = get('location');
+      if (get('listing_url')) item.listing_url = get('listing_url');
       if (!Number.isInteger(item.sort) || item.sort < 0 || item.sort > 100000) throw new Error('El orden debe ser un número entero');
       const problem = priceItemProblem(item);
       if (problem) throw new Error(problem);
@@ -138,15 +155,23 @@ export function parsePriceCsv(text: string, defaults: { iva_mode: IvaMode }): Pr
   return { items, errors };
 }
 
+/** ¿La lista se usa como inventario? Entonces el CSV lleva estado, ubicación y enlace. */
+const isInventory = (items: readonly PriceItem[]) =>
+  items.some((i) => (i.status && i.status !== 'available') || i.location || i.listing_url);
+
 /** La lista de precios como CSV (con BOM para Excel), con una columna por atributo. */
 export function priceItemsCsv(items: readonly PriceItem[]): string {
   const attrs = [...new Set(items.flatMap((i) => Object.keys(i.attributes ?? {})))].sort();
+  const inventory = isInventory(items);
   const pesos = (c: number | null) => (c === null ? '' : (c / 100).toFixed(2));
-  let out = '﻿' + csvRow(['clave', 'nombre', 'familia', 'descripcion', 'unidad', 'modo', 'precio', 'precio_max', 'iva', 'activo', 'orden', ...attrs]);
+  let out = '﻿' + csvRow(['clave', 'nombre', 'familia', 'descripcion', 'unidad', 'modo', 'precio', 'precio_max', 'iva', 'activo', 'orden',
+    ...(inventory ? ['estado', 'ubicacion', 'enlace'] : []), ...attrs]);
   for (const i of items) {
     out += csvRow([
       i.code, i.name, i.family, i.description, i.unit, MODE_WORD[i.price_mode], pesos(i.price_min), pesos(i.price_max),
-      IVA_WORD[i.iva_mode], i.active ? 'si' : 'no', i.sort, ...attrs.map((a) => i.attributes?.[a] ?? ''),
+      IVA_WORD[i.iva_mode], i.active ? 'si' : 'no', i.sort,
+      ...(inventory ? [STATUS_WORD[i.status ?? 'available'], i.location ?? '', i.listing_url ?? ''] : []),
+      ...attrs.map((a) => i.attributes?.[a] ?? ''),
     ]);
   }
   return out;

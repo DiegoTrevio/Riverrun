@@ -1,7 +1,7 @@
 -- Estudios de imagen de Higgsfield (motor-creativo/vidios/marketing_studio.py y ai_influencer.py): fotos de estudio
 -- (Product shots), fichas para tiendas en línea (Marketplace design), anuncios gráficos (Graphic ads, Publicidad) y el
 -- personaje de marca (AI Influencer). Solo amplía la lista de trabajos permitidos; los modelos de imagen que se eligen
--- por trabajo van dentro de sus opciones. El 135 lo usa el inventario de unidades (otro cambio).
+-- por trabajo van dentro de sus opciones. El 135 es el del inventario de unidades.
 ALTER TABLE creative_jobs DROP CONSTRAINT IF EXISTS creative_jobs_kind_check;
 ALTER TABLE creative_jobs ADD CONSTRAINT creative_jobs_kind_check CHECK (kind IN (
   'marca', 'recorte', 'imagenes', 'disenos', 'anuncios', 'video_anuncio', 'comercial',
