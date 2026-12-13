@@ -1,0 +1,11 @@
+# Estilo neutro de catálogo / e-commerce (fondo limpio). Lo usa la foto 06-catalogo; también sirve como estilo de proyecto.
+label: Catálogo neutro
+environment: >-
+  a seamless light-gray studio sweep with no visible horizon line
+light: >-
+  soft, even high-key studio lighting from large diffused softboxes, gentle natural contact shadow under the {noun},
+  accurate true-to-life colors
+camera_look: >-
+  shot on a medium-format digital camera with a sharp 100mm lens, everything in focus, no lens effects
+grade: >-
+  neutral, color-accurate, clean whites, no stylized grading

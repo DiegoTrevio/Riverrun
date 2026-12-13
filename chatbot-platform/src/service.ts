@@ -36,6 +36,7 @@ import { ConversationQueue } from './engine/queue.js';
 import { InboundQueue } from './engine/inbox.js';
 import { ZernioEventQueue } from './channels/zernio-events.js';
 import { zernioCleanup } from './channels/zernio-connect.js';
+import { pollJob as pollCreativeJob } from './creative/jobs.js';
 import { configureEngagement, isPrivateReplyEcho, runAutoReply, runDigest, syncEngagement } from './social/engagement.js';
 import { suggestReply } from './social/replies.js';
 import { checkPublication, configurePosts } from './social/posts.js';
@@ -156,6 +157,8 @@ export class ChatService {
       campaign_start: (p) => this.campaigns.start(p.campaign_id),
       campaign_send: (p) => this.campaigns.sendOne(p),
       zernio_cleanup: (p) => zernioCleanup(p),
+      // Contenido: una pasada del sondeo de un trabajo del motor creativo (se vuelve a programar sola mientras corre).
+      creative_poll: (p) => pollCreativeJob(String(p.creative_job_id ?? '')),
       mail_retry: (p) => runMailRetry(p),
       social_sync: (p) => syncEngagement(String(p.social_account_id ?? '')),
       social_digest: (p) => runDigest(p),

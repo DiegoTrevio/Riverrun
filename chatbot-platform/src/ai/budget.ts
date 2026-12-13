@@ -26,7 +26,8 @@ export class AiBudgetBlocked extends HttpError {
  constructor(public code:'budget_exhausted'|'price_unknown'|'unresolved_cost'|'audio_duration_unknown'|'ai_paused'|'platform_cap',message?:string) {super(code==='ai_paused'?402:409,message??(code==='budget_exhausted'?'El perfil llegó a su presupuesto de IA.':code==='platform_cap'?'Este perfil llegó al tope de IA de su plan este mes. Cambia de plan o escríbenos para seguir usando la IA.':'No se pudo reservar el presupuesto de esta llamada. Revisa Consumo de IA.'),undefined,code==='ai_paused'||code==='platform_cap'?{code}:undefined);}
 }
 export async function expireReservations(accountId:string) {
- await query(`UPDATE ai_spend SET state='uncertain',finished_at=now() WHERE account_id=$1 AND state='reserved' AND created_at<now()-($2::int*interval '1 millisecond')`,[accountId,Math.max(300000,config.openai.timeoutMs*3+60000)]);
+ // Los trabajos del motor creativo (kind 'creative') duran minutos u horas: su reserva la liquida el sondeo (creative/jobs.ts).
+ await query(`UPDATE ai_spend SET state='uncertain',finished_at=now() WHERE account_id=$1 AND state='reserved' AND kind<>'creative' AND created_at<now()-($2::int*interval '1 millisecond')`,[accountId,Math.max(300000,config.openai.timeoutMs*3+60000)]);
 }
 export async function budgetPolicy(accountId:string) {
  const row=await queryOne('SELECT revision,settings FROM ai_budget_settings WHERE account_id=$1',[accountId]);
@@ -63,7 +64,7 @@ async function price(model:string,policy:BudgetPolicy,client?:import('pg').PoolC
 type Spec={kind:string;models:string[];input:number;output:number;seconds?:number};
 const constrained=(p:BudgetPolicy,models:string[])=>p.monthly_usd!==null||p.daily_usd!==null||p.models.some(m=>models.includes(normalize(m.model)));
 const cost=(p:Quote,input:number,output:number,seconds=0,cached=0)=>p.per_audio_minute>0?seconds/60*p.per_audio_minute:((input-cached)*p.input_per_mtok+cached*(p.cached_per_mtok??p.input_per_mtok)+output*p.output_per_mtok)/1000000;
-async function notice(accountId:string,reason:string) {
+export async function notice(accountId:string,reason:string) {
  try {
   const won=await queryOne(`INSERT INTO ai_budget_notices(account_id,day,reason) VALUES($1,(now() AT TIME ZONE 'UTC')::date,$2) ON CONFLICT DO NOTHING RETURNING reason`,[accountId,reason]);
   if(!won)return;

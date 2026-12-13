@@ -110,7 +110,10 @@ export async function usageOf(accountId: string, q?: Q): Promise<Usage> {
             -- Lo que sube la cuenta (IN-19): archivos de automatizaciones, la biblioteca de cada agente y los formatos de Word.
             ((SELECT coalesce(sum(size_bytes), 0) FROM attachments WHERE account_id = $1)
               + (SELECT coalesce(sum(i.size_bytes), 0) FROM images i JOIN chatbots b ON b.id = i.chatbot_id WHERE b.account_id = $1)
-              + (SELECT coalesce(sum(size_bytes), 0) FROM quote_templates WHERE account_id = $1))::text AS storage_bytes`,
+              + (SELECT coalesce(sum(size_bytes), 0) FROM quote_templates WHERE account_id = $1)
+              -- Contenido (motor creativo): fotos de producto y piezas generadas.
+              + (SELECT coalesce(sum(bytes), 0) FROM creative_assets WHERE account_id = $1)
+              + (SELECT coalesce(sum((ph->>'size')::bigint), 0) FROM creative_products p, jsonb_array_elements(p.photos) ph WHERE p.account_id = $1))::text AS storage_bytes`,
     [accountId],
   );
   return {

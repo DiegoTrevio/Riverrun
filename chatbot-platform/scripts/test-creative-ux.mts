@@ -1,0 +1,169 @@
+/**
+ * Prueba en navegador de Contenido y Publicidad: crear un producto, pedir un video desde guion en modo cine (cotizar,
+ * confirmar el máximo), ver la revisión en la galería y corregir ese video con un clic; conceptos de anuncio en
+ * Publicidad; accesibilidad (axe) y celular sin desbordamiento. El motor es el simulado de las pruebas.
+ */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import pg from 'pg';
+import { chromium } from 'playwright';
+
+import './ux-locale.mts'; // el panel en español (el navegador de pruebas viene en inglés)
+const url = new URL(process.env.TEST_DATABASE_URL ?? 'postgres://chatbot:chatbot@127.0.0.1:5433/chatbot_test');
+assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'Solo PostgreSQL local');
+url.pathname = '/postgres';
+const admin = new pg.Client({ connectionString: url.href });
+await admin.connect();
+const name = 'creative_ux_' + randomUUID().replaceAll('-', '');
+await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+url.pathname = '/' + name;
+process.env.TEST_DATABASE_URL = url.href;
+
+const { fake, fakeUrl } = await import('../test/creative-fake.js');
+process.env.MOTOR_URL = fakeUrl;
+process.env.MOTOR_TOKEN = fake.token;
+const { createHarness, pool } = await import('../test/harness.js');
+const h = await createHarness();
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+const checks: string[] = [];
+const errors: string[] = [];
+const axe = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(32)]);
+const lastMotorJob = () => [...fake.jobs.values()].at(-1)!;
+let motorJobs = 0;
+/** El panel avisa que creó el trabajo y el motor (simulado) lo recibe; se envía en segundo plano. */
+async function createdOnMotor(page?: import('playwright').Page) {
+  for (let i = 0; i < 100 && fake.jobs.size <= motorJobs; i++) await new Promise((r) => setTimeout(r, 100));
+  const shown = page ? (await page.locator('.form-error, .banner.danger, [role=alert]').allTextContents()).join(' | ') : '';
+  assert.equal(fake.jobs.size, motorJobs + 1, `el motor recibió el trabajo ${shown}`);
+  motorJobs = fake.jobs.size;
+}
+
+async function axeClean(page: import('playwright').Page, label: string) {
+  await page.evaluate(axe);
+  const v = await page.evaluate(async () => (await (window as any).axe.run(document.querySelector('main') ?? document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } }))
+    .violations.filter((x: any) => ['serious', 'critical'].includes(x.impact)).map((x: any) => `${x.id}: ${x.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+  assert.deepEqual(v, [], label);
+}
+
+try {
+  await h.createBot({});
+  await pool.query(`UPDATE accounts SET creative_enabled = true, creative_monthly_usd = 50 WHERE id = $1`, [h.accountId]);
+  fake.reset();
+  await h.app.listen({ host: '127.0.0.1', port: 0 });
+  const base = `http://127.0.0.1:${(h.app.server.address() as any).port}`;
+  browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 1000 } });
+  const ix = h.cookie.indexOf('=');
+  await context.addCookies([{ name: h.cookie.slice(0, ix), value: h.cookie.slice(ix + 1), url: base }]);
+  await context.addInitScript((id) => localStorage.setItem('cp-account', id), h.accountId);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  // Menú y producto nuevo.
+  await page.goto(`${base}/#/agentes`);
+  await page.getByRole('link', { name: 'Contenido', exact: true }).click();
+  await page.getByRole('heading', { name: 'Contenido', exact: true }).waitFor();
+  await page.getByText('Este mes llevas USD 0.00 de USD 50.00.', { exact: false }).waitFor();
+  await page.getByLabel('Nombre', { exact: true }).fill('Perfume Noir');
+  await page.getByLabel('Precio, tal como lo muestras', { exact: true }).fill('$899 MXN');
+  await page.getByLabel('Cómo quieres tus fotos y videos', { exact: true }).fill('Ambiente de noche elegante, luz cálida');
+  await page.getByRole('button', { name: 'Crear producto' }).click();
+  await page.getByRole('heading', { name: 'Contenido · Perfume Noir' }).waitFor();
+  const product = (await pool.query(`SELECT id, brief FROM creative_products WHERE account_id = $1`, [h.accountId])).rows[0];
+  assert.equal(product.brief, 'Ambiente de noche elegante, luz cálida');
+  await axeClean(page, 'producto');
+  checks.push('Menú Contenido, alta de producto con su pedido y pantalla del producto sin fallas de accesibilidad');
+
+  // Video desde guion en modo cine: cotizar y confirmar el máximo.
+  fake.estimate = { usd: 2.4, worst_usd: 5.1, free: false, items: [{ what: 'video cine 15 s', usd: 2.4 }], blocked: null };
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('video_guion');
+  await page.getByLabel('Título del guion', { exact: true }).fill('Tu noche');
+  await page.getByLabel('Lo que se ve en la escena 1', { exact: true }).fill('La botella sobre mármol negro');
+  await page.getByLabel('Lo que se dice en la escena 1', { exact: true }).fill('Tu noche empieza aquí.');
+  await page.getByLabel(/Usar modo cine/).check();
+  await page.getByLabel('Movimiento de cámara', { exact: true }).selectOption('drone-orbit');
+  await page.getByLabel('Colores', { exact: true }).selectOption('neon-rain-at-midnight');
+  await page.getByRole('button', { name: 'Calcular costo' }).click();
+  await page.getByText('Costo estimado USD 2.40 · máximo USD 5.10').waitFor();
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByText(/Lo máximo que puede costar.*USD 5\.10/).waitFor();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  const sent = lastMotorJob();
+  assert.equal(sent.kind, 'video_guion');
+  assert.deepEqual((sent.options as any).cine, { camara: 'drone-orbit', paleta: 'neon-rain-at-midnight' });
+  assert.deepEqual((sent.options as any).guion.escenas, [{ visual: 'La botella sobre mármol negro', voz: 'Tu noche empieza aquí.' }]);
+  const job = (await pool.query(`SELECT worst_usd FROM creative_jobs WHERE account_id = $1 AND kind = 'video_guion'`, [h.accountId])).rows[0];
+  assert.equal(Number(job.worst_usd), 5.1);
+  checks.push('Video desde guion con cámara y colores de cine: se cotiza, se confirma el máximo y el motor recibe solo las escenas con texto');
+
+  // Termina con un video que la revisión marcó; la galería lo dice y «Corregir» llena el formulario.
+  fake.finish(sent.job_id, { spent: 2.2, outputs: [{ path: 'output/estudio/videos/v-1a2b3c4d/1.mp4', kind: 'video', data: MP4, platform: '', format: 'v-1a2b3c4d-1',
+    copy: { video_id: 'v-1a2b3c4d-1', guion: { titulo: 'Tu noche', escenas: [{ visual: 'La botella', voz: 'Tu noche empieza aquí.' }], cierre: '' }, idioma: 'es', revision: { ok: false, problemas: ['tiene partes en negro'], corregido: false } } }] });
+  await h.fastForward();
+  await page.reload();
+  await page.getByText(/Revisa: tiene partes en negro/).waitFor();
+  await page.getByRole('button', { name: 'Corregir: Tu noche' }).click();
+  await page.getByLabel('Qué hay que corregir', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Qué hay que corregir', { exact: true }).inputValue(), 'Arregla esto: tiene partes en negro');
+  assert.equal(await page.getByLabel('Video de la galería', { exact: true }).inputValue(), 'v-1a2b3c4d-1');
+  fake.estimate = { usd: 3.5, worst_usd: 3.5, free: false, items: [{ what: 'corregir 10 s', usd: 3.5 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  const fix = lastMotorJob();
+  assert.equal(fix.kind, 'video_corregir');
+  assert.deepEqual(fix.options, { video: 'v-1a2b3c4d-1', instruccion: 'Arregla esto: tiene partes en negro' });
+  await page.getByRole('heading', { name: 'Galería' }).waitFor();
+  await axeClean(page, 'galería y trabajos');
+  if (process.env.CREATIVE_UX_SHOT) await page.screenshot({ path: process.env.CREATIVE_UX_SHOT, fullPage: true });
+  checks.push('La galería muestra lo que la revisión encontró y «Corregir» pide el arreglo de ese mismo video');
+  // Un trabajo a la vez por producto: termina la corrección antes de pedir en Publicidad.
+  fake.finish(fix.job_id, { spent: 3 });
+  await h.fastForward();
+
+  // Publicidad: conceptos de anuncio con su formato.
+  await page.getByRole('link', { name: 'Ver en Publicidad' }).click();
+  await page.getByRole('heading', { name: 'Publicidad · Perfume Noir' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Corregir: Tu noche' }).count(), 0, 'Publicidad no muestra los videos de Contenido');
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('conceptos');
+  await page.getByLabel('Formato', { exact: true }).selectOption('9:16');
+  await page.getByLabel('Con el título y el botón del producto').check();
+  fake.estimate = { usd: 0.48, worst_usd: 0.6, free: false, items: [{ what: '4 conceptos', usd: 0.48 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.deepEqual(lastMotorJob().options, { cantidad: 4, formato: '9:16', con_texto: true, idioma: 'es' });
+  checks.push('Publicidad pide conceptos de anuncio (Ads Studio) con formato y texto del producto');
+
+  // Un pedido que el motor bloquea se explica y no se crea.
+  fake.estimate = { usd: 0, worst_usd: 0, free: false, items: [], blocked: { code: 'blocked', message: 'resolucion: este modelo acepta 480p, 720p' } };
+  const before = fake.jobs.size;
+  await page.goto(`${base}/#/contenido/${product.id}`);
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('comercial');
+  await page.getByLabel('Calidad', { exact: true }).selectOption('cine');
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.getByText(/resolucion: este modelo acepta 480p, 720p/).waitFor();
+  assert.equal(fake.jobs.size, before);
+  checks.push('Un pedido bloqueado por el motor se explica antes de gastar');
+
+  // Celular: sin desbordamiento.
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`${base}/#/contenido/${product.id}`);
+  await page.getByRole('heading', { name: 'Contenido · Perfume Noir' }).waitFor();
+  const wide = await page.evaluate(() => [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map((e) => `${e.tagName}.${e.className}:${Math.round(e.getBoundingClientRect().right)}`));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `sin desbordamiento a 390 px: ${wide.join(', ')}`);
+  checks.push('En el celular (390 px) la pantalla del producto cabe sin desbordarse');
+
+  assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
+  process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
+} finally {
+  await browser?.close();
+  await h.app.close();
+  await pool.end();
+  await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  await admin.end();
+}

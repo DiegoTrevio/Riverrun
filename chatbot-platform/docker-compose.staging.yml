@@ -35,6 +35,11 @@ services:
       ALERT_WEBHOOK_URL: ""
       HEARTBEAT_URL: ""
 
+  # Motor creativo (solo si COMPOSE_PROFILES incluye motor). Higgsfield no tiene llaves de prueba: cada trabajo que se
+  # genere aquí se cobra de verdad. Para staging deja HF_API_KEY_ID/HF_API_KEY_SECRET vacíos salvo que quieras gastar.
+  motor:
+    mem_limit: 1g
+
   backup:
     mem_limit: 256m
     environment:

@@ -85,6 +85,9 @@ function fillParams(url: string): string | null {
     // Un dispositivo recordado del admin de B: nadie de A lo olvida.
     [/^\/api\/me\/devices\/:id/, 'user_device'],
     [/^\/api\/alert-deliveries\/:id/, 'alert_receipt'],
+    [/^\/api\/creative\/products\/:id/, 'creative_product'],
+    [/^\/api\/creative\/jobs\/:id/, 'creative_job'],
+    [/^\/api\/creative\/assets\/:id/, 'creative_asset'],
     // Solo el superadmin: la cuenta A debe recibir 403.
     [/^\/api\/system\/zernio\/tenants\/:id/, 'account'],
     [/^\/api\/system\/zernio\/webhook-logs\/:id/, 'bot'],
@@ -94,7 +97,7 @@ function fillParams(url: string): string | null {
   return url
     .replace(/:(id|cid|iid|kid|model|key|mid|userId)\b/, B[hit[1]])
     .replace(':session', 'sesion-b')
-    .replace(':sid', B.sequence).replace(':receipt','1').replace(':format', 'pdf');
+    .replace(':photoId', B.creative_photo).replace(':sid', B.sequence).replace(':receipt','1').replace(':format', 'pdf');
 }
 
 /** Lo que nunca debe aparecer en una respuesta del panel. */
@@ -179,6 +182,11 @@ before(async () => {
   B.booking_link = (await pool.query(`INSERT INTO booking_links (account_id, token, name) VALUES ($1, 'tok-b-reservas', $2) RETURNING id`, [B.account, `Reservas ${MARK}`])).rows[0].id;
   B.card = String((await pool.query(`INSERT INTO pipeline_cards (account_id, pipeline_id, conversation_id, stage_id) VALUES ($1, $2, $3, 'nuevo') RETURNING id`, [B.account, B.pipeline, B.conv])).rows[0].id);
   B.price_item = (await ok200(adminB('POST', '/api/price-items', { code: 'B1', name: `Concepto ${MARK}`, price_mode: 'exact', price_min: 99900 }))).id;
+  // Contenido (motor creativo) de B: producto con foto, trabajo y pieza.
+  B.creative_photo = '0b0b0b0b-0000-4000-8000-00000000000b';
+  B.creative_product = (await pool.query(`INSERT INTO creative_products (account_id, title, photos) VALUES ($1, $2, $3) RETURNING id`, [B.account, `Producto ${MARK}`, JSON.stringify([{ id: B.creative_photo, name: '01-b.jpg', file_path: 'b/foto.jpg', sha256: 'a'.repeat(64), mime: 'image/jpeg', size: 10 }])])).rows[0].id;
+  B.creative_job = (await pool.query(`INSERT INTO creative_jobs (account_id, product_id, kind, status, idempotency_key, settled_at) VALUES ($1, $2, 'imagenes', 'done', 'llave-de-b-0001', now()) RETURNING id`, [B.account, B.creative_product])).rows[0].id;
+  B.creative_asset = (await pool.query(`INSERT INTO creative_assets (account_id, job_id, product_id, kind, motor_output_id, file_path, sha256, bytes, meta) VALUES ($1, $2, $3, 'image', 'out-b', 'b/pieza.png', $4, 10, $5) RETURNING id`, [B.account, B.creative_job, B.creative_product, 'b'.repeat(64), JSON.stringify({ copy: { headline: `Pieza ${MARK}` } })])).rows[0].id;
   B.calculator = (await ok200(adminB('POST', '/api/quote-calculators', { name: `Calculadora ${MARK}`, definition: { inputs: [{ key: 'n', label: 'Cantidad', type: 'number' }], lines: [{ family: 'x', qty: 'n' }] } }))).id;
   const { createQuote, insertTemplate } = await import('../src/store/quotes.js');
   const { exampleTemplate } = await import('../src/quotes/template.js');

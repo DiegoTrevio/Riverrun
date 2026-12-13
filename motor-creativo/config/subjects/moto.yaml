@@ -1,0 +1,18 @@
+# Perfil de vehículo: motocicleta
+label: Motocicleta
+category: vehicle                 # vehicle | product (decide qué acciones y entornos se usan)
+default_shotlist: comercial-5-tomas
+campaign_styles: [noche-azul, atardecer-dorado, ciudad-lluvia]   # estilos para variantes automáticas
+noun: motorcycle
+extra_constraints: exactly two wheels at all times, wheels round and rotating in the direction of travel.
+# Física específica que hace que una moto se vea real
+physics: >-
+  Real motorcycle physics: real weight resting on both tires, chrome, paint and engine fins show true reflections and hard highlights.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  The bike leans into corners, front fork compresses under braking, rear shock squats on acceleration, chain and sprocket visibly moving, both tires keep contact with the road, heat shimmer above the exhaust; a rider appears only if the action mentions one.
+sound: deep motorcycle engine roar, gear shifts, exhaust pops on deceleration, tire hum on asphalt
+# Si en el proyecto pones vehicle.rider: true, se describe al piloto así
+# (puedes cambiarlo en el proyecto con vehicle.rider_description)
+rider_description: >-
+  a rider in a full black leather racing suit and a dark visor helmet, body tucked and moving naturally with
+  the bike

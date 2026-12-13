@@ -71,6 +71,18 @@ export const config = {
   },
   /** Base de la API de Zernio (https://zernio.com/api + /v1). */
   zernioApiUrl: env('ZERNIO_API_URL', 'https://zernio.com/api/v1').replace(/\/$/, ''),
+  /**
+   * Motor creativo (docs/motor-creativo.md): servicio interno de Docker. Sin MOTOR_TOKEN el módulo Contenido queda
+   * apagado y sus rutas responden 503. Las esperas (fijas): peticiones normales, descargas de piezas y cada cuánto se
+   * consulta un trabajo en curso.
+   */
+  motor: {
+    url: env('MOTOR_URL', 'http://motor:8790').replace(/\/$/, ''),
+    token: env('MOTOR_TOKEN', ''),
+    timeoutMs: 30_000,
+    downloadTimeoutMs: 120_000,
+    pollSeconds: 10,
+  },
   uploadsDir: path.resolve(env('UPLOADS_DIR', './data/uploads')),
   /** Cotizaciones: el Word del negocio se convierte a PDF con LibreOffice (o con un servicio Gotenberg si se configura). */
   quotes: {

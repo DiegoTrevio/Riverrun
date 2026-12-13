@@ -54,7 +54,7 @@ export const SECRET_VARS = [
   'DATABASE_URL', 'POSTGRES_PASSWORD', 'SESSION_SECRET', 'DATA_KEY', 'DATA_KEYS_OLD', 'ADMIN_PASSWORD', 'EVOLUTION_API_KEY', 'OPENROUTER_API_KEY', 'OPENAI_API_KEY',
   'SMTP_URL', 'RESEND_API_KEY', 'RESEND_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'MERCADOPAGO_ACCESS_TOKEN', 'MERCADOPAGO_WEBHOOK_SECRET',
   'GOOGLE_CLIENT_SECRET', 'MICROSOFT_CLIENT_SECRET', 'ZERNIO_API_KEY', 'META_APP_SECRET', 'META_VERIFY_TOKEN', 'BACKUP_PASSPHRASE', 'BACKUP_S3_SECRET', 'HEARTBEAT_URL', 'ALERT_WEBHOOK_URL',
-  'TURNSTILE_SECRET_KEY', 'FACTURAPI_API_KEY',
+  'TURNSTILE_SECRET_KEY', 'FACTURAPI_API_KEY', 'MOTOR_TOKEN',
 ] as const;
 
 /** Valores de ejemplo conocidos (completos, no prefijos: un secreto aleatorio puede empezar con "x" o "test"). */
@@ -1069,6 +1069,38 @@ export function validateConfig(env: Env = process.env, now = new Date()): Config
     );
     services.push({ id: 'outlook', label: 'Outlook (calendario de Microsoft)', area: 'integrations', state: 'configured', detail: 'Credenciales definidas' });
   }
+  // Motor creativo (módulo Contenido): opcional. Sin MOTOR_TOKEN queda apagado; MOTOR_URL tiene valor por omisión.
+  const motorToken = get('MOTOR_TOKEN');
+  const motorUrlBad = has('MOTOR_URL') && !HTTP_URL.safeParse(get('MOTOR_URL')).success;
+  if (motorUrlBad) add(
+    'warning',
+    'integrations',
+    'motor.url_invalid',
+    ['MOTOR_URL'],
+    'MOTOR_URL no es una dirección http(s) válida: el módulo de contenido no podrá hablar con el motor creativo.',
+    'Corrige MOTOR_URL (con Docker, http://motor:8790) o bórrala para usar el valor por omisión.',
+  );
+  if (motorToken && (motorToken.length < 24 || PLACEHOLDER.test(motorToken))) add(
+    'warning',
+    'security',
+    'motor.token_weak',
+    ['MOTOR_TOKEN'],
+    'MOTOR_TOKEN es demasiado corto o predecible: protege al motor creativo dentro de la red interna.',
+    'Genera uno con `openssl rand -hex 32` y ponlo igual en Riverrun y en el motor.',
+  );
+  // Con Docker el motor solo corre con el perfil «motor» en COMPOSE_PROFILES: con el token y sin el perfil, el panel
+  // ofrecería el módulo sin servicio. Un MOTOR_URL que apunta a otro lugar (motor fuera de este compose) no cuenta.
+  const profiles = get('COMPOSE_PROFILES').split(',').map((p) => p.trim());
+  const composeMotor = !has('MOTOR_URL') || host(get('MOTOR_URL')) === 'motor';
+  if (motorToken && !motorUrlBad && composeMotor && (has('COMPOSE_PROFILES') ? !profiles.includes('motor') : prod)) add(
+    'warning',
+    'integrations',
+    'motor.profile_missing',
+    ['MOTOR_TOKEN', 'COMPOSE_PROFILES'],
+    'MOTOR_TOKEN está definido pero el perfil «motor» no está en COMPOSE_PROFILES: el módulo de contenido aparece en el panel sin el servicio que lo atiende.',
+    'Actívalo con `./riverrun motor activar` (agrega «motor» a COMPOSE_PROFILES) o borra MOTOR_TOKEN si no lo usarás.',
+  );
+  services.push({ id: 'motor', label: 'Contenido (motor creativo)', area: 'integrations', state: !motorToken ? 'disabled' : motorUrlBad ? 'invalid' : 'configured', detail: !motorToken ? 'Opcional, apagado' : motorUrlBad ? 'Dirección no válida' : 'Token definido' });
 
   /* ------------------------------ Monitoreo ------------------------------ */
   for (const k of ['HEARTBEAT_URL', 'ALERT_WEBHOOK_URL']) {

@@ -1,0 +1,13 @@
+# Perfil de vehículo: auto de calle / deportivo
+label: Carro / deportivo
+category: vehicle
+default_shotlist: comercial-5-tomas
+campaign_styles: [noche-azul, atardecer-dorado, ciudad-lluvia]
+noun: car
+extra_constraints: exactly four wheels, wheels round and rotating in the direction of travel.
+physics: >-
+  Real car physics: the car sits with real weight on its suspension, environment reflections slide across the paint and glass, brake calipers are visible behind the rims.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  Weight transfer under braking and acceleration, subtle body roll in turns, front wheels steering into the drift while the rear steps out, tires throwing dust or smoke from the contact patch, rims spinning with correct motion blur.
+sound: engine growl, turbo whistle, tire screech, gravel crunching under the tires
+rider_description: ""

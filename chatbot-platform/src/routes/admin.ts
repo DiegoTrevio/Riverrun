@@ -54,6 +54,7 @@ import { parse } from './util.js';
 import { metaConnectEnabled } from '../channels/meta-connect.js';
 import { verifyZernioKey, workspaceChange, zernioSystemStatus } from '../channels/zernio-connect.js';
 import { removePlatformSecret, savePlatformSecret } from '../platform-secrets.js';
+import { motorConfigured } from '../creative/motor-client.js';
 
 /**
  * WhatsApp de una persona del equipo (para sus avisos): con lada de país, de 11 a 15 dígitos. Vacío lo quita. Un número
@@ -222,6 +223,8 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     require_email: config.signup.requireEmail,
     billing_enabled: await billingEnabled(),
     zernio_enabled: zernioEnabled(),
+    // Contenido y Publicidad (motor creativo): el menú los muestra solo si el servicio está configurado.
+    creative_enabled: motorConfigured(),
     receivables_enabled: config.receivables.enabled,
     meta_connect_enabled: metaConnectEnabled(),
     // Redes para una conexión de mensajes; y lo que permite cada red de Zernio (comentarios, posts, estadísticas…).

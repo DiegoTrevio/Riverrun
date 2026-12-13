@@ -1,0 +1,38 @@
+# Carrusel de Instagram 1080x1350 (4:5), 4 láminas con la MISMA escena (un solo fondo = un solo cobro):
+# portada (título/subtítulo) → 2 beneficios (Claude los escribe si no pones copy.slides) → cierre (precio + botón).
+# Cada lámina puede mover o esconder el producto (background.product_box: null) y tiene sus propios textos.
+label: Carrusel 4 láminas 4:5
+size: [1080, 1350]
+background:
+  aspect_ratio: "4:5"
+  product_box: [0.22, 0.42, 0.56, 0.42]
+  layout: >-
+    the {noun} placed in the lower half of the frame, a wide continuous floor, the upper 40% of the image is clean,
+    dark, empty negative space with no objects
+scrim: {side: top, size: 0.55, opacity: 0.55}
+slides:
+  - role: portada
+    elements:
+      - {kind: brand,    box: [0.07, 0.045, 0.6, 0.04],  size: 0.026, align: left, color: text, upper: true}
+      - {kind: logo,     box: [0.78, 0.035, 0.15, 0.07], align: right}
+      - {kind: title,    box: [0.07, 0.11, 0.86, 0.17],  size: 0.075, align: left, color: text, weight: bold}
+      - {kind: subtitle, box: [0.07, 0.285, 0.75, 0.08], size: 0.032, align: left, color: muted}
+      - {kind: text,     box: [0.62, 0.9, 0.31, 0.04],   size: 0.022, align: right, color: muted, text: "Desliza →"}
+  - role: beneficio
+    background: {product_box: [0.42, 0.46, 0.52, 0.4]}
+    elements:
+      - {kind: text,     box: [0.07, 0.05, 0.2, 0.04],   size: 0.026, align: left, color: muted, text: "02"}
+      - {kind: title,    box: [0.07, 0.12, 0.8, 0.14],   size: 0.07,  align: left, color: text, weight: bold}
+      - {kind: subtitle, box: [0.07, 0.27, 0.62, 0.12],  size: 0.034, align: left, color: muted}
+  - role: beneficio
+    background: {product_box: [0.06, 0.46, 0.52, 0.4]}
+    elements:
+      - {kind: text,     box: [0.73, 0.05, 0.2, 0.04],   size: 0.026, align: right, color: muted, text: "03"}
+      - {kind: title,    box: [0.13, 0.12, 0.8, 0.14],   size: 0.07,  align: right, color: text, weight: bold}
+      - {kind: subtitle, box: [0.31, 0.27, 0.62, 0.12],  size: 0.034, align: right, color: muted}
+  - role: cierre
+    elements:
+      - {kind: logo,     box: [0.07, 0.05, 0.2, 0.06],   align: left}
+      - {kind: title,    box: [0.07, 0.12, 0.86, 0.15],  size: 0.07,  align: center, color: text, weight: bold}
+      - {kind: price,    box: [0.07, 0.86, 0.36, 0.07],  size: 0.05,  align: left, color: text, weight: bold}
+      - {kind: cta,      box: [0.5, 0.86, 0.43, 0.07],   size: 0.032, align: right, weight: bold}

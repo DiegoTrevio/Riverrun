@@ -1,0 +1,21 @@
+# Promoción / descuento 1080x1350 (4:5): etiqueta "OFERTA", sello con el % (se calcula solo con precio y
+# precio_antes, o pon copy.discount: "30%" / "2x1"), precio anterior tachado, precio nuevo grande y vigencia.
+# Nunca se inventan precios: si no hay precio_antes ni discount, el sello no aparece.
+label: Oferta / descuento 4:5
+size: [1080, 1350]
+background:
+  aspect_ratio: "4:5"
+  product_box: [0.2, 0.36, 0.6, 0.4]
+  layout: >-
+    the {noun} centered in the middle of the frame, clean empty dark space in the top 30% and in the bottom 22% of
+    the image, for headline and price
+scrim: {side: bottom, size: 0.4, opacity: 0.65}
+elements:
+  - {kind: tag,          box: [0.07, 0.05, 0.3, 0.055],  size: 0.03,  align: left, text: OFERTA, upper: true}
+  - {kind: logo,         box: [0.07, 0.12, 0.2, 0.05],   align: left}
+  - {kind: discount,     box: [0.66, 0.035, 0.27, 0.2],  size: 0.075, align: right}
+  - {kind: title,        box: [0.07, 0.19, 0.6, 0.14],   size: 0.065, align: left, color: text, weight: bold}
+  - {kind: price_before, box: [0.07, 0.775, 0.4, 0.045], size: 0.034, align: left, color: muted}
+  - {kind: price,        box: [0.07, 0.82, 0.46, 0.08],  size: 0.07,  align: left, color: text, weight: bold}
+  - {kind: deadline,     box: [0.07, 0.905, 0.5, 0.035], size: 0.022, align: left, color: muted, prefix: "Válido hasta"}
+  - {kind: cta,          box: [0.56, 0.835, 0.37, 0.07], size: 0.03,  align: right, weight: bold}

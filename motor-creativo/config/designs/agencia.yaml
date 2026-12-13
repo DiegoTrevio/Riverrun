@@ -1,0 +1,22 @@
+# Agencia 1080x1350 (4:5): la moto de lado frente a la agencia, tu logo y el segundo logo arriba, precio con su
+# etiqueta (copy.price_label, ej. "PRECIO 2026") y una línea que lo une a la moto, y el modelo en letra de contorno.
+# Pon tu fachada REAL en brand/fachada.jpg para usarla como fondo (sin costo y sin letreros inventados).
+label: Frente de agencia 4:5
+group: Promoción
+size: [1080, 1350]
+style_override: agencia
+background:
+  aspect_ratio: "4:5"
+  user_photo: "brand/fachada.*"
+  product_box: [0.09, 0.4, 0.84, 0.43]
+  layout: >-
+    the {noun} centered in the lower half in front of the building, the upper part shows the facade
+scrim: {side: bottom, size: 0.22, opacity: 0.35}
+elements:
+  - {kind: logo,        box: [0.08, 0.07, 0.34, 0.06],  align: left}
+  - {kind: logo2,       box: [0.6, 0.07, 0.32, 0.06],   align: right}
+  - {kind: price_label, box: [0.54, 0.275, 0.42, 0.03], size: 0.022, align: left, color: text, font: regular, upper: true}
+  - {kind: price,       box: [0.54, 0.305, 0.42, 0.06], size: 0.05, align: left, color: text, font: bold}
+  - {kind: line,        from: price, to: product, color: text, width: 0.0025}   # sale del precio y llega a la moto
+  - {kind: model,       box: [0.05, 0.84, 0.9, 0.11],   size: 0.1, align: center, color: text, font: wide, upper: true,
+     outline: 0.035}

@@ -1,0 +1,12 @@
+# Estudio claro: fondo gris muy claro y limpio para fichas técnicas y catálogo (el producto y los datos mandan).
+label: Estudio claro (ficha técnica)
+floor_reflection: false
+environment: >-
+  a seamless very light gray studio backdrop that curves into the floor, completely clean and empty, subtle
+  faint diagonal light streaks on the backdrop
+light: >-
+  soft even daylight studio lighting from the front-left, gentle contact shadow on the floor, no harsh shadows
+camera_look: >-
+  50mm lens at product height, everything sharp, clean catalog photography
+grade: >-
+  neutral clean whites and light grays, true colors, crisp catalog look

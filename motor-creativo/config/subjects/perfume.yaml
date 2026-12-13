@@ -1,0 +1,14 @@
+label: Perfume / cosmético
+category: product
+default_shotlist: producto-5-tomas
+campaign_styles: [estudio-negro, atardecer-dorado, noche-azul, ciudad-lluvia]
+noun: perfume bottle
+physics: >-
+  Real luxury cosmetics physics: thick glass refracts and bends the light behind it, the liquid glows with warm backlight, the polished cap shows crisp highlights.
+physics_motion: >-   # solo en tomas con motion: true (en fotos fijas nunca)
+  The liquid moves gently inside the glass, fine mist from the spray disperses realistically and catches the light.
+interaction: >-
+  a fine fragrance mist sprays from the nozzle in slow motion and blooms into a glowing cloud of tiny
+  droplets backlit by a single warm light
+sound: soft spray hiss, airy shimmer, deep warm bass note
+extra_constraints: keep the exact bottle shape, glass color, cap, label, engraving and liquid color.

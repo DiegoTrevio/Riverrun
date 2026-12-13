@@ -4,12 +4,14 @@
 set -Eeuo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"; dropdb --if-exists bk_src >/dev/null 2>&1 || true; dropdb --if-exists bk_evo >/dev/null 2>&1 || true' EXIT
-mkdir -p "$work/up" "$work/evo" "$work/out"
+mkdir -p "$work/up" "$work/evo" "$work/out" "$work/motor/cuentas/a1/productos/p1/refs" "$work/motor/cache"
 
-export BACKUP_DATABASES=bk_src BACKUP_DIR="$work/out" UPLOADS_DIR="$work/up" EVOLUTION_DIR="$work/evo" BACKUP_PASSPHRASE="clave-de-prueba"
+export BACKUP_DATABASES=bk_src BACKUP_DIR="$work/out" UPLOADS_DIR="$work/up" EVOLUTION_DIR="$work/evo" MOTOR_DIR="$work/motor" BACKUP_PASSPHRASE="clave-de-prueba"
 dropdb --if-exists bk_src; createdb bk_src
 psql -q -d bk_src -c "CREATE TABLE clientes(id int, nombre text); INSERT INTO clientes VALUES (1, 'Ana'), (2, 'Luis');"
 echo "foto" > "$work/up/foto.jpg"; echo "sesion" > "$work/evo/sesion.json"
+# Motor creativo: la foto del cliente se respalda; su caché (regenerable) no.
+echo "tenis" > "$work/motor/cuentas/a1/productos/p1/refs/01.jpg"; echo "cache" > "$work/motor/cache/modelo.bin"
 
 echo "== respaldo"
 bash "$here/docker/backup/backup.sh" now
@@ -34,6 +36,13 @@ psql -q -d bk_src -c "DROP TABLE clientes"; rm -f "$work/up/foto.jpg"; echo basu
 bash "$here/docker/backup/backup.sh" restore latest
 [[ "$(psql -At -d bk_src -c 'SELECT count(*) FROM clientes')" == "2" ]] || { echo "ERROR: datos no restaurados"; exit 1; }
 [[ -f "$work/up/foto.jpg" && ! -f "$work/up/otra.txt" && -f "$work/evo/sesion.json" ]] || { echo "ERROR: archivos no restaurados"; exit 1; }
+echo "== motor creativo: sus datos vuelven al restaurar y su caché no viaja en el respaldo"
+f="$(ls "$work/out"/riverrun-*.gpg.tar | tail -n 1)"
+tar -tf "$f" | grep -q '^./motordata.tar.gz.gpg$' || { echo "ERROR: el respaldo no trae los datos del motor (cifrados)"; exit 1; }
+rm -rf "${work:?}/motor/cuentas"; echo basura > "$work/motor/otra.txt"
+bash "$here/docker/backup/backup.sh" restore latest 2>/dev/null
+[[ "$(cat "$work/motor/cuentas/a1/productos/p1/refs/01.jpg")" == tenis && ! -f "$work/motor/otra.txt" ]] || { echo "ERROR: los datos del motor no se restauraron"; exit 1; }
+[[ ! -e "$work/motor/cache/modelo.bin" ]] || { echo "ERROR: la caché del motor entró al respaldo"; exit 1; }
 
 echo "== el manifiesto registra la versión de Evolution; la verificación completa restaura también su base"
 dropdb --if-exists bk_evo; createdb bk_evo

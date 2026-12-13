@@ -1,0 +1,13 @@
+# Frente de agencia: la moto en el estacionamiento frente a una agencia moderna. Sin letreros (la IA escribiría mal):
+# si quieres tu fachada real con tu letrero, pon tu foto en brand/fachada.jpg y la plantilla "agencia" la usa sola.
+label: Frente de agencia
+floor_reflection: false
+environment: >-
+  the concrete parking lot in front of a modern motorcycle dealership with a large dark glass facade and a gray
+  metal panel above it, completely blank facade with no signs, no letters and no logos
+light: >-
+  bright natural daylight, blue sky with a few white clouds, soft shadows, realistic reflections in the glass
+camera_look: >-
+  camera at the height of the motorcycle seat, 35mm lens, everything sharp
+grade: >-
+  natural true-to-life colors, clean bright commercial look

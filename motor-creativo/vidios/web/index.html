@@ -1,0 +1,1050 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vidios · Imágenes promocionales</title>
+<style>
+:root{--bg:#0d0f12;--panel:#15181d;--line:#262b33;--text:#eef0f3;--muted:#9aa3ae;--accent:#f2c230;--ok:#3ecf8e;--bad:#ff6b6b;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;padding:12px 18px;background:rgba(13,15,18,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.02em}
+header h1 span{color:var(--accent)}
+select,input,textarea{background:#0f1216;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:inherit;width:100%}
+input[type=color]{padding:2px;height:38px;width:52px;cursor:pointer}
+input[type=checkbox]{width:auto;accent-color:var(--accent)}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+button{background:var(--accent);color:#111;border:0;border-radius:9px;padding:10px 14px;font-weight:600;font-size:14px;font-family:inherit;cursor:pointer;white-space:nowrap}
+button.sec{background:#232830;color:var(--text)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.chip{font-size:12px;padding:4px 9px;border-radius:99px;background:#1d2128;color:var(--muted)}
+.chip.ok{color:var(--ok)}.chip.bad{color:var(--bad)}
+.grow{flex:1}
+main{display:grid;grid-template-columns:minmax(300px,400px) 1fr;gap:18px;padding:18px;max-width:1500px;margin:0 auto}
+section{min-width:0}
+@media (min-width:861px){#right{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 92px);overflow:auto;padding-right:4px}}
+@media (max-width:860px){main{grid-template-columns:minmax(0,1fr);padding:12px}.row{flex-wrap:wrap}.row>button{flex:1 1 150px;white-space:normal}
+  .fmt small{white-space:normal;text-align:right;max-width:40%}header{padding:10px 12px}header .chip{font-size:11px}#proj{max-width:none!important;flex:1 1 160px}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.panel h2{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+.hint{color:var(--muted);font-size:12px;margin:6px 0 0}
+.row{display:flex;gap:10px;align-items:end}
+.row>*{flex:1}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.thumbs img{width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.group{margin-top:12px}
+.group h3{font-size:12px;color:var(--muted);margin:0 0 6px;font-weight:600}
+.fmt{display:flex;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:9px;margin:0 0 6px;cursor:pointer;color:var(--text);font-size:14px}
+.fmt:hover{border-color:#3a414c}
+.fmt b{font-weight:600}.fmt small{color:var(--muted);margin-left:auto;white-space:nowrap}
+.actions{position:sticky;bottom:0}
+.cost{font-size:13px;color:var(--muted);margin-bottom:10px}
+.cost strong{color:var(--text);font-size:18px}
+#log{background:#0a0c0f;border:1px solid var(--line);border-radius:9px;padding:10px;max-height:220px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;display:none;margin-top:10px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{background:#1d2128;color:var(--muted)}
+.tabs button.on{background:#2c323b;color:var(--text)}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column}
+.card .img{background:#0a0c0f;display:flex;align-items:center;justify-content:center;aspect-ratio:4/5;cursor:zoom-in}
+.card img{max-width:100%;max-height:100%;display:block}
+.card .meta{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.card .name{font-weight:600}
+.card .btns{display:flex;flex-wrap:wrap;gap:6px}
+.card .btns a,.card .btns button{font-size:12px;padding:7px 9px;border-radius:7px;background:#232830;color:var(--text);text-decoration:none;font-weight:500}
+.card .btns .main{background:var(--accent);color:#111}
+.tag{font-size:11px;color:var(--ok)}
+.empty{border:2px dashed var(--line);border-radius:var(--r);padding:40px 20px;text-align:center;color:var(--muted)}
+.drop{border:2px dashed #3a414c;border-radius:var(--r);padding:26px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.over{border-color:var(--accent);color:var(--text)}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;max-width:520px;width:92vw;padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h3{margin:0 0 8px}
+#zoom{max-width:96vw;width:auto;padding:8px;background:#000}
+#zoom img{max-width:92vw;max-height:86vh;display:block}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#232830;padding:10px 16px;border-radius:10px;border:1px solid var(--line);display:none;z-index:20;max-width:90vw}
+.slides{display:none}.slides.on{display:block}
+/* ---- Marcas ---- */
+.nav{display:flex;gap:3px;background:#1d2128;border-radius:10px;padding:3px}
+.nav button{background:transparent;color:var(--muted);padding:7px 12px}
+.nav button.on{background:#2c323b;color:var(--text)}
+body.bm #prodView,body.bm #proj,body.bm #newBtn{display:none!important}
+#brandView{display:none;grid-template-columns:minmax(280px,340px) 1fr;gap:18px;padding:18px;max-width:1300px;margin:0 auto}
+body.bm #brandView{display:grid}
+@media (min-width:861px){#bSide{position:sticky;top:76px;align-self:start}}
+@media (max-width:860px){#brandView{grid-template-columns:minmax(0,1fr);padding:12px}.bfh .rev{margin-left:0}}
+.logbox{background:#0a0c0f;border:1px solid var(--line);border-radius:9px;padding:10px;max-height:220px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;display:none;margin-top:10px}
+.bi{display:flex;gap:10px;align-items:center;padding:9px;border:1px solid var(--line);border-radius:9px;margin-bottom:6px;cursor:pointer;background:none;color:var(--text);width:100%;text-align:left;font-weight:400}
+.bi:hover{border-color:#3a414c}.bi.on{border-color:var(--accent)}
+.bi .lg{width:44px;height:44px;flex:0 0 44px;object-fit:contain;border-radius:8px;background:#e9ebee;display:flex;align-items:center;justify-content:center;color:#555;font-weight:700}
+.bi .tx{min-width:0;flex:1}.bi .tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prog{height:6px;background:#232830;border-radius:99px;overflow:hidden;margin-top:5px}.prog i{display:block;height:100%;background:var(--ok)}
+.bhead{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.bhead .lg{width:84px;height:84px;object-fit:contain;border-radius:12px;background:repeating-conic-gradient(#2a2f37 0 25%,#1d2128 0 50%) 50%/16px 16px}
+.bhead h2.bn{font-size:20px;letter-spacing:0;text-transform:none;color:var(--text);margin:0}
+.bhead a{color:var(--accent);overflow-wrap:anywhere}
+.bf{border-top:1px solid var(--line);padding:12px 0}
+.bf:first-of-type{border-top:0;padding-top:4px}
+.bfh{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.bfh b{font-weight:600}
+.bfh .rev{margin:0 0 0 auto;display:flex;gap:6px;align-items:center;color:var(--text);font-size:13px;cursor:pointer}
+.chip.warn{color:var(--accent)}.chip.edit{color:#7cb7ff}
+.bf.vacio .ed{border-color:#6b5a1d;background:#15130b}
+.miss{color:var(--accent);font-size:12px;margin-top:5px}
+.src{font-size:12px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
+.src q{font-style:italic;color:#c4cad2}
+.src a{color:var(--accent);white-space:nowrap}
+.ferr{color:var(--bad);font-size:12px;margin-top:4px}
+.bf.bad .ed{border-color:var(--bad)}
+.sw{display:flex;gap:8px;align-items:center}.sw input[type=text]{max-width:140px;font-family:ui-monospace,Menlo,Consolas,monospace}
+.contrast{font-size:12px;margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.contrast .pv{padding:4px 10px;border-radius:7px;font-weight:700;border:1px solid var(--line)}
+.palette{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}.palette span{width:22px;height:22px;border-radius:6px;border:1px solid var(--line);cursor:pointer}
+.logo-prev{width:140px;height:90px;object-fit:contain;border-radius:8px;background:repeating-conic-gradient(#2a2f37 0 25%,#1d2128 0 50%) 50%/16px 16px;display:block;margin-bottom:6px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:8px}
+.pc{background:#0f1216;border:1px solid var(--line);border-radius:10px;overflow:hidden;color:var(--text);text-decoration:none;display:flex;flex-direction:column}
+.pc img,.pc .noimg{width:100%;aspect-ratio:1;object-fit:cover;background:#fff;display:block}
+.pc .noimg{background:#1d2128}
+.pc span{padding:6px 8px;font-size:12px;line-height:1.3}
+.pc .pt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pc .pp{color:var(--accent);font-weight:600;padding-top:0}.pc s{color:var(--muted);font-weight:400}
+.bbar{position:sticky;bottom:0;z-index:4;background:rgba(21,24,29,.96);backdrop-filter:blur(6px)}
+/* ---- Catálogo (recorte en lote con revisión) ---- */
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:10px}
+.cc{background:#0f1216;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.cc.sel{border-color:var(--ok)}
+.chk{position:relative;aspect-ratio:1;background:repeating-conic-gradient(#e4e6ea 0 25%,#fff 0 50%) 50%/18px 18px;display:flex;align-items:center;justify-content:center;cursor:pointer;border:0;padding:0;width:100%;border-radius:0}
+.chk img{position:absolute;left:5%;top:5%;width:90%;height:90%;object-fit:contain;display:block}
+.chk.photo img{left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:.85}
+.chk .ok{position:absolute;top:6px;left:6px;display:flex;gap:4px;align-items:center;background:rgba(13,15,18,.85);color:var(--text);padding:3px 7px;border-radius:7px;font-size:12px}
+.cc .cm{padding:8px;display:flex;flex-direction:column;gap:6px;flex:1}
+.cc .ct{font-weight:600;font-size:13px;line-height:1.3;color:var(--text);background:none;padding:0;text-align:left;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cc .cp{color:var(--accent);font-weight:600;font-size:13px}.cc .cp s{color:var(--muted);font-weight:400}
+.cc .cerr{color:var(--bad);font-size:11px;line-height:1.35;max-height:5.4em;overflow:auto}
+.cc .cb{display:flex;gap:4px;flex-wrap:wrap;margin-top:auto}.cc .cb button{font-size:12px;padding:6px 8px;flex:1 1 auto}
+.chip.info{color:#7cb7ff}
+.refpick{display:flex;gap:4px;flex-wrap:wrap}.refpick button{padding:0;border:2px solid transparent;background:none;border-radius:7px}
+.refpick button.on{border-color:var(--accent)}.refpick img{width:44px;height:44px;object-fit:cover;border-radius:5px;display:block}
+.cattools{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.cattools button{flex:1 1 180px;white-space:normal}
+.brandnote{margin-top:8px;font-size:13px}.brandnote a{color:var(--accent);cursor:pointer}
+.warnbox{margin-top:8px;font-size:12px;color:var(--accent);border:1px solid #6b5a1d;background:#15130b;border-radius:8px;padding:7px 9px}
+.plats{display:flex;gap:6px;flex-wrap:wrap}.plats .fmt{flex:1 1 auto;margin:0}
+.adsec{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.adsec h3{margin:0;font-size:14px}.adsec a{font-size:12px;padding:7px 10px;border-radius:7px;background:#232830;color:var(--text);text-decoration:none}
+.adsec a.main{background:var(--accent);color:#111;font-weight:600}
+.card video{width:100%;display:block;background:#000;max-height:420px}
+.bbar{padding:10px 12px}.bbar .row{flex-wrap:nowrap}.bbar .row>button{flex:1 1 0;white-space:normal;padding:10px 8px}.bbar .hint:empty{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Vid<span>ios</span></h1>
+  <div class="nav" role="tablist"><button id="navProd" class="on" role="tab">Productos</button><button id="navBrand" role="tab">Marcas</button></div>
+  <select id="proj" style="max-width:260px" aria-label="Producto"></select>
+  <button class="sec" id="newBtn">+ Nuevo producto</button>
+  <div class="grow"></div>
+  <button class="sec" id="checkBtn" title="Revisa llaves, herramientas, modelos y cada pedido antes de gastar">Revisar</button>
+  <span class="chip" id="stHf">Higgsfield</span>
+  <span class="chip" id="stCl">Claude</span>
+</header>
+
+<main id="prodView">
+  <section id="left">
+    <div class="panel">
+      <h2>Producto</h2>
+      <div id="prodInfo" class="hint"></div>
+      <div class="thumbs" id="thumbs"></div>
+      <div id="variantRow" style="display:none"><label>Estilo (variante)</label><select id="variant"></select></div>
+      <div id="brandNote"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Marca</h2>
+      <label for="bName">Nombre de la marca</label><input id="bName" placeholder="Ej. Motos Rayadas">
+      <div class="row">
+        <div><label for="logo">Logo (PNG transparente)</label><input type="file" id="logo" accept=".png,.jpg,.jpeg,.webp"></div>
+        <div style="flex:0 0 auto"><label for="cPrimary">Principal</label><input type="color" id="cPrimary" value="#ffffff"></div>
+        <div style="flex:0 0 auto"><label for="cAccent">Acento</label><input type="color" id="cAccent" value="#e63946"></div>
+      </div>
+      <p class="hint">Principal = botón. Acento = sello de descuento, flechas de la ficha y "///".</p>
+      <label for="logo2">Segundo logo (marca de la moto o distribuidor)</label><input type="file" class="asset" data-tipo="logo2" id="logo2" accept=".png,.jpg,.jpeg,.webp">
+      <label for="aliado">Logos de financieras (súbelos uno por uno)</label>
+      <div class="row"><input type="file" class="asset" data-tipo="aliado" id="aliado" accept=".png,.jpg,.jpeg,.webp"><button class="sec" id="clearPartners" style="flex:0 0 auto">Quitar</button></div>
+      <label for="fachada">Foto real de tu agencia (plantilla Agencia; sin costo y sin letreros inventados)</label><input type="file" class="asset" data-tipo="fachada" id="fachada" accept=".png,.jpg,.jpeg,.webp">
+      <div class="thumbs" id="assets"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Textos</h2>
+      <p class="hint">Escribe lo que quieras que diga. Si dejas título, subtítulo o botón vacíos, Claude los escribe (nunca inventa precios).</p>
+      <label for="tTitle">Título</label><input id="tTitle" maxlength="80">
+      <label for="tSubtitle">Subtítulo</label><input id="tSubtitle" maxlength="160">
+      <div class="row"><div><label for="tCta">Botón</label><input id="tCta" maxlength="30" placeholder="Compra ahora"></div>
+        <div><label for="tPrice">Precio</label><input id="tPrice" maxlength="30" placeholder="$899 MXN"></div></div>
+      <div class="row"><div><label for="tBefore">Precio antes (oferta)</label><input id="tBefore" maxlength="30" placeholder="$1,199"></div>
+        <div><label for="tDiscount">Descuento</label><input id="tDiscount" maxlength="12" placeholder="auto · 30% · 2x1"></div></div>
+      <label for="tDeadline">Vigencia de la oferta</label><input id="tDeadline" maxlength="40" placeholder="31 de diciembre">
+      <div class="row"><div><label for="tModel">Modelo (pósters)</label><input id="tModel" maxlength="30" placeholder="250SR"></div>
+        <div><label for="tTagline">Frase corta</label><input id="tTagline" maxlength="40" placeholder="Play to win!"></div></div>
+      <label for="tPriceLabel">Etiqueta del precio</label><input id="tPriceLabel" maxlength="30" placeholder="Precio 2026">
+      <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Ficha técnica (solo lo que escribas aparece)</summary>
+        <div id="specs"></div><button class="sec" id="addSpec" style="margin-top:6px">+ Agregar dato</button>
+        <label for="tFooter">Sucursales o dirección (pie)</label><input id="tFooter" maxlength="120" placeholder="Matriz / San Pedro / Cumbres">
+      </details>
+      <details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Financiamiento (sello y letra pequeña)</summary>
+        <div class="row"><div><label for="tFinLabel">Concepto</label><input id="tFinLabel" maxlength="20" placeholder="Enganche"></div>
+          <div><label for="tFinValue">Valor</label><input id="tFinValue" maxlength="12" placeholder="10%"></div>
+          <div><label for="tFinTerm">Plazo</label><input id="tFinTerm" maxlength="20" placeholder="60 meses"></div></div>
+        <label for="tLegal">Letra pequeña</label><input id="tLegal" maxlength="220" placeholder="Consulta términos y condiciones con tu asesor.">
+      </details>
+      <div class="slides" id="slidesBox">
+        <label for="s1t">Carrusel · beneficio 1 (vacío = lo escribe Claude)</label>
+        <input id="s1t" placeholder="Título" maxlength="60"><input id="s1s" placeholder="Texto" maxlength="140" style="margin-top:6px">
+        <label for="s2t">Carrusel · beneficio 2</label>
+        <input id="s2t" placeholder="Título" maxlength="60"><input id="s2s" placeholder="Texto" maxlength="140" style="margin-top:6px">
+      </div>
+      <p class="hint" id="saved"></p>
+    </div>
+
+    <div class="panel">
+      <h2>Formatos</h2>
+      <label class="fmt"><input type="checkbox" id="fPhotos"><span><b>Fotos de producto</b><br><span class="hint">héroe, detalle, lifestyle, catálogo…</span></span><small>7 fotos</small></label>
+      <div id="formats"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Modelos de Higgsfield</h2>
+      <p class="hint">Higgsfield genera todos los fondos y fotos. Tu producto real se pega encima pixel por pixel y el texto se escribe con tipografía real, para que nada salga deformado ni mal escrito.</p>
+      <label for="mScene">Fondos y escenas (formatos y fotos fieles)</label><select id="mScene"></select>
+      <label for="mPhoto">Fotos con el producto en uso (en la mano, en el pie…)</label><select id="mPhoto"></select>
+      <p class="hint" id="mNote"></p>
+    </div>
+
+    <div class="panel" id="adsPanel">
+      <h2>Anuncios y video</h2>
+      <p class="hint">Paquete listo para subir: formatos con zona segura, textos con límites de caracteres, un ZIP y un CSV por plataforma. Solo genera los fondos que falten; volver a componer es gratis.</p>
+      <label>Plataformas</label><div class="plats" id="adPlats"></div>
+      <div class="row"><div><label for="adObj">Objetivo</label><select id="adObj"></select></div>
+        <div style="flex:0 0 96px"><label for="adN">Variantes</label><input type="number" id="adN" min="1" max="5" value="1"></div></div>
+      <div class="cost" id="adsCost" style="margin:10px 0 0"></div>
+      <div class="row" style="margin-top:10px"><button id="adsBtn">Estimar y crear anuncios</button></div>
+      <div class="row" style="margin-top:8px"><button class="sec" id="vidBtn">Video de anuncio 15 s (gratis)</button></div>
+      <p class="hint" id="vidHint"></p>
+      <div class="logbox" id="adsLog"></div>
+    </div>
+
+    <div class="panel actions">
+      <div class="cost" id="cost">Elige formatos para ver el costo.</div>
+      <div class="row">
+        <button id="genBtn">Generar con Higgsfield</button>
+        <button class="sec" id="retextBtn" title="Vuelve a componer los textos sobre los fondos ya generados">Actualizar textos (gratis)</button>
+      </div>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <section id="right">
+    <div class="tabs"><button class="on" data-tab="designs">Diseños</button><button data-tab="images">Fotos</button><button data-tab="ads">Anuncios</button></div>
+    <div class="gallery" id="gallery"></div>
+  </section>
+</main>
+
+<div id="brandView">
+  <aside id="bSide">
+    <div class="panel">
+      <h2>Nueva marca desde un link</h2>
+      <p class="hint">Pega el sitio o la tienda de la marca. Vidios lee el sitio (gratis) y arma su perfil: logo, colores, tipografías, contacto y catálogo; con la llave de Claude también voz, público y oferta. Cada dato trae la frase del sitio de donde salió.</p>
+      <label for="bUrl">Link del sitio o tienda</label><input id="bUrl" type="url" inputmode="url" autocomplete="url" placeholder="https://mitienda.com">
+      <label for="bSlugIn">Nombre corto (opcional)</label><input id="bSlugIn" maxlength="60" placeholder="ej. mitienda">
+      <div class="row" style="margin-top:12px"><button id="bRead">Leer sitio</button></div>
+      <div class="logbox" id="bLog"></div>
+    </div>
+    <div class="panel">
+      <h2>Marcas</h2>
+      <div id="brandList"></div>
+    </div>
+  </aside>
+  <section id="bProfile"></section>
+</div>
+
+<dialog id="dNew">
+  <h3>Nuevo producto</h3>
+  <p class="hint">Sube 1 a 6 fotos del mismo producto. La mejor: foto grande con fondo liso. Claude detecta qué es.</p>
+  <div class="drop" id="drop">Arrastra tus fotos aquí o toca para elegirlas<input type="file" id="files" multiple accept="image/*,.heic,.heif" hidden></div>
+  <div class="thumbs" id="newThumbs"></div>
+  <label for="newName">Nombre (opcional, minúsculas y guiones)</label><input id="newName" placeholder="ej. termo-negro">
+  <label for="newType">Tipo</label><select id="newType"><option value="">Detectar automáticamente</option></select>
+  <label for="newBrand">Marca (opcional)</label><select id="newBrand"><option value="">Sin marca (logo y colores propios)</option></select>
+  <p class="hint">Con marca, el producto usa el logo, colores y contacto confirmados de esa marca.</p>
+  <div class="row" style="margin-top:14px"><button class="sec" id="newCancel">Cancelar</button><button id="newCreate">Crear</button></div>
+</dialog>
+
+<dialog id="dEdit">
+  <h3>Editar con palabras</h3>
+  <p class="hint" id="editHint"></p>
+  <textarea id="editText" rows="3" placeholder="Ej. fondo de mármol blanco con luz suave de mañana"></textarea>
+  <div class="row" style="margin-top:12px"><button class="sec" id="editCancel">Cancelar</button><button id="editGo">Editar</button></div>
+</dialog>
+
+<dialog id="dTune">
+  <h3 id="tuneTitle">Ajustar formato</h3>
+  <p class="hint">Mover o escalar el producto y cambiar textos es gratis. Cambiar la escena genera un fondo nuevo (el anterior se guarda).</p>
+  <label for="tuStyle">Escena</label><select id="tuStyle"></select>
+  <div class="row"><div><label for="tuFont">Letra del título</label><select id="tuFont"></select></div>
+    <div><label for="tuColor">Color del título</label><select id="tuColor">
+      <option value="">La de la plantilla</option><option value="text">Blanco</option><option value="dark">Oscuro</option>
+      <option value="accent">Color de acento</option><option value="primary">Color principal</option></select></div></div>
+  <div id="tuProduct"><label for="tuScale">Tamaño del producto: <span id="tuScaleV"></span></label><input type="range" id="tuScale" min="60" max="160" step="5">
+    <label for="tuShift">Altura del producto: <span id="tuShiftV"></span></label><input type="range" id="tuShift" min="-20" max="20" step="1"></div>
+  <label>Mostrar</label><div id="tuKinds" style="display:grid;grid-template-columns:1fr 1fr;gap:4px"></div>
+  <div class="row" style="margin-top:14px"><button class="sec" id="tuReset">Como la plantilla</button><button class="sec" id="tuCancel">Cancelar</button><button id="tuSave">Guardar</button></div>
+</dialog>
+
+<dialog id="dConfirm">
+  <h3 id="confirmTitle">Confirmar gasto en Higgsfield</h3>
+  <p id="confirmText"></p>
+  <div class="row"><button class="sec" id="confirmNo">Cancelar</button><button id="confirmYes">Sí, generar</button></div>
+</dialog>
+
+<dialog id="zoom"><img alt=""></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = {opts: null, status: null, project: null, detail: null, tab: 'designs', saveTimer: null, est: null};
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  const isJson = (r.headers.get('content-type') || '').includes('json');
+  const data = isJson ? await r.json() : await r.text();
+  if (!r.ok) { const err = new Error((data && (data.error || data.detail)) || ('Error ' + r.status)); err.data = data; throw err; }
+  return data;
+}
+const jsonOpts = (method, body) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+const enc = encodeURIComponent;
+function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
+function el(tag, attrs = {}, ...kids) { const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined) e.setAttribute(k, v); }
+  for (const k of kids) e.append(k); return e; }   // append() of strings = text nodes: user text is never parsed as HTML
+const variant = () => $('#variant').value || null;
+const models = () => ({modelo_escena: $('#mScene').value || null, modelo_foto: $('#mPhoto').value || null});
+
+async function boot() {
+  [S.opts, S.status] = await Promise.all([api('/api/opciones'), api('/api/estado')]);
+  $('#stHf').textContent = S.status.higgsfield ? 'Higgsfield ✓' : 'Higgsfield: falta llave'; $('#stHf').className = 'chip ' + (S.status.higgsfield ? 'ok' : 'bad');
+  $('#stCl').textContent = S.status.claude ? 'Claude ✓' : 'Claude: sin llave (textos genéricos)'; $('#stCl').className = 'chip ' + (S.status.claude ? 'ok' : 'bad');
+  for (const [k, v] of Object.entries(S.opts.subjects)) $('#newType').append(el('option', {value: k}, v));
+  fillModels(); renderFormats(); fillAds();
+  await loadProjects();
+}
+
+function fillModels() {
+  const put = (sel, list, def) => { sel.innerHTML = '';
+    for (const m of list) sel.append(el('option', {value: m.id}, `${m.label.split(' · ')[0]} · ~$${m.usd.toFixed(m.usd < 0.01 ? 4 : 2)}/img${m.verified ? '' : ' · sin verificar'}`));
+    if (def && list.some(m => m.id === def)) sel.value = def; };
+  put($('#mScene'), S.opts.scene_models, S.opts.default_scene_model);
+  put($('#mPhoto'), S.opts.photo_models, S.opts.default_photo_model);
+  const note = () => { const all = [...S.opts.scene_models, ...S.opts.photo_models];
+    const pick = [$('#mScene').value, $('#mPhoto').value].map(id => all.find(m => m.id === id)).filter(Boolean);
+    $('#mNote').textContent = pick.some(m => !m.verified) ? 'Algún modelo aún no está verificado en tu consola de Higgsfield: si su ruta está mal, Vidios te dice qué corregir y no cobra.' : ''; };
+  ['#mScene', '#mPhoto'].forEach(s => $(s).addEventListener('change', () => { note(); estimate(); })); note();
+}
+
+function renderFormats() {
+  const box = $('#formats'); box.innerHTML = ''; const groups = {};
+  for (const t of S.opts.templates) (groups[t.group] = groups[t.group] || []).push(t);
+  for (const g of ['Redes', 'Promoción', 'Anuncios', ...Object.keys(groups).filter(k => !['Redes', 'Promoción', 'Anuncios'].includes(k))]) { if (!groups[g]) continue;
+    const wrap = el('div', {class: 'group'}, el('h3', {}, g));
+    for (const t of groups[g]) {
+      const cb = el('input', {type: 'checkbox', value: t.id, class: 'fmtcb'});
+      if (S.opts.default_templates.includes(t.id)) cb.checked = true;
+      cb.addEventListener('change', onFormats);
+      const size = t.size ? `${t.size[0]}×${t.size[1]}` : '';
+      const gear = el('button', {class: 'sec', style: 'padding:6px 9px;font-size:12px;margin-left:8px', title: 'Ajustar este formato',
+        onclick: e => { e.preventDefault(); e.stopPropagation(); openTune(t); }}, 'Ajustar');
+      wrap.append(el('label', {class: 'fmt'}, cb, el('b', {}, t.label), el('small', {}, t.slides > 1 ? `${t.slides} láminas · ${size}` : size), gear));
+    }
+    box.append(wrap); }
+  $('#fPhotos').addEventListener('change', onFormats);
+  onFormats(false);
+}
+const chosen = () => [...document.querySelectorAll('.fmtcb:checked')].map(c => c.value);
+function onFormats(now = true) { $('#slidesBox').classList.toggle('on', chosen().includes('carrusel')); if (now !== false) estimate(); }
+
+async function loadProjects(select) {
+  const list = await api('/api/proyectos'); const sel = $('#proj'); sel.innerHTML = '';
+  if (!list.length) { sel.append(el('option', {value: ''}, 'Sin productos')); showEmpty(); return; }
+  for (const p of list) sel.append(el('option', {value: p.name}, `${p.name} · ${p.type}`));
+  sel.value = select || (S.project && list.some(p => p.name === S.project) ? S.project : list[0].name);
+  await openProject(sel.value);
+}
+function showEmpty() { S.project = null; S.detail = null; const g = $('#gallery'); g.innerHTML = '';
+  g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'}, 'Empieza con “+ Nuevo producto”: sube fotos de tu producto y aquí aparecerán tus imágenes promocionales.'));
+  $('#prodInfo').textContent = 'Aún no hay productos.'; $('#genBtn').disabled = true; $('#retextBtn').disabled = true; }
+
+async function openProject(name, v = '') {
+  S.project = name; $('#retextBtn').disabled = false;
+  S.detail = await api(`/api/proyectos/${enc(name)}?variante=${enc(v)}`);
+  fillForm(S.detail); renderGallery(); estimate();
+}
+
+function fillForm(d) {
+  $('#prodInfo').textContent = `${d.noun} · ${d.photos.length} foto(s) · gastado en Higgsfield (imágenes): $${d.spent.toFixed(2)} USD`;
+  const th = $('#thumbs'); th.innerHTML = ''; for (const u of d.photos) th.append(el('img', {src: u, alt: 'foto del producto'}));
+  const vr = $('#variantRow'), vs = $('#variant'); vs.innerHTML = '';
+  if (d.variants.length) { vr.style.display = 'block'; for (const x of d.variants) vs.append(el('option', {value: x}, x)); vs.value = d.variant || d.variants[0]; }
+  else vr.style.display = 'none';
+  const b = d.brand || {}, c = d.copy || {}, col = b.colors || {};
+  $('#bName').value = b.name || ''; $('#cPrimary').value = col.primary || '#ffffff'; $('#cAccent').value = col.accent || '#e63946';
+  $('#tTitle').value = c.title || ''; $('#tSubtitle').value = c.subtitle || ''; $('#tCta').value = c.cta || ''; $('#tPrice').value = c.price || '';
+  $('#tBefore').value = c.price_before || ''; $('#tDiscount').value = c.discount || ''; $('#tDeadline').value = c.deadline || '';
+  $('#tModel').value = c.model || ''; $('#tTagline').value = c.tagline || ''; $('#tPriceLabel').value = c.price_label || '';
+  $('#tFooter').value = c.footer || ''; $('#tFinLabel').value = c.finance_label || ''; $('#tFinValue').value = c.finance_value || '';
+  $('#tFinTerm').value = c.finance_term || ''; $('#tLegal').value = c.legal || '';
+  renderSpecs(c.specs && c.specs.length ? c.specs : [{label: 'Motor', value: ''}, {label: 'Potencia', value: ''}, {label: 'Torque', value: ''}, {label: 'Peso', value: ''}]);
+  const as = $('#assets'); as.innerHTML = '';
+  for (const [k, u] of Object.entries(d.assets || {})) as.append(el('img', {src: u, alt: k, title: k, style: 'object-fit:contain;background:#30353d'}));
+  const sl = c.slides || [];
+  [['#s1t', '#s1s', 1], ['#s2t', '#s2s', 2]].forEach(([t, s, i]) => { $(t).value = (sl[i] || {}).title || ''; $(s).value = (sl[i] || {}).subtitle || ''; });
+  $('#saved').textContent = '';
+  renderBrandNote(d); updateVideoBtn(d); $('#adsCost').textContent = '';
+}
+
+/* ---- marca heredada, recorte y anuncios en la vista del producto ---- */
+const CUT_LABEL = {pending: 'sin recorte', review: 'listo para revisar', approved: '✓ aprobado', rejected: 'rechazado', error: 'error'};
+function renderBrandNote(d) {
+  const box = $('#brandNote'); box.innerHTML = '';
+  if (d.marca) {
+    const a = el('a', {href: '#marcas/' + d.marca.slug, onclick: e => { e.preventDefault(); goBrand(d.marca.slug); }}, 'ver perfil de la marca');
+    box.append(el('div', {class: 'brandnote'}, 'Hereda la marca ', el('b', {}, d.marca.name), ' · ', a));
+    if (d.marca.unconfirmed) box.append(el('div', {class: 'hint'}, `${d.marca.unconfirmed} dato(s) de la marca sin confirmar: no se usan todavía.`));
+  }
+  const r = d.cutout_review;
+  if (r && r.state !== 'approved') {
+    const why = r.state === 'rejected' ? 'Recorte rechazado: el modo fiel (producto real) está bloqueado hasta que elijas otra foto y la apruebes.'
+      : r.state === 'error' ? 'El recorte falló: ' + (r.error || '') + ' El modo fiel está bloqueado.'
+      : 'Recorte sin aprobar: revísalo antes de generar en modo fiel.';
+    const w = el('div', {class: 'warnbox'}, why + ' ');
+    if (d.marca) w.append(el('a', {href: '#', style: 'color:var(--accent)', onclick: e => { e.preventDefault(); goBrand(d.marca.slug, true); }}, 'Revisar en el catálogo'));
+    box.append(w);
+  }
+}
+function fillAds() {
+  const box = $('#adPlats'); box.innerHTML = '';
+  for (const p of S.opts.ad_platforms) { const cb = el('input', {type: 'checkbox', class: 'adplat', value: p.id}); cb.checked = true;
+    box.append(el('label', {class: 'fmt'}, cb, p.label)); }
+  const sel = $('#adObj'); sel.innerHTML = '';
+  for (const o of S.opts.ad_objectives) sel.append(el('option', {value: o.id}, o.label + (o.cta ? ` · “${o.cta}”` : '')));
+  sel.value = S.opts.ad_default_objective;
+  $('#adN').max = S.opts.ad_max_variants; $('#adN').value = S.opts.ad_variants;
+  $('#vidBtn').textContent = `Video de anuncio ${Math.round(S.opts.video_ad_seconds)} s (gratis)`;
+  [...document.querySelectorAll('.adplat'), $('#adObj'), $('#adN')].forEach(x => x.addEventListener('change', () => $('#adsCost').textContent = ''));
+}
+function adsBody() { return {plataformas: [...document.querySelectorAll('.adplat:checked')].map(c => c.value), objetivo: $('#adObj').value,
+  variantes: Math.max(1, Math.min(S.opts.ad_max_variants, +$('#adN').value || 1)), variante: variant(), ...models()}; }
+function updateVideoBtn(d) { const ok = !!(d && d.has_takes); $('#vidBtn').disabled = !ok || S.busy;
+  $('#vidHint').textContent = ok ? 'Usa las tomas ya generadas + un cierre con producto, precio y el botón del objetivo.' : 'Necesita tomas de video terminadas: genera primero el comercial (python -m vidios generar ' + (d ? d.name : '') + ').'; }
+$('#adsBtn').addEventListener('click', async () => {
+  if (!S.project) return; const body = adsBody();
+  if (!body.plataformas.length) { toast('Elige al menos una plataforma'); return; }
+  await save();
+  let e; try { e = await api(`/api/proyectos/${enc(S.project)}/anuncios/estimar`, jsonOpts('POST', body)); } catch (err) { $('#adsCost').textContent = err.message; toast(err.message, 5000); return; }
+  const c = $('#adsCost'); c.innerHTML = '';
+  if (e.free) c.append(el('strong', {}, '$0'), ` · los fondos ya existen: ${e.variants} variante(s) de texto se componen gratis`);
+  else c.append(el('strong', {}, `~$${e.usd.toFixed(2)} USD`), ` en Higgsfield · ${e.backgrounds.length} fondo(s) nuevo(s) · máx. $${e.worst_usd.toFixed(2)} si el control de calidad repite alguno · componer ${e.variants === 1 ? 'los textos' : `las ${e.variants} variantes de texto`} es gratis`);
+  if (e.blocked) { c.append(el('div', {class: 'warnbox'}, e.blocked)); return; }
+  if (!e.free) {
+    if (!S.status.higgsfield) { c.append(el('br'), el('span', {style: 'color:var(--bad)'}, 'Agrega HF_API_KEY_ID y HF_API_KEY_SECRET a tu archivo .env para generar.')); return; }
+    if (!(await confirmSpend(`Higgsfield generará ${e.backgrounds.length} fondo(s) para ${e.platforms.join(', ')} por ~$${e.usd.toFixed(2)} USD de tu saldo (máximo $${e.worst_usd.toFixed(2)} si el control de calidad repite alguno). Después se componen los anuncios gratis.`))) return;
+  }
+  runJob(`/api/proyectos/${enc(S.project)}/anuncios`, body, '#adsLog', 'ads');
+});
+$('#vidBtn').addEventListener('click', () => { if (!S.project || !S.detail || !S.detail.has_takes) return;
+  runJob(`/api/proyectos/${enc(S.project)}/video-anuncio`, {objetivo: $('#adObj').value, variante: variant()}, '#adsLog', 'ads'); });
+
+function formBody() {
+  const slides = [{}, {title: $('#s1t').value, subtitle: $('#s1s').value}, {title: $('#s2t').value, subtitle: $('#s2s').value}, {}];
+  return {brand: {name: $('#bName').value, colors: {primary: $('#cPrimary').value, accent: $('#cAccent').value}},
+          copy: {title: $('#tTitle').value, subtitle: $('#tSubtitle').value, cta: $('#tCta').value, price: $('#tPrice').value,
+                 price_before: $('#tBefore').value, discount: $('#tDiscount').value, deadline: $('#tDeadline').value, slides,
+                 model: $('#tModel').value, tagline: $('#tTagline').value, price_label: $('#tPriceLabel').value,
+                 footer: $('#tFooter').value, finance_label: $('#tFinLabel').value, finance_value: $('#tFinValue').value,
+                 finance_term: $('#tFinTerm').value, legal: $('#tLegal').value, specs: readSpecs()}};
+}
+function renderSpecs(rows) { const box = $('#specs'); box.innerHTML = '';
+  for (const r of rows) addSpecRow(r.label || '', r.value || ''); }
+function addSpecRow(label = '', value = '') {
+  if (document.querySelectorAll('#specs .row').length >= 8) return;
+  const l = el('input', {placeholder: 'Dato (ej. Motor)', maxlength: '40'}), v = el('input', {placeholder: 'Valor (ej. 249 cc)', maxlength: '30'});
+  l.value = label; v.value = value; [l, v].forEach(i => i.addEventListener('input', scheduleSave));
+  $('#specs').append(el('div', {class: 'row', style: 'margin-top:6px'}, l, v)); }
+function readSpecs() { return [...document.querySelectorAll('#specs .row')].map(r => { const [l, v] = r.querySelectorAll('input');
+  return {label: l.value, value: v.value}; }).filter(r => r.value.trim()); }
+$('#addSpec').addEventListener('click', () => addSpecRow());
+
+function scheduleSave() { if (!S.project) return; $('#saved').textContent = 'Guardando…'; clearTimeout(S.saveTimer); S.saveTimer = setTimeout(save, 600); }
+async function save() { if (!S.project) return; clearTimeout(S.saveTimer);
+  try { await api(`/api/proyectos/${enc(S.project)}`, jsonOpts('PUT', formBody()));
+    $('#saved').textContent = 'Guardado ✓ · toca “Actualizar textos” para verlo en los diseños'; }
+  catch (e) { $('#saved').textContent = 'No se guardó: ' + e.message; } }
+document.querySelectorAll('#left input:not([type=file]):not([type=checkbox])').forEach(i => i.addEventListener('input', scheduleSave));
+
+document.querySelectorAll('.asset').forEach(inp => inp.addEventListener('change', async e => { const f = e.target.files[0]; if (!f || !S.project) return;
+  const fd = new FormData(); fd.append('logo', f); fd.append('tipo', e.target.dataset.tipo);
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}/logo`, {method: 'POST', body: fd}); fillForm(S.detail); toast('Guardado ✓ · toca “Actualizar textos”'); }
+  catch (err) { toast(err.message); } e.target.value = ''; }));
+$('#clearPartners').addEventListener('click', async () => { if (!S.project) return;
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}/aliados`, {method: 'DELETE'}); fillForm(S.detail); toast('Logos de financieras quitados'); }
+  catch (err) { toast(err.message); } });
+$('#logo').addEventListener('change', async e => { const f = e.target.files[0]; if (!f || !S.project) return;
+  const fd = new FormData(); fd.append('logo', f);
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}/logo`, {method: 'POST', body: fd}); toast('Logo guardado ✓ · toca “Actualizar textos”'); }
+  catch (err) { toast(err.message); } e.target.value = ''; });
+
+$('#proj').addEventListener('change', e => e.target.value && openProject(e.target.value));
+$('#variant').addEventListener('change', e => openProject(S.project, e.target.value));
+
+let estTimer = null;
+function estimate() { clearTimeout(estTimer); estTimer = setTimeout(doEstimate, 250); }
+async function doEstimate() {
+  if (!S.project) return;
+  const body = {plantillas: chosen(), fotos: $('#fPhotos').checked, variante: variant(), ...models()};
+  if (!body.plantillas.length && !body.fotos) { $('#cost').textContent = 'Elige al menos un formato.'; $('#genBtn').disabled = true; return; }
+  try { const e = await api(`/api/proyectos/${enc(S.project)}/estimar`, jsonOpts('POST', body)); S.est = e;
+    $('#genBtn').disabled = !S.status.higgsfield || !e.jobs.length;
+    const c = $('#cost'); c.innerHTML = '';
+    if (e.jobs.length) c.append(el('strong', {}, `~$${e.usd.toFixed(2)} USD`), ` en Higgsfield · ${e.jobs.length} imagen(es) nueva(s) · máx. $${e.worst_usd.toFixed(2)} si el control de calidad repite alguna`);
+    else c.append(el('strong', {}, '$0'), ' · ya están generadas: usa “Actualizar textos (gratis)” o “Editar con palabras”');
+    if (!S.status.higgsfield) c.append(el('br'), el('span', {style: 'color:var(--bad)'}, 'Agrega HF_API_KEY_ID y HF_API_KEY_SECRET a tu archivo .env para generar.')); }
+  catch (err) { $('#cost').textContent = err.message; }
+}
+
+function confirmSpend(text, yes = 'Sí, generar', no = 'Cancelar', title = 'Confirmar gasto en Higgsfield') { return new Promise(res => { $('#confirmText').textContent = text; $('#confirmTitle').textContent = title;
+  $('#confirmYes').textContent = yes; $('#confirmNo').textContent = no; const d = $('#dConfirm'); d.showModal();
+  $('#confirmYes').onclick = () => { d.close(); res(true); }; $('#confirmNo').onclick = () => { d.close(); res(false); }; }); }
+
+$('#genBtn').addEventListener('click', async () => {
+  await save(); await doEstimate();
+  const e = S.est; if (!e || !e.jobs.length) return;
+  if (!(await confirmSpend(`Higgsfield generará ${e.jobs.length} imagen(es) por ~$${e.usd.toFixed(2)} USD de tu saldo (máximo $${e.worst_usd.toFixed(2)} si el control de calidad repite alguna). Tu producto real se respeta pixel por pixel.`))) return;
+  runJob(`/api/proyectos/${enc(S.project)}/generar`, {plantillas: chosen(), fotos: $('#fPhotos').checked, variante: variant(), ...models()});
+});
+$('#retextBtn').addEventListener('click', async () => { await save();
+  runJob(`/api/proyectos/${enc(S.project)}/textos`, {plantillas: chosen(), variante: variant()}); });
+
+async function runJob(url, body, logSel = '#log', tab = null) {
+  const log = $(logSel); log.style.display = 'block'; log.textContent = ''; setBusy(true);
+  try { const {job} = await api(url, jsonOpts('POST', body)); await pollJob(job, log, tab); }
+  catch (e) { log.textContent += '✗ ' + e.message + '\n'; toast(e.message); }
+  setBusy(false);
+}
+async function pollJob(id, log = $('#log'), tab = null) {
+  let from = 0;
+  for (;;) { const j = await api(`/api/trabajos/${id}?desde=${from}`);
+    if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
+    if (j.status !== 'running') { toast(j.status === 'done' ? 'Listo ✓' : 'Hubo un error: revisa el registro');
+      if (j.status === 'done' && tab) setTab(tab);
+      await openProject(S.project, variant() || '');
+      if (j.status === 'done') { if (innerWidth <= 860) $('#right').scrollIntoView({behavior: 'smooth'}); else $('#right').scrollTop = 0; }
+      return; }
+    await new Promise(r => setTimeout(r, 1500)); }
+}
+function setBusy(b) { S.busy = b; ['#genBtn', '#retextBtn', '#newBtn', '#checkBtn', '#adsBtn'].forEach(s => $(s).disabled = b); updateVideoBtn(S.detail); if (!b) estimate(); }
+
+function setTab(tab) { document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); S.tab = tab; renderGallery(); }
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+function renderGallery() {
+  const g = $('#gallery'); g.innerHTML = ''; const d = S.detail; if (!d) return;
+  if (S.tab === 'ads') { renderAds(g, d); return; }
+  const items = S.tab === 'designs' ? d.designs : d.images.filter(i => !i.background);
+  if (!items.length) { g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'},
+    S.tab === 'designs' ? 'Todavía no hay diseños. Elige formatos a la izquierda y toca “Generar con Higgsfield”.' : 'Todavía no hay fotos. Marca “Fotos de producto” y genera.')); return; }
+  for (const it of items) g.append(card(it));
+}
+function card(it) {
+  const isDesign = S.tab === 'designs'; const label = isDesign ? prettyDesign(it.id) : it.name;
+  const box = el('div', {class: 'img', onclick: () => { $('#zoom img').src = it.png; $('#zoom').showModal(); }}, el('img', {src: it.png, alt: label, loading: 'lazy'}));
+  const btns = el('div', {class: 'btns'});
+  btns.append(el('a', {href: it.png, download: '', class: 'main'}, 'PNG'));
+  if (it.jpg) btns.append(el('a', {href: it.jpg, download: ''}, 'JPG'));
+  if (it.editor) btns.append(el('a', {href: it.editor, target: '_blank', rel: 'noopener'}, 'Editor'));
+  if (it.psd) btns.append(el('a', {href: it.psd, download: ''}, 'PSD'));
+  if (it.svg) btns.append(el('a', {href: it.svg, download: ''}, 'SVG'));
+  const target = isDesign ? (it.background || 'fondo-' + it.id.replace(/-\d\d$/, '')) : it.id;
+  btns.append(el('button', {onclick: () => openEdit(target, label)}, 'Editar con palabras'));
+  const meta = el('div', {class: 'meta'}, el('div', {class: 'name'}, label));
+  if (it.faithful) meta.append(el('div', {class: 'tag'}, '✓ producto real (pixel exacto)'));
+  meta.append(btns);
+  return el('div', {class: 'card'}, box, meta);
+}
+const PLAT = id => ((S.opts.ad_platforms || []).find(p => p.id === id) || {label: id}).label;
+function renderAds(g, d) {
+  const plats = Object.keys(d.ads || {});
+  if (!plats.length && !(d.video_ads || []).length) { g.append(el('div', {class: 'empty', style: 'grid-column:1/-1'},
+    'Todavía no hay anuncios. Elige plataformas y objetivo en “Anuncios y video” y toca “Estimar y crear anuncios”.')); return; }
+  for (const p of plats) { const a = d.ads[p];
+    const sec = el('div', {class: 'adsec'}, el('h3', {}, PLAT(p)), el('span', {class: 'hint', style: 'margin:0'}, `${a.images.length} imagen(es)`));
+    if (a.zip) sec.append(el('a', {href: a.zip, download: '', class: 'main'}, 'Descargar ZIP'));
+    if (a.csv) sec.append(el('a', {href: a.csv, download: ''}, 'Textos (CSV)'));
+    g.append(sec);
+    for (const im of a.images) { const box = el('div', {class: 'img', onclick: () => { $('#zoom img').src = im.url; $('#zoom').showModal(); }}, el('img', {src: im.url, alt: im.name, loading: 'lazy'}));
+      g.append(el('div', {class: 'card'}, box, el('div', {class: 'meta'}, el('div', {class: 'name'}, im.name), el('div', {class: 'btns'}, el('a', {href: im.url, download: '', class: 'main'}, 'JPG'))))); } }
+  if ((d.video_ads || []).length) { g.append(el('div', {class: 'adsec'}, el('h3', {}, 'Video de anuncio 9:16')));
+    for (const v of d.video_ads) g.append(el('div', {class: 'card'}, el('video', {src: v.url, controls: '', preload: 'metadata', playsinline: ''}),
+      el('div', {class: 'meta'}, el('div', {class: 'name'}, v.name), el('div', {class: 'btns'}, el('a', {href: v.url, download: '', class: 'main'}, 'MP4'))))); }
+}
+function prettyDesign(id) { const m = id.match(/^(.*)-(\d\d)$/); const base = m && S.opts.templates.some(t => t.id === m[1]) ? m[1] : id;
+  const t = S.opts.templates.find(x => x.id === base); return (t ? t.label : base) + (base !== id ? ` · lámina ${+m[2]}` : ''); }
+
+$('#checkBtn').addEventListener('click', async () => {
+  const probe = S.status.higgsfield && await confirmSpend('Revisión gratis de llaves, herramientas, modelos y pedidos. ¿Quieres además generar 1 imagen real con el modelo más barato (~$0.003) para confirmar que Higgsfield responde de punta a punta?', 'Sí, probar (~$0.003)', 'Solo revisar (gratis)');
+  const log = $('#log'); log.style.display = 'block'; log.textContent = ''; setBusy(true);
+  try { const {job} = await api('/api/revisar', jsonOpts('POST', {proyecto: S.project, probar: probe}));
+    let from = 0;
+    for (;;) { const j = await api(`/api/trabajos/${job}?desde=${from}`);
+      if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
+      if (j.status !== 'running') { toast(j.result && !j.result.blocking ? 'Todo listo para generar ✓' : 'Hay cosas que corregir: revisa el registro', 6000); break; }
+      await new Promise(r => setTimeout(r, 1000)); }
+    log.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+  catch (e) { toast(e.message); }
+  setBusy(false);
+});
+
+let tuneT = null;
+function openTune(t) {
+  if (!S.project) { toast('Primero crea o elige un producto'); return; }
+  tuneT = t; const ov = (S.detail.design_overrides || {})[t.id] || {};
+  $('#tuneTitle').textContent = 'Ajustar: ' + t.label;
+  const st = $('#tuStyle'); st.innerHTML = '';
+  st.append(el('option', {value: ''}, 'La de la plantilla' + (t.style ? ` (${S.opts.styles[t.style] || t.style})` : '')));
+  for (const [k, v] of Object.entries(S.opts.styles)) st.append(el('option', {value: k}, v));
+  st.value = ov.style || '';
+  const f = $('#tuFont'); f.innerHTML = ''; f.append(el('option', {value: ''}, 'La de la plantilla'));
+  for (const [k, v] of Object.entries(S.opts.title_fonts)) f.append(el('option', {value: k}, v));
+  f.value = ov.title_font || ''; $('#tuColor').value = ['text', 'dark', 'accent', 'primary'].includes(ov.title_color) ? ov.title_color : '';
+  $('#tuProduct').style.display = t.has_product ? 'block' : 'none';
+  $('#tuScale').value = Math.round((ov.product_scale || 1) * 100); $('#tuShift').value = Math.round(((ov.product_shift || [0, 0])[1] || 0) * -100);
+  const showV = () => { $('#tuScaleV').textContent = $('#tuScale').value + '%'; const v = +$('#tuShift').value; $('#tuShiftV').textContent = v === 0 ? 'igual' : (v > 0 ? `+${v}% más arriba` : `${-v}% más abajo`); };
+  $('#tuScale').oninput = showV; $('#tuShift').oninput = showV; showV();
+  const box = $('#tuKinds'); box.innerHTML = ''; const hidden = new Set(ov.hide || []);
+  for (const k of t.kinds) { const cb = el('input', {type: 'checkbox', value: k.id}); cb.checked = !hidden.has(k.id);
+    box.append(el('label', {class: 'fmt', style: 'margin:0;padding:6px 8px;font-size:13px'}, cb, k.label)); }
+  $('#dTune').showModal();
+}
+async function saveTune(reset) {
+  const t = tuneT, ov = {};
+  if (!reset) {
+    if ($('#tuStyle').value) ov.style = $('#tuStyle').value;
+    if ($('#tuFont').value) ov.title_font = $('#tuFont').value;
+    if ($('#tuColor').value) ov.title_color = $('#tuColor').value;
+    ov.product_scale = +$('#tuScale').value / 100; ov.product_shift = [0, -(+$('#tuShift').value) / 100];
+    ov.hide = [...document.querySelectorAll('#tuKinds input')].filter(c => !c.checked).map(c => c.value);
+  }
+  const prevStyle = ((S.detail.design_overrides || {})[t.id] || {}).style || '';
+  try { S.detail = await api(`/api/proyectos/${enc(S.project)}`, jsonOpts('PUT', {...formBody(), design_overrides: {[t.id]: ov}}));
+    $('#dTune').close();
+    const cb = document.querySelector(`input.fmtcb[value="${t.id}"]`); if (cb) cb.checked = true;
+    if ((ov.style || '') !== prevStyle) { toast('Escena nueva: toca “Generar con Higgsfield” para crear su fondo'); estimate(); }
+    else { estimate(); runJob(`/api/proyectos/${enc(S.project)}/textos`, {plantillas: [t.id], variante: variant()}); }
+  } catch (e) { toast(e.message); }
+}
+$('#tuSave').onclick = () => saveTune(false); $('#tuReset').onclick = () => saveTune(true); $('#tuCancel').onclick = () => $('#dTune').close();
+
+let editTarget = null;
+function openEdit(target, label) { editTarget = target; $('#editText').value = '';
+  $('#editHint').textContent = target.startsWith('fondo-')
+    ? `Higgsfield rehace la escena de “${label}”. Tu producto no se toca y los textos se vuelven a componer. Cuesta una imagen; la versión anterior se conserva.`
+    : `Higgsfield rehace “${label}”. Cuesta una imagen; la versión anterior se conserva.`;
+  $('#dEdit').showModal(); $('#editText').focus(); }
+$('#editCancel').onclick = () => $('#dEdit').close();
+$('#editGo').onclick = () => { const txt = $('#editText').value.trim(); if (!txt) return; $('#dEdit').close();
+  runJob(`/api/proyectos/${enc(S.project)}/editar`, {imagen: editTarget, instruccion: txt, variante: variant(), ...models()}); };
+$('#zoom').addEventListener('click', () => $('#zoom').close());
+
+let newFiles = [];
+$('#newBtn').onclick = async () => { newFiles = []; $('#newThumbs').innerHTML = ''; $('#newName').value = ''; $('#newType').value = ''; $('#dNew').showModal();
+  const sel = $('#newBrand'); const keep = sel.value; sel.length = 1;
+  try { for (const b of await api('/api/marcas')) sel.append(el('option', {value: b.slug}, b.name)); } catch (e) { /* sin marcas */ }
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : ''; };
+$('#newCancel').onclick = () => $('#dNew').close();
+$('#drop').onclick = () => $('#files').click();
+$('#files').onchange = e => addFiles(e.target.files);
+['dragover', 'dragenter'].forEach(ev => $('#drop').addEventListener(ev, e => { e.preventDefault(); $('#drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => $('#drop').addEventListener(ev, e => { e.preventDefault(); $('#drop').classList.remove('over'); }));
+$('#drop').addEventListener('drop', e => addFiles(e.dataTransfer.files));
+function addFiles(list) { for (const f of list) { if (newFiles.length >= 6) break; newFiles.push(f);
+  $('#newThumbs').append(el('img', {src: URL.createObjectURL(f), alt: f.name})); } }
+$('#newCreate').onclick = async () => {
+  if (!newFiles.length) { toast('Sube al menos una foto'); return; }
+  const fd = new FormData(); newFiles.forEach(f => fd.append('fotos', f));
+  fd.append('nombre', $('#newName').value.trim()); fd.append('tipo', $('#newType').value); fd.append('marca', $('#newBrand').value);
+  $('#newCreate').disabled = true; $('#newCreate').textContent = 'Creando…';
+  try { const r = await api('/api/proyectos', {method: 'POST', body: fd}); $('#dNew').close(); toast(r.log.slice(-1)[0] || 'Producto creado'); await loadProjects(r.name); }
+  catch (e) { toast(e.message); }
+  $('#newCreate').disabled = false; $('#newCreate').textContent = 'Crear';
+};
+
+/* ============================== Marcas: link -> perfil de marca -> revisar y confirmar campo por campo */
+const B = {list: [], slug: null, d: null, orig: {}, dirty: new Set(), busy: false};
+
+function setView(brands, push = true) {
+  document.body.classList.toggle('bm', brands);
+  $('#navProd').classList.toggle('on', !brands); $('#navBrand').classList.toggle('on', brands);
+  if (push) history.replaceState(null, '', brands ? ('#marcas' + (B.slug ? '/' + B.slug : '')) : '#');
+  if (brands && !B.list.length) loadBrands().catch(e => toast(e.message));
+}
+$('#navProd').onclick = async () => { if (await leaveOk()) setView(false); };
+$('#navBrand').onclick = () => setView(true);
+
+async function leaveOk() {
+  if (!B.dirty.size) return true;
+  return confirmSpend(`Tienes ${B.dirty.size} cambio(s) sin guardar en la marca. ¿Salir sin guardarlos?`, 'Salir sin guardar', 'Seguir editando', 'Cambios sin guardar');
+}
+
+async function loadBrands(open) {
+  B.list = await api('/api/marcas'); const box = $('#brandList'); box.innerHTML = '';
+  if (!B.list.length) box.append(el('p', {class: 'hint'}, 'Aún no hay marcas. Pega el link de una arriba.'));
+  for (const b of B.list) {
+    const pct = b.total ? Math.round(100 * b.confirmed / b.total) : 0;
+    const lg = b.logo ? el('img', {class: 'lg', src: b.logo, alt: ''}) : el('span', {class: 'lg'}, (b.name || '?').slice(0, 1).toUpperCase());
+    const prog = el('div', {class: 'prog'}, el('i', {style: `width:${pct}%`}));
+    box.append(el('button', {class: 'bi' + (b.slug === B.slug ? ' on' : ''), 'data-slug': b.slug, onclick: async () => { if (await leaveOk()) openBrand(b.slug); }},
+      lg, el('span', {class: 'tx'}, el('b', {}, b.name), el('span', {class: 'hint'}, `${b.confirmed} de ${b.total} datos confirmados` + (b.products ? ` · ${b.products} productos` : '')), prog)));
+  }
+  const want = open || B.slug || (location.hash.match(/^#marcas\/([a-z0-9-]+)/) || [])[1] || (B.list[0] || {}).slug;
+  if (want && B.list.some(b => b.slug === want)) await openBrand(want);
+  else if (!B.slug) renderBrandEmpty();
+}
+function renderBrandEmpty() { const p = $('#bProfile'); p.innerHTML = '';
+  p.append(el('div', {class: 'empty'}, B.list.length ? 'Elige una marca para revisar su perfil.' : 'Pega el link de una marca a la izquierda: aquí vas a revisar y confirmar su logo, colores, voz, público, oferta y contacto. Nada se usa en tus diseños hasta que lo confirmes.')); }
+
+$('#bRead').onclick = async () => {
+  const url = $('#bUrl').value.trim(); if (!url) { toast('Pega el link del sitio'); $('#bUrl').focus(); return; }
+  if (!(await leaveOk())) return;
+  const log = $('#bLog'); log.style.display = 'block'; log.textContent = ''; $('#bRead').disabled = true; $('#bRead').textContent = 'Leyendo…';
+  try { const {job} = await api('/api/marcas', jsonOpts('POST', {url, nombre: $('#bSlugIn').value.trim()}));
+    let from = 0;
+    for (;;) { const j = await api(`/api/trabajos/${job}?desde=${from}`);
+      if (j.log.length) { log.textContent += j.log.join('\n') + '\n'; log.scrollTop = log.scrollHeight; from = j.total; }
+      if (j.status !== 'running') {
+        if (j.status === 'done' && j.result) { toast('Listo ✓ · revisa cada dato y confírmalo'); B.dirty.clear(); B.slug = null; await loadBrands(j.result.slug);
+          if (innerWidth <= 860) $('#bProfile').scrollIntoView({behavior: 'smooth'}); }
+        else toast('No pude leer el sitio: revisa el registro', 6000);
+        break; }
+      await new Promise(r => setTimeout(r, 1000)); } }
+  catch (e) { log.textContent += '✗ ' + e.message + '\n'; toast(e.message); }
+  $('#bRead').disabled = false; $('#bRead').textContent = 'Leer sitio';
+};
+
+async function openBrand(slug, data) {
+  B.d = data || await api(`/api/marcas/${enc(slug)}`); B.slug = slug; B.dirty.clear(); B.orig = {};
+  for (const f of B.d.fields) B.orig[f.id] = JSON.stringify(f.value);
+  document.querySelectorAll('#brandList .bi').forEach(x => x.classList.toggle('on', x.dataset.slug === slug));
+  if (document.body.classList.contains('bm')) history.replaceState(null, '', '#marcas/' + slug);
+  renderBrand(); loadProducts(slug); loadCatalog(slug);
+}
+
+/* ---- Catálogo: importar, recortar en lote y revisar ---- */
+const C = {slug: null, items: [], running: null, picking: null, busyCard: null, polling: false};
+const CHIP = {pending: ['sin recorte', ''], review: ['listo para revisar', 'info'], approved: ['✓ aprobado', 'ok'], rejected: ['rechazado', 'bad'], error: ['error', 'bad']};
+async function loadCatalog(slug, data) {
+  let g; try { g = data || await api(`/api/marcas/${enc(slug)}/catalogo`); } catch (e) { const b = $('#catBody'); if (b) b.textContent = e.message; return; }
+  if (B.slug !== slug) return;
+  C.slug = slug; C.items = g.items; C.running = g.running; renderCatalog();
+  if (g.running && !C.polling) followCatalogJob(g.running.id, false);
+}
+function renderCatalog() {
+  const body = $('#catBody'); if (!body) return; body.innerHTML = '';
+  const imp = $('#catImport'); if (imp) imp.disabled = !!C.running;
+  if (!C.items.length) { body.append(el('p', {class: 'hint'}, 'Aún no hay productos importados de esta marca.')); return; }
+  const n = s => C.items.filter(i => i.state === s).length;
+  body.append(el('p', {class: 'hint'}, `${C.items.length} producto(s) · ${n('approved')} aprobado(s) · ${n('review')} por revisar · ${n('rejected')} rechazado(s) · ${n('error')} con error`
+    + (C.running ? ' · recortando…' : '')));
+  body.append(el('div', {class: 'cattools'},
+    el('button', {id: 'catApprove', onclick: approveChecked, disabled: C.running ? '' : null}, 'Aprobar todos los que se ven bien'),
+    el('button', {class: 'sec', id: 'catRecut', onclick: recutCatalog, disabled: C.running ? '' : null}, 'Recortar de nuevo')));
+  body.append(el('p', {class: 'hint'}, 'Marca “se ve bien” en los recortes correctos y toca “Aprobar todos los que se ven bien”. Toca una imagen para abrir el producto.'));
+  const grid = el('div', {class: 'cgrid', id: 'catGrid'});
+  for (const it of C.items) grid.append(catCard(it));
+  body.append(grid);
+}
+function catCard(it) {
+  const cutting = C.busyCard === it.project || (C.running && it.state === 'pending');
+  const src = it.cutout || it.photo; const isCut = !!it.cutout;
+  const box = el('button', {class: 'chk' + (isCut ? '' : ' photo'), title: 'Abrir el producto', 'aria-label': 'Abrir ' + it.title, onclick: () => openFromCatalog(it.project)},
+    src ? el('img', {src, alt: it.title, loading: 'lazy'}) : el('span', {class: 'hint'}, 'sin foto'));
+  const card = el('div', {class: 'cc', 'data-project': it.project}, box);
+  if (it.state === 'review') { const cb = el('input', {type: 'checkbox', class: 'catok', value: it.project, onclick: e => e.stopPropagation(),
+      onchange: e => card.classList.toggle('sel', e.target.checked)});
+    box.append(el('label', {class: 'ok', onclick: e => e.stopPropagation()}, cb, 'se ve bien')); }
+  const [label, cls] = cutting ? ['recortando…', 'warn'] : CHIP[it.state] || [it.state, ''];
+  const price = el('div', {class: 'cp'}, it.price || 'sin precio'); if (it.price_before) price.append(' ', el('s', {}, it.price_before));
+  const meta = el('div', {class: 'cm'}, el('button', {class: 'ct', onclick: () => openFromCatalog(it.project)}, it.title), price,
+    el('div', {}, el('span', {class: 'chip ' + cls}, label)));
+  if (it.state === 'error' && it.error && !cutting) meta.append(el('div', {class: 'cerr'}, it.error));
+  if (C.picking === it.project) {
+    const pick = el('div', {class: 'refpick'});
+    for (const r of it.refs) pick.append(el('button', {class: r.path === it.hero_ref ? 'on' : '', title: r.path, onclick: () => pickHero(it.project, r.path)}, el('img', {src: r.url, alt: r.path})));
+    meta.append(el('div', {class: 'hint', style: 'margin:0'}, 'Elige la foto principal:'), pick);
+  }
+  const dis = C.running || C.busyCard ? '' : null;
+  meta.append(el('div', {class: 'cb'},
+    el('button', {onclick: () => setVerdict([it.project], false), disabled: dis || (['review', 'rejected'].includes(it.state) ? null : '')}, 'Aprobar'),
+    el('button', {class: 'sec', onclick: () => setVerdict([it.project], true), disabled: dis || (it.state === 'rejected' || it.state === 'pending' ? '' : null)}, 'Rechazar'),
+    el('button', {class: 'sec', onclick: () => { C.picking = C.picking === it.project ? null : it.project; renderCatalog(); },
+      disabled: dis || (it.refs.length > 1 ? null : ''), title: it.refs.length > 1 ? 'Elegir otra foto como principal' : 'El producto solo tiene una foto'}, C.picking === it.project ? 'Cerrar' : 'Cambiar foto')));
+  card.append(meta); return card;
+}
+async function setVerdict(names, reject) {
+  try { const g = await api(`/api/marcas/${enc(C.slug)}/aprobar`, jsonOpts('POST', {proyectos: names, rechazar: reject}));
+    const errs = Object.entries(g.errors || {}); await loadCatalog(C.slug, g);
+    toast(errs.length ? `No se pudo con ${errs.length}: ${errs[0][1]}` : (reject ? 'Recorte rechazado' : `${g.done.length} aprobado(s) ✓`), errs.length ? 6000 : 3000); }
+  catch (e) { toast(e.message, 5000); }
+}
+function approveChecked() { const names = [...document.querySelectorAll('.catok:checked')].map(c => c.value);
+  if (!names.length) { toast('Marca “se ve bien” en los recortes que quieras aprobar'); return; } setVerdict(names, false); }
+async function pickHero(name, path) {
+  C.busyCard = name; C.picking = null; renderCatalog();
+  try { const g = await api(`/api/marcas/${enc(C.slug)}/foto-principal`, jsonOpts('POST', {proyecto: name, foto: path}));
+    C.busyCard = null; await loadCatalog(C.slug, g); toast(g.status === 'ok' ? 'Foto cambiada: revisa el nuevo recorte' : 'El recorte de esa foto falló: elige otra', 5000); }
+  catch (e) { C.busyCard = null; renderCatalog(); toast(e.message, 5000); }
+}
+async function importCatalog() {
+  try { const {job} = await api(`/api/marcas/${enc(B.slug)}/importar`, jsonOpts('POST', {})); followCatalogJob(job, true); }
+  catch (e) { toast(e.message, 5000); }
+}
+async function recutCatalog() {
+  if (!(await confirmSpend('Se vuelven a recortar todos los productos (gratis, en tu computadora) y tendrás que revisarlos otra vez. ¿Continuar?', 'Sí, recortar', 'Cancelar', 'Recortar de nuevo'))) return;
+  try { const {job} = await api(`/api/marcas/${enc(C.slug)}/recortar`, jsonOpts('POST', {proyectos: [], forzar: true})); followCatalogJob(job, true); }
+  catch (e) { toast(e.message, 5000); }
+}
+async function followCatalogJob(id, fresh) {
+  const slug = C.slug || B.slug; C.polling = true; C.running = {id}; renderCatalog();
+  const log = $('#catLog'); if (log) { log.style.display = 'block'; if (fresh) log.textContent = ''; }
+  let from = 0, n = 0;
+  try { for (;;) { const j = await api(`/api/trabajos/${id}?desde=${from}`); const lg = $('#catLog');
+      if (j.log.length && lg) { lg.textContent += j.log.join('\n') + '\n'; lg.scrollTop = lg.scrollHeight; } from = j.total;
+      if (j.status !== 'running') { C.running = null; toast(j.status === 'done' ? 'Listo ✓ · revisa los recortes' : 'Hubo un error: revisa el registro', 5000); break; }
+      if (++n % 3 === 0 && B.slug === slug) await loadCatalog(slug);
+      await new Promise(r => setTimeout(r, 1000)); } }
+  catch (e) { toast(e.message); }
+  C.polling = false; if (B.slug === slug) await loadCatalog(slug);
+}
+async function openFromCatalog(name) { if (!(await leaveOk())) return; setView(false); await loadProjects(name); scrollTo(0, 0); }
+async function goBrand(slug, toCatalog = false) {
+  setView(true, false); B.slug = null;
+  try { await loadBrands(slug); history.replaceState(null, '', '#marcas/' + slug); } catch (e) { toast(e.message); return; }
+  if (toCatalog) { const c = $('#bCatalog'); if (c) c.scrollIntoView({behavior: 'smooth'}); }
+}
+
+// WCAG 2.x contrast (same formula as design.py)
+function lum(h) { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; }
+function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+const isHex = v => /^#[0-9a-fA-F]{6}$/.test(v || '');
+const safeHref = u => /^https?:\/\//i.test(u || '') ? u : null;
+
+function editorFor(f) {
+  const id = 'bf_' + f.id.replace(/\./g, '_'); let ed;
+  if (f.kind === 'logo') {
+    const wrap = el('div', {});
+    if (B.d.logo) wrap.append(el('img', {class: 'logo-prev', src: B.d.logo, alt: 'logo de la marca'}));
+    const inp = el('input', {type: 'file', id, accept: '.png,.jpg,.jpeg,.webp', class: 'ed'});
+    inp.addEventListener('change', e => uploadBrandLogo(e.target));
+    wrap.append(inp, el('p', {class: 'hint'}, 'Subir un logo lo marca como confirmado.'));
+    return wrap;
+  }
+  if (f.kind === 'hex') {
+    const txt = el('input', {type: 'text', id, class: 'ed', 'data-f': f.id, maxlength: '7', placeholder: '#RRGGBB', spellcheck: 'false'}); txt.value = f.value || '';
+    const pick = el('input', {type: 'color', 'aria-label': f.label + ' (selector)'}); pick.value = isHex(f.value) ? f.value.toLowerCase() : '#000000';
+    pick.addEventListener('input', () => { txt.value = pick.value.toUpperCase(); onBrandInput(f.id); });
+    txt.addEventListener('input', () => { if (isHex(txt.value)) pick.value = txt.value.toLowerCase(); onBrandInput(f.id); });
+    const box = el('div', {}, el('div', {class: 'sw'}, pick, txt));
+    if (f.id === 'colors.primary' && B.d.palette.length) {
+      const pal = el('div', {class: 'palette', title: 'Colores encontrados en el CSS del sitio (toca uno para usarlo como principal)'});
+      for (const p of B.d.palette) pal.append(el('span', {style: `background:${isHex(p.hex) ? p.hex : '#000'}`, title: `${p.hex} · ${p.count} vez/veces en el CSS`,
+        onclick: () => { txt.value = p.hex; pick.value = p.hex.toLowerCase(); onBrandInput(f.id); }}));
+      box.append(el('div', {class: 'hint'}, 'Paleta del sitio:'), pal);
+    }
+    if (f.id === 'colors.on_primary' || f.id === 'colors.on_accent') box.append(el('div', {class: 'contrast', id: 'ct_' + f.id.split('.')[1]}));
+    return box;
+  }
+  if (f.kind === 'formality') {
+    ed = el('select', {id, class: 'ed'}, el('option', {value: ''}, 'Sin definir'), el('option', {value: 'tu'}, 'Tú (informal)'), el('option', {value: 'usted'}, 'Usted (formal)'));
+    ed.value = f.value || ''; ed.addEventListener('change', () => onBrandInput(f.id)); return ed;
+  }
+  if (f.kind === 'list' || f.kind === 'socials' || f.kind === 'long') {
+    let val = f.value;
+    if (f.kind === 'list') val = (f.value || []).join('\n');
+    if (f.kind === 'socials') val = Object.entries(f.value || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+    const lines = Math.max(2, Math.min(8, String(val || '').split('\n').length + (f.kind === 'long' ? 1 : 0)));
+    ed = el('textarea', {id, class: 'ed', rows: String(lines), placeholder: f.hint || ''}); ed.value = val || '';
+  } else {
+    const type = {url: 'url', email: 'email', phone: 'tel', whatsapp: 'tel'}[f.kind] || 'text';
+    ed = el('input', {id, class: 'ed', type, placeholder: f.hint || '', maxlength: f.kind === 'text' ? '120' : '400'}); ed.value = f.value || '';
+    if (f.id === 'web_fonts') ed.style.fontFamily = (f.value || [])[0] || '';
+  }
+  ed.addEventListener('input', () => onBrandInput(f.id));
+  return ed;
+}
+
+function readField(f) {
+  const ed = document.getElementById('bf_' + f.id.replace(/\./g, '_')); if (!ed) return f.value;
+  const v = ed.value;
+  if (f.kind === 'list') return v.split('\n').map(s => s.trim()).filter(Boolean);
+  if (f.kind === 'socials') { const out = {};
+    for (const line of v.split('\n').map(s => s.trim()).filter(Boolean)) { const m = line.match(/^([A-Za-z0-9_]+)\s*[:=]\s*(\S+)$/);
+      if (m) out[m[1].toLowerCase()] = m[2]; else out['?' + line.slice(0, 12)] = line; }   // the server says what is wrong
+    return out; }
+  if (f.kind === 'hex') return v.trim().toUpperCase();
+  return v.trim();
+}
+
+function chipFor(f) {
+  if (B.dirty.has(f.id)) return el('span', {class: 'chip edit'}, 'editado · sin guardar');
+  return f.confirmed ? el('span', {class: 'chip ok'}, '✓ confirmado') : el('span', {class: 'chip warn'}, 'sin confirmar');
+}
+
+function fieldRow(f) {
+  const row = el('div', {class: 'bf' + (f.empty ? ' vacio' : ''), id: 'row_' + f.id.replace(/\./g, '_')});
+  const cb = el('input', {type: 'checkbox', class: 'revcb', value: f.id}); cb.checked = f.confirmed; cb.disabled = f.confirmed;
+  const lab = el('label', {for: 'bf_' + f.id.replace(/\./g, '_')}, el('b', {}, f.label));
+  lab.style.cssText = 'margin:0;color:var(--text);font-size:14px';
+  row.append(el('div', {class: 'bfh'}, lab, el('span', {class: 'chipwrap'}, chipFor(f)),
+    el('label', {class: 'rev', title: 'Marca lo que ya revisaste y luego toca “Confirmar todo lo revisado”'}, cb, f.confirmed ? 'Confirmado' : 'Revisado')));
+  row.append(editorFor(f));
+  const s = f.source || {};
+  if (f.empty && !B.dirty.has(f.id)) row.append(el('div', {class: 'miss'}, 'falta — escríbelo o déjalo vacío'));
+  else if (s.quote && !s.url) row.append(el('div', {class: 'src'}, 'Origen: ' + s.quote));   // calculado / editado / subido
+  else if (s.quote) { const src = el('div', {class: 'src'}, 'Fuente: ', el('q', {}, s.quote));
+    const href = safeHref(s.url);
+    if (href) src.append(' · ', el('a', {href, target: '_blank', rel: 'noopener noreferrer'}, 'ver en el sitio ↗'));
+    row.append(src); }
+  row.append(el('div', {class: 'ferr'}));
+  return row;
+}
+
+function renderBrand() {
+  const d = B.d, p = $('#bProfile'); p.innerHTML = '';
+  const pct = d.total ? Math.round(100 * d.confirmed / d.total) : 0;
+  const head = el('div', {class: 'panel'});
+  const lg = d.logo ? el('img', {class: 'lg', src: d.logo, alt: 'logo'}) : el('div', {class: 'lg'});
+  const site = safeHref(d.website);
+  head.append(el('div', {class: 'bhead'}, lg, el('div', {style: 'min-width:0;flex:1'}, el('h2', {class: 'bn'}, d.name),
+    site ? el('a', {href: site, target: '_blank', rel: 'noopener noreferrer'}, d.website) : el('span', {class: 'hint'}, 'sin sitio'),
+    el('div', {class: 'hint'}, `${d.confirmed} de ${d.total} datos confirmados` + (d.extracted_at ? ` · leído el ${d.extracted_at}` : '') + (d.empty.length ? ` · ${d.empty.length} vacío(s)` : '')),
+    el('div', {class: 'prog'}, el('i', {style: `width:${pct}%`})))));
+  head.append(el('p', {class: 'hint'}, 'Nada de esta marca se usa en tus diseños hasta que lo confirmes. Cada dato muestra la frase exacta del sitio de donde salió: ábrela con “ver en el sitio” si dudas. Si corriges un dato, al guardarlo queda confirmado.'));
+  const all = el('input', {type: 'checkbox', id: 'revAll'});
+  all.addEventListener('change', () => document.querySelectorAll('.revcb:not(:disabled)').forEach(c => c.checked = all.checked));
+  head.append(el('label', {class: 'rev', style: 'display:flex;gap:6px;align-items:center;color:var(--text);margin-top:8px;cursor:pointer'}, all, 'Marcar todos como revisados'));
+  p.append(head);
+  p.append(el('div', {class: 'panel', id: 'bCatalog'}, el('h2', {}, 'Catálogo'),
+    el('p', {class: 'hint'}, 'Cada producto de la tienda se vuelve un proyecto con sus fotos y su precio tal cual. Vidios recorta la foto principal (gratis) para que la revises antes de gastar: un recorte rechazado o sin aprobar no se usa en modo fiel.'),
+    el('div', {class: 'cattools'}, el('button', {id: 'catImport', onclick: importCatalog}, 'Importar productos de la tienda')),
+    el('div', {class: 'logbox', id: 'catLog'}), el('div', {id: 'catBody'}, el('p', {class: 'hint'}, 'Cargando…'))));
+  for (const g of d.groups) {
+    const fields = d.fields.filter(f => f.group === g.id); if (!fields.length) continue;
+    const panel = el('div', {class: 'panel', id: 'grp_' + g.id}, el('h2', {}, g.label));
+    for (const f of fields) panel.append(fieldRow(f));
+    p.append(panel);
+  }
+  p.append(el('div', {class: 'panel', id: 'bProducts'}, el('h2', {}, 'Productos'), el('p', {class: 'hint'}, 'Cargando…')));
+  const bar = el('div', {class: 'panel bbar'}, el('div', {class: 'row'},
+    el('button', {class: 'sec', id: 'bSave', onclick: () => saveBrand(false)}, 'Guardar'),
+    el('button', {id: 'bConfirm', onclick: () => saveBrand(true)}, 'Confirmar todo lo revisado')),
+    el('p', {class: 'hint', id: 'bSaved'}, ''));
+  p.append(bar);
+  updateContrast();
+}
+
+function updateContrast() {
+  const val = id => { const f = B.d.fields.find(x => x.id === id); return f ? readField(f) : ''; };
+  for (const role of ['primary', 'accent']) {
+    const box = document.getElementById('ct_on_' + role); if (!box) continue; box.innerHTML = '';
+    const bg = val('colors.' + role), fg = val('colors.on_' + role);
+    if (!isHex(bg) || !isHex(fg)) { box.append(el('span', {class: 'hint'}, `Elige ambos colores para ver si se lee bien.`)); continue; }
+    const r = ratio(bg, fg);
+    box.append(el('span', {class: 'pv', style: `background:${bg};color:${fg}`}, role === 'primary' ? 'Compra ahora' : '-30%'),
+      el('span', {style: `color:var(--${r >= 4.5 ? 'ok' : 'bad'})`}, `Contraste ${r.toFixed(1)}:1 · ` + (r >= 4.5 ? 'se lee bien' : r >= 3 ? 'solo para letra grande (mínimo 4.5:1)' : 'no se lee bien (mínimo 4.5:1)')));
+  }
+}
+
+function onBrandInput(id) {
+  const f = B.d.fields.find(x => x.id === id); if (!f) return;
+  const changed = JSON.stringify(readField(f)) !== B.orig[id];
+  changed ? B.dirty.add(id) : B.dirty.delete(id);
+  const row = document.getElementById('row_' + id.replace(/\./g, '_'));
+  row.classList.remove('bad'); row.querySelector('.ferr').textContent = '';
+  row.querySelector('.chipwrap').replaceChildren(chipFor(f));
+  const cb = row.querySelector('.revcb'); if (changed && !cb.disabled) cb.checked = true;
+  if (id.startsWith('colors.')) updateContrast();
+  if (id === 'web_fonts') document.getElementById('bf_web_fonts').style.fontFamily = (readField(f)[0] || '');
+  $('#bSaved').textContent = B.dirty.size ? `${B.dirty.size} cambio(s) sin guardar` : '';
+}
+
+async function saveBrand(confirmToo) {
+  if (B.busy) return;
+  const campos = {}; for (const id of B.dirty) campos[id] = readField(B.d.fields.find(f => f.id === id));
+  const confirmar = confirmToo ? [...document.querySelectorAll('.revcb:checked:not(:disabled)')].map(c => c.value) : [];
+  if (!Object.keys(campos).length && !confirmar.length) { toast(confirmToo ? 'Marca como “Revisado” los datos que ya revisaste' : 'No hay cambios'); return; }
+  B.busy = true; ['#bSave', '#bConfirm'].forEach(s => $(s).disabled = true); $('#bSaved').textContent = 'Guardando…';
+  document.querySelectorAll('.bf.bad').forEach(r => { r.classList.remove('bad'); r.querySelector('.ferr').textContent = ''; });
+  try { const d = await api(`/api/marcas/${enc(B.slug)}`, jsonOpts('PUT', {campos, confirmar}));
+    const n = Object.keys(campos).length, extra = confirmar.filter(id => !(id in campos)).length;
+    await openBrand(B.slug, d); loadBrandsListOnly();
+    $('#bSaved').textContent = `Guardado ✓` + (n ? ` · ${n} dato(s) corregido(s) y confirmado(s)` : '') + (extra ? ` · ${extra} confirmado(s)` : '');
+    toast('Guardado ✓'); }
+  catch (e) { const fid = e.data && e.data.campo; $('#bSaved').textContent = 'No se guardó: ' + e.message; toast(e.message, 5000);
+    const row = fid && document.getElementById('row_' + fid.replace(/\./g, '_'));
+    if (row) { row.classList.add('bad'); row.querySelector('.ferr').textContent = e.message; row.scrollIntoView({behavior: 'smooth', block: 'center'}); } }
+  B.busy = false; const s = $('#bSave'); if (s) { s.disabled = false; $('#bConfirm').disabled = false; }
+}
+
+async function loadBrandsListOnly() { const keep = B.slug; const box = $('#brandList');
+  try { B.list = await api('/api/marcas'); } catch (e) { return; }
+  box.querySelectorAll('.bi').forEach(x => { const b = B.list.find(y => y.slug === x.dataset.slug); if (!b) return;
+    const pct = b.total ? Math.round(100 * b.confirmed / b.total) : 0;
+    x.querySelector('.tx .hint').textContent = `${b.confirmed} de ${b.total} datos confirmados` + (b.products ? ` · ${b.products} productos` : '');
+    x.querySelector('.prog i').style.width = pct + '%';
+    if (b.slug === keep && b.logo) { const old = x.querySelector('.lg'); if (old.tagName !== 'IMG' || old.getAttribute('src') !== b.logo) old.replaceWith(el('img', {class: 'lg', src: b.logo, alt: ''})); } }); }
+
+async function uploadBrandLogo(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('logo', f);
+  try { const pending = {}; for (const id of B.dirty) pending[id] = readField(B.d.fields.find(x => x.id === id));
+    const d = await api(`/api/marcas/${enc(B.slug)}/logo`, {method: 'POST', body: fd});
+    await openBrand(B.slug, d); loadBrandsListOnly();
+    for (const [id, v] of Object.entries(pending)) { const ed = document.getElementById('bf_' + id.replace(/\./g, '_')); if (!ed) continue;   // keep unsaved edits
+      const f = B.d.fields.find(x => x.id === id);
+      ed.value = f.kind === 'list' ? v.join('\n') : f.kind === 'socials' ? Object.entries(v).map(([k, u]) => `${k}: ${u}`).join('\n') : v; onBrandInput(id); }
+    toast('Logo guardado y confirmado ✓'); }
+  catch (e) { toast(e.message, 5000); inp.value = ''; }
+}
+
+async function loadProducts(slug) {
+  let r; try { r = await api(`/api/marcas/${enc(slug)}/productos`); } catch (e) { return; }
+  const box = $('#bProducts'); if (!box || B.slug !== slug) return; box.innerHTML = '';
+  box.append(el('h2', {}, `Productos (${r.count})`));
+  if (!r.count) { box.append(el('p', {class: 'hint'}, 'No encontré catálogo: el sitio no es Shopify o no publica su lista de productos.')); return; }
+  box.append(el('p', {class: 'hint'}, `Precios tal como los muestra la tienda.` + (r.count > r.items.length ? ` Se muestran ${r.items.length} de ${r.count}.` : '')));
+  const grid = el('div', {class: 'pgrid'});
+  for (const it of r.items) {
+    const href = safeHref(it.url), img = safeHref(it.image);
+    const price = it.price ? `${it.price}${it.currency ? ' ' + it.currency : ''}` : 'sin precio';
+    const pp = el('span', {class: 'pp'}, price); if (it.compare_at_price) pp.append(' ', el('s', {}, it.compare_at_price));
+    const kids = [img ? el('img', {src: img, alt: it.title, loading: 'lazy', referrerpolicy: 'no-referrer'}) : el('div', {class: 'noimg'}), el('span', {class: 'pt'}, it.title), pp];
+    grid.append(href ? el('a', {class: 'pc', href, target: '_blank', rel: 'noopener noreferrer'}, ...kids) : el('div', {class: 'pc'}, ...kids));
+  }
+  box.append(grid);
+}
+
+addEventListener('beforeunload', e => { if (B.dirty.size) { e.preventDefault(); e.returnValue = ''; } });
+if (location.hash.startsWith('#marcas')) setView(true, false);
+
+boot().catch(e => toast('No pude cargar la app: ' + e.message, 8000));
+</script>
+</body>
+</html>
