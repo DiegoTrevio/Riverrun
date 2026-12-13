@@ -215,7 +215,11 @@ export async function viewAccounts(root) {
             h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: !!a.copilot_enabled, 'aria-label': `Copiloto para ${a.name}`, onchange: async (e) => {
               if (!(await run(() => api('PUT', `/api/accounts/${a.id}`, { copilot_enabled: e.target.checked }), e.target.checked ? 'Copiloto encendido' : 'Copiloto apagado'))) { e.target.checked = !e.target.checked; return; }
               render();
-            } }), 'Copiloto')),
+            } }), 'Copiloto'),
+            // Módulos contratados: Atención (el chatbot) y Vendedor (el vendedor automatizado), cada uno por separado.
+            moduleToggle(a, 'support_enabled', 'Atención (chatbot)'),
+            moduleToggle(a, 'sales_enabled', 'Vendedor'),
+            !a.support_enabled && !a.sales_enabled ? h('div', { class: 'small error' }, 'Sin módulos: el asistente no contesta') : null),
           h('td', {}, a.whatsapp_state ? h('span', { class: `badge ${a.whatsapp_state === 'open' ? 'green' : 'orange'}` }, { open: 'conectado', close: 'desconectado', connecting: 'conectando' }[a.whatsapp_state] || a.whatsapp_state) : h('span', { class: 'muted small' }, '—')),
           h('td', { class: 'num' }, `${a.conversations_month} / ${a.conversations}`),
           h('td', { class: 'num' }, usd(a.ai_cost_month)),
@@ -474,4 +478,17 @@ export function statusBadge(a) {
     return h('span', { class: `badge ${days !== null && days <= 3 ? 'orange' : ''}` }, days === null ? 'prueba' : `prueba · ${Math.max(0, days)} d`);
   }
   return h('span', { class: 'badge green' }, a.plan ? `activa · ${a.plan}` : 'activa');
+}
+
+/** Interruptor de un módulo contratado de la cuenta (Atención o Vendedor). */
+function moduleToggle(a, key, label) {
+  return h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: !!a[key], 'aria-label': `${label} para ${a.name}`, onchange: async (e) => {
+    const on = e.target.checked;
+    const other = key === 'support_enabled' ? a.sales_enabled : a.support_enabled;
+    // Apagar el último módulo deja al negocio sin respuestas automáticas: se confirma antes.
+    if (!on && !other && !(await confirmAction(`¿Apagar ${label} en ${a.name}? Sin ningún módulo el asistente deja de contestar a sus clientes.`))) { e.target.checked = true; return; }
+    const done = key === 'support_enabled' ? (on ? 'Atención encendida' : 'Atención apagada') : (on ? 'Vendedor encendido' : 'Vendedor apagado');
+    if (!(await run(() => api('PUT', `/api/accounts/${a.id}`, { [key]: on }), done))) { e.target.checked = !on; return; }
+    render();
+  } }), label);
 }

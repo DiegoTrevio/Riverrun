@@ -152,7 +152,8 @@ async function executeAgentTests(runId:string,bot:Chatbot,draft:AgentDraft,cases
                 images:transport.outputs.flatMap(x=>x.image?[x.image.code]:[]),data:{...fresh?.data,name:fresh?.name},booked};
               const failures=turn.expect?checkAgentExpectations(turn.expect,actual):[];
               // Errors and fallback replies cannot certify a working prompt, even if their text matches.
-              if(['error','busy','restart','inactive','nothing'].includes(result.status)||result.fallbackUsed) failures.push('El motor no completó una respuesta válida. Revisa el proveedor y las instrucciones.');
+              if(result.status==='other_module') failures.push('Este negocio no tiene contratado el módulo Atención: el asistente no contesta.');
+              else if(['error','busy','restart','inactive','nothing'].includes(result.status)||result.fallbackUsed) failures.push('El motor no completó una respuesta válida. Revisa el proveedor y las instrucciones.');
               turnResults.push({turn:index+1,actual,failures});
             }
           } finally { await engine.settleBackground(); }

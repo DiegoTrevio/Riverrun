@@ -390,6 +390,8 @@ export interface Conversation {
   channel_id: string;
   /** Chatbot que atiende (el asignado al canal); null si el canal no tiene chatbot. */
   chatbot_id: string | null;
+  /** Módulo que atiende la conversación (migración 136): Atención o Vendedor, uno a la vez. */
+  owner_module?: 'support' | 'sales';
   contact_id: string;
   status: ConversationStatus;
   status_changed_at: Date;
@@ -472,6 +474,9 @@ export interface Account {
   keep_data: boolean;
   /** El superadmin encendió el Copiloto para esta cuenta. */
   copilot_enabled: boolean;
+  /** Módulos contratados (migración 136): Atención (el chatbot) y Vendedor (el vendedor automatizado). */
+  support_enabled: boolean;
+  sales_enabled: boolean;
   created_at: Date;
 }
 

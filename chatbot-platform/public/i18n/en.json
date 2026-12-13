@@ -6696,5 +6696,18 @@
  "Descargar {0}": "Download {0}",
  "Primero crea un video en el estudio: este trabajo parte de un video de la galería.": "First create a video in the studio: this job starts from a gallery video.",
  "Elige un video de la galería (o usa su botón «Variaciones») y cambia el guion.": "Pick a gallery video (or use its “Variations” button) and change the script.",
- "El mismo video de la galería con la voz en otro idioma.": "The same gallery video with the voice in another language."
+ "El mismo video de la galería con la voz en otro idioma.": "The same gallery video with the voice in another language.",
+ "Vendedor": "Sales agent",
+ "Sin módulos: el asistente no contesta": "No modules: the assistant does not reply",
+ "Atención encendida": "Support turned on",
+ "Atención apagada": "Support turned off",
+ "Vendedor encendido": "Sales agent turned on",
+ "Vendedor apagado": "Sales agent turned off",
+ "Este negocio no tiene contratado el módulo {0}": "This business has not subscribed to the {0} module",
+ "Atención (chatbot)": "Support (chatbot)",
+ "¿Apagar {0} en {1}? Sin ningún módulo el asistente deja de contestar a sus clientes.": "Turn off {0} for {1}? With no module on, the assistant stops answering its customers.",
+ "Módulo desconocido": "Unknown module",
+ "Tipo de mensaje entre módulos desconocido": "Unknown message type between modules",
+ "El mensaje entre módulos no es válido": "The message between modules is not valid",
+ "El mensaje entre módulos es demasiado grande": "The message between modules is too large"
 }

@@ -165,6 +165,8 @@ export async function applyRetention(now = new Date()): Promise<{ accounts: numb
       await query(`DELETE FROM social_posts p WHERE p.account_id = $1 AND p.updated_at < $2 AND NOT EXISTS (SELECT 1 FROM social_comments c WHERE c.post_id = p.id)`, [a.id, cutoff]);
       // El resumen y los datos de la conversación también contienen lo que dijo el cliente: se limpian junto con los mensajes.
       await query(`UPDATE conversations SET summary = '', report_summary = '', data = '{}'::jsonb WHERE account_id = $1 AND last_message_at < $2 AND (summary <> '' OR report_summary <> '' OR data <> '{}'::jsonb)`, [a.id, cutoff]);
+      // Mensajes entre módulos (Atención y Vendedor): pueden llevar lo que dijo el cliente; duran lo mismo que sus mensajes.
+      await query(`DELETE FROM module_messages WHERE account_id = $1 AND created_at < $2`, [a.id, cutoff]);
       // El Copiloto lee mensajes de clientes: sus conversaciones no duran más que los mensajes de la cuenta.
       if (days < config.copilot.retentionDays) await pruneThreads(now, a.id, days);
     }
