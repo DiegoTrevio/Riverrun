@@ -16,9 +16,10 @@ commercial (`comercial` = its quality). The result is a new studio video ("v-…
 extended, varied or translated again.
 
 Review (`review_videos`): every studio video is checked for free (readable, not black, not frozen, has sound when it
-should) and, with ANTHROPIC_API_KEY, against the product photos. A video that fails is corrected once with
-video-edit when the job's budget allows it (config/video_studio.yaml → revision); otherwise it is delivered with its
-problems listed so the business can ask for «Corregir».
+should) and, with ANTHROPIC_API_KEY, against the product photos. A video that fails is corrected once when the job's
+budget allows it (config/video_studio.yaml → revision): a technical failure is made again (one more take, cheaper than
+editing and the only fix for an unreadable file); a content problem uses video-edit, which keeps what came out well.
+All corrections are sent at once. Otherwise the video is delivered with its problems listed for «Corregir».
 """
 
 from __future__ import annotations
@@ -337,40 +338,63 @@ def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tup
     return (review.get("problems") or ["no se parece lo suficiente al producto"]), review.get("fix_hint") or ""
 
 
-def fix_cost(project, spec: dict) -> float:
-    """What one automatic correction of a studio video of this spec may cost (0 = off or not configured)."""
-    from .video_studio import studio_settings
-
-    rev = studio_settings().get("revision") or {}
-    if not rev.get("activa", True) or not rev.get("auto_corregir", True):
-        return 0.0
+def _edit_cost(project, spec: dict) -> float:
     model = tools_settings(project).get("corregir")
     if not isinstance(model, dict) or spec.get("resolucion") not in (model.get("resolutions") or []):
         return 0.0
     return round(price(model, spec["resolucion"]) * int(spec["duracion"]), 4)
 
 
-def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int], spec: dict, client) -> dict:
-    """{n: {"ok": bool, "problemas": [...], "corregido": bool}} for the videos just made (see module doc)."""
+def fix_cost(project, spec: dict) -> float:
+    """The most one automatic correction of a studio video of this spec may cost (0 = off).
+
+    A technical failure (black, frozen, no sound, unreadable) is fixed by making the same video again, which costs one
+    take and is cheaper than video-edit; a content problem Claude finds (product deformed) uses video-edit, which keeps
+    what came out well. The worst case is the dearer of the two.
+    """
+    from .video_studio import studio_settings, take_cost
+
+    rev = studio_settings().get("revision") or {}
+    if not rev.get("activa", True) or not rev.get("auto_corregir", True):
+        return 0.0
+    return max(take_cost(project, spec), _edit_cost(project, spec))
+
+
+def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int], spec: dict, client,
+                  retake: tuple[dict, dict] | None = None) -> dict:
+    """{n: {"ok": bool, "problemas": [...], "corregido": bool}} for the videos just made (see module doc).
+
+    `retake` = (model, payload) the videos were made with. All corrections are sent first and collected after, so a
+    job with several videos waits for Higgsfield once, not once per video.
+    """
     from .video_studio import studio_settings
 
     cfg_rev = studio_settings().get("revision") or {}
     if not cfg_rev.get("activa", True):
         return {}
-    out = {}
     expect_sound = spec.get("voz") != "sin_voz"
+    found: dict[int, tuple[list[str], str, str]] = {}
     for n in done:
         path = run_dir / f"{n}.mp4"
-        problems = technical_problems(path, expect_sound, cfg_rev)
-        hint = ""
+        problems, hint, how = technical_problems(path, expect_sound, cfg_rev), "", "repetir"
         if not problems:
             problems, hint = _claude_problems(project, path, spec, cfg_rev, ctx.log)
-        fixed = False
+            how = "editar"
         if problems:
             ctx.log(f"  ⚠ video {n}: {'; '.join(problems)}")
-            fixed = _auto_fix(ctx, project, state, sid, run_dir, n, spec, problems, hint, client)
-            if fixed:
-                problems = technical_problems(path, expect_sound, cfg_rev)
+            found[n] = (problems, hint, how)
+    fid = f"{sid}-revision"
+    if found and cfg_rev.get("auto_corregir", True):
+        for n, (problems, hint, how) in found.items():
+            _submit_fix(ctx, project, state, fid, run_dir, n, spec, problems, hint, how, retake, client)
+    out = {}
+    for n in done:
+        if n not in found:
+            continue
+        problems = found[n][0]
+        fixed = _collect_fix(ctx, state, fid, run_dir, n, client)
+        if fixed:
+            problems = technical_problems(run_dir / f"{n}.mp4", expect_sound, cfg_rev)
         out[n] = {"ok": not problems, "problemas": problems, "corregido": fixed}
     return out
 
@@ -389,38 +413,63 @@ def _fix_payload(project, model: dict, spec: dict, source_url: str, refs: list[s
     return payload
 
 
-def _auto_fix(ctx, project, state, sid, run_dir, n, spec, problems, hint, client) -> bool:
-    """One correction with video-edit, resumable and charged once. The original is kept as <n>-original.mp4."""
-    from .higgsfield import GenerationFailed, HiggsfieldError, extract_output_urls
+def _fix_request(project, state, run_dir, n, spec, problems, hint, how, retake, client):
+    """(path, payload, cost, label) of the correction, or None when there is no way to make it."""
     from .pipeline import _upload_cached, upload_references
+    from .video_studio import take_cost
+
+    edit = tool(project, "corregir")
+    if how == "editar" and _edit_cost(project, spec):
+        refs, _ = upload_references(project, client, state, lambda *_: None)
+        ask = clean_instruction(hint) or ("fix these problems: " + "; ".join(problems))
+        payload = _fix_payload(project, edit, spec, _upload_cached(client, state, run_dir / f"{n}.mp4"), refs, ask)
+        return edit["path"], payload, _edit_cost(project, spec), "Seedance video-edit"
+    if retake:                                    # technical failure: the same request again is cheaper and cleaner
+        model, payload = retake
+        return model["path"], payload, take_cost(project, spec), "otra toma"
+    return None
+
+
+def _submit_fix(ctx, project, state, fid, run_dir, n, spec, problems, hint, how, retake, client) -> None:
+    """Send one correction, resumable and charged once."""
+    t = state.take(fid, n) or {}
+    if t.get("request_id"):
+        if not t.get("charged"):
+            state.charge(fid, n, float(t.get("cost") or 0), "corrección automática")
+            state.set_take(fid, n, charged=True)
+        return
+    if t.get("status") in ("skipped", "failed", "completed"):
+        return
+    req = _fix_request(project, state, run_dir, n, spec, problems, hint, how, retake, client)
+    if not req:
+        return
+    path, payload, cost, label = req
+    if cost > ctx.budget_left() + 1e-9:
+        ctx.log(f"  ⓘ no alcanza el tope de gasto para corregir el video {n} solo: se puede pedir «Corregir» después")
+        state.set_take(fid, n, status="skipped")
+        return
+    idem = hashlib.sha256(json.dumps([fid, n, payload], sort_keys=True).encode()).hexdigest()[:40]
+    ctx.log(f"▶ Corrigiendo el video {n} ({label}) …")
+    sub = client.submit(path, payload, idempotency_key=idem)
+    state.set_take(fid, n, request_id=sub.request_id, status="submitted", cost=cost, charged=False)
+    state.charge(fid, n, cost, "corrección automática")
+    state.set_take(fid, n, charged=True)
+
+
+def _collect_fix(ctx, state, fid, run_dir, n, client) -> bool:
+    """Wait for a correction that was sent; the original is kept as <n>-original.mp4."""
+    from .higgsfield import GenerationFailed, HiggsfieldError, extract_output_urls
     from .video_studio import _download
 
-    cost = fix_cost(project, spec)
-    if not cost:
-        return False
-    model = tool(project, "corregir")
-    fid = f"{sid}-revision"
     t = state.take(fid, n) or {}
     if t.get("status") == "completed":
         return True
-    if not t.get("request_id"):
-        if cost > ctx.budget_left() + 1e-9:
-            ctx.log("  ⓘ no alcanza el tope de gasto para corregirlo solo: se puede pedir «Corregir» después")
-            return False
-        refs, _ = upload_references(project, client, state, ctx.log)
-        ask = clean_instruction(hint) or ("fix these problems: " + "; ".join(problems))
-        payload = _fix_payload(project, model, spec, _upload_cached(client, state, run_dir / f"{n}.mp4"), refs, ask)
-        idem = hashlib.sha256(json.dumps([fid, n, payload], sort_keys=True).encode()).hexdigest()[:40]
-        ctx.log(f"▶ Corrigiendo el video {n} (Seedance video-edit) …")
-        sub = client.submit(model["path"], payload, idempotency_key=idem)
-        t = state.set_take(fid, n, request_id=sub.request_id, status="submitted", charged=False)
-    if not t.get("charged"):
-        state.charge(fid, n, cost, "corrección automática")
-        t = state.set_take(fid, n, charged=True)
+    if not t.get("request_id") or t.get("status") != "submitted":
+        return False
     try:
         urls = extract_output_urls(client.wait(t["request_id"], on_status=lambda _: ctx.check_cancel()))
     except (GenerationFailed, HiggsfieldError, OSError) as exc:
-        ctx.log(f"  ⚠ la corrección no salió ({type(exc).__name__}); se entrega el video original")
+        ctx.log(f"  ⚠ la corrección del video {n} no salió ({type(exc).__name__}); se entrega el original")
         state.set_take(fid, n, status="failed")
         return False
     if not urls:

@@ -658,7 +658,7 @@ def run_videos(ctx, project, kind: str) -> list[dict]:
         raise ServiceError("motor_error", "Ningún video quedó listo; intenta de nuevo")
     from .video_tools import review_videos
 
-    review = review_videos(ctx, project, state, sid, run_dir, done, spec, client)
+    review = review_videos(ctx, project, state, sid, run_dir, done, spec, client, retake=(model, payload))
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-{n}" for n in done]})
     outs = []
     for n in done:
