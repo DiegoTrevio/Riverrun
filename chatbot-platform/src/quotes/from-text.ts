@@ -193,7 +193,10 @@ export function validateDraft(draft: QuoteDraft): string[] {
 
 /** Los precios del borrador como si ya estuvieran guardados (para cotizar los ejemplos sin guardar nada). */
 export function draftItems(draft: QuoteDraft): PriceItem[] {
-  return draft.price_items.map((p, i) => ({ ...p, id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, account_id: '' }));
+  return draft.price_items.map((p, i) => ({
+    status: 'available', location: '', listing_url: '', status_changed_at: null, photos: [],
+    ...p, id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, account_id: '',
+  }));
 }
 
 /** Una cotización de ejemplo, lista para mostrar. */
