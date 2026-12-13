@@ -21,6 +21,13 @@ GUION = {"titulo": "Prueba", "angulo": "Demostración",
          "cierre": "Escríbenos y pide el tuyo"}
 
 
+@pytest.fixture(autouse=True)
+def real_videos(request, tiny_mp4):
+    """Higgsfield answers with a real (tiny) mp4, so the free review of each video passes like in production."""
+    if "env" in request.fixturenames:
+        request.getfixturevalue("env").fake.video_bytes = tiny_mp4
+
+
 class FakeClaude:
     """Answers every messages.create with the next canned JSON (as a text block)."""
 

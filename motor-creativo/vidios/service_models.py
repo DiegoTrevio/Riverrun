@@ -10,13 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 IMAGE_STUDIO_KINDS = ("ideas", "variaciones", "clonar", "traducir", "editar")   # estudio de imagen (studio.py)
 VIDEO_STUDIO_KINDS = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
-                      "video_traducir")      # estudio de video: opciones en video_studio_models.py
-KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial", *IMAGE_STUDIO_KINDS,
+                      "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover")      # estudio de video: opciones en video_studio_models.py
+KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "conceptos", "comercial",
+         *IMAGE_STUDIO_KINDS,
          *VIDEO_STUDIO_KINDS)
-Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "comercial",
+Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "conceptos", "comercial",
                "ideas", "variaciones", "clonar", "traducir", "editar",
                "video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
-               "video_traducir"]
+               "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover"]
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")          # template / shot / image ids of the engine
 IDEM_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -155,6 +156,29 @@ class RecorteOpts(Strict):
     forzar: bool = False
 
 
+CONTROL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+
+
+class CineOpts(Strict):
+    """Direction controls of Cinema Studio 4.0 (the values allowed are in settings.yaml → models.cinema-studio-4)."""
+    camara: Optional[str] = Field(default=None, max_length=60)
+    lente: Optional[str] = Field(default=None, max_length=60)
+    camara_tipo: Optional[str] = Field(default=None, max_length=60)
+    apertura: Optional[str] = Field(default=None, max_length=60)
+    luz: Optional[str] = Field(default=None, max_length=60)
+    ritmo: Optional[str] = Field(default=None, max_length=60)
+    epoca: Optional[str] = Field(default=None, max_length=60)
+    genero: Optional[str] = Field(default=None, max_length=60)
+    paleta: Optional[str] = Field(default=None, max_length=60)
+
+    @field_validator("*")
+    @classmethod
+    def _slug(cls, v):
+        if v is not None and not CONTROL_RE.fullmatch(v):
+            raise ValueError("control de cine no válido")
+        return v
+
+
 class WithBrief(Strict):
     """A job may bring its own brief: it replaces the product's brief for that run only (empty = the product's)."""
     brief: Optional[str] = Field(default=None, max_length=BRIEF_MAX)
@@ -191,6 +215,14 @@ class AnunciosOpts(WithBrief):
         return _ids(v, "plataforma")
 
 
+class ConceptosOpts(WithBrief):
+    """Ad concepts drawn by Higgsfield Ads Studio (ads_studio.py)."""
+    cantidad: int = Field(default=4, ge=1, le=8)
+    formato: Literal["1:1", "4:5", "9:16", "16:9"] = "1:1"
+    con_texto: bool = False          # True: only the product's own title and button, never prices
+    idioma: Literal["es", "en", "pt", "fr"] = "es"
+
+
 class VideoAnuncioOpts(Strict):
     objetivo: Optional[str] = Field(default=None, max_length=30)
     duracion: Optional[float] = None
@@ -198,6 +230,7 @@ class VideoAnuncioOpts(Strict):
 
 class ComercialOpts(WithBrief):
     calidad: str = Field(default="borrador", max_length=20)
+    cine: Optional[CineOpts] = None      # solo con calidad cine: cámara, lente, luz, paleta… de Cinema Studio 4.0
     tomas: Optional[list[str]] = Field(default=None, max_length=20)
 
     @field_validator("tomas")
@@ -254,7 +287,8 @@ class EditarOpts(Strict):
 
 
 OPTIONS = {"marca": MarcaOpts, "recorte": RecorteOpts, "imagenes": ImagenesOpts, "disenos": DisenosOpts,
-           "anuncios": AnunciosOpts, "video_anuncio": VideoAnuncioOpts, "comercial": ComercialOpts,
+           "anuncios": AnunciosOpts, "video_anuncio": VideoAnuncioOpts, "conceptos": ConceptosOpts,
+           "comercial": ComercialOpts,
            "ideas": IdeasOpts, "variaciones": VariacionesOpts, "clonar": ClonarOpts, "traducir": TraducirOpts,
            "editar": EditarOpts}
 

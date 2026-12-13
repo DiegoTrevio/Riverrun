@@ -13,7 +13,8 @@ import { config } from '../config.js';
 
 export const CREATIVE_KINDS = ['marca', 'recorte', 'imagenes', 'disenos', 'anuncios', 'video_anuncio', 'comercial',
   'ideas', 'variaciones', 'clonar', 'traducir', 'editar',
-  'video_ideas', 'video_guion', 'video_presentador', 'video_clonar', 'video_variaciones', 'video_traducir'] as const;
+  'video_ideas', 'video_guion', 'video_presentador', 'video_clonar', 'video_variaciones', 'video_traducir',
+  'video_corregir', 'video_alargar', 'video_cambiar_producto', 'video_mover', 'conceptos'] as const;
 export type CreativeKind = (typeof CREATIVE_KINDS)[number];
 export const MOTOR_CODES = ['auth', 'invalid', 'not_found', 'busy', 'blocked_cutout', 'budget_exceeded', 'higgsfield_auth', 'higgsfield_balance', 'motor_error'] as const;
 export type MotorCode = (typeof MOTOR_CODES)[number] | 'motor_unreachable' | 'motor_not_configured' | 'motor_bad_response';

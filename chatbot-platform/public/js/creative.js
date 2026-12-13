@@ -1,0 +1,370 @@
+import { api, confirmAction, dialog, field, fill, fmtDate, h, poll, run, state, toast, LOCALE } from './core.js';
+import { icon } from './icons.js';
+import { render } from './main.js';
+import { withAcct } from './session.js';
+import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
+
+/**
+ * Contenido y Publicidad: fotos, diseños y videos de cada producto hechos con el motor creativo (Higgsfield). Los dos
+ * apartados comparten los productos; cada uno pide y ve solo sus trabajos. Todo trabajo se cotiza antes y se confirma
+ * con el peor caso, que es lo único que se aparta del tope de gasto.
+ */
+
+const SECTION = {
+  contenido: { api: '/api/creative', title: 'Contenido', intro: 'Fotos, diseños y videos de tus productos, hechos a la medida de lo que pidas.' },
+  publicidad: { api: '/api/advertising', title: 'Publicidad', intro: 'Anuncios listos para Meta, TikTok y Google, conceptos de anuncio y videos de anuncio.' },
+};
+const STATUS = { queued: ['', 'En la fila'], running: ['orange', 'Trabajando…'], done: ['green', 'Listo'], error: ['red', 'Con error'], canceled: ['', 'Cancelado'] };
+const usd = (n) => `USD ${Number(n || 0).toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const newKey = () => `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+export async function viewCreative(root, sectionKey, productId) {
+  const section = SECTION[sectionKey];
+  root.append(h('h1', {}, section.title));
+  if (!state.meta.creative_enabled) {
+    root.append(h('p', { class: 'banner warn' }, 'El servicio de fotos y videos no está activado en esta instalación. Pide al administrador de la plataforma que lo configure.'));
+    return;
+  }
+  const addon = await api('GET', withAcct('/api/creative/addon'));
+  if (!root.isConnected) return;
+  if (!addon.enabled) {
+    root.append(h('p', { class: 'banner warn' }, 'Este perfil todavía no tiene Contenido y Publicidad. Pide al administrador de la plataforma que lo active y le ponga un tope de gasto.'));
+    return;
+  }
+  root.append(h('p', { class: 'muted' }, section.intro, ' ', addon.monthly_usd != null ? `Este mes llevas ${usd(addon.used_usd)} de ${usd(addon.monthly_usd)}.` : `Este mes llevas ${usd(addon.used_usd)}.`));
+  if (productId) return productView(root, sectionKey, productId);
+  return productList(root, sectionKey);
+}
+
+/* ------------------------------ Productos ------------------------------ */
+
+async function productList(root, sectionKey) {
+  const list = await api('GET', withAcct('/api/creative/products'));
+  if (!root.isConnected) return;
+  const grid = h('div', { class: 'cr-products' }, list.map((p) => h('a', { class: 'card cr-product', href: `#/${sectionKey}/${p.id}` },
+    p.photos[0] ? h('img', { src: withAcct(p.photos[0].url), alt: '', loading: 'lazy' }) : h('span', { class: 'cr-noimg', 'aria-hidden': 'true' }, icon('image', 28)),
+    h('strong', {}, p.title), p.price ? h('span', { class: 'muted' }, p.price) : null,
+    h('span', { class: 'muted small' }, `${p.photos.length} ${p.photos.length === 1 ? 'foto' : 'fotos'}`))));
+  root.append(h('h2', {}, 'Tus productos'),
+    list.length ? grid : h('div', { class: 'card empty' }, h('p', {}, 'Agrega tu primer producto con sus fotos para empezar.')),
+    productForm(null, (p) => { location.hash = `#/${sectionKey}/${p.id}`; }));
+}
+
+/** Alta o edición de un producto. El precio se escribe tal cual se muestra: el motor nunca lo inventa. */
+function productForm(p, done) {
+  const v = { title: p?.title || '', price: p?.price || '', price_before: p?.price_before || '', description: p?.description || '', brief: p?.brief || '', copyTitle: p?.copy?.title || '', cta: p?.copy?.cta || '' };
+  const input = (key, attrs = {}) => h(attrs.rows ? 'textarea' : 'input', { name: key, value: v[key], ...attrs, oninput: (e) => { v[key] = e.target.value; } });
+  const save = () => run(async () => {
+    const body = { title: v.title, price: v.price, price_before: v.price_before, description: v.description, brief: v.brief, copy: { title: v.copyTitle, subtitle: p?.copy?.subtitle || '', cta: v.cta } };
+    const r = p ? await api('PUT', withAcct(`/api/creative/products/${p.id}`), body) : await api('POST', withAcct('/api/creative/products'), body);
+    if (r.sync_error) toast(r.sync_error, true);
+    done(r);
+  }, p ? 'Producto guardado' : 'Producto creado');
+  return h('section', { class: 'card stack', 'aria-labelledby': 'cr-product-form' },
+    h('h2', { id: 'cr-product-form' }, p ? 'Datos del producto' : 'Nuevo producto'),
+    field('Nombre', input('title', { required: true, maxlength: 200 })),
+    h('div', { class: 'grid' },
+      field('Precio, tal como lo muestras', input('price', { maxlength: 60, placeholder: '$899 MXN' }), 'Vacío = los diseños no llevan precio. Nunca se inventa uno.'),
+      field('Precio antes (opcional)', input('price_before', { maxlength: 60 }))),
+    field('Descripción', input('description', { rows: 3, maxlength: 5000 })),
+    h('div', { class: 'grid' },
+      field('Título para los diseños', input('copyTitle', { maxlength: 200 })),
+      field('Texto del botón', input('cta', { maxlength: 80, placeholder: 'Escríbenos por WhatsApp' }))),
+    field('Cómo quieres tus fotos y videos', input('brief', { rows: 3, maxlength: 1500, placeholder: 'Ej.: estilo cálido de cocina familiar, luz de mañana, gente real de 30 a 45 años' }),
+      'Se usa en todo lo que pidas de este producto, salvo que escribas otra cosa en un trabajo.'),
+    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: save }, p ? 'Guardar' : 'Crear producto')));
+}
+
+async function productView(root, sectionKey, productId) {
+  const section = SECTION[sectionKey];
+  const [p, jobs, assets] = await Promise.all([
+    api('GET', withAcct(`/api/creative/products/${productId}`)),
+    api('GET', withAcct(`${section.api}/jobs?product_id=${productId}`)),
+    api('GET', withAcct(`${section.api}/assets?product_id=${productId}`)),
+  ]);
+  if (!root.isConnected) return;
+  root.querySelector('h1').textContent = `${section.title} · ${p.title}`;
+  const other = sectionKey === 'contenido' ? 'publicidad' : 'contenido';
+  root.append(h('p', {}, h('a', { href: `#/${sectionKey}` }, '← Todos los productos'), ' · ', h('a', { href: `#/${other}/${p.id}` }, `Ver en ${SECTION[other].title}`)));
+  const form = jobForm(sectionKey, p, assets);
+  let jobsEl = jobsCard(sectionKey, jobs);
+  let galleryEl = galleryCard(sectionKey, assets, form);
+  root.append(photosCard(p), form.el, jobsEl, galleryEl, productForm(p, () => render()));
+  // Mientras algo trabaja se actualizan solo los trabajos y la galería: lo que la persona escribe en los formularios no se pierde.
+  let busy = jobs.some((j) => j.status === 'queued' || j.status === 'running');
+  poll(async () => {
+    if (!busy) return;
+    const [js, as] = await Promise.all([api('GET', withAcct(`${section.api}/jobs?product_id=${productId}`)), api('GET', withAcct(`${section.api}/assets?product_id=${productId}`))]);
+    if (!root.isConnected) return;
+    busy = js.some((j) => j.status === 'queued' || j.status === 'running');
+    form.setVideos(as);
+    const nextJobs = jobsCard(sectionKey, js);
+    const nextGallery = galleryCard(sectionKey, as, form);
+    jobsEl.replaceWith(nextJobs); galleryEl.replaceWith(nextGallery);
+    jobsEl = nextJobs; galleryEl = nextGallery;
+  }, 8000, root);
+}
+
+function photosCard(p) {
+  const upload = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,image/heic', multiple: true, class: 'sr-only', id: 'cr-photo-input',
+    onchange: (e) => run(async () => {
+      for (const file of e.target.files) {
+        const fd = new FormData(); fd.append('file', file);
+        const r = await api('POST', withAcct(`/api/creative/products/${p.id}/photos`), fd, true);
+        if (r.sync_error) toast(r.sync_error, true);
+      }
+      render();
+    }, 'Fotos subidas') });
+  const review = (approve) => run(async () => { await api('POST', withAcct(`/api/creative/products/${p.id}/cutout`), { approve }); render(); }, approve ? 'Recorte aprobado' : 'Recorte descartado');
+  const cutout = p.cutout_status && p.cutout_status !== 'none'
+    ? h('div', { class: 'row wrap', style: 'gap:8px;align-items:center' },
+      h('img', { src: withAcct(`/api/creative/products/${p.id}/cutout/file`), alt: 'Producto recortado sin fondo', class: 'cr-thumb' }),
+      p.cutout_approved ? h('span', { class: 'badge green' }, 'Recorte aprobado')
+        : h('span', { class: 'row', style: 'gap:6px' },
+          h('button', { class: 'small primary', onclick: () => review(true) }, 'Aprobar recorte'),
+          h('button', { class: 'small secondary', onclick: () => review(false) }, 'Descartar recorte')))
+    : h('p', { class: 'muted small' }, 'Sin recorte todavía: pídelo abajo con «Recortar el producto» para que los diseños y comerciales usen tu producto real.');
+  const remove = async (ph) => {
+    if (await confirmAction('¿Quitar esta foto del producto?', 'Quitar')) run(async () => { await api('DELETE', withAcct(`/api/creative/products/${p.id}/photos/${ph.id}`)); render(); }, 'Foto quitada');
+  };
+  return h('section', { class: 'card stack', 'aria-labelledby': 'cr-photos' },
+    h('h2', { id: 'cr-photos' }, 'Fotos del producto'),
+    h('p', { class: 'muted small' }, 'Sube fotos reales y nítidas desde varios ángulos. Son la referencia de todo lo que se genera.'),
+    h('div', { class: 'cr-photos' }, p.photos.map((ph, i) => h('figure', { class: 'cr-photo' },
+      h('img', { src: withAcct(ph.url), alt: `Foto ${i + 1} de ${p.title}`, loading: 'lazy' }),
+      h('button', { class: 'small secondary', 'aria-label': `Quitar la foto ${i + 1}`, onclick: () => remove(ph) }, icon('x', 14))))),
+    h('div', { class: 'row', style: 'position:relative' }, upload, h('label', { class: 'btn', for: 'cr-photo-input' }, '+ Subir fotos')),
+    cutout);
+}
+
+/* ------------------------------ Pedir un trabajo ------------------------------ */
+
+function jobForm(sectionKey, product, assets) {
+  const kinds = kindsOf(sectionKey);
+  const studioVideos = (list) => list.filter((a) => a.kind === 'video' && a.meta?.copy?.video_id).map((a) => [a.meta.copy.video_id, `${a.meta.copy.guion?.titulo || 'Video'} (${fmtDate(a.created_at)})`]);
+  const ctx = { product, videos: studioVideos(assets) };
+  const status = h('div', { role: 'status', 'aria-live': 'polite' });
+  const body = h('div', { class: 'stack' });
+  const groups = [...new Set(kinds.map((k) => KINDS[k].group))];
+  const select = h('select', { name: 'kind', onchange: () => draw(select.value) },
+    groups.map((g) => h('optgroup', { label: g }, kinds.filter((k) => KINDS[k].group === g).map((k) => h('option', { value: k }, KINDS[k].label)))));
+  let current = { kind: kinds[0], values: {} };
+
+  function draw(kind, preset = {}) {
+    current = { kind, values: { ...preset } };
+    select.value = kind;
+    fill(status);
+    fill(body, h('p', { class: 'muted small' }, KINDS[kind].help), ...KINDS[kind].fields.map((f) => control(f, current.values, ctx)));
+  }
+
+  async function quote() {
+    const input = { kind: current.kind, product_id: product.id, options: KINDS[current.kind].collect(current.values) };
+    return { input, e: await api('POST', withAcct(`${SECTION[sectionKey].api}/estimate`), input) };
+  }
+
+  const estimate = () => run(async () => { fill(status, estimateBox((await quote()).e)); });
+  const create = () => run(async () => {
+    const { input, e } = await quote();
+    fill(status, estimateBox(e));
+    if (e.blocked) return;
+    const ok = await dialog('Confirma el trabajo', h('div', { class: 'stack' },
+      h('p', {}, e.free ? 'Este trabajo no tiene costo.' : `Costo estimado: ${usd(e.usd)}. Lo máximo que puede costar, con reintentos y la corrección automática: ${usd(e.worst_usd)}.`),
+      h('p', { class: 'muted small' }, 'Se aparta el máximo de tu tope y al terminar se cobra solo lo que se gastó.')), 'Crear');
+    if (!ok) return;
+    await api('POST', withAcct(`${SECTION[sectionKey].api}/jobs`), { ...input, confirm_usd: e.worst_usd, idempotency_key: newKey() });
+    toast('Trabajo creado: aquí ves cuando esté listo');
+    render();
+  });
+
+  draw(current.kind);
+  const el = h('section', { class: 'card stack', id: 'cr-new-job', 'aria-labelledby': 'cr-new-job-title' },
+    h('h2', { id: 'cr-new-job-title' }, '¿Qué quieres crear?'),
+    field('Tipo de trabajo', select), body,
+    h('div', { class: 'row wrap', style: 'gap:8px' }, h('button', { class: 'secondary', onclick: estimate }, 'Calcular costo'), h('button', { class: 'primary', onclick: create }, 'Crear')),
+    status);
+  return {
+    el,
+    /** Videos del estudio para elegir (cambian cuando termina un trabajo); el formulario abierto no se toca. */
+    setVideos(list) { ctx.videos = studioVideos(list); },
+    /** Abre el formulario con un trabajo y valores ya puestos (botones de la galería). */
+    open(kind, preset) {
+      if (!kinds.includes(kind)) return;
+      draw(kind, preset);
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      select.focus({ preventScroll: true });
+    },
+  };
+}
+
+function estimateBox(e) {
+  if (e.blocked) return h('div', { class: 'banner danger', role: 'alert' }, h('p', {}, h('strong', {}, 'No se puede crear así: '), e.blocked.message || 'revisa los datos.'));
+  return h('div', { class: 'banner' },
+    h('p', {}, e.free ? 'Sin costo.' : `Costo estimado ${usd(e.usd)} · máximo ${usd(e.worst_usd)}`),
+    e.items?.length ? h('ul', { class: 'small' }, e.items.map((i) => h('li', {}, `${i.what}: ${usd(i.usd)}`))) : null);
+}
+
+/** Un control del formulario según su tipo; escribe en `values[f.key]`. */
+function control(f, values, ctx) {
+  if (values[f.key] === undefined && f.default !== undefined) values[f.key] = structuredClone(f.default);
+  const set = (v) => { values[f.key] = v; };
+  switch (f.type) {
+    case 'select':
+      return field(f.label, h('select', { name: f.key, onchange: (e) => set(e.target.value) }, f.options.map(([v, l]) => h('option', { value: v, selected: values[f.key] === v }, l))), f.help);
+    case 'number':
+      return field(f.label, h('input', { type: 'number', name: f.key, min: f.min, max: f.max, value: values[f.key] ?? '', oninput: (e) => set(e.target.value === '' ? undefined : Number(e.target.value)) }), f.help);
+    case 'text':
+      return field(f.label, h('input', { name: f.key, maxlength: f.max, value: values[f.key] ?? '', placeholder: f.placeholder || '', oninput: (e) => set(e.target.value) }), f.help);
+    case 'area':
+      return field(f.label, h('textarea', { name: f.key, rows: 3, maxlength: f.max, value: values[f.key] ?? '', placeholder: f.placeholder || '', oninput: (e) => set(e.target.value) }), f.help);
+    case 'check':
+      return h('label', { class: 'check' }, h('input', { type: 'checkbox', name: f.key, checked: !!values[f.key], onchange: (e) => set(e.target.checked) }), f.label);
+    case 'multi':
+      return field(f.label, h('div', { class: 'row wrap', style: 'gap:12px' }, f.options.map(([v, l]) => h('label', { class: 'check' },
+        h('input', { type: 'checkbox', name: f.key, value: v, checked: (values[f.key] || []).includes(v), onchange: (e) => set(e.target.checked ? [...(values[f.key] || []), v] : (values[f.key] || []).filter((x) => x !== v)) }), l))), f.help);
+    case 'upload':
+      return uploadControl(f, values, ctx);
+    case 'script':
+      return scriptControl(values, f.key);
+    case 'cine':
+      return cineControl(values, f.key);
+    case 'source':
+      return sourceControl(values, ctx);
+    case 'gallery':
+      if (!ctx.videos.length) return h('p', { class: 'banner warn small' }, 'Primero crea un video en el estudio: este trabajo parte de un video de la galería.');
+      if (!values.video) values.video = ctx.videos[0][0];
+      return field('Video de la galería', h('select', { name: 'video', onchange: (e) => set(e.target.value) }, ctx.videos.map(([v, l]) => h('option', { value: v, selected: values.video === v }, l))));
+    default:
+      return null;
+  }
+}
+
+function uploadControl(f, values, ctx) {
+  const note = h('span', { class: 'muted small', role: 'status' }, values[f.key] ? 'Archivo listo' : '');
+  const input = h('input', { type: 'file', accept: f.accept, name: f.key, onchange: (e) => run(async () => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const fd = new FormData(); fd.append('file', file);
+    const r = await api('POST', withAcct(`/api/creative/products/${ctx.product.id}/${f.endpoint}`), fd, true);
+    values[f.key] = r.name;
+    note.textContent = `Listo: ${file.name}`;
+  }) });
+  return field(f.label, h('div', { class: 'row wrap', style: 'gap:8px;align-items:center' }, input, note), f.help);
+}
+
+/** Guion de video: título, hasta 6 escenas (lo que se ve y lo que se dice) y cierre. */
+function scriptControl(values, key) {
+  values[key] ||= { titulo: '', escenas: [{ visual: '', voz: '' }, { visual: '', voz: '' }], cierre: '' };
+  const g = values[key];
+  const box = h('fieldset', { class: 'field cr-script' });
+  const draw = () => fill(box,
+    h('legend', {}, 'Guion'),
+    h('small', {}, 'Escribe lo que se ve y lo que se dice en cada escena. Sin precios ni porcentajes: esos los pone Riverrun con los datos del producto.'),
+    field('Título del guion', h('input', { value: g.titulo, maxlength: 80, oninput: (e) => { g.titulo = e.target.value; } })),
+    ...g.escenas.map((s, i) => h('div', { class: 'cr-scene' },
+      h('strong', {}, `Escena ${i + 1}`),
+      field(`Lo que se ve en la escena ${i + 1}`, h('input', { value: s.visual, maxlength: 300, oninput: (e) => { s.visual = e.target.value; } })),
+      field(`Lo que se dice en la escena ${i + 1}`, h('input', { value: s.voz, maxlength: 220, oninput: (e) => { s.voz = e.target.value; } })),
+      g.escenas.length > 1 ? h('button', { class: 'small secondary', onclick: () => { g.escenas.splice(i, 1); draw(); } }, `Quitar escena ${i + 1}`) : null)),
+    g.escenas.length < 6 ? h('button', { class: 'small secondary', onclick: () => { g.escenas.push({ visual: '', voz: '' }); draw(); } }, '+ Agregar escena') : null,
+    field('Cierre', h('input', { value: g.cierre, maxlength: 160, oninput: (e) => { g.cierre = e.target.value; } })));
+  draw();
+  return box;
+}
+
+/** Controles de Cinema Studio: cada uno es opcional («Que lo elija la IA»). */
+function cineControl(values, key) {
+  values[key] ||= {};
+  const c = values[key];
+  return h('fieldset', { class: 'field' },
+    h('legend', {}, 'Modo cine'),
+    h('small', {}, 'Elige cómo se mueve la cámara, el lente, la luz y los colores. Lo que dejes en «Que lo elija la IA» se decide solo.'),
+    h('div', { class: 'grid' }, Object.entries(CINE_CONTROLS).map(([name, def]) => field(def.label,
+      h('select', { name: `cine-${name}`, onchange: (e) => { if (e.target.value) c[name] = e.target.value; else delete c[name]; } },
+        h('option', { value: '' }, 'Que lo elija la IA'),
+        def.values.map(([v, l]) => h('option', { value: v, selected: c[name] === v }, l)))))));
+}
+
+/** El video sobre el que se trabaja: uno de la galería, uno que sube el negocio o el comercial. */
+function sourceControl(values, ctx) {
+  values.fuente ||= ctx.videos.length ? 'video' : 'referencia';
+  const box = h('div', { class: 'stack' });
+  const draw = () => {
+    const kind = values.fuente;
+    if (kind === 'video' && !values.video && ctx.videos[0]) values.video = ctx.videos[0][0];
+    if (kind === 'comercial' && !values.comercial) values.comercial = 'final';
+    const pick = kind === 'video'
+      ? (ctx.videos.length ? field('Video de la galería', h('select', { name: 'video', onchange: (e) => { values.video = e.target.value; } }, ctx.videos.map(([v, l]) => h('option', { value: v, selected: values.video === v }, l))))
+        : h('p', { class: 'muted small' }, 'Todavía no hay videos del estudio de este producto.'))
+      : kind === 'comercial'
+        ? field('Calidad del comercial', h('select', { name: 'comercial', onchange: (e) => { values.comercial = e.target.value; } }, QUALITIES.map(([v, l]) => h('option', { value: v, selected: values.comercial === v }, l))))
+        : uploadControl({ key: 'referencia', label: 'Sube el video (MP4, MOV o WebM, de 4 a 30 segundos)', accept: 'video/mp4,video/quicktime,video/webm', endpoint: 'reference-videos' }, values, ctx);
+    fill(box, field('¿Sobre qué video?', h('div', { class: 'row wrap', style: 'gap:12px' }, [['video', 'Uno de la galería'], ['referencia', 'Uno que subo'], ['comercial', 'El comercial del producto']].map(([v, l]) =>
+      h('label', { class: 'check' }, h('input', { type: 'radio', name: 'fuente', value: v, checked: kind === v, onchange: () => { values.fuente = v; draw(); } }), l)))), pick);
+  };
+  draw();
+  return box;
+}
+
+/* ------------------------------ Trabajos y galería ------------------------------ */
+
+function jobsCard(sectionKey, jobs) {
+  if (!jobs.length) return h('section', { class: 'card', 'aria-labelledby': 'cr-jobs' }, h('h2', { id: 'cr-jobs' }, 'Trabajos'), h('p', { class: 'muted' }, 'Aún no pides nada para este producto.'));
+  const cancel = async (j) => {
+    if (await confirmAction('¿Cancelar este trabajo? Se cobra solo lo que ya se gastó.', 'Cancelar trabajo')) run(async () => { await api('POST', withAcct(`${SECTION[sectionKey].api}/jobs/${j.id}/cancel`)); render(); }, 'Trabajo cancelado');
+  };
+  return h('section', { class: 'card stack', 'aria-labelledby': 'cr-jobs' }, h('h2', { id: 'cr-jobs' }, 'Trabajos'),
+    h('ul', { class: 'cr-jobs' }, jobs.slice(0, 20).map((j) => {
+      const [color, label] = STATUS[j.status] || ['', j.status];
+      const name = KINDS[j.kind]?.label || j.kind;
+      const active = j.status === 'queued' || j.status === 'running';
+      return h('li', {},
+        h('div', { class: 'row between wrap', style: 'gap:8px' }, h('strong', {}, name), h('span', { class: `badge ${color}` }, label)),
+        h('span', { class: 'muted small' }, `${fmtDate(j.created_at)} · ${j.charged_usd != null ? `cobrado ${usd(j.charged_usd)}` : `máximo ${usd(j.worst_usd)}`}`),
+        active ? h('progress', { max: 1, value: j.progress || 0, 'aria-label': `Avance de ${name}` }) : null,
+        j.error ? h('p', { class: 'small', role: 'note' }, j.error.message) : null,
+        active ? h('button', { class: 'small secondary', onclick: () => cancel(j) }, `Cancelar ${name}`) : null);
+    })));
+}
+
+function galleryCard(sectionKey, assets, form) {
+  const media = assets.filter((a) => a.kind === 'image' || a.kind === 'video');
+  const files = assets.filter((a) => !['image', 'video'].includes(a.kind));
+  const box = h('section', { class: 'card stack', 'aria-labelledby': 'cr-gallery' }, h('h2', { id: 'cr-gallery' }, 'Galería'));
+  if (!assets.length) { box.append(h('p', { class: 'muted' }, 'Lo que crees aparece aquí.')); return box; }
+  box.append(h('div', { class: 'cr-gallery' }, media.map((a) => piece(sectionKey, a, form))));
+  if (files.length) box.append(h('ul', {}, files.map((a) => h('li', {}, h('a', { href: withAcct(`${a.url}?download=1`) }, `Descargar ${a.format || a.kind} (${a.kind.toUpperCase()})`)))));
+  return box;
+}
+
+/** Acciones de un video del estudio: abren el formulario con ese video ya elegido. */
+function videoActions(copy, form) {
+  const src = { fuente: 'video', video: copy.video_id };
+  const problems = copy.revision?.problemas || [];
+  return [
+    ['Corregir', () => form.open('video_corregir', { ...src, instruccion: problems.length ? `Arregla esto: ${problems.join('; ')}`.slice(0, 500) : '' })],
+    ['Alargar', () => form.open('video_alargar', src)],
+    ['Cambiar producto', () => form.open('video_cambiar_producto', src)],
+    ['Copiar movimiento', () => form.open('video_mover', src)],
+    copy.guion ? ['Variaciones', () => form.open('video_variaciones', { video: copy.video_id, guion: structuredClone(copy.guion) })] : null,
+    copy.guion ? ['Traducir', () => form.open('video_traducir', { video: copy.video_id })] : null,
+  ].filter(Boolean);
+}
+
+function piece(sectionKey, a, form) {
+  const copy = a.meta?.copy || {};
+  const name = copy.guion?.titulo || copy.title || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
+  const rev = copy.revision;
+  const actions = sectionKey !== 'contenido' ? []
+    : a.kind === 'video' && copy.video_id ? videoActions(copy, form)
+      : a.kind === 'image' && a.format ? [['Editar con palabras', () => form.open('editar', { pieza: a.format })]] : [];
+  return h('figure', { class: 'cr-piece' },
+    a.kind === 'video'
+      ? h('video', { src: withAcct(a.url), controls: true, preload: 'metadata', playsinline: true, 'aria-label': name })
+      : h('img', { src: withAcct(a.url), alt: name, loading: 'lazy' }),
+    h('figcaption', { class: 'stack' },
+      h('span', { class: 'small' }, name, a.platform ? ` · ${a.platform}` : ''),
+      rev && !rev.ok ? h('p', { class: 'banner warn small', role: 'note' }, rev.corregido ? 'Se corrigió solo. Tenía: ' : 'Revisa: ', rev.problemas.join('; '), rev.corregido ? '.' : '. Usa «Corregir» para arreglarlo.') : null,
+      h('div', { class: 'row wrap', style: 'gap:6px' },
+        h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${name}` }, 'Descargar'),
+        actions.map(([l, fn]) => h('button', { class: 'small secondary', onclick: fn, 'aria-label': `${l}: ${name}` }, l)))));
+}

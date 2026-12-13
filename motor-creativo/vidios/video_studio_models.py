@@ -6,9 +6,9 @@ from __future__ import annotations
 import re
 from typing import Literal, Optional
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
-from .service_models import ID_RE, Strict, WithBrief
+from .service_models import ID_RE, CineOpts, Strict, WithBrief
 
 VIDEO_ID_RE = re.compile(r"^v-[0-9a-f]{8}-[1-9]$")
 REF_NAME_RE = re.compile(r"^[0-9a-f]{16}\.(mp4|mov|webm)$")
@@ -72,6 +72,7 @@ class VideoIdeasOpts(WithBrief):
 
 class _FromScript(WithBrief):
     guion: Guion
+    cine: Optional[CineOpts] = None      # with it the video is made with Cinema Studio 4.0 and these controls
     formato: Formato = "vertical"
     duracion: int = Field(default=15, ge=4, le=30)
     cantidad: int = Field(default=1, ge=1, le=4)
@@ -117,6 +118,7 @@ class VideoClonarOpts(_FromScript):
 class VideoVariacionesOpts(WithBrief):
     video: str = Field(max_length=20)
     guion: Guion
+    cine: Optional[CineOpts] = None
     formato: Optional[Formato] = None
     duracion: Optional[int] = Field(default=None, ge=4, le=30)
     cantidad: int = Field(default=1, ge=1, le=4)
@@ -139,6 +141,49 @@ class VideoTraducirOpts(Strict):
         return _match(v, VIDEO_ID_RE, "video")
 
 
+class _FromVideo(Strict):
+    """A video to work on: one made by the studio (video), an uploaded one (referencia) or a commercial (comercial)."""
+    video: Optional[str] = Field(default=None, max_length=20)
+    referencia: Optional[str] = Field(default=None, max_length=24)
+    comercial: Optional[Literal["borrador", "economico", "final", "realista", "cine"]] = None
+    resolucion: Optional[Resolucion] = None
+    instruccion: str = Field(default="", max_length=500)
+
+    @field_validator("video")
+    @classmethod
+    def _video(cls, v):
+        return _match(v, VIDEO_ID_RE, "video")
+
+    @field_validator("referencia")
+    @classmethod
+    def _ref(cls, v):
+        return _match(v, REF_NAME_RE, "referencia")
+
+    @model_validator(mode="after")
+    def _one_source(self):
+        if sum(1 for x in (self.video, self.referencia, self.comercial) if x) != 1:
+            raise ValueError("elige un solo video: video, referencia o comercial")
+        return self
+
+
+class VideoCorregirOpts(_FromVideo):
+    instruccion: str = Field(min_length=3, max_length=500)
+
+
+class VideoAlargarOpts(_FromVideo):
+    duracion: int = Field(default=5, ge=4, le=30)
+
+
+class VideoCambiarProductoOpts(_FromVideo):
+    pass
+
+
+class VideoMoverOpts(_FromVideo):
+    pass
+
+
 VIDEO_OPTIONS = {"video_ideas": VideoIdeasOpts, "video_guion": VideoGuionOpts, "video_presentador": VideoPresentadorOpts,
                  "video_clonar": VideoClonarOpts, "video_variaciones": VideoVariacionesOpts,
-                 "video_traducir": VideoTraducirOpts}
+                 "video_traducir": VideoTraducirOpts, "video_corregir": VideoCorregirOpts,
+                 "video_alargar": VideoAlargarOpts, "video_cambiar_producto": VideoCambiarProductoOpts,
+                 "video_mover": VideoMoverOpts}

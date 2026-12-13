@@ -305,7 +305,9 @@ def _est_video_ad(ws, project, opts, est: Estimate) -> None:
         est.blocked = {"code": "invalid", "message": "Todavía no hay tomas de video: genera el comercial primero"}
 
 
-def _comercial_projects(ws: Workspace, project, calidad: str) -> list:
+def _comercial_projects(ws: Workspace, project, calidad: str, cine=None) -> list:
+    from . import prompts
+
     st = service_settings()
     tiers = project.settings.get("tiers") or {}
     if calidad not in st["allowed_tiers"] or calidad not in tiers:
@@ -315,9 +317,18 @@ def _comercial_projects(ws: Workspace, project, calidad: str) -> list:
     names = cfg.variant_names(project.data) or [None]
     brief = project.data.get("brief")
     out = [ws.load(acc, project.dir.name, calidad, v) for v in names]
+    chosen = cine.model_dump() if cine is not None else {}
+    if any(chosen.values()) and not out[0].model.get("controls"):
+        raise ServiceError("invalid", "Los controles de cine (cámara, lente, luz…) son solo para la calidad cine")
     for p in out:                                   # the job's brief (if any) reaches every variant
         if brief:
             p.data["brief"] = brief
+        try:                                        # camera, lens, light… chosen by the business (Cinema Studio)
+            controls = prompts.cine_controls(p.model, chosen)
+        except cfg.ConfigError as exc:
+            raise ServiceError("invalid", str(exc)) from exc
+        if controls:
+            p.data["model_args"] = {**(p.data.get("model_args") or {}), **controls}
     return out
 
 
@@ -325,7 +336,7 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
     from . import prompts
     from .pipeline import BAD, load_state, match_shots
 
-    for p in _comercial_projects(ws, project, opts.calidad):
+    for p in _comercial_projects(ws, project, opts.calidad, opts.cine):
         problems = cfg.validate_project(p)
         if problems and not est.blocked:
             est.blocked = {"code": "invalid", "message": "Sube al menos una foto del producto" if not p.references
@@ -610,7 +621,7 @@ def run_comercial(ctx: RunContext) -> list[dict]:
 
     base = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     outs = []
-    for p in _comercial_projects(ctx.ws, base, ctx.opts.calidad):
+    for p in _comercial_projects(ctx.ws, base, ctx.opts.calidad, ctx.opts.cine):
         ctx.check_cancel()
         client = ctx.client()
         generate(p, client, only=ctx.opts.tomas or None, budget=load_state(p).spent + ctx.budget_left(), log=ctx.log)
@@ -744,3 +755,38 @@ def _run_video_studio(kind: str):
 VIDEO_STUDIO = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones", "video_traducir")
 ESTIMATORS.update({k: _est_video_studio(k) for k in VIDEO_STUDIO})
 RUNNERS.update({k: _run_video_studio(k) for k in VIDEO_STUDIO})
+
+
+# ============================================================================ tools on an existing video
+def _est_video_tool(kind: str):
+    def est(ws, project, opts, e: Estimate) -> None:
+        from . import video_tools
+
+        video_tools.estimate(project, ws, kind, opts, e)
+    return est
+
+
+def _run_video_tool(kind: str):
+    def run(ctx: RunContext) -> list[dict]:
+        from . import video_tools
+
+        return video_tools.run(kind, ctx)
+    return run
+
+
+def _est_conceptos(ws, project, opts, e: Estimate) -> None:
+    from . import ads_studio
+
+    ads_studio.estimate(project, opts, e)
+
+
+def _run_conceptos(ctx: RunContext) -> list[dict]:
+    from . import ads_studio
+
+    return ads_studio.run(ctx)
+
+
+ESTIMATORS["conceptos"], RUNNERS["conceptos"] = _est_conceptos, _run_conceptos
+VIDEO_TOOLS = ("video_corregir", "video_alargar", "video_cambiar_producto", "video_mover")
+ESTIMATORS.update({k: _est_video_tool(k) for k in VIDEO_TOOLS})
+RUNNERS.update({k: _run_video_tool(k) for k in VIDEO_TOOLS})

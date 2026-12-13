@@ -96,7 +96,7 @@ const publicAsset = (section: Section) => (a: AssetRow) => ({ id: a.id, job_id: 
 
 const WRONG_SECTION: Record<Section, string> = {
   creative: 'Los anuncios y el video de anuncio se piden en Publicidad.',
-  advertising: 'Publicidad solo pide anuncios y videos de anuncio; lo demás se pide en Contenido.',
+  advertising: 'Publicidad solo pide anuncios, videos de anuncio y conceptos de anuncio; lo demás se pide en Contenido.',
 };
 
 /** Un tipo de trabajo que es del otro apartado: 400 con el apartado correcto. */

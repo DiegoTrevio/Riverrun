@@ -64,7 +64,7 @@ export const STUDIO_LANGUAGES = ['es', 'en', 'pt', 'fr'] as const;
  * Publicidad es un apartado propio (rutas `/api/advertising/...`): sus trabajos no se piden ni se listan en Contenido.
  * Usa el mismo complemento y el mismo tope de gasto que Contenido.
  */
-export const AD_KINDS = ['anuncios', 'video_anuncio'] as const satisfies readonly CreativeKind[];
+export const AD_KINDS = ['anuncios', 'video_anuncio', 'conceptos'] as const satisfies readonly CreativeKind[];
 export type Section = 'creative' | 'advertising';
 export const isAdKind = (kind: string) => (AD_KINDS as readonly string[]).includes(kind);
 export const sectionOf = (kind: string): Section => (isAdKind(kind) ? 'advertising' : 'creative');
@@ -84,15 +84,34 @@ export const VideoScript = z.object({
   escenas: z.array(z.object({ visual: z.string().trim().max(300).default(''), voz: z.string().trim().max(220).default('') }).strict()).min(1).max(6),
   cierre: z.string().trim().max(160).default(''),
 }).strict().refine((s) => s.escenas.some((e) => e.visual || e.voz), { message: 'El guion necesita al menos una escena con texto', path: ['escenas'] });
-const fromScript = { guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
+/** Controles de Cinema Studio 4.0 (valores en motor-creativo/config/settings.yaml → models.cinema-studio-4.controls). */
+const CineControl = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,59}$/, 'Control de cine inválido').optional();
+export const CineOptions = z.object({
+  camara: CineControl, lente: CineControl, camara_tipo: CineControl, apertura: CineControl, luz: CineControl,
+  ritmo: CineControl, epoca: CineControl, genero: CineControl, paleta: CineControl,
+}).strict();
+const fromScript = { cine: CineOptions.optional(), guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
 const pid = { product_id: z.string().uuid() };
+const Quality = z.enum(['borrador', 'economico', 'final', 'realista', 'cine']);
+/** El video sobre el que se trabaja: exactamente uno (del estudio, subido o el comercial de esa calidad). */
+function fromVideo(kind: 'video_corregir' | 'video_alargar' | 'video_cambiar_producto' | 'video_mover') {
+  const instruccion = kind === 'video_corregir' ? z.string().trim().min(3).max(500) : z.string().trim().max(500).default('');
+  return z.object({
+    video: StudioVideoId.optional(), referencia: ReferenceVideo.optional(), comercial: Quality.optional(),
+    resolucion: VideoResolution.optional(), instruccion,
+    ...(kind === 'video_alargar' ? { duracion: VideoSeconds.default(5) } : {}),
+  }).strict().refine((o) => [o.video, o.referencia, o.comercial].filter(Boolean).length === 1, { message: 'Elige un solo video', path: ['video'] });
+}
 export const VIDEO_STUDIO_INPUTS = [
   z.object({ kind: z.literal('video_ideas'), ...pid, options: z.object({ cantidad: z.number().int().min(1).max(5).default(3), duracion: VideoSeconds.default(15), voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), idioma: VideoLanguage.default('es'), presentador: Presenter.optional(), referencia: ReferenceVideo.optional(), video: StudioVideoId.optional(), brief: Brief }).strict().default({ cantidad: 3, duracion: 15, voz: 'narrador', idioma: 'es' }) }),
   z.object({ kind: z.literal('video_guion'), ...pid, options: z.object({ ...fromScript, voz: z.enum(['narrador', 'sin_voz']).default('narrador'), foto: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).optional() }).strict() }),
   z.object({ kind: z.literal('video_presentador'), ...pid, options: z.object({ ...fromScript, presentador: Presenter }).strict() }),
   z.object({ kind: z.literal('video_clonar'), ...pid, options: z.object({ ...fromScript, referencia: ReferenceVideo, voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), presentador: Presenter.optional() }).strict() }),
-  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, cine: CineOptions.optional(), formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_traducir'), ...pid, options: z.object({ video: StudioVideoId, idioma: VideoLanguage, resolucion: VideoResolution.optional() }).strict() }),
+  // Herramientas sobre un video ya hecho (vidios/video_tools.py): uno del estudio, uno subido o el comercial del producto.
+  ...(['video_corregir', 'video_alargar', 'video_cambiar_producto', 'video_mover'] as const).map((kind) =>
+    z.object({ kind: z.literal(kind), ...pid, options: fromVideo(kind) })),
 ] as const;
 
 /** Opciones por tipo de trabajo (las del contrato). */
@@ -103,7 +122,10 @@ export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief }).strict().default({ sin_generar: false }) }),
   z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
-  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: z.enum(['borrador', 'economico', 'final', 'realista']), tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), brief: Brief }).strict()
+    .refine((o) => !o.cine || o.calidad === 'cine', { message: 'Los controles de cine son solo para la calidad cine', path: ['cine'] }) }),
+  // Publicidad: conceptos de anuncio dibujados por Higgsfield Ads Studio (vidios/ads_studio.py).
+  z.object({ kind: z.literal('conceptos'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(4), formato: z.enum(['1:1', '4:5', '9:16', '16:9']).default('1:1'), con_texto: z.boolean().default(false), idioma: VideoLanguage.default('es'), brief: Brief }).strict().default({ cantidad: 4, formato: '1:1', con_texto: false, idioma: 'es' }) }),
   // Estudio de imagen (vidios/studio.py). `idea_id`: una idea guardada; Riverrun pone su pedido como `brief` antes de mandarlo.
   z.object({ kind: z.literal('ideas'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(6), tema: z.string().trim().max(300).optional(), brief: Brief }).strict().default({ cantidad: 6 }) }),
   z.object({ kind: z.literal('variaciones'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, idea_id: z.string().uuid().optional() }).strict().default({ cantidad: 4, formato: '4:5', nuevas: false }) }),

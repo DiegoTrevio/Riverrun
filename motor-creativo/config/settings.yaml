@@ -139,6 +139,135 @@ models:
     allowed_fields: [prompt, image_url, duration, cfg_scale, negative_prompt]
     price_per_second_usd: 0.042     # precio de lista publicado
 
+  # ── Nivel CINE: Cinema Studio 4.0 de Higgsfield. Mismas referencias que Seedance (fotos, videos, audio) más
+  #    controles de dirección: movimiento de cámara, lente, luz, ritmo, paleta… (docs.higgsfield.ai/docs/models/
+  #    cinema-studio-4/generate, dic 2026; additionalProperties: false). Las referencias se citan <<<image_1>>>.
+  cinema-studio-4:
+    label: "Cinema Studio 4.0 · cine con cámara, lente, luz y paleta elegibles"
+    path: higgsfield/cinema-studio/4.0
+    refs_field: image_urls
+    video_refs_field: video_urls
+    reference_syntax: "<<<image_{n}>>>"
+    video_reference_syntax: "<<<video_{n}>>>"
+    max_refs: 30
+    max_video_refs: 10
+    min_duration: 4
+    max_duration: 30
+    aspect_ratios: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"]
+    resolutions: ["480p", "720p"]
+    prompt_max_chars: 4000
+    fields:
+      duration: duration
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      audio: generate_audio
+    defaults: {}
+    allowed_fields: [prompt, duration, resolution, aspect_ratio, generate_audio, image_urls, video_urls, audio_urls,
+                     era, genre, light, pacing, camera_lens, camera_model, camera_aperture, camera_movement,
+                     color_palette]
+    # higgsfield.ai/higgsfield-api (dic 2026) publica $0.2057/s; 720p estimado con la proporción de Seedance.
+    price_per_second_usd: {480p: 0.2057, 720p: 0.48}
+    price_verified: false
+    # Controles que el negocio elige (nombre en Riverrun → campo de la API y valores aceptados).
+    controls:
+      camara: {field: camera_movement, values: [dolly-in, dolly-out, slow-zoom-in, slow-zoom-out, drone-orbit, crane-up,
+               crane-down, tracking, side-tracking, arc-left, arc-right, pan-left, pan-right, tilt-up, tilt-down,
+               handheld, static-shot, robot-arm, slider-left, slider-right, truck-left, truck-right, pedestal-up,
+               pedestal-down, aerial-pullback, helicopter-shot, bullet-time, whip-pan, dolly-zoom, crush-zoom,
+               rack-focus, snorricam, pov]}
+      lente: {field: camera_lens, values: [clean-sharp, anamorphic, vintage-anamorphic, warm-vintage, halation-vintage]}
+      camara_tipo: {field: camera_model, values: [modern, 35mm-film, 8mm-film, dv-camcorder]}
+      apertura: {field: camera_aperture, values: [f14-wide-open, f4-moderate, f11-deep-focus]}
+      luz: {field: light, values: [silhouette, practicals, window, overhead-fall, contre-jour, soft-cross]}
+      ritmo: {field: pacing, values: [calm, dynamic, chaotic, single-shot]}
+      epoca: {field: era, values: [1960s, 1980s, 1990s, 2000s, 2020s]}
+      genero: {field: genre, values: [epic, drama, noir, comedy, horror, action]}
+      paleta: {field: color_palette, values: [static-noon, twilight-fable, back-row-kissing-seats,
+               on-the-other-side-of-the-porthole, the-emerald-ambush, highway-standoff, the-faded-fresco, oil-ochre,
+               the-mountain-convent, ghost-in-the-code, pink-velvet, two-days-to-the-horizon, industrial-fog,
+               stairs-go-up, field-post, home-is-the-next-gas-station, glossy-flesh, the-crimson-ballet,
+               neon-rain-at-midnight, the-morning-after-rain, the-iron-borough, the-ground, the-investigation,
+               turquoise-mirage, a-dream-in-color, breakfast-on-schedule, favela-gold, a-hotel-for-one, after-dark,
+               crimson-vigi, the-neighbors-saw-everything, the-grey-channel, mirage-at-noon, bubblegum-boulevard,
+               yellow-room, the-earth-keeps-things-reluctantly, tropic-fever-dream, bioluminescent-night,
+               dont-turn-it-off-im-watching, the-silk-curtain-falls, the-butterfly, playtime, wallpaper-romance,
+               overtime, the-way-home-is-longer, everyone-speaks-in-whispers, runaway-summer, amber-wasteland,
+               the-circus, gasoline-sunset]}
+
+# ─────────────────────────── EDITAR VIDEOS YA HECHOS ───────────────────────────
+# Herramientas sobre un video que ya existe (vidios/video_tools.py). Esquemas de docs.higgsfield.ai (dic 2026), todos
+# con additionalProperties: false. Ninguno publica precio: price_verified: false = estimado alto para que el tope de
+# gasto nunca se quede corto; compáralo con tu consola tras la primera corrida y ajústalo.
+video_tools:
+  corregir:                          # Seedance 2.5 video-edit: el mismo video con lo que se pidió cambiado
+    label: "Corregir un video con una instrucción"
+    path: bytedance/seedance-2.5/video-edit
+    source_field: video_url
+    refs_field: image_urls
+    max_refs: 9                      # el video fuente cuenta en los límites de referencias
+    resolutions: ["480p", "720p", "1080p"]
+    defaults: {bitrate_mode: high}
+    allowed_fields: [prompt, video_url, video_urls, image_urls, audio_urls, resolution, bitrate_mode, generate_audio]
+    price_per_second_usd: {480p: 0.15, 720p: 0.35, 1080p: 0.8}
+    price_verified: false
+  alargar:                           # Seedance 2.5 video-extend: continúa la misma escena 4–30 s más
+    label: "Alargar un video"
+    path: bytedance/seedance-2.5/video-extend
+    source_field: video_url
+    refs_field: image_urls
+    max_refs: 9
+    duration_field: duration
+    resolutions: ["480p", "720p", "1080p"]
+    defaults: {bitrate_mode: high}
+    allowed_fields: [prompt, video_url, duration, video_urls, image_urls, audio_urls, resolution, bitrate_mode,
+                     generate_audio]
+    price_per_second_usd: {480p: 0.15, 720p: 0.35, 1080p: 0.8}
+    price_verified: false
+  cambiar_producto:                  # Genjutsu object swap: cambia el producto, conserva cámara, luz y movimiento
+    label: "Poner tu producto en un video ya hecho"
+    path: higgsfield/genjutsu/object-swap/v1.0
+    source_field: video_url
+    refs_field: image_urls
+    min_refs: 1
+    max_refs: 8
+    resolutions: ["480p", "720p", "1080p"]
+    defaults: {}
+    allowed_fields: [video_url, image_urls, prompt, resolution]
+    # higgsfield.ai/higgsfield-api publica Genjutsu en $0.154/s (sin decir resolución); estimado alto por resolución
+    price_per_second_usd: {480p: 0.16, 720p: 0.36, 1080p: 0.85}
+    price_verified: false
+  mover:                             # Genjutsu motion transfer: el movimiento y la cámara de un video, con tu producto
+    label: "Copiar el movimiento de un video con tu producto"
+    path: higgsfield/genjutsu/motion-transfer/v1.0
+    source_field: video_url
+    refs_field: image_urls
+    min_refs: 1
+    max_refs: 8
+    resolutions: ["480p", "720p", "1080p"]
+    defaults: {}
+    allowed_fields: [video_url, image_urls, prompt, resolution]
+    price_per_second_usd: {480p: 0.16, 720p: 0.36, 1080p: 0.85}
+    price_verified: false
+  fuente_min_segundos: 4             # los cuatro piden un video fuente de al menos 4 s
+  fuente_max_segundos: 30            # más largo se recorta a 30 s (y se cobra hasta 30 s)
+  genjutsu_min_pixeles: 409600       # Genjutsu pide al menos 640x640 (o equivalente) por cuadro
+
+# ─────────────────────────── CONCEPTOS DE ANUNCIO (Ads Studio) ───────────────────────────
+# Trabajo "conceptos" (vidios/ads_studio.py): de 1 a 8 ideas de anuncio ya dibujadas (imágenes) a partir del pedido y
+# las fotos del producto. Esquema: docs.higgsfield.ai/docs/models/ads-studio/generate (dic 2026, additionalProperties:
+# false). Por defecto se piden SIN texto (el texto y los precios los pone Riverrun con los datos del producto); con
+# con_texto: true solo se permite el título y el botón del producto, nunca precios.
+ads_studio:
+  path: higgsfield/ads-studio/v1.0
+  max_refs: 10
+  max_images: 8
+  aspect_ratios: ["1:1", "4:5", "9:16", "16:9"]
+  allowed_fields: [prompt, niche, language, target_audience, image_urls, aspect_ratio, batch_size]
+  # La documentación da ~$0.084 por imagen como ejemplo, no como precio fijo: estimado alto.
+  price_per_image_usd: 0.12
+  price_verified: false
+  languages: {es: es, en: en, pt: pt, fr: fr}
+
 # Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio, takes y modelo (model:).
 #   borrador: barato para explorar un vehículo/estilo nuevo (≈1/5 del costo de 1080p)
 #   final:    entrega estándar para Reels/TikTok
@@ -153,9 +282,11 @@ tiers:
   # realista: el primer cuadro es tu producto real pegado en la escena que pidió el cliente, y Seedance 2.5 le da
   # movimiento. Mismo precio por segundo que final, más una escena vacía por toma (~$0.04).
   realista: {model: seedance-2.5-i2v, resolution: 720p, audio: true, takes: 1}
+  # cine: Cinema Studio 4.0 con referencias de tu producto y los controles de cámara, lente, luz y paleta que elijas.
+  cine: {model: cinema-studio-4, resolution: 720p, audio: true, takes: 1}
 default_tier: final
 # Orden de calidad (mejor primero): 'montar' y 'elegir' sin --calidad usan la mejor toma disponible en este orden.
-tier_priority: [hd, realista, final, economico, borrador]
+tier_priority: [hd, cine, realista, final, economico, borrador]
 
 # Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
 # movimiento (video_urls) para que el resultado se parezca a lo que aprobaste. Requiere modelo con video_refs_field.
@@ -553,7 +684,7 @@ service:
   max_logo_bytes: 5000000        # logo de la marca (PNG/JPG/WEBP/SVG)
   max_photos: 12                 # fotos por producto
   max_variants: 3                # comerciales distintos por producto (variants del PUT)
-  allowed_tiers: [borrador, economico, final, realista]   # calidades que acepta el trabajo "comercial"
+  allowed_tiers: [borrador, economico, final, realista, cine]   # calidades que acepta el trabajo "comercial"
   max_budget_usd: 200            # tope absoluto de budget_usd por trabajo
   max_reference_bytes: 15000000  # imagen de referencia para clonar un estilo (JPG/PNG/WEBP)
   max_references: 20             # referencias guardadas por producto (se borran las más viejas)

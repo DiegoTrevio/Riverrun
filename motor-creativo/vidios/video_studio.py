@@ -205,11 +205,15 @@ def spec_from(kind: str, project, opts) -> dict:
     if kind in ("video_variaciones", "video_traducir"):
         _, meta = find_video(project, opts.video)
         base = dict(meta.get("spec") or {})
+        if not base.get("guion"):
+            raise ServiceError("invalid", "Ese video no tiene guion: usa «Corregir» o «Alargar» en lugar de esto")
         spec = {**base, "base": opts.video, "referencia": None, "foto": None,
                 "cantidad": int(getattr(opts, "cantidad", None) or 1),
                 "modo": "variacion" if kind == "video_variaciones" else "traduccion"}
         if kind == "video_variaciones":
             spec["guion"] = opts.guion.model_dump()
+            if opts.cine is not None:
+                spec["cine"] = _cine_of(opts)
             for k in ("formato", "duracion", "resolucion"):
                 if getattr(opts, k, None):
                     spec[k] = getattr(opts, k)
@@ -223,7 +227,13 @@ def spec_from(kind: str, project, opts) -> dict:
             "resolucion": opts.resolucion or studio_settings().get("resolucion_defecto", "720p"),
             "idioma": opts.idioma, "voz": _voice(getattr(opts, "voz", None), actor),
             "presentador": actor, "foto": getattr(opts, "foto", None),
-            "referencia": getattr(opts, "referencia", None), "base": None}
+            "referencia": getattr(opts, "referencia", None), "base": None, "cine": _cine_of(opts)}
+
+
+def _cine_of(opts) -> dict | None:
+    """Cinema Studio controls chosen (None = not a cinema video). An empty object still means «hazlo con cine»."""
+    cine = getattr(opts, "cine", None)
+    return None if cine is None else {k: v for k, v in cine.model_dump().items() if v}
 
 
 def _voice(asked: str | None, actor: str | None) -> str:
@@ -250,8 +260,17 @@ def check_spec(project, spec: dict) -> str | None:
         return "presentador: elige quién habla en el video"
     if spec.get("foto") and spec.get("presentador"):
         return "Un video desde foto no lleva presentador: quita la foto o el presentador"
+    if spec.get("foto") and spec.get("cine") is not None:
+        return "Un video desde foto no usa el modo cine: quita la foto o el modo cine"
     if spec.get("foto"):
         photo_path(project, spec["foto"])
+    _, model = _video_model(project, spec)
+    if model.get("resolutions") and spec["resolucion"] not in model["resolutions"]:
+        return f"resolucion: este modelo acepta {', '.join(model['resolutions'])}"
+    try:
+        prompts.cine_controls(model, spec.get("cine"))
+    except cfg.ConfigError as exc:
+        return str(exc)
     if spec.get("referencia"):
         reference_path(project, spec["referencia"])
     if not project.references:
@@ -282,6 +301,8 @@ def _invented(project, script: dict) -> list[str]:
 
 
 def _video_model(project, spec: dict) -> tuple[str, dict]:
+    if spec.get("cine") is not None:
+        return model_for(project, "cine")
     return model_for(project, "primer_cuadro" if spec.get("foto") else "referencias")
 
 
@@ -382,7 +403,7 @@ def build_payload(project, spec: dict, prompt: str, image_urls: list[str], video
                   first_frame: str | None) -> tuple[str, dict, dict]:
     key, model = _video_model(project, spec)
     fields = model.get("fields") or {}
-    payload: dict[str, Any] = {"prompt": prompt}
+    payload: dict[str, Any] = {"prompt": prompts.adapt_tags(prompt, model)}
     if first_frame:
         payload[model.get("first_frame_field", "image_url")] = first_frame
     elif image_urls:
@@ -399,6 +420,7 @@ def build_payload(project, spec: dict, prompt: str, image_urls: list[str], video
         payload[fields["audio"]] = True          # voice and/or music always come from the model
     payload.update(model.get("defaults") or {})
     try:
+        payload.update(prompts.cine_controls(model, spec.get("cine")))
         prompts.validate_payload(key, model, payload)
     except cfg.ConfigError as exc:
         raise ServiceError("motor_error", "El pedido de video no es válido para el modelo; revisa la configuración") from exc
@@ -425,9 +447,12 @@ def estimate(project, kind: str, opts, est) -> None:
         return
     if spec.get("presentador") and not portrait_file(project, spec["presentador"]).is_file():
         est.add(f"retrato de {actor_of(spec['presentador'])['nombre']} (una sola vez)", portrait_cost(project))
-    cost = take_cost(project, spec)
+    from .video_tools import fix_cost
+
+    cost, fix = take_cost(project, spec), fix_cost(project, spec)
     for n in range(1, int(spec["cantidad"]) + 1):
         est.add(f"video {n} ({spec['duracion']} s, {spec['resolucion']})", cost)
+        est.worst += fix                         # one automatic correction per video if the review finds a problem
 
 
 # ============================================================================ runners
@@ -631,10 +656,17 @@ def run_videos(ctx, project, kind: str) -> list[dict]:
     done = _collect(ctx, project, state, sid, run_dir, n_total, client)
     if not done:
         raise ServiceError("motor_error", "Ningún video quedó listo; intenta de nuevo")
+    from .video_tools import review_videos
+
+    review = review_videos(ctx, project, state, sid, run_dir, done, spec, client)
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-{n}" for n in done]})
-    return [describe_file(project.dir, run_dir / f"{n}.mp4", "video", fmt=f"{sid}-{n}",
-                          copy={"video_id": f"{sid}-{n}", "guion": spec["guion"], "idioma": spec["idioma"]})
-            for n in done]
+    outs = []
+    for n in done:
+        copy = {"video_id": f"{sid}-{n}", "guion": spec["guion"], "idioma": spec["idioma"]}
+        if n in review:
+            copy["revision"] = review[n]
+        outs.append(describe_file(project.dir, run_dir / f"{n}.mp4", "video", fmt=f"{sid}-{n}", copy=copy))
+    return outs
 
 
 def run(kind: str, ctx) -> list[dict]:

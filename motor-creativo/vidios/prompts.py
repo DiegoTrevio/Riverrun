@@ -7,6 +7,7 @@ One action and one camera move per shot.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .config import Project
@@ -231,7 +232,7 @@ def build_payload(
     m = project.model
     fields = m.get("fields") or {}
     fmt = project.fmt
-    payload: dict[str, Any] = {"prompt": prompt}
+    payload: dict[str, Any] = {"prompt": adapt_tags(prompt, m)}
 
     refs = ([keyframe_url] if keyframe_url else []) + list(ref_urls)
     refs = refs[: int(m.get("max_refs", len(refs) or 1))]
@@ -429,6 +430,41 @@ def pick_resolution(model_cfg: dict, wanted: str | None) -> str | None:
                 return r
     default = model_cfg.get("default_resolution")
     return str(default) if default in allowed else allowed[-1]
+
+
+_IMAGE_TAG = re.compile(r"@Image(\d+)")
+_VIDEO_TAG = re.compile(r"@Video(\d+)")
+
+
+def adapt_tags(prompt: str, model_cfg: dict) -> str:
+    """@Image1 / @Video1 → the model's own citation syntax (Cinema Studio uses <<<image_1>>>); unchanged otherwise."""
+    img, vid = model_cfg.get("reference_syntax"), model_cfg.get("video_reference_syntax")
+    if img:
+        prompt = _IMAGE_TAG.sub(lambda m: img.format(n=int(m.group(1))), prompt)
+    if vid:
+        prompt = _VIDEO_TAG.sub(lambda m: vid.format(n=int(m.group(1))), prompt)
+    return prompt
+
+
+def cine_controls(model_cfg: dict, chosen: dict | None) -> dict:
+    """Riverrun's names (camara, lente, luz…) → the model's fields, checked against the values the model accepts.
+
+    Raises ConfigError with a message for the business when a value is not allowed or the model has no controls."""
+    from .config import ConfigError
+
+    chosen = {k: v for k, v in (chosen or {}).items() if v}
+    if not chosen:
+        return {}
+    controls = model_cfg.get("controls") or {}
+    out = {}
+    for name, value in chosen.items():
+        spec = controls.get(name)
+        if not spec:
+            raise ConfigError(f"{name}: este modelo no tiene ese control de cine")
+        if value not in (spec.get("values") or []):
+            raise ConfigError(f"{name}: usa uno de {', '.join(spec.get('values') or [])}")
+        out[spec["field"]] = value
+    return out
 
 
 def validate_payload(model_key: str, model_cfg: dict, payload: dict) -> None:
