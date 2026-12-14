@@ -119,3 +119,7 @@ No mandes el archivo `.env`.
 | El saldo bajó distinto a lo que dice `estado` | `price_per_second_usd` / `price_per_image_usd` |
 | La revisión de calidad rechaza tomas buenas o aprueba malas | `qc.min_score` |
 | La escena no deja espacio al producto o al texto | `product_box` / `layout` de la plantilla |
+| Fotos de estudio, fichas o anuncios gráficos salen sin el estilo pedido | `marketing_studio.estudios.*.estilos.*.buscar` (nombre del preset en la lista de Higgsfield) o `preset_id` |
+| Fotos de estudio o modelos Marketing Studio cobran distinto | `marketing_studio.price_per_image_usd` / `image_models.marketing-studio-*.price_per_image_usd` |
+| Seedream 5.0 Pro rechaza un campo o una resolución | `image_models.seedream-5-pro*` (su esquema completo no está publicado) |
+| El personaje de marca no se ve igual en el video | usar la hoja como referencia está sin probar: revisar `@Image1` en `video_presentador` |

@@ -107,11 +107,45 @@ def _qc_retries(project) -> int:
 
 
 def with_brief(project, opts):
-    """A job's own `brief` (what the client asks for this time) replaces the product's brief for this run only."""
+    """A job's own `brief` (what the client asks for this time) replaces the product's brief for this run only.
+    Its image models (`modelo_foto` / `modelo_escena`), if any, replace the default ones for this run too."""
     brief = getattr(opts, "brief", None)
     if brief:
         project.data["brief"] = brief
+    return with_models(project, opts)
+
+
+MODEL_ROLES = (("modelo_foto", "image_model", "foto"), ("modelo_escena", "scene_model", "escena"))
+
+
+def with_models(project, opts):
+    """Use the image models the business chose for this job (checked against settings.yaml → image_models.uses)."""
+    models = project.settings.get("image_models") or {}
+    for field_name, data_key, use in MODEL_ROLES:
+        key = getattr(opts, field_name, None)
+        if not key:
+            continue
+        cfg_m = models.get(key)
+        if not cfg_m or use not in (cfg_m.get("uses") or []):
+            fit = [k for k, v in models.items() if use in (v.get("uses") or [])]
+            raise ServiceError("invalid", f"{field_name}: usa {', '.join(fit)}")
+        project.data[data_key] = key
+        project.data["_models_chosen"] = True
     return project
+
+
+def _job_model(project, job: dict) -> str:
+    from . import prompts
+    from .images import job_mode
+
+    return (prompts.scene_model(project) if job_mode(project, job) == "composite" else prompts.image_model(project))[0]
+
+
+def _model_matches(project, job: dict, take: dict) -> bool:
+    """With a model chosen for this job, an image made with another model counts as still to do."""
+    if not project.data.get("_models_chosen") or not take.get("model"):
+        return True
+    return take.get("model") == _job_model(project, job)
 
 
 def _no_refs(project) -> dict | None:
@@ -126,7 +160,7 @@ def _image_todo(project, jobs: list[dict]) -> list[dict]:
 
     state = images_state(project)
     return [j for j in jobs if not any(t.get("status") == "completed" and t.get("file") and is_current(project, t, j)
-                                       for t in state.shot(j["id"])["takes"])]
+                                       and _model_matches(project, j, t) for t in state.shot(j["id"])["takes"])]
 
 
 def _estimate_images(project, todo: list[dict], est: Estimate, label: str) -> None:
@@ -366,7 +400,7 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
 
 
 # ============================================================================ image studio (studio.py)
-NO_PHOTOS_NEEDED = {"video_anuncio", "ideas"}
+NO_PHOTOS_NEEDED = {"video_anuncio", "ideas", "personaje"}   # personaje con producto lo revisa él mismo
 NEEDS_CLAUDE = "{} necesita Claude configurado en el motor; avisa al administrador"
 
 
@@ -397,6 +431,8 @@ def _variation_setup(project, opts, prefix: str, extra: str, job_id: str | None)
 
     if opts.nuevas:
         extra = f"{extra}|{job_id or 'nuevas'}"
+    if project.data.get("_models_chosen"):            # another model → another set (the old one is kept)
+        extra = f"{extra}|{project.data.get('scene_model') or ''}|{project.data.get('image_model') or ''}"
     key = _studio(studio.variation_key, project, prefix, opts.formato, extra)
     return key, _studio(studio.variation_jobs, project, opts.cantidad, opts.formato, key, prefix)
 
@@ -679,7 +715,7 @@ def run_variaciones(ctx: RunContext) -> list[dict]:
 
 
 def run_clonar(ctx: RunContext) -> list[dict]:
-    project = ctx.ws.load(ctx.account_id, ctx.product_id)
+    project = with_models(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     _, jobs, _ = _clone_setup(ctx.ws, project, ctx.opts, ctx.job["job_id"], log=ctx.log)
     return _run_studio_images(ctx, project, jobs, "imágenes con ese estilo")
 
@@ -790,3 +826,38 @@ ESTIMATORS["conceptos"], RUNNERS["conceptos"] = _est_conceptos, _run_conceptos
 VIDEO_TOOLS = ("video_corregir", "video_alargar", "video_cambiar_producto", "video_mover")
 ESTIMATORS.update({k: _est_video_tool(k) for k in VIDEO_TOOLS})
 RUNNERS.update({k: _run_video_tool(k) for k in VIDEO_TOOLS})
+
+
+# ============================================================================ Marketing Studio and AI Influencer
+def _est_marketing(kind: str):
+    def est(ws, project, opts, e: Estimate) -> None:
+        from . import marketing_studio
+
+        marketing_studio.estimate(project, kind, opts, e)
+    return est
+
+
+def _run_marketing(kind: str):
+    def run(ctx: RunContext) -> list[dict]:
+        from . import marketing_studio
+
+        return marketing_studio.run(kind, ctx)
+    return run
+
+
+def _est_personaje(ws, project, opts, e: Estimate) -> None:
+    from . import ai_influencer
+
+    ai_influencer.estimate(project, opts, e)
+
+
+def _run_personaje(ctx: RunContext) -> list[dict]:
+    from . import ai_influencer
+
+    return ai_influencer.run(ctx)
+
+
+MARKETING_KINDS = ("fotos_estudio", "marketplace", "anuncios_graficos")
+ESTIMATORS.update({k: _est_marketing(k) for k in MARKETING_KINDS})
+RUNNERS.update({k: _run_marketing(k) for k in MARKETING_KINDS})
+ESTIMATORS["personaje"], RUNNERS["personaje"] = _est_personaje, _run_personaje
