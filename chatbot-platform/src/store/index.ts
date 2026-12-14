@@ -202,8 +202,14 @@ export async function listUserSessions(userId: string) {
   );
 }
 
-/** Cierra sesiones de una persona: una (`only`), todas menos una (`except`) o todas. Devuelve cuántas cerró. */
+/**
+ * Cierra sesiones de una persona: una (`only`), todas menos una (`except`) o todas. Devuelve cuántas cerró.
+ * Cerrar todas (o todas las demás) también revoca sus llaves de asistentes de IA (`mcp_keys`): es lo que pasa al cambiar
+ * o restablecer la contraseña, el rol o la verificación en dos pasos, o al desactivar a la persona, y una llave creada
+ * con una sesión robada no debe sobrevivir a eso.
+ */
 export async function revokeUserSessions(userId: string, o: { only?: string; except?: string | null } = {}) {
+  if (!o.only) await query(`UPDATE mcp_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [userId]);
   const rows = await query(
     `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL
         AND ($2::uuid IS NULL OR id = $2) AND ($3::uuid IS NULL OR id <> $3) RETURNING id`,

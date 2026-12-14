@@ -65,6 +65,8 @@ import { collectMetricsExtra, renderMetrics } from './observability/metrics.js';
 import { registerHttpTiming } from './observability/http-timing.js';
 import { ChatService, type TransportFactory } from './service.js';
 import { copilotRoutes } from './copilot/routes.js';
+import { mcpRoutes } from './mcp/server.js';
+import { mcpKeyRoutes } from './mcp/routes.js';
 import { settleTurns } from './copilot/runner.js';
 import { COPILOT_TOOLS } from './copilot/tools/index.js';
 import { loadPlatformSecrets, startPlatformSecretsRefresh, stopPlatformSecretsRefresh } from './platform-secrets.js';
@@ -196,6 +198,8 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
   await googleLoginRoutes(app);
   await openApiRoutes(app);
   await apiV1Routes(app, service);
+  // Conexión MCP para asistentes externos (Grok Bot…): su propia llave; llama a las rutas de abajo con la sesión de la llave.
+  await mcpRoutes(app, { inject: (o) => app.inject(o).then((r) => ({ statusCode: r.statusCode, body: r.body })) });
 
   // Todo lo demás requiere sesión; cada ruta verifica además la cuenta y el rol.
   await app.register(async (api) => {
@@ -237,6 +241,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await accountSelfServiceRoutes(api);
     await poolAdminRoutes(api);
     await integrationRoutes(api);
+    await mcpKeyRoutes(api);
     await myCalendarRoutes(api);
     await brandAdminRoutes(api);
     // Copiloto: sus herramientas llaman a estas mismas rutas dentro del proceso, con la sesión de quien lo usa.

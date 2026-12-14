@@ -49,6 +49,8 @@ export function qs(params: Record<string, string | number | boolean | null | und
   return s ? `?${s}` : '';
 }
 
+const READ_ONLY = 'Esta conexión es de solo lectura: para cambiar algo, hazlo desde el panel de Riverrun.';
+
 const MESSAGES: Record<number, ToolErrorCode> = { 400: 'datos_invalidos', 401: 'sesion', 403: 'sin_permiso', 404: 'no_encontrado', 409: 'conflicto', 410: 'conflicto', 422: 'datos_invalidos', 429: 'limite' };
 
 /** Campos que dicen de qué cuenta es un registro (para el superadmin, que puede ver todas). */
@@ -73,11 +75,16 @@ export function keepAccount<T>(value: T, accountId: string): T {
   return value;
 }
 
-export function makeCaller(o: { inject: Inject; cookie: string; accountId: string; superadmin: boolean; ip?: string; actionId?: string; grant?: string }): Caller {
+export function makeCaller(o: {
+  inject: Inject; cookie: string; accountId: string; superadmin: boolean; ip?: string; actionId?: string; grant?: string;
+  /** Solo lectura (conexión MCP de G1): cualquier petición que no sea GET se rechaza antes de llegar a la ruta. */
+  readOnly?: boolean;
+  userAgent?: string;
+}): Caller {
   // x-copilot: las rutas delicadas y las del dueño no las hace el Copiloto (las rechazan aunque haya código reciente),
   // salvo con el permiso de un uso que da el código escrito en la tarjeta (`grant`, solo al confirmar esa propuesta).
   const headers: Record<string, string> = {
-    cookie: o.cookie, 'user-agent': 'riverrun-copilot', 'x-copilot': '1',
+    cookie: o.cookie, 'user-agent': o.userAgent ?? 'riverrun-copilot', 'x-copilot': '1',
     ...(o.actionId ? { 'x-copilot-action': o.actionId } : {}),
     ...(o.grant && o.actionId ? { 'x-copilot-grant': o.grant } : {}),
   };
@@ -86,6 +93,7 @@ export function makeCaller(o: { inject: Inject; cookie: string; accountId: strin
   const withAccount = (body: unknown) => (o.superadmin && body && typeof body === 'object' && !Array.isArray(body) && !('account_id' in (body as object)) ? { ...(body as object), account_id: o.accountId } : body);
   async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, body?: unknown) {
     if (!url.startsWith('/api/')) throw new ToolError('no_disponible', 'Ruta no permitida');
+    if (o.readOnly && method !== 'GET') throw new ToolError('no_disponible', READ_ONLY);
     const payload = body === undefined ? undefined : JSON.stringify(withAccount(body));
     const res = await o.inject({ method, url: scoped(url), payload, headers: payload === undefined ? headers : { ...headers, 'content-type': 'application/json' }, remoteAddress: o.ip });
     let json: any = null;
@@ -102,6 +110,7 @@ export function makeCaller(o: { inject: Inject; cookie: string; accountId: strin
    */
   async function upload(url: string, file: { buffer: Buffer; name: string; mime: string }, fields: Record<string, string | number | boolean> = {}, field = 'file') {
     if (!url.startsWith('/api/')) throw new ToolError('no_disponible', 'Ruta no permitida');
+    if (o.readOnly) throw new ToolError('no_disponible', READ_ONLY);
     const boundary = `----riverrun${randomBytes(16).toString('hex')}`;
     const parts: Buffer[] = [];
     const all = o.superadmin && !('account_id' in fields) ? { ...fields, account_id: o.accountId } : fields;
