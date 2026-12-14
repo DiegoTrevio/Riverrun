@@ -114,6 +114,19 @@ try {
   if (shots) await page.screenshot({ path: path.join(shots, 'anuncios-celular.png'), fullPage: true });
   checks.push('En el celular (390 px) la pantalla de Anuncios cabe sin desbordarse');
 
+  // Actualizar y Desconectar desde la conexión (vuelve a escritorio).
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${base}/#/anuncios`);
+  const metaRow = page.locator('li.social-account', { hasText: 'Palmas US' });
+  await metaRow.getByRole('button', { name: 'Actualizar', exact: true }).click();
+  await page.getByText('Actualizando: las cifras llegan en unos segundos').waitFor();
+  await metaRow.getByRole('button', { name: 'Desconectar', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Desconectar', exact: true }).click();
+  await page.getByText('Desconectado', { exact: true }).waitFor();
+  await page.locator('li.social-account', { hasText: 'Palmas US' }).waitFor({ state: 'detached' });
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ad_connections WHERE id = $1`, [m])).rows[0].n, 0);
+  checks.push('Actualizar una conexión y desconectarla (con confirmación) desde la pantalla');
+
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
 } finally {
