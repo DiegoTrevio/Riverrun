@@ -6847,5 +6847,6 @@
  "Un asistente que se presenta como": "An assistant that calls itself",
  "quiere conectarse a": "wants to connect to",
  "Sitio al que regresa:": "Site it returns to:",
- "El nombre lo escribió el propio asistente: lo que cuenta es el sitio de regreso. Si no lo reconoces, no permitas. Aprueba solo si tú lo pediste desde tu asistente. Lo que llega a tus clientes, cobra, publica o borra siempre espera tu aprobación en el Copiloto. Puedes revocar la conexión cuando quieras en Integraciones.": "The assistant wrote its own name: what matters is the return site. If you don't recognize it, don't allow. Approve only if you asked for it from your assistant. Anything that reaches your customers, charges, publishes or deletes always waits for your approval in the Copilot. You can revoke the connection anytime in Integrations."
+ "El nombre lo escribió el propio asistente: lo que cuenta es el sitio de regreso. Si no lo reconoces, no permitas. Aprueba solo si tú lo pediste desde tu asistente. Lo que llega a tus clientes, cobra, publica o borra siempre espera tu aprobación en el Copiloto. Puedes revocar la conexión cuando quieras en Integraciones.": "The assistant wrote its own name: what matters is the return site. If you don't recognize it, don't allow. Approve only if you asked for it from your assistant. Anything that reaches your customers, charges, publishes or deletes always waits for your approval in the Copilot. You can revoke the connection anytime in Integrations.",
+ "Generar llave para el asistente": "Generate assistant key"
 }

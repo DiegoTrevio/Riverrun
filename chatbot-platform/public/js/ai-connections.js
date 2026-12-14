@@ -78,5 +78,5 @@ export async function aiConnectionsSection() {
         if (!picked.size) return toast('Elige al menos un área', true);
         const r = await run(() => api('POST', '/api/mcp-keys', acctBody({ name: draft.name, areas: [...picked], days: draft.days, autonomy: draft.autonomy })));
         if (r) { await ask('Copia tu llave ahora. Por seguridad no se vuelve a mostrar:', r.key, { title: 'Tu llave nueva', accept: 'Ya la copié' }); render(); }
-      } }, 'Crear llave')));
+      } }, 'Generar llave para el asistente')));
 }
