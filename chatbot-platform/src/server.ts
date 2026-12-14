@@ -96,6 +96,12 @@ async function main() {
   plans();
   setInterval(plans, 3600 * 1000).unref();
 
+  // Inventario de proveedores (EasyBroker): cada hora se sincronizan las conexiones a las que ya les toca (cada 6 h).
+  // Varias instancias no se pisan: cada conexión se toma con su propia reserva.
+  const inventory = () => void import('./providers/inventory-sync.js').then(({ runDueInventorySyncs }) => runDueInventorySyncs())
+    .catch((e) => logEvent({ level: 'error', source: 'system', message: `Sincronización de inventario: ${e?.message ?? e}` }));
+  setInterval(inventory, 3600 * 1000).unref();
+
   setInterval(() => void pollEmailChannels(service).catch((e) => logEvent({ level: 'error', source: 'channel', message: `Lectura de correo: ${e?.message ?? e}` })), config.emailPollSeconds * 1000).unref();
 
   setInterval(() => {

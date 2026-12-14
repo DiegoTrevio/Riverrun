@@ -88,6 +88,8 @@ function fillParams(url: string): string | null {
     [/^\/api\/creative\/products\/:id/, 'creative_product'],
     [/^\/api\/creative\/jobs\/:id/, 'creative_job'],
     [/^\/api\/creative\/assets\/:id/, 'creative_asset'],
+    // La conexión es por proveedor y siempre de la cuenta de quien pregunta: A solo toca la suya (que no existe).
+    [/^\/api\/provider-connections\/:provider/, 'provider'],
     // Solo el superadmin: la cuenta A debe recibir 403.
     [/^\/api\/system\/zernio\/tenants\/:id/, 'account'],
     [/^\/api\/system\/zernio\/webhook-logs\/:id/, 'bot'],
@@ -97,6 +99,7 @@ function fillParams(url: string): string | null {
   return url
     .replace(/:(id|cid|iid|kid|model|key|mid|userId)\b/, B[hit[1]])
     .replace(':session', 'sesion-b')
+    .replace(':provider', 'easybroker')
     .replace(':photoId', B.creative_photo).replace(':sid', B.sequence).replace(':receipt','1').replace(':format', 'pdf');
 }
 
@@ -213,6 +216,8 @@ before(async () => {
     [{ title: `Aviso ${MARK}`, body: MARK }])).rows[0].id;
   B.user_device = (await pool.query(
     `INSERT INTO user_devices (user_id, device_hash, trust_hash, trusted_until) VALUES ((SELECT id FROM users WHERE email = 'admin@b.mx'), 'disp-b', 'confianza-b', now() + interval '30 days') RETURNING id`)).rows[0].id;
+  // B conectó su inventario de EasyBroker: nadie de A lo desconecta, lo importa ni le cambia la llave.
+  await pool.query(`INSERT INTO provider_connections (account_id, function, provider, secret, auto_sync) VALUES ((SELECT account_id FROM users WHERE email = 'admin@b.mx'), 'inventory', 'easybroker', '', true)`);
   B.user_session = (await pool.query(`SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'admin@b.mx' AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 1`)).rows[0].id;
   await h.idle();
 });
@@ -246,6 +251,10 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
   assert.equal((await adminB('GET', `/api/flow-boards/${B.flow_board}`)).json().revision, 0, 'nadie de A guardó ni publicó el lienzo de B');
   assert.equal((await adminB('GET', `/api/appointments`)).json().find((a: any) => a.id === B.appointment).status, 'confirmed');
   assert.equal((await adminB('GET', '/api/users')).json().length, 2);
+  const ebB = (await pool.query(`SELECT auto_sync, sync_started_at FROM provider_connections WHERE account_id = (SELECT account_id FROM users WHERE email = 'admin@b.mx')`)).rows;
+  assert.equal(ebB.length, 1, 'nadie de A desconectó el inventario de B');
+  assert.equal(ebB[0].auto_sync, true);
+  assert.equal(ebB[0].sync_started_at, null, 'nadie de A importó el inventario de B');
   assert.equal((await adminB('GET','/api/contact-views')).json().length,1);
   assert.equal((await pool.query('SELECT state FROM ai_spend WHERE id=$1',[B.budget_entry])).rows[0].state,'unknown');
   assert.equal((await adminB('GET', `/api/conversations/${B.conv}`)).json().conversation.status, 'bot');

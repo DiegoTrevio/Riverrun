@@ -1,6 +1,7 @@
 import { needAccount } from './admin.js';
 import { api, area, check, confirmAction, debounce, dialog, field, fill, fmtDate, h, run, select, settingsSection, state, text, toast, named, LOCALE } from './core.js';
 import { render } from './main.js';
+import { inventorySources } from './inventory-sources.js';
 import { isAdmin, isSuper, withAcct } from './session.js';
 
 /* ============================== Cotizaciones ============================== */
@@ -89,6 +90,7 @@ async function viewPrices(root, editId) {
       h('a', { class: 'btn primary', href: '#/cotizaciones/precios?id=new' }, '+ Nuevo concepto'),
       h('a', { class: 'btn', href: withAcct('/api/price-items/export.csv'), download: 'lista-de-precios.csv' }, 'Bajar CSV'),
       csvUpload(root))));
+  if (!editId) root.append(await inventorySources());
   if (editId) {
     const existing = editId === 'new' ? null : items.find((i) => i.id === editId);
     if (editId !== 'new' && !existing) throw new Error('Concepto no encontrado');
@@ -104,7 +106,8 @@ async function viewPrices(root, editId) {
     ? h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Concepto'), withAttrs ? h('th', {}, 'Para') : null, h('th', {}, 'Clave'), h('th', {}, 'Precio'), h('th', {}, 'IVA'), withInventory ? h('th', {}, 'Disponibilidad') : null, h('th', {}, 'Estado'))),
         h('tbody', {}, items.map((i) => h('tr', { class: 'click', tabindex: '0', onclick: () => open(i), onkeydown: (e) => { if (e.key === 'Enter') open(i); } },
-          h('td', {}, h('strong', {}, i.name), i.description ? h('div', { class: 'small muted' }, i.description) : null, i.calculator_id ? h('div', { class: 'small muted' }, 'Del cotizador') : null),
+          h('td', {}, h('strong', {}, i.name), i.description ? h('div', { class: 'small muted' }, i.description) : null, i.calculator_id ? h('div', { class: 'small muted' }, 'Del cotizador') : null,
+            i.source === 'easybroker' ? h('div', { class: 'small muted' }, 'De EasyBroker') : null),
           withAttrs ? h('td', { class: 'small muted' }, forWhat(i) || '—') : null,
           h('td', { class: 'small' }, i.code),
           h('td', {}, unitPrice(i, settings.currency), h('span', { class: 'small muted' }, ` / ${i.unit}`)),

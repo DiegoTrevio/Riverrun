@@ -300,6 +300,8 @@ services:
       # Redes sociales (Zernio)
       ZERNIO_API_KEY: ${ZERNIO_API_KEY:-}
       ZERNIO_RATE_PER_MIN: ${ZERNIO_RATE_PER_MIN:-}
+      # Inventario de EasyBroker: vacío = la API real (cada negocio pega su llave en el panel)
+      EASYBROKER_API_URL: ${EASYBROKER_API_URL:-}
       # PDF de las cotizaciones
       # IN-6: los PDF de cotizaciones los hace el contenedor `pdf` (LibreOffice aparte, sin estos secretos ni internet).
       # QUOTE_PDF_BACKEND=soffice vuelve a LibreOffice dentro del backend.

@@ -44,6 +44,7 @@ import { creativeRoutes } from './routes/creative.js';
 import { taskRoutes } from './routes/tasks.js';
 import { pipelineRoutes } from './routes/pipelines.js';
 import { quoteRoutes } from './routes/quotes.js';
+import { providerRoutes } from './routes/providers.js';
 import { receivableRoutes } from './routes/receivables.js';
 import { contactFieldRoutes } from './routes/contact-fields.js';
 import { publicRoutes } from './routes/public.js';
@@ -220,6 +221,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await flowBoardRoutes(api, opts.ai);
     await pipelineRoutes(api, service);
     await quoteRoutes(api, service);
+    await providerRoutes(api);
     await receivableRoutes(api, service);
     await contactFieldRoutes(api);
     await agendaRoutes(api, service);
