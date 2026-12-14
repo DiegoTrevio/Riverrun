@@ -68,4 +68,31 @@ export const checks = {
       await pool.query(`DELETE FROM billing_payments WHERE id = $1`, [pay]);
     }
   },
+  'Perfiles de negocio: las casillas «Atención (chatbot)» y «Vendedor» encienden y apagan cada módulo de la cuenta': async ({ open, go, h, pool }: AreaContext) => {
+    const name = (await pool.query('SELECT name FROM accounts WHERE id = $1', [h.accountId])).rows[0].name;
+    const modules = async () => (await pool.query('SELECT support_enabled, sales_enabled FROM accounts WHERE id = $1', [h.accountId])).rows[0];
+    const { page } = await open('superadmin');
+    await go(page, 'accounts');
+    const sales = page.getByRole('checkbox', { name: `Vendedor para ${name}`, exact: true });
+    await sales.check();
+    await toast(page, 'Vendedor encendido');
+    assert.equal((await modules()).sales_enabled, true, '«Vendedor» no encendió el módulo');
+    await page.getByRole('checkbox', { name: `Vendedor para ${name}`, exact: true }).uncheck();
+    await toast(page, 'Vendedor apagado');
+    assert.equal((await modules()).sales_enabled, false);
+
+    // Apagar el último módulo pide confirmación: «Cancelar» lo deja encendido; confirmar lo apaga.
+    const support = () => page.getByRole('checkbox', { name: `Atención (chatbot) para ${name}`, exact: true });
+    await support().click();
+    await page.locator('dialog').getByRole('button', { name: 'Cancelar' }).click();
+    assert.equal(await support().isChecked(), true, 'cancelar dejó la casilla apagada');
+    assert.equal((await modules()).support_enabled, true, 'cancelar apagó Atención');
+    await support().click();
+    await page.locator('dialog').locator('button.primary').click();
+    await toast(page, 'Atención apagada');
+    await page.getByText('Sin módulos: el asistente no contesta').first().waitFor();
+    await page.getByRole('checkbox', { name: `Atención (chatbot) para ${name}`, exact: true }).check();
+    await toast(page, 'Atención encendida');
+    assert.equal((await modules()).support_enabled, true, 'la cuenta de la auditoría debe quedar con Atención');
+  },
 };

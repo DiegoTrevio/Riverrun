@@ -1,3 +1,4 @@
+import { accountModules, whoAnswers } from '../modules/core.js';
 import { accountAi, AiBudgetBlocked } from '../ai/budget.js';
 import { knowledgeHash } from './knowledge.js';
 import { query, queryOne,withTransaction } from '../db.js';
@@ -66,7 +67,7 @@ export interface EngineExtensions {
 }
 
 export interface ProcessResult {
-  status: 'nothing' | 'busy' | 'inactive' | 'human' | 'paused' | 'handoff' | 'replied' | 'no_reply' | 'restart' | 'error';
+  status: 'nothing' | 'busy' | 'inactive' | 'human' | 'paused' | 'handoff' | 'replied' | 'no_reply' | 'restart' | 'error' | 'other_module';
   plan?: ExecutionPlan;
   decision?: unknown;
   /** Cada propuesta de la IA: lo que el sistema rechazó, lo que ajustó y el texto que propuso (para el simulador). */
@@ -256,6 +257,12 @@ export class Engine {
       await this.escalateRisk(bot, conv, contact, channel, transport, risk, customerText);
       await store.markProcessed(conv.id, lastPendingId);
       return { status: 'handoff', plan: { ...emptyPlan('handoff'), handoffReason: `riesgo: ${risk.kind}` } };
+    }
+    // 0a) Módulos: Atención contesta solo si la cuenta lo contrató y la conversación no es del Vendedor. Va después de la
+    // emergencia, que siempre recibe su mensaje fijo y llega al equipo, contrate lo que contrate el negocio.
+    if (whoAnswers(conv.owner_module ?? 'support', await accountModules(conv.account_id)) !== 'support') {
+      await store.markProcessed(conv.id, lastPendingId);
+      return { status: 'other_module' };
     }
     // 0b) Contestadores y respuestas de ausencia: no se contestan (contestarlos produce bucles).
     if (pending.every((m) => isAutomatedMessage(m.content))) {
@@ -823,7 +830,11 @@ export class Engine {
     // En correo, varias burbujas serían varios correos: se envían como uno solo.
     const texts = transport.kind === 'email' && plan.messages.length > 1 ? [plan.messages.join('\n\n')] : plan.messages;
     // Si una persona tomó la conversación mientras la IA respondía, lo que falta de la respuesta ya no sale.
-    const stillBot = async () => (await store.getConversation(conv.id))?.status === 'bot';
+    // Antes de cada envío: sigue en manos del asistente y de Atención (si mientras tanto se pasó al Vendedor, no se envía).
+    const stillBot = async () => {
+      const now = await store.getConversation(conv.id);
+      return now?.status === 'bot' && whoAnswers(now.owner_module ?? 'support', await accountModules(now.account_id)) === 'support';
+    };
     // El mensaje que hace la pregunta pendiente de la lista queda marcado (así se sabe cuántas veces se hizo).
     let questionTagged = false;
     const tag = (text: string, m: Record<string, unknown>) => {
