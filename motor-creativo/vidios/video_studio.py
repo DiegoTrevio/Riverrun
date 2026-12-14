@@ -216,6 +216,7 @@ def spec_from(kind: str, project, opts) -> dict:
         if not base.get("guion"):
             raise ServiceError("invalid", "Ese video no tiene guion: usa «Corregir» o «Alargar» en lugar de esto")
         spec = {**base, "base": opts.video, "referencia": None, "foto": None,
+                "modelo": base.get("modelo") if base.get("modelo") in studio_models(project, "referencias") else None,
                 "cantidad": int(getattr(opts, "cantidad", None) or 1),
                 "modo": "variacion" if kind == "video_variaciones" else "traduccion"}
         if kind == "video_variaciones":
@@ -225,6 +226,10 @@ def spec_from(kind: str, project, opts) -> dict:
             for k in ("formato", "duracion", "resolucion"):
                 if getattr(opts, k, None):
                     spec[k] = getattr(opts, k)
+            if opts.modelo_video:
+                spec["modelo"] = opts.modelo_video
+            if spec.get("cine") is not None and opts.cine is None and opts.modelo_video:
+                spec["cine"] = None                  # another model chosen: the variation is not a cinema video
         else:
             spec.update(idioma_origen=base.get("idioma"), idioma=opts.idioma,
                         resolucion=opts.resolucion or base.get("resolucion"))
@@ -235,7 +240,8 @@ def spec_from(kind: str, project, opts) -> dict:
             "resolucion": opts.resolucion or studio_settings().get("resolucion_defecto", "720p"),
             "idioma": opts.idioma, "voz": _voice(getattr(opts, "voz", None), actor),
             "presentador": actor, "foto": getattr(opts, "foto", None),
-            "referencia": getattr(opts, "referencia", None), "base": None, "cine": _cine_of(opts)}
+            "referencia": getattr(opts, "referencia", None), "base": None, "cine": _cine_of(opts),
+            "modelo": getattr(opts, "modelo_video", None)}
 
 
 def _cine_of(opts) -> dict | None:
@@ -273,8 +279,9 @@ def check_spec(project, spec: dict) -> str | None:
     if spec.get("foto"):
         photo_path(project, spec["foto"])
     _, model = _video_model(project, spec)
-    if model.get("resolutions") and spec["resolucion"] not in model["resolutions"]:
-        return f"resolucion: este modelo acepta {', '.join(model['resolutions'])}"
+    problem = model_problem(model, spec)
+    if problem:
+        return problem
     try:
         prompts.cine_controls(model, spec.get("cine"))
     except cfg.ConfigError as exc:
@@ -311,7 +318,49 @@ def _invented(project, script: dict) -> list[str]:
 def _video_model(project, spec: dict) -> tuple[str, dict]:
     if spec.get("cine") is not None:
         return model_for(project, "cine")
-    return model_for(project, "primer_cuadro" if spec.get("foto") else "referencias")
+    role = "primer_cuadro" if spec.get("foto") else "referencias"
+    if spec.get("modelo"):
+        return chosen_model(project, spec["modelo"], role)
+    return model_for(project, role)
+
+
+ROLE_NAMES = {"referencias": "un video con tu producto como referencia", "primer_cuadro": "un video desde una foto"}
+
+
+def studio_models(project, role: str) -> list[str]:
+    """Video models the business may choose for this role (settings.yaml → models.<key>.studio_role)."""
+    return [k for k, m in (project.settings.get("models") or {}).items()
+            if isinstance(m, dict) and m.get("studio_role") == role]
+
+
+def chosen_model(project, key: str, role: str) -> tuple[str, dict]:
+    model = (project.settings.get("models") or {}).get(key)
+    if not isinstance(model, dict) or model.get("studio_role") != role:
+        fit = ", ".join(studio_models(project, role))
+        raise ServiceError("invalid", f"modelo_video: para {ROLE_NAMES[role]} usa {fit}")
+    return key, model
+
+
+def model_problem(model: dict, spec: dict) -> str | None:
+    """What the chosen video model cannot do with this spec, in Spanish (None = it can)."""
+    secs = int(spec["duracion"])
+    if model.get("durations"):
+        allowed = [int(x) for x in model["durations"]]
+        if secs not in allowed:
+            return f"duracion: este modelo hace videos de {' o '.join(str(x) for x in allowed)} segundos"
+    else:
+        lo, hi = model.get("min_duration"), model.get("max_duration")
+        if (lo is not None and secs < int(lo)) or (hi is not None and secs > int(hi)):
+            return f"duracion: este modelo hace videos de {lo} a {hi} segundos"
+    if model.get("resolutions") and spec["resolucion"] not in model["resolutions"]:
+        return f"resolucion: este modelo acepta {', '.join(model['resolutions'])}"
+    if spec.get("voz") != "sin_voz" and not (model.get("fields") or {}).get("audio"):
+        return "Este modelo no hace voz ni sonido: elige «Sin voz» u otro modelo"
+    if spec.get("referencia") and not model.get("video_refs_field"):
+        return "Este modelo no puede seguir un video de referencia: elige otro modelo"
+    if spec.get("presentador") and not model.get("refs_field"):
+        return "Este modelo no puede llevar presentador: elige otro modelo"
+    return None
 
 
 def take_cost(project, spec: dict) -> float:
@@ -424,8 +473,9 @@ def build_payload(project, spec: dict, prompt: str, image_urls: list[str], video
         payload[fields["aspect_ratio"]] = ratio_of(spec["formato"])
     if fields.get("resolution"):
         payload[fields["resolution"]] = spec["resolucion"]
-    if fields.get("audio"):
-        payload[fields["audio"]] = True          # voice and/or music always come from the model
+    if fields.get("audio"):                      # voice and/or music always come from the model
+        values = model.get("audio_values")
+        payload[fields["audio"]] = values[0] if values else True
     payload.update(model.get("defaults") or {})
     try:
         payload.update(prompts.cine_controls(model, spec.get("cine")))

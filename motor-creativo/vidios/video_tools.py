@@ -9,7 +9,11 @@ Job kinds of the motor service (options in video_studio_models.py, registered in
                           the new part, it is joined after the original (one video, no cut).
 - video_cambiar_producto  Genjutsu object swap: this product replaces the one in a video (camera, light and motion
                           stay). A video that worked is reused for the whole catalog.
-- video_mover             Genjutsu motion transfer: the motion and camera of a video, with this product.
+- video_mover             Genjutsu motion transfer: the motion and camera of a video, with this product, or with a
+                          presenter / brand character doing the moves (`presentador`: trends with your character).
+                          `economico` uses Genjutsu Light (about half the price, only the first 15 s).
+- video_estilo            Genjutsu Restyle: the same video (motion, camera, timing) in another visual style (anime,
+                          3D toy, stop motion…), from the presets of settings.yaml → video_tools.estilo.estilos.
 
 The source is a studio video of this product (`video`), an uploaded reference video (`referencia`) or this product's
 commercial (`comercial` = its quality). The result is a new studio video ("v-…-1"), so it can be corrected,
@@ -37,9 +41,9 @@ from . import prompts
 from .service_work import ServiceError, describe_file
 
 TOOL_OF = {"video_corregir": "corregir", "video_alargar": "alargar", "video_cambiar_producto": "cambiar_producto",
-           "video_mover": "mover"}
+           "video_mover": "mover", "video_estilo": "estilo"}
 TOOL_KINDS = tuple(TOOL_OF)
-GENJUTSU = ("cambiar_producto", "mover")
+GENJUTSU = ("cambiar_producto", "mover", "mover_ligero")
 _PRICE = re.compile(r"[$€£]\s?\d[\d.,]*|\d[\d.,]*\s?(%|mxn|usd|pesos|dólares|dolares)|\b(mxn|usd|eur)\b", re.I)
 NO_NEW_TEXT = "Do not add any new on-screen text, prices, logos or watermarks."
 
@@ -54,6 +58,21 @@ def tool(project, name: str) -> dict:
     if not isinstance(t, dict) or not t.get("path"):
         raise ServiceError("motor_error", "Esa herramienta de video no está configurada en el motor")
     return t
+
+
+def tool_name(kind: str, opts) -> str:
+    """Settings key of the tool a job uses («mover» económico = Genjutsu Light)."""
+    name = TOOL_OF[kind]
+    if name == "mover" and getattr(opts, "economico", False):
+        return "mover_ligero"
+    return name
+
+
+def style_of(model: dict, style: str) -> dict:
+    styles = model.get("estilos") or {}
+    if style not in styles:
+        raise ServiceError("invalid", f"estilo: usa {', '.join(styles)}")
+    return styles[style]
 
 
 def price(model: dict, resolution: str) -> float:
@@ -124,7 +143,8 @@ def check_source(project, name: str, info: dict) -> str | None:
 def billable_seconds(project, name: str, opts, info: dict) -> int:
     if name == "alargar":
         return int(opts.duracion)
-    return min(math.ceil(info["seconds"]), int(tools_settings(project).get("fuente_max_segundos", 30)))
+    cap = int(tool(project, name).get("max_source_seconds") or tools_settings(project).get("fuente_max_segundos", 30))
+    return min(math.ceil(info["seconds"]), cap)
 
 
 def resolution_of(opts, meta: dict | None) -> str:
@@ -139,6 +159,12 @@ def _problem(project, kind: str, name: str, model: dict, opts, meta, info: dict)
         return "Sube al menos una foto del producto"
     if kind == "video_corregir" and len(clean_instruction(opts.instruccion)) < 3:
         return "Escribe qué hay que corregir (sin precios ni cantidades)"
+    if name == "estilo":
+        style_of(model, opts.estilo)
+    if getattr(opts, "presentador", None):
+        from .video_studio import actor_of
+
+        actor_of(opts.presentador, project)
     res = resolution_of(opts, meta)
     if res not in (model.get("resolutions") or []):
         return f"resolucion: usa {', '.join(model.get('resolutions') or [])}"
@@ -147,7 +173,7 @@ def _problem(project, kind: str, name: str, model: dict, opts, meta, info: dict)
 
 # ============================================================================ estimate
 def estimate(project, ws, kind: str, opts, est) -> None:
-    name = TOOL_OF[kind]
+    name = tool_name(kind, opts)
     model = tool(project, name)
     path, meta = source_of(project, ws, opts)
     info = probe(path)
@@ -157,11 +183,59 @@ def estimate(project, ws, kind: str, opts, est) -> None:
         return
     res = resolution_of(opts, meta)
     secs = billable_seconds(project, name, opts, info)
+    actor = getattr(opts, "presentador", None)
+    if actor:
+        from .video_studio import actor_of, portrait_cost, portrait_file
+
+        if not portrait_file(project, actor).is_file():
+            est.add(f"retrato de {actor_of(actor, project)['nombre']} (una sola vez)", portrait_cost(project))
+    if info["seconds"] > secs + 0.05 and name != "alargar":
+        est.add(f"ⓘ solo se usan los primeros {secs} s del video", 0.0)
     est.add(f"{model.get('label', name)} ({secs} s, {res})", round(price(model, res) * secs, 4))
 
 
+# ============================================================================ Restyle presets
+def _presets_cache(project) -> Path:
+    parents = project.dir.parents       # one cache per motor data dir (cuentas/<c>/productos/<p>), as Marketing Studio
+    base = parents[3] if len(parents) > 3 and parents[2].name == "cuentas" else project.output_dir
+    return base / "cache" / "genjutsu-restyle-presets.json"
+
+
+def restyle_preset(project, client, model: dict, preset_name: str, log) -> str:
+    """Id of the Restyle preset called exactly `preset_name` (catalog GET, cached `presets_cache_hours`)."""
+    import time
+
+    from .service_jobs import write_json_atomic
+
+    path = _presets_cache(project)
+    hours = float(model.get("presets_cache_hours", 24))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        items = data.get("items") if time.time() - float(data.get("at", 0)) <= hours * 3600 else None
+    except (OSError, ValueError, AttributeError):
+        items = None
+    if items is None:
+        try:
+            got = client.get_json(model.get("presets_path", "/models/higgsfield/genjutsu/restyle/v1.0/presets"))
+        except Exception as exc:  # noqa: BLE001 - without the catalog there is no preset id: stop before spending
+            raise ServiceError("motor_error", "No se pudo leer la lista de estilos de Higgsfield; intenta de nuevo "
+                                              "en unos minutos") from exc
+        items = [{"id": str(i["id"]), "name": str(i.get("name") or "")} for i in (got.get("items") or [])
+                 if isinstance(i, dict) and i.get("id")]
+        try:
+            write_json_atomic(path, {"at": time.time(), "items": items})
+        except OSError:
+            pass
+    wanted = preset_name.strip().lower()
+    found = next((i["id"] for i in items if i.get("name", "").strip().lower() == wanted), None)
+    if not found:
+        log(f"  ⚠ el estilo «{preset_name}» no está en el catálogo de Higgsfield ({len(items)} estilos leídos)")
+        raise ServiceError("invalid", "Ese estilo ya no está disponible en Higgsfield; elige otro")
+    return found
+
+
 # ============================================================================ prompts and payloads
-def build_prompt(project, name: str, opts, n_refs: int) -> str:
+def build_prompt(project, name: str, opts, n_refs: int, style_name: str = "") -> str:
     from . import video_scripts as vs
 
     noun = prompts.noun_of(project)
@@ -181,6 +255,17 @@ def build_prompt(project, name: str, opts, n_refs: int) -> str:
         parts = [f"Replace the main product in the video with the {noun} shown in {tags} ({desc}).",
                  "Keep its exact shape, colors, label and proportions. Keep the camera, lighting, motion and timing "
                  "of the video.", f"{ask}." if ask else ""]
+    elif name == "estilo":
+        parts = [f"Restyle this video in the {style_name} style." if style_name else "",
+                 "Preserve the original movement, camera composition and timing.",
+                 f"Keep the {noun} recognizable: same shape, colors and proportions.", f"{ask}." if ask else ""]
+    elif getattr(opts, "presentador", None):
+        first = prompts.reference_tags(project, 1)[0]
+        prods = ", ".join(prompts.reference_tags(project, max(n_refs - 1, 0), start=2))
+        parts = [f"The person shown in {first} performs exactly the motion, dance and gestures of the source video, "
+                 "with the same camera work and timing. Same face, hair and outfit as the photo.",
+                 f"If the {noun} appears, it looks exactly like {prods} ({desc})." if prods else "",
+                 f"{ask}." if ask else ""]
     else:
         parts = [f"Apply the motion, camera work and timing of the source video to the {noun} shown in {tags} "
                  f"({desc}).", "Keep the product identical to the photos.", f"{ask}." if ask else ""]
@@ -188,13 +273,18 @@ def build_prompt(project, name: str, opts, n_refs: int) -> str:
     return " ".join(p for p in parts if p)
 
 
-def build_payload(name: str, model: dict, prompt: str, source_url: str, ref_urls: list[str], opts, res: str) -> dict:
+
+def build_payload(name: str, model: dict, prompt: str, source_url: str, ref_urls: list[str], opts, res: str,
+                  preset: str | None = None) -> dict:
     payload = {"prompt": prompt, model.get("source_field", "video_url"): source_url}
-    refs = ref_urls[: int(model.get("max_refs") or len(ref_urls))]
+    cap = model.get("max_refs")
+    refs = ref_urls[: int(cap)] if cap is not None else list(ref_urls)
     if refs:
         payload[model.get("refs_field", "image_urls")] = refs
     if model.get("duration_field"):
         payload[model["duration_field"]] = int(opts.duracion)
+    if preset:
+        payload[model.get("preset_field", "preset_id")] = preset
     payload["resolution"] = res
     payload.update(model.get("defaults") or {})
     try:
@@ -212,7 +302,8 @@ def run(kind: str, ctx) -> list[dict]:
     from .service_kinds import with_brief
 
     project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
-    name, opts = TOOL_OF[kind], ctx.opts
+    opts = ctx.opts
+    name = tool_name(kind, opts)
     model = tool(project, name)
     src, meta = source_of(project, ctx.ws, opts)
     info = probe(src)
@@ -224,10 +315,24 @@ def run(kind: str, ctx) -> list[dict]:
     res = resolution_of(opts, meta)
     state = vst.studio_state(project)
     client = ctx.client()
-    ref_urls, _ = upload_references(project, client, state, ctx.log)
+    preset, style_name = None, ""
+    if name == "estilo":
+        style = style_of(model, opts.estilo)
+        preset = restyle_preset(project, client, model, str(style.get("preset") or ""), ctx.log)
+        style_name, ref_urls = str(style.get("preset") or ""), []
+    else:
+        ref_urls, _ = upload_references(project, client, state, ctx.log)
+    if getattr(opts, "presentador", None):
+        from .video_studio import _portrait_url, actor_of
+
+        ref_urls = [_portrait_url(ctx, project, client, state, actor_of(opts.presentador, project)), *ref_urls]
+    if model.get("max_source_seconds") and info["seconds"] > float(model["max_source_seconds"]) + 0.05:
+        src = trimmed(src, run_dir, float(model["max_source_seconds"]))   # what is sent is what was estimated
     source_url = _upload_cached(client, state, src)
-    n_refs = min(len(ref_urls), int(model.get("max_refs") or len(ref_urls)))
-    payload = build_payload(name, model, build_prompt(project, name, opts, n_refs), source_url, ref_urls, opts, res)
+    cap = model.get("max_refs")
+    n_refs = min(len(ref_urls), int(cap)) if cap is not None else len(ref_urls)
+    prompt = build_prompt(project, name, opts, n_refs, style_name)
+    payload = build_payload(name, model, prompt, source_url, ref_urls, opts, res, preset)
     cost = round(price(model, res) * billable_seconds(project, name, opts, info), 4)
     vst._submit_all(ctx, state, sid, run_dir, 1, name, model, payload, cost, kind, client)
     if not vst._collect(ctx, project, state, sid, run_dir, 1, client):
@@ -238,6 +343,10 @@ def run(kind: str, ctx) -> list[dict]:
     base_spec = dict((meta or {}).get("spec") or {})
     spec = {**base_spec, "resolucion": res, "herramienta": name, "instruccion": clean_instruction(opts.instruccion),
             "fuente": opts.video or opts.referencia or f"comercial-{opts.comercial}"}
+    if name == "estilo":
+        spec["estilo"] = opts.estilo
+    if name in ("mover", "mover_ligero") and getattr(opts, "presentador", None):
+        spec["presentador"] = opts.presentador
     if name == "alargar" and base_spec.get("duracion"):
         spec["duracion"] = int(base_spec["duracion"]) + int(opts.duracion)
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-1"]})
@@ -246,6 +355,27 @@ def run(kind: str, ctx) -> list[dict]:
     if base_spec.get("guion"):
         copy.update(guion=base_spec["guion"], idioma=base_spec.get("idioma"))
     return [describe_file(project.dir, out, "video", fmt=f"{sid}-1", copy=copy)]
+
+
+def trimmed(src: Path, run_dir: Path, seconds: float) -> Path:
+    """The first `seconds` of a video (re-encoded so the cut is exact), next to the run's output."""
+    from .media import FF_TIMEOUT, _ffbin
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    dest = run_dir / f"fuente-{int(seconds)}s.mp4"
+    if dest.is_file():
+        return dest
+    tmp = dest.with_name(f".{dest.stem}.{uuid.uuid4().hex}.mp4")
+    try:
+        subprocess.run([_ffbin("ffmpeg"), "-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file", "-i", str(src),
+                        "-t", f"{seconds:g}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(tmp)],
+                       check=True, timeout=FF_TIMEOUT * 4, capture_output=True, stdin=subprocess.DEVNULL)
+        os.replace(tmp, dest)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ServiceError("motor_error", "No se pudo recortar el video a los segundos que usa esta herramienta") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    return dest
 
 
 def _join_if_only_extension(src: Path, out: Path, src_info: dict, seconds: int, log) -> None:

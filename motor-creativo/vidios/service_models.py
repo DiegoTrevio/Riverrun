@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 IMAGE_STUDIO_KINDS = ("ideas", "variaciones", "clonar", "traducir", "editar")   # estudio de imagen (studio.py)
 VIDEO_STUDIO_KINDS = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
-                      "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover")      # estudio de video: opciones en video_studio_models.py
+                      "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover",
+                      "video_estilo")      # estudio de video: opciones en video_studio_models.py
 MARKETING_KINDS = ("fotos_estudio", "marketplace", "anuncios_graficos")   # Marketing Studio (marketing_studio.py)
 KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "conceptos", "comercial",
          *MARKETING_KINDS, "personaje",
@@ -20,9 +21,11 @@ Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anu
                "fotos_estudio", "marketplace", "anuncios_graficos", "personaje",
                "ideas", "variaciones", "clonar", "traducir", "editar",
                "video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
-               "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover"]
+               "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover",
+               "video_estilo"]
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")          # template / shot / image ids of the engine
+MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,59}$")      # keys of settings.yaml → models (e.g. seedance-2.5-ref)
 IDEM_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 Short = Field(default="", max_length=200)

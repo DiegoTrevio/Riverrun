@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, MS_STYLES, PHOTO_MODEL_OPTIONS, QUALITIES, SCENE_MODEL_OPTIONS, kindsOf } from '../public/js/creative-kinds.js';
-import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, SCENE_MODELS, sectionOf } from '../src/creative/jobs.js';
+import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, MS_STYLES, PHOTO_MODEL_OPTIONS, QUALITIES, SCENE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_STYLES, kindsOf } from '../public/js/creative-kinds.js';
+import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, SCENE_MODELS, VIDEO_PHOTO_MODELS, VIDEO_REF_MODELS, VIDEO_STYLES as SERVER_STYLES, sectionOf } from '../src/creative/jobs.js';
 import { CREATIVE_KINDS } from '../src/creative/motor-client.js';
 
 const PRODUCT = '6f1c1a52-2b7e-4a7e-9d0c-6a3f8a1b2c3d';
@@ -18,6 +18,7 @@ const FILLED: Record<string, Record<string, unknown>> = {
   video_alargar: { fuente: 'comercial', comercial: 'cine' },
   video_cambiar_producto: { fuente: 'referencia', referencia: '0a1b2c3d4e5f6a7b.mp4' },
   video_mover: { fuente: 'video', video: 'v-1a2b3c4d-2' },
+  video_estilo: { fuente: 'referencia', referencia: '0a1b2c3d4e5f6a7b.mp4' },
   personaje: { nombre: 'Luna', descripcion: 'Mujer amable de cabello rizado' },
 };
 const defaults = (kind: string) => Object.fromEntries(KINDS[kind].fields.filter((f: any) => f.default !== undefined).map((f: any) => [f.key, structuredClone(f.default)]));
@@ -107,4 +108,35 @@ test('el presentador ofrece los personajes de la marca del producto', () => {
   const opts = field.options({ characters: [['pj-1a2b3c4d', 'Luna (personaje de tu marca)']] });
   assert.ok(opts.some(([v]: [string]) => v === 'sofia') && opts.some(([v]: [string]) => v === 'pj-1a2b3c4d'));
   assert.ok(JobInput.safeParse(build('video_presentador', { presentador: 'pj-1a2b3c4d' })).success);
+});
+
+test('los modelos de video del panel y del servidor existen en el motor con su papel en el estudio', () => {
+  const block = SETTINGS.slice(SETTINGS.indexOf('\nmodels:'), SETTINGS.indexOf('\nvideo_tools:'));
+  const roleOf = (key: string) => block.match(new RegExp(`\\n  ${key.replace(/\./g, '\\.')}:\\n    studio_role: (\\w+)`))?.[1];
+  for (const k of VIDEO_REF_MODELS) assert.equal(roleOf(k), 'referencias', k);
+  for (const k of VIDEO_PHOTO_MODELS) assert.equal(roleOf(k), 'primer_cuadro', k);
+  for (const [v] of VIDEO_MODEL_OPTIONS as [string][]) if (v) assert.ok((VIDEO_REF_MODELS as readonly string[]).includes(v), v);
+  // el modelo viaja solo si se eligió y nunca junto con el modo cine
+  assert.equal(build('video_guion').options.modelo_video, undefined);
+  assert.equal(build('video_guion', { modelo_video: 'minimax-h3-ref' }).options.modelo_video, 'minimax-h3-ref');
+  const cine = build('video_guion', { modelo_video: 'minimax-h3-ref', usar_cine: true, cine: {} }).options;
+  assert.equal(cine.modelo_video, undefined);
+  assert.ok(JobInput.safeParse(build('video_variaciones', { modelo_video: 'kling-o3-ref' })).success);
+  const both = JobInput.safeParse({ kind: 'video_guion', product_id: PRODUCT, options: { guion: GUION, cine: {}, modelo_video: 'kling-o3-ref' } });
+  assert.ok(!both.success && both.error.issues.some((i) => i.message.includes('modo cine')));
+  assert.ok(!JobInput.safeParse({ kind: 'video_guion', product_id: PRODUCT, options: { guion: GUION, modelo_video: 'sora-9' } }).success);
+});
+
+test('cambiar estilo y mover: estilos del motor, versión económica y presentador', () => {
+  const block = section('video_tools:');
+  assert.deepEqual(VIDEO_STYLES.map(([v]: [string]) => v), [...SERVER_STYLES]);
+  for (const style of SERVER_STYLES) assert.match(block, new RegExp(`\\n      ${style}: \\{nombre: `), style);
+  assert.deepEqual(build('video_estilo').options, { referencia: '0a1b2c3d4e5f6a7b.mp4', estilo: 'anime' });
+  assert.ok(!JobInput.safeParse({ kind: 'video_estilo', product_id: PRODUCT, options: { video: 'v-1a2b3c4d-1', estilo: 'Acuarela' } }).success);
+  assert.deepEqual(build('video_mover').options, { video: 'v-1a2b3c4d-2' }, 'tu producto y la versión normal no viajan');
+  const trend = build('video_mover', { presentador: 'valeria', economico: true }).options;
+  assert.deepEqual(trend, { video: 'v-1a2b3c4d-2', presentador: 'valeria', economico: true });
+  assert.ok(JobInput.safeParse({ kind: 'video_mover', product_id: PRODUCT, options: trend }).success);
+  const field = KINDS.video_mover.fields.find((f: any) => f.key === 'presentador');
+  assert.ok(field.options({ characters: [['pj-1a2b3c4d', 'Luna']] }).some(([v]: [string]) => v === 'pj-1a2b3c4d'));
 });

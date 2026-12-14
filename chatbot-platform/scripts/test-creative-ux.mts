@@ -187,6 +187,34 @@ try {
   await h.fastForward();
   checks.push('El personaje de marca se crea y, desde la galería, presenta un video con un clic');
 
+  // Contenido: desde la galería, cambiar el estilo de un video (Genjutsu Restyle) y que el personaje haga el movimiento
+  // de ese video en la versión económica (Genjutsu Light).
+  await page.goto(`${base}/#/contenido/${product.id}`);
+  await page.getByRole('button', { name: 'Cambiar estilo: Tu noche' }).click();
+  await page.getByLabel('Estilo', { exact: true }).selectOption('juguete');
+  fake.estimate = { usd: 3.4, worst_usd: 3.4, free: false, items: [{ what: 'Cambiar el estilo de un video (5 s, 720p)', usd: 3.4 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.equal(lastMotorJob().kind, 'video_estilo');
+  assert.deepEqual(lastMotorJob().options, { video: 'v-1a2b3c4d-1', estilo: 'juguete', instruccion: '' });
+  fake.finish(lastMotorJob().job_id, { spent: 3.4 });
+  await h.fastForward();
+  await page.reload();
+  await page.getByRole('button', { name: 'Copiar movimiento: Tu noche' }).click();
+  await page.getByLabel('Quién hace el movimiento', { exact: true }).selectOption('pj-1a2b3c4d');
+  await page.getByLabel('Versión económica (la mitad del precio; usa solo los primeros 15 s)').check();
+  await axeClean(page, 'copiar movimiento con personaje');
+  fake.estimate = { usd: 0.75, worst_usd: 0.75, free: false, items: [{ what: 'Copiar el movimiento (económico)', usd: 0.75 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.equal(lastMotorJob().kind, 'video_mover');
+  assert.deepEqual(lastMotorJob().options, { video: 'v-1a2b3c4d-1', presentador: 'pj-1a2b3c4d', economico: true, instruccion: '' });
+  fake.finish(lastMotorJob().job_id, { spent: 0.7 });
+  await h.fastForward();
+  checks.push('Desde la galería: cambiar el estilo de un video y que el personaje de marca copie su movimiento (versión económica)');
+
   // Contenido: fotos de estudio (Product shots) con estilo, y fotos con un modelo elegido.
   await page.goto(`${base}/#/contenido/${product.id}`);
   await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('fotos_estudio');
