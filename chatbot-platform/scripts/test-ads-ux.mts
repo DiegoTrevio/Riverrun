@@ -1,0 +1,125 @@
+/**
+ * Prueba en navegador de Anuncios: conectar Google Ads desde el menú (autorizar en Zernio y volver), ver el gasto por
+ * moneda sin mezclarlas, los problemas en español, filtrar campañas por red y estado; accesibilidad (axe) y celular sin
+ * desbordamiento. Zernio es el simulado de las pruebas.
+ */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import pg from 'pg';
+import { chromium } from 'playwright';
+
+import './ux-locale.mts'; // el panel en español (el navegador de pruebas viene en inglés)
+const url = new URL(process.env.TEST_DATABASE_URL ?? 'postgres://chatbot:chatbot@127.0.0.1:5433/chatbot_test');
+assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'Solo PostgreSQL local');
+url.pathname = '/postgres';
+const admin = new pg.Client({ connectionString: url.href });
+await admin.connect();
+const name = 'ads_ux_' + randomUUID().replaceAll('-', '');
+await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+url.pathname = '/' + name;
+process.env.TEST_DATABASE_URL = url.href;
+
+const { createHarness, ext, pool, zer } = await import('../test/harness.js');
+const { syncAdConnection } = await import('../src/ads/ads.js');
+const h = await createHarness();
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+const checks: string[] = [];
+const errors: string[] = [];
+const axe = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const shots = process.env.ADS_UX_SCREENSHOTS ?? '';
+const day = (offset: number) => new Date(Date.now() + offset * 86400_000).toISOString().slice(0, 10);
+
+async function axeClean(page: import('playwright').Page, label: string) {
+  await page.evaluate(axe);
+  const v = await page.evaluate(async () => (await (window as any).axe.run(document.querySelector('main') ?? document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } }))
+    .violations.filter((x: any) => ['serious', 'critical'].includes(x.impact)).map((x: any) => `${x.id}: ${x.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+  assert.deepEqual(v, [], label);
+}
+
+try {
+  await h.createBot({});
+  await h.app.listen({ host: '127.0.0.1', port: 0 });
+  const base = `http://127.0.0.1:${(h.app.server.address() as any).port}`;
+  browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 1000 } });
+  const ix = h.cookie.indexOf('=');
+  await context.addCookies([{ name: h.cookie.slice(0, ix), value: h.cookie.slice(ix + 1), url: base }]);
+  await context.addInitScript((id) => localStorage.setItem('cp-account', id), h.accountId);
+  // La página de autorización de Zernio (simulada) no existe: el navegador se queda ahí y la prueba vuelve sola.
+  await context.route('https://zernio.example/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>Autoriza en la red</p>' }));
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  // Menú, pantalla vacía y conectar Google Ads.
+  await page.goto(`${base}/#/agentes`);
+  await page.getByRole('link', { name: 'Anuncios', exact: true }).click();
+  await page.getByRole('heading', { name: 'Anuncios', exact: true }).waitFor();
+  await page.getByText('Todavía no conectas tus anuncios.', { exact: false }).waitFor();
+  await axeClean(page, 'anuncios sin conectar');
+  await page.getByLabel('Red de anuncios para conectar').selectOption('google');
+  await page.getByRole('button', { name: 'Conectar', exact: true }).click();
+  await page.waitForURL(/zernio\.example\/ads-auth\//);
+  const q = [...ext.requests].reverse().find((x) => x.path === '/api/v1/connect/googleads/ads')!.query;
+  const zid = 'ads_ux_google';
+  zer.accounts.set(zid, { _id: zid, platform: 'googleads', profileId: q.get('profileId'), username: 'hotelpalmas', displayName: 'Hotel Palmas', isActive: true });
+  // Zernio vuelve a la dirección pública de la instalación (https://bot.test en pruebas): se sigue en este servidor.
+  const back = await h.app.inject({ method: 'GET', url: `/zernio/ads-return/${q.get('redirect_url')!.split('/').pop()}?connected=googleads&accountId=${zid}` });
+  assert.match(String(back.headers.location), /#\/anuncios\?anuncios=ok$/);
+  await page.goto(String(back.headers.location).replace('https://bot.test', base));
+  await page.getByText('Listo: los anuncios de esa red quedaron conectados.', { exact: false }).waitFor();
+  checks.push('Menú Anuncios, pantalla vacía sin fallas de accesibilidad y conectar Google Ads de ida y vuelta');
+
+  // Cifras de dos redes con monedas distintas.
+  const g = (await pool.query(`SELECT id FROM ad_connections WHERE zernio_account_id = $1`, [zid])).rows[0].id;
+  zer.adAccounts.set(zid, [{ id: '123-456-7890', name: 'Palmas MX', currency: 'MXN' }]);
+  zer.adCampaigns.set(zid, [[
+    { platformCampaignId: 'g1', campaignName: 'Búsqueda hotel en Cancún', status: 'active', currency: 'MXN', budget: { amount: 500, type: 'daily' }, platformAdAccountName: 'Palmas MX', metrics: { spend: 1200.5, impressions: 40000, clicks: 900, conversions: 12, costPerConversion: 100.04 } },
+    { platformCampaignId: 'g2', campaignName: 'Temporada baja', status: 'paused', currency: 'MXN', metrics: { spend: 0 } },
+  ]]);
+  zer.adTimeline.set(zid, [{ date: day(0), currency: 'MXN', adAccountId: '123-456-7890', spend: 100 }, { date: day(-3), currency: 'MXN', adAccountId: '123-456-7890', spend: 1100.5 }]);
+  zer.adAlerts.set(zid, [{ id: 'a1', kind: 'ad_rejected', severity: 'error', entity: { level: 'ad', name: 'Anuncio suite' } }]);
+  const m = (await pool.query(
+    `INSERT INTO ad_connections (account_id, zernio_account_id, network, platform, display_name) VALUES ($1, 'ads_ux_meta', 'meta', 'metaads', 'Palmas US') RETURNING id`, [h.accountId])).rows[0].id;
+  zer.accounts.set('ads_ux_meta', { _id: 'ads_ux_meta', platform: 'metaads', profileId: q.get('profileId'), isActive: true });
+  zer.adCampaigns.set('ads_ux_meta', [[{ platformCampaignId: 'm1', campaignName: 'Reels verano', status: 'active', currency: 'USD', metrics: { spend: 40, clicks: 70 } }]]);
+  zer.adTimeline.set('ads_ux_meta', [{ date: day(0), currency: 'USD', adAccountId: 'act_1', spend: 40 }]);
+  await syncAdConnection(g);
+  await syncAdConnection(m);
+  await page.goto(`${base}/#/anuncios`);
+  await page.getByRole('heading', { name: 'Campañas', exact: true }).waitFor();
+  const today = await page.locator('.stats-tile', { hasText: 'Gasto de hoy' }).textContent();
+  assert.match(today!, /\$100\.00/);
+  assert.match(today!, /US\$40\.00|USD\s?40\.00/);
+  await page.getByText('La red rechazó un anuncio', { exact: false }).waitFor();
+  await page.getByRole('cell', { name: /Búsqueda hotel en Cancún/ }).waitFor();
+  assert.equal(await page.getByRole('cell', { name: /Temporada baja/ }).count(), 0, 'las pausadas no salen con el filtro «Activas»');
+  await page.getByLabel('Estado', { exact: true }).selectOption('');
+  await page.getByRole('cell', { name: /Temporada baja/ }).waitFor();
+  await page.getByLabel('Red', { exact: true }).selectOption('meta');
+  await page.getByRole('cell', { name: /Reels verano/ }).waitFor();
+  assert.equal(await page.getByRole('cell', { name: /Búsqueda hotel/ }).count(), 0);
+  await axeClean(page, 'anuncios con cifras');
+  if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.getByLabel('Red', { exact: true }).selectOption(''); await page.screenshot({ path: path.join(shots, 'anuncios-escritorio.png'), fullPage: true }); }
+  checks.push('Gasto de hoy por moneda (MXN y USD sin convertir), problemas en español y filtros de campañas por estado y red');
+
+  // Celular: sin desbordamiento (la tabla se desplaza dentro de su caja).
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`${base}/#/anuncios`);
+  await page.getByRole('heading', { name: 'Campañas', exact: true }).waitFor();
+  const wide = await page.evaluate(() => [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1 && !e.closest('.table-scroll')).slice(0, 6).map((e) => `${e.tagName}.${e.className}:${Math.round(e.getBoundingClientRect().right)}`));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `sin desbordamiento a 390 px: ${wide.join(', ')}`);
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncios-celular.png'), fullPage: true });
+  checks.push('En el celular (390 px) la pantalla de Anuncios cabe sin desbordarse');
+
+  assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
+  process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
+} finally {
+  await browser?.close();
+  await h.app.close();
+  await pool.end();
+  await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  await admin.end();
+}

@@ -38,6 +38,7 @@ import { ZernioEventQueue } from './channels/zernio-events.js';
 import { zernioCleanup } from './channels/zernio-connect.js';
 import { pollJob as pollCreativeJob } from './creative/jobs.js';
 import { configureEngagement, isPrivateReplyEcho, runAutoReply, runDigest, syncEngagement } from './social/engagement.js';
+import { syncAdConnection } from './ads/ads.js';
 import { suggestReply } from './social/replies.js';
 import { checkPublication, configurePosts } from './social/posts.js';
 import { fillBody, outgoingTemplate, templateBody, templateForChannel, templateVarCount } from './channels/zernio-templates.js';
@@ -161,6 +162,8 @@ export class ChatService {
       creative_poll: (p) => pollCreativeJob(String(p.creative_job_id ?? '')),
       mail_retry: (p) => runMailRetry(p),
       social_sync: (p) => syncEngagement(String(p.social_account_id ?? '')),
+      // Anuncios: campañas, gasto y problemas de una conexión de anuncios (cada hora o con «Actualizar»).
+      ads_sync: (p) => syncAdConnection(String(p.connection_id ?? '')),
       social_digest: (p) => runDigest(p),
       social_post_check: (p) => checkPublication(p),
       social_autoreply: (p) => runAutoReply(p, (accountId, kind, id) => suggestReply(this.ai, accountId, kind, id)).catch((e) => {

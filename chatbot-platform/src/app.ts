@@ -54,6 +54,7 @@ import { emailUnsubscribeRoutes } from './routes/email-unsubscribe.js';
 import { pricingRoutes } from './routes/pricing.js';
 import { accountSelfServiceRoutes, selfServicePages } from './routes/self-service.js';
 import { socialPublicRoutes, socialRoutes } from './routes/social.js';
+import { adsPublicRoutes, adsRoutes } from './routes/ads.js';
 import { bookingPublicRoutes, bookingRoutes } from './routes/booking.js';
 import { socialInboxRoutes } from './routes/social-inbox.js';
 import { socialPostRoutes } from './routes/social-posts.js';
@@ -186,6 +187,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
   await selfServicePages(app);
   await publicRoutes(app, service);
   await socialPublicRoutes(app);
+  await adsPublicRoutes(app);
   await bookingPublicRoutes(app, service);
   await calendarRoutes(app);
   await billingWebhooks(app);
@@ -212,6 +214,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await chatbotRoutes(api, service);
     await channelRoutes(api);
     await socialRoutes(api);
+    await adsRoutes(api);
     await bookingRoutes(api);
     await socialInboxRoutes(api, service);
     await socialPostRoutes(api);

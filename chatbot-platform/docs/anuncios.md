@@ -1,0 +1,36 @@
+# Anuncios de todas las redes
+
+La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar los administradores de anuncios de cada red: cuánto se gasta hoy, en 7 y en 30 días, qué campañas están activas, cuáles tienen un problema y qué hay que revisar. En esta primera etapa **solo se ve**: pausar, cambiar presupuestos y crear anuncios llegan después.
+
+## Cómo funciona
+
+Todo pasa por la API de anuncios de [Zernio](https://docs.zernio.com) con la misma llave de la plataforma y el mismo perfil de Zernio del negocio (ver [zernio.md](zernio.md)). No hay apps propias en Meta, Google ni TikTok.
+
+| Red | Se conecta con |
+|---|---|
+| Meta (Facebook e Instagram) | La autorización de Facebook ya conectada en *Redes sociales*, si existe; si no, una nueva |
+| Google Ads, Microsoft Ads, Reddit, Snapchat | Su propia autorización |
+| TikTok, LinkedIn, Pinterest | Reutiliza la cuenta de la red si ya está conectada |
+| X | Primero hay que conectar la cuenta de X en *Redes sociales* |
+
+1. *Conectar* pide a Zernio el enlace de autorización (`GET /v1/connect/{red}/ads`) con un retorno de un solo uso (`/zernio/ads-return/:estado`, 30 minutos).
+2. Al volver solo se guarda una cuenta del **perfil del negocio** y de la **red elegida**; una cuenta que ya es de otro negocio no se toma.
+3. Cada hora (y al conectar o con *Actualizar*) se traen cuentas, campañas (todas las páginas), gasto por día de los últimos 30 días y problemas (`/v1/ads/accounts`, `/campaigns`, `/timeline`, `/alerts`). Si Zernio contesta algo incompleto o con otra forma, no se borra nada de lo guardado.
+4. Lo guardado vive en `ad_connections`, `ad_accounts`, `ad_campaigns` y `ad_daily` (migración `139_ads.sql`) y se borra con el negocio.
+
+## Lo que ve el negocio
+
+- **Gasto por moneda, sin convertir**: si una cuenta gasta en MXN y otra en USD se muestran las dos cifras.
+- **Problemas en español** (anuncio rechazado, sin entrega, pago, presupuesto limitado, gasto sin resultados, conexión perdida) con su enlace para resolverlo solo si lleva al sitio de la red.
+- Campañas con filtros por red y estado (por omisión, las activas); se muestran las 500 con más gasto.
+- Nunca ve ids ni enlaces de Zernio.
+
+## Costo
+
+Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Zernio (sumando todos los negocios). **Sin tarjeta registrada en Zernio, la sincronización se detiene al llegar a 500**; el panel lo dice con un aviso. Cada conexión de anuncios también cuenta como cuenta conectada en Zernio; hoy no cuenta contra el límite de redes del plan.
+
+## Al actualizar el servidor
+
+`./riverrun update` aplica la migración 139. No hay variables nuevas: basta con la llave de Zernio en *Sistema → Redes sociales*.
+
+Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts` y `npm run test:ads:ux`.
