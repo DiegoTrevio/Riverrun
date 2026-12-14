@@ -8,7 +8,7 @@ from typing import Literal, Optional
 
 from pydantic import Field, field_validator, model_validator
 
-from .service_models import ID_RE, CineOpts, Strict, WithBrief
+from .service_models import ID_RE, MODEL_RE, CineOpts, Strict, WithBrief
 
 VIDEO_ID_RE = re.compile(r"^v-[0-9a-f]{8}-[1-9]$")
 REF_NAME_RE = re.compile(r"^[0-9a-f]{16}\.(mp4|mov|webm)$")
@@ -70,7 +70,24 @@ class VideoIdeasOpts(WithBrief):
         return _match(v, VIDEO_ID_RE, "video")
 
 
-class _FromScript(WithBrief):
+class WithVideoModel(WithBrief):
+    """Video model for this job (key of settings.yaml → models with a `studio_role`; empty = the studio's default).
+    Not with `cine`: Cinema Studio is its own model."""
+    modelo_video: Optional[str] = Field(default=None, max_length=60)
+
+    @field_validator("modelo_video")
+    @classmethod
+    def _model(cls, v):
+        return _match(v or None, MODEL_RE, "modelo_video")
+
+    @model_validator(mode="after")
+    def _not_with_cine(self):
+        if self.modelo_video and getattr(self, "cine", None) is not None:
+            raise ValueError("el modo cine ya usa su propio modelo: quita modelo_video o el modo cine")
+        return self
+
+
+class _FromScript(WithVideoModel):
     guion: Guion
     cine: Optional[CineOpts] = None      # with it the video is made with Cinema Studio 4.0 and these controls
     formato: Formato = "vertical"
@@ -115,7 +132,7 @@ class VideoClonarOpts(_FromScript):
         return _match(v, ID_RE, "presentador")
 
 
-class VideoVariacionesOpts(WithBrief):
+class VideoVariacionesOpts(WithVideoModel):
     video: str = Field(max_length=20)
     guion: Guion
     cine: Optional[CineOpts] = None
@@ -179,11 +196,29 @@ class VideoCambiarProductoOpts(_FromVideo):
 
 
 class VideoMoverOpts(_FromVideo):
-    pass
+    economico: bool = False                                          # Genjutsu Light (only the first 15 s)
+    presentador: Optional[str] = Field(default=None, max_length=40)  # a presenter or brand character does the moves
+
+    @field_validator("presentador")
+    @classmethod
+    def _actor(cls, v):
+        return _match(v, ID_RE, "presentador")
+
+
+STYLE_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,39}$")
+
+
+class VideoEstiloOpts(_FromVideo):
+    estilo: str = Field(max_length=40)                               # settings.yaml → video_tools.estilo.estilos
+
+    @field_validator("estilo")
+    @classmethod
+    def _style(cls, v):
+        return _match(v, STYLE_RE, "estilo")
 
 
 VIDEO_OPTIONS = {"video_ideas": VideoIdeasOpts, "video_guion": VideoGuionOpts, "video_presentador": VideoPresentadorOpts,
                  "video_clonar": VideoClonarOpts, "video_variaciones": VideoVariacionesOpts,
                  "video_traducir": VideoTraducirOpts, "video_corregir": VideoCorregirOpts,
                  "video_alargar": VideoAlargarOpts, "video_cambiar_producto": VideoCambiarProductoOpts,
-                 "video_mover": VideoMoverOpts}
+                 "video_mover": VideoMoverOpts, "video_estilo": VideoEstiloOpts}

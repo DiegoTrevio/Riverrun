@@ -45,7 +45,14 @@ export const MS_STYLES = {
  * SCENE_MODELS en src/creative/jobs.ts). El precio es por imagen.
  */
 export const PHOTO_MODEL_OPTIONS = [['', 'El recomendado'], ['grok-image-2', 'Grok Imagine 2.0 · muy realista ($0.04)'], ['seedream-5-pro-edit', 'Seedream 5.0 Pro · producto y carteles ($0.11)'], ['qwen-image-3-edit', 'Qwen Image 3 · edición precisa'], ['marketing-studio-image', 'Marketing Studio 2.0 · campañas hasta 4K'], ['marketing-studio-flare', 'Marketing Studio 2.5 Flare · más calidad']];
-export const SCENE_MODEL_OPTIONS = [['', 'El recomendado'], ['grok-image-2', 'Grok Imagine 2.0 · el más fotográfico ($0.04)'], ['ideogram-4', 'Ideogram 4.0 · composición muy cuidada ($0.03)'], ['seedream-5-pro', 'Seedream 5.0 Pro · escenas detalladas ($0.11)'], ['soul-standard', 'Soul · moda y estilo de vida ($0.09)'], ['soul-cinema', 'Soul Cinema · look de película'], ['soul-2', 'Soul 2 · el más barato'], ['marketing-studio-image', 'Marketing Studio 2.0 · campañas']];
+export const SCENE_MODEL_OPTIONS = [['', 'El recomendado'], ['grok-image-2', 'Grok Imagine 2.0 · el más fotográfico ($0.04)'], ['ideogram-4', 'Ideogram 4.0 · composición muy cuidada ($0.03)'], ['seedream-5-pro', 'Seedream 5.0 Pro · escenas detalladas ($0.11)'], ['soul-standard', 'Soul · moda y estilo de vida ($0.09)'], ['soul-cinema', 'Soul Cinema · look de película'], ['soul-2', 'Soul 2 · el más barato'], ['z-image-turbo', 'Z-Image Turbo · rápido y barato ($0.015)'], ['recraft-4-1', 'Recraft 4.1 · con los colores de tu marca ($0.035)'], ['marketing-studio-image', 'Marketing Studio 2.0 · campañas']];
+/**
+ * Modelos de video de Higgsfield a elegir en el estudio (claves de settings.yaml → models con `studio_role`; deben ser
+ * los de VIDEO_MODELS en src/creative/jobs.ts). El precio es por segundo. Sin voz = el modelo no hace sonido.
+ */
+export const VIDEO_MODEL_OPTIONS = [['', 'El recomendado (Seedance 2.5, con voz)'], ['kling-o3-ref', 'Kling O3 · alternativa si el producto se deforma (con sonido)'], ['minimax-h3-ref', 'MiniMax H3 · 2K y barato ($0.07/s), solo sin voz, 5 a 15 s']];
+/** Estilos de «Cambiar el estilo de un video» (settings.yaml → video_tools.estilo.estilos; una prueba lo revisa). */
+export const VIDEO_STYLES = [['anime', 'Anime'], ['caricatura', 'Caricatura 2D'], ['animacion_3d', 'Animación 3D cálida'], ['juguete', 'Juguete 3D'], ['comic', 'Cómic 3D'], ['stop_motion', 'Títeres de fieltro (stop motion)'], ['tejido', 'Mundo tejido'], ['low_poly', 'Low poly'], ['pixel_art', 'Pixel art'], ['neon', 'Neón 3D'], ['videojuego_retro', 'Videojuego retro'], ['gouache', 'Ilustración en gouache']];
 export const CHARACTER_TYPES = [['persona', 'Persona'], ['gato', 'Gato'], ['perro', 'Perro'], ['ave', 'Ave'], ['capibara', 'Capibara']];
 export const CHARACTER_VOICES = [['femenina', 'Femenina cálida'], ['masculina', 'Masculina tranquila'], ['juvenil', 'Juvenil y con energía'], ['madura', 'Madura y confiable'], ['caricatura', 'De caricatura']];
 
@@ -53,6 +60,7 @@ const brief = { key: 'brief', type: 'area', max: 1500, label: 'Qué quieres en e
 const resolution = { key: 'resolucion', type: 'select', label: 'Nitidez', options: RESOLUTIONS, default: '' };
 const useCine = { key: 'usar_cine', type: 'check', label: 'Usar modo cine (Cinema Studio: cámara, lente, luz y colores a elegir; solo 480p o 720p)' };
 const cine = { key: 'cine', type: 'cine' };
+const videoModel = { key: 'modelo_video', type: 'select', label: 'Modelo de video', options: VIDEO_MODEL_OPTIONS, default: '', help: 'No se usa con el modo cine. Los modelos sin voz piden «Sin voz».' };
 const photoModel = { key: 'modelo_foto', type: 'select', label: 'Modelo para las fotos que redibujan el producto', options: PHOTO_MODEL_OPTIONS, default: '' };
 const sceneModel = { key: 'modelo_escena', type: 'select', label: 'Modelo para los fondos (tu producto real va encima)', options: SCENE_MODEL_OPTIONS, default: '' };
 const msFields = (kind, max = 4) => [
@@ -68,7 +76,7 @@ const source = { key: 'fuente', type: 'source' };
 /** Las opciones con valor (sin textos vacíos ni campos sin elegir). */
 const pick = (v, keys) => Object.fromEntries(keys.map((k) => [k, typeof v[k] === 'string' ? v[k].trim() : v[k]]).filter(([, x]) => x !== undefined && x !== '' && x !== null));
 const cleanScript = (g) => ({ ...g, escenas: (g?.escenas || []).filter((s) => s.visual.trim() || s.voz.trim()) });
-const withCine = (v, o) => (v.usar_cine ? { ...o, cine: v.cine || {} } : o);
+const withCine = (v, o) => (v.usar_cine ? { ...o, cine: v.cine || {} } : { ...o, ...pick(v, ['modelo_video']) });
 const fromSource = (v, extra = []) => pick(v, [v.fuente || 'video', 'resolucion', 'instruccion', ...extra]);
 const scriptKind = (extra) => (v) => withCine(v, { ...pick(v, ['formato', 'duracion', 'cantidad', 'resolucion', 'idioma', 'brief', ...extra]), guion: cleanScript(v.guion) });
 const scriptFields = [
@@ -77,7 +85,7 @@ const scriptFields = [
   { key: 'duracion', type: 'number', label: 'Duración en segundos (4 a 30)', min: 4, max: 30, default: 15 },
   { key: 'cantidad', type: 'number', label: 'Cuántas versiones (1 a 4)', min: 1, max: 4, default: 1 },
   { key: 'idioma', type: 'select', label: 'Idioma de la voz', options: LANGUAGES, default: 'es' },
-  resolution, useCine, cine, brief,
+  resolution, videoModel, useCine, cine, brief,
 ];
 const voices = (withPresenter) => [['narrador', 'Narrador'], ...(withPresenter ? [['presentador', 'Presentador a cámara']] : []), ['sin_voz', 'Sin voz (solo música)']];
 
@@ -124,7 +132,7 @@ export const KINDS = {
     fields: [{ key: 'referencia', type: 'upload', label: 'Video de referencia (MP4, MOV o WebM)', accept: 'video/mp4,video/quicktime,video/webm', endpoint: 'reference-videos' }, { key: 'voz', type: 'select', label: 'Voz', options: voices(true), default: 'narrador' }, ...scriptFields],
     collect: scriptKind(['referencia', 'voz']) },
   video_variaciones: { section: 'contenido', group: 'Videos', label: 'Variaciones de un video', help: 'Elige un video de la galería (o usa su botón «Variaciones») y cambia el guion.',
-    fields: [{ key: 'video', type: 'gallery' }, { key: 'guion', type: 'script' }, { key: 'cantidad', type: 'number', label: 'Cuántas (1 a 4)', min: 1, max: 4, default: 1 }, resolution, useCine, cine, brief],
+    fields: [{ key: 'video', type: 'gallery' }, { key: 'guion', type: 'script' }, { key: 'cantidad', type: 'number', label: 'Cuántas (1 a 4)', min: 1, max: 4, default: 1 }, resolution, videoModel, useCine, cine, brief],
     collect: (v) => withCine(v, { ...pick(v, ['video', 'cantidad', 'resolucion', 'brief']), guion: cleanScript(v.guion) }) },
   video_traducir: { section: 'contenido', group: 'Videos', label: 'Traducir un video', help: 'El mismo video de la galería con la voz en otro idioma.',
     fields: [{ key: 'video', type: 'gallery' }, { key: 'idioma', type: 'select', label: 'Idioma', options: LANGUAGES, default: 'en' }, resolution], collect: (v) => pick(v, ['video', 'idioma', 'resolucion']) },
@@ -136,8 +144,11 @@ export const KINDS = {
     fields: [source, { key: 'duracion', type: 'number', label: 'Segundos más (4 a 30)', min: 4, max: 30, default: 5 }, { key: 'instruccion', type: 'area', label: 'Qué pasa después (opcional)', max: 500 }, resolution], collect: (v) => fromSource(v, ['duracion']) },
   video_cambiar_producto: { section: 'contenido', group: 'Arreglar un video', label: 'Poner tu producto en un video', help: 'Tu producto en lugar del que sale en el video; la cámara, la luz y el movimiento se conservan.',
     fields: [source, { key: 'instruccion', type: 'area', label: 'Indicaciones (opcional)', max: 500 }, resolution], collect: (v) => fromSource(v) },
-  video_mover: { section: 'contenido', group: 'Arreglar un video', label: 'Copiar el movimiento de un video', help: 'El movimiento y la cámara de un video, ahora con tu producto.',
-    fields: [source, { key: 'instruccion', type: 'area', label: 'Indicaciones (opcional)', max: 500 }, resolution], collect: (v) => fromSource(v) },
+  video_mover: { section: 'contenido', group: 'Arreglar un video', label: 'Copiar el movimiento de un video', help: 'El movimiento y la cámara de un video (por ejemplo, un baile de moda), ahora con tu producto o con un presentador.',
+    fields: [source, { key: 'presentador', type: 'select', label: 'Quién hace el movimiento', options: (ctx) => [['', 'Tu producto'], ...presenters(ctx)], default: '' }, { key: 'economico', type: 'check', label: 'Versión económica (la mitad del precio; usa solo los primeros 15 s)' }, { key: 'instruccion', type: 'area', label: 'Indicaciones (opcional)', max: 500 }, resolution],
+    collect: (v) => ({ ...fromSource(v, ['presentador']), ...(v.economico ? { economico: true } : {}) }) },
+  video_estilo: { section: 'contenido', group: 'Arreglar un video', label: 'Cambiar el estilo de un video', help: 'El mismo video, con el mismo movimiento, en otro estilo: anime, juguete 3D, stop motion… Cuesta más que los demás (desde $0.32 por segundo).',
+    fields: [source, { key: 'estilo', type: 'select', label: 'Estilo', options: VIDEO_STYLES, default: 'anime' }, { key: 'instruccion', type: 'area', label: 'Indicaciones (opcional)', max: 500 }, resolution], collect: (v) => fromSource(v, ['estilo']) },
 
   /* ---------------- Publicidad ---------------- */
   anuncios: { section: 'publicidad', group: 'Anuncios', label: 'Anuncios para redes', help: 'Imágenes en los tamaños de cada red, con el texto y el precio del producto.',

@@ -90,27 +90,42 @@ export const CineOptions = z.object({
   camara: CineControl, lente: CineControl, camara_tipo: CineControl, apertura: CineControl, luz: CineControl,
   ritmo: CineControl, epoca: CineControl, genero: CineControl, paleta: CineControl,
 }).strict();
-const fromScript = { cine: CineOptions.optional(), guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
+/**
+ * Modelos de video que el negocio puede elegir en el estudio (claves de motor-creativo/config/settings.yaml → models con
+ * `studio_role`; una prueba revisa que existan). Referencias = el producto como referencia; desde foto = con `foto`.
+ * El motor revisa que el modelo sirva para ese video (duración, voz, foto) antes de gastar.
+ */
+export const VIDEO_REF_MODELS = ['seedance-2.5-ref', 'kling-o3-ref', 'minimax-h3-ref'] as const;
+export const VIDEO_PHOTO_MODELS = ['seedance-2.5-i2v', 'pixverse-6-i2v', 'minimax-h3-i2v', 'wan-3-i2v', 'kling-2.5-turbo-i2v', 'hailuo-2.3-i2v'] as const;
+const VideoModel = z.enum([...VIDEO_REF_MODELS, ...VIDEO_PHOTO_MODELS]).optional();
+const notWithCine = (o: { cine?: unknown; modelo_video?: string }) => !(o.cine && o.modelo_video);
+const cineMessage = { message: 'El modo cine ya usa su propio modelo: quita el modelo de video o el modo cine', path: ['modelo_video'] };
+/** Estilos de Genjutsu Restyle (settings.yaml → video_tools.estilo.estilos). */
+export const VIDEO_STYLES = ['anime', 'caricatura', 'animacion_3d', 'juguete', 'comic', 'stop_motion', 'tejido', 'low_poly', 'pixel_art', 'neon', 'videojuego_retro', 'gouache'] as const;
+const fromScript = { modelo_video: VideoModel, cine: CineOptions.optional(), guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
 const pid = { product_id: z.string().uuid() };
 const Quality = z.enum(['borrador', 'economico', 'final', 'realista', 'cine']);
 /** El video sobre el que se trabaja: exactamente uno (del estudio, subido o el comercial de esa calidad). */
-function fromVideo(kind: 'video_corregir' | 'video_alargar' | 'video_cambiar_producto' | 'video_mover') {
+function fromVideo(kind: 'video_corregir' | 'video_alargar' | 'video_cambiar_producto' | 'video_mover' | 'video_estilo') {
   const instruccion = kind === 'video_corregir' ? z.string().trim().min(3).max(500) : z.string().trim().max(500).default('');
   return z.object({
     video: StudioVideoId.optional(), referencia: ReferenceVideo.optional(), comercial: Quality.optional(),
     resolucion: VideoResolution.optional(), instruccion,
     ...(kind === 'video_alargar' ? { duracion: VideoSeconds.default(5) } : {}),
+    // «mover»: Genjutsu Light (económico) y un presentador o personaje que hace el movimiento (tendencias)
+    ...(kind === 'video_mover' ? { economico: z.boolean().default(false), presentador: Presenter.optional() } : {}),
+    ...(kind === 'video_estilo' ? { estilo: z.enum(VIDEO_STYLES) } : {}),
   }).strict().refine((o) => [o.video, o.referencia, o.comercial].filter(Boolean).length === 1, { message: 'Elige un solo video', path: ['video'] });
 }
 export const VIDEO_STUDIO_INPUTS = [
   z.object({ kind: z.literal('video_ideas'), ...pid, options: z.object({ cantidad: z.number().int().min(1).max(5).default(3), duracion: VideoSeconds.default(15), voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), idioma: VideoLanguage.default('es'), presentador: Presenter.optional(), referencia: ReferenceVideo.optional(), video: StudioVideoId.optional(), brief: Brief }).strict().default({ cantidad: 3, duracion: 15, voz: 'narrador', idioma: 'es' }) }),
-  z.object({ kind: z.literal('video_guion'), ...pid, options: z.object({ ...fromScript, voz: z.enum(['narrador', 'sin_voz']).default('narrador'), foto: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).optional() }).strict() }),
-  z.object({ kind: z.literal('video_presentador'), ...pid, options: z.object({ ...fromScript, presentador: Presenter }).strict() }),
-  z.object({ kind: z.literal('video_clonar'), ...pid, options: z.object({ ...fromScript, referencia: ReferenceVideo, voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), presentador: Presenter.optional() }).strict() }),
-  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, cine: CineOptions.optional(), formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('video_guion'), ...pid, options: z.object({ ...fromScript, voz: z.enum(['narrador', 'sin_voz']).default('narrador'), foto: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).optional() }).strict().refine(notWithCine, cineMessage) }),
+  z.object({ kind: z.literal('video_presentador'), ...pid, options: z.object({ ...fromScript, presentador: Presenter }).strict().refine(notWithCine, cineMessage) }),
+  z.object({ kind: z.literal('video_clonar'), ...pid, options: z.object({ ...fromScript, referencia: ReferenceVideo, voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), presentador: Presenter.optional() }).strict().refine(notWithCine, cineMessage) }),
+  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, modelo_video: VideoModel, cine: CineOptions.optional(), formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief }).strict().refine(notWithCine, cineMessage) }),
   z.object({ kind: z.literal('video_traducir'), ...pid, options: z.object({ video: StudioVideoId, idioma: VideoLanguage, resolucion: VideoResolution.optional() }).strict() }),
   // Herramientas sobre un video ya hecho (vidios/video_tools.py): uno del estudio, uno subido o el comercial del producto.
-  ...(['video_corregir', 'video_alargar', 'video_cambiar_producto', 'video_mover'] as const).map((kind) =>
+  ...(['video_corregir', 'video_alargar', 'video_cambiar_producto', 'video_mover', 'video_estilo'] as const).map((kind) =>
     z.object({ kind: z.literal(kind), ...pid, options: fromVideo(kind) })),
 ] as const;
 
@@ -120,7 +135,7 @@ export const VIDEO_STUDIO_INPUTS = [
  * fiel, donde va tu producto real.
  */
 export const PHOTO_MODELS = ['marketing-studio-image', 'marketing-studio-flare', 'grok-image-2', 'seedream-5-pro-edit', 'qwen-image-3-edit'] as const;
-export const SCENE_MODELS = ['grok-image-2', 'marketing-studio-image', 'seedream-5-pro', 'ideogram-4', 'soul-standard', 'soul-cinema', 'soul-2'] as const;
+export const SCENE_MODELS = ['grok-image-2', 'marketing-studio-image', 'seedream-5-pro', 'ideogram-4', 'soul-standard', 'soul-cinema', 'soul-2', 'z-image-turbo', 'recraft-4-1'] as const;
 const withModels = { modelo_foto: z.enum(PHOTO_MODELS).optional(), modelo_escena: z.enum(SCENE_MODELS).optional() };
 const sceneModel = { modelo_escena: z.enum(SCENE_MODELS).optional() };
 /** Tipos y voces del personaje de marca (settings.yaml → ai_influencer). */

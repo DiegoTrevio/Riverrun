@@ -189,6 +189,8 @@ class FakeHiggsfield:
         self.presets = []                # items of GET /marketing-studio/image/presets
         self.preset_gets = []            # search terms asked for
         self.reject_presets = False      # True: a submit with preset_id answers 422 (preset gone)
+        self.restyle_presets = []        # items of GET /models/higgsfield/genjutsu/restyle/v1.0/presets
+        self.restyle_gets = 0
 
     def png_bytes(self):
         if self._png is None:
@@ -238,6 +240,10 @@ class FakeHiggsfield:
             self.preset_gets.append(term)
             items = [p for p in self.presets if term.lower() in json.dumps(p).lower()]
             return httpx.Response(200, json={"total": len(items), "cursor": None, "items": items})
+        if request.method == "GET" and url.endswith("/models/higgsfield/genjutsu/restyle/v1.0/presets"):
+            assert request.headers["Authorization"] == "Key id:secret"
+            self.restyle_gets += 1
+            return httpx.Response(200, json={"model": "higgsfield/genjutsu/restyle/v1.0", "items": self.restyle_presets})
         if request.method == "POST" and url.startswith("https://api.higgsfield.ai/"):
             assert request.headers.get("Idempotency-Key")
             if self.reject_presets and b"preset_id" in request.content:

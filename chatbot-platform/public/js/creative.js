@@ -348,6 +348,7 @@ function videoActions(copy, form) {
     ['Alargar', () => form.open('video_alargar', src)],
     ['Cambiar producto', () => form.open('video_cambiar_producto', src)],
     ['Copiar movimiento', () => form.open('video_mover', src)],
+    ['Cambiar estilo', () => form.open('video_estilo', src)],
     copy.guion ? ['Variaciones', () => form.open('video_variaciones', { video: copy.video_id, guion: structuredClone(copy.guion) })] : null,
     copy.guion ? ['Traducir', () => form.open('video_traducir', { video: copy.video_id })] : null,
   ].filter(Boolean);

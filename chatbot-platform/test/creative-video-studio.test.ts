@@ -88,13 +88,16 @@ t('video: lo que el motor rechazaría se detiene en Riverrun sin llegar al motor
   assert.equal(ad.json().code, 'use_creative', 'el estudio de video está en Contenido, no en Publicidad');
 });
 
-t('Higgsfield completo: corregir, alargar, cambiar producto, mover, cine y conceptos llegan al motor con sus valores', async () => {
+t('Higgsfield completo: corregir, alargar, cambiar producto, mover, estilo, modelo de video, cine y conceptos llegan al motor con sus valores', async () => {
   fake.reset();
   const cases = [
     ['video_corregir', { video: 'v-1a2b3c4d-1', instruccion: 'que la etiqueta no se deforme' }, { video: 'v-1a2b3c4d-1', instruccion: 'que la etiqueta no se deforme' }],
     ['video_alargar', { video: 'v-1a2b3c4d-1' }, { video: 'v-1a2b3c4d-1', instruccion: '', duracion: 5 }],
     ['video_cambiar_producto', { referencia: '0a1b2c3d4e5f6a7b.mp4', resolucion: '1080p' }, { referencia: '0a1b2c3d4e5f6a7b.mp4', resolucion: '1080p', instruccion: '' }],
-    ['video_mover', { comercial: 'realista' }, { comercial: 'realista', instruccion: '' }],
+    ['video_mover', { comercial: 'realista' }, { comercial: 'realista', instruccion: '', economico: false }],
+    ['video_mover', { referencia: '0a1b2c3d4e5f6a7b.mp4', economico: true, presentador: 'pj-1a2b3c4d' }, { referencia: '0a1b2c3d4e5f6a7b.mp4', instruccion: '', economico: true, presentador: 'pj-1a2b3c4d' }],
+    ['video_estilo', { video: 'v-1a2b3c4d-1', estilo: 'juguete', resolucion: '480p' }, { video: 'v-1a2b3c4d-1', estilo: 'juguete', resolucion: '480p', instruccion: '' }],
+    ['video_guion', { guion: GUION, modelo_video: 'minimax-h3-ref', voz: 'sin_voz', duracion: 10 }, { guion: GUION, modelo_video: 'minimax-h3-ref', formato: 'vertical', duracion: 10, cantidad: 1, idioma: 'es', voz: 'sin_voz' }],
     ['video_guion', { guion: GUION, cine: { camara: 'drone-orbit', paleta: 'neon-rain-at-midnight' } }, { guion: GUION, cine: { camara: 'drone-orbit', paleta: 'neon-rain-at-midnight' }, formato: 'vertical', duracion: 15, cantidad: 1, idioma: 'es', voz: 'narrador' }],
     ['comercial', { calidad: 'cine', cine: { lente: 'anamorphic' } }, { calidad: 'cine', cine: { lente: 'anamorphic' } }],
   ] as const;
@@ -119,6 +122,11 @@ t('Higgsfield completo: lo que el motor rechazaría se detiene en Riverrun', asy
     { kind: 'video_alargar', options: { video: 'v-1a2b3c4d-1', duracion: 40 } },
     { kind: 'video_cambiar_producto', options: { referencia: '../x.mp4' } },
     { kind: 'video_mover', options: { comercial: 'premium' } },
+    { kind: 'video_mover', options: { comercial: 'final', presentador: '../x' } },
+    { kind: 'video_estilo', options: { comercial: 'final' } },
+    { kind: 'video_estilo', options: { comercial: 'final', estilo: 'acuarela' } },
+    { kind: 'video_guion', options: { guion: GUION, modelo_video: 'veo-9' } },
+    { kind: 'video_guion', options: { guion: GUION, modelo_video: 'kling-o3-ref', cine: {} } },
     { kind: 'video_guion', options: { guion: GUION, cine: { camara: 'Vuelo Loco' } } },
     { kind: 'video_guion', options: { guion: GUION, cine: { zoom: 'x' } } },
     { kind: 'comercial', options: { calidad: 'final', cine: { camara: 'dolly-in' } } },
