@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS mcp_keys (
 );
 CREATE INDEX IF NOT EXISTS mcp_keys_user_idx ON mcp_keys (user_id);
 CREATE INDEX IF NOT EXISTS mcp_keys_account_idx ON mcp_keys (account_id);
+CREATE INDEX IF NOT EXISTS mcp_keys_session_idx ON mcp_keys (session_id);
 
 CREATE TABLE IF NOT EXISTS mcp_activity (
   id bigserial PRIMARY KEY,

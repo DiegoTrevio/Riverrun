@@ -5,6 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, notFound } from '../access.js';
+import { fromCopilot } from '../identity/step-up.js';
 import { cookieName } from '../auth.js';
 import { config } from '../config.js';
 import { query, withTransaction } from '../db.js';
@@ -85,13 +86,20 @@ function fileOut(f: { id: string; name: string; kind: string; size_bytes: number
 const maxRev = (...lists: { rev: string }[][]) => lists.flat().reduce((n, x) => Math.max(n, Number(x.rev)), 0);
 
 export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
+  // Las conversaciones, propuestas y pedidos del Copiloto solo los maneja una persona en el panel: ni el Copiloto ni un
+  // asistente externo (MCP) llegan aquí, así nadie confirma ni deshace sus propias propuestas.
+  const personOnly = (req: any) => {
+    if (fromCopilot(req)) throw new HttpError(403, 'Esto solo lo puede hacer una persona desde el panel');
+  };
   const ownThread = async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const thread = await cs.ownThread(parse(Id, req.params.id), req.user.id, accountId);
     if (!thread) throw notFound('Conversación no encontrada');
     return thread;
   };
   const ownAction = async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const action = await cs.ownAction(parse(Id, req.params.id), req.user.id, accountId);
     if (!action) throw notFound('Acción no encontrada');
@@ -195,6 +203,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.post('/api/copilot/turns/:id/stop', async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const turn = await cs.getTurn(parse(Id, req.params.id));
     if (!turn || turn.user_id !== req.user.id || turn.account_id !== accountId) throw notFound('Pedido no encontrado');
@@ -203,6 +212,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.post('/api/copilot/turns/:id/undo-all', async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const turn = await cs.getTurn(parse(Id, req.params.id));
     if (!turn || turn.user_id !== req.user.id || turn.account_id !== accountId) throw notFound('Pedido no encontrado');

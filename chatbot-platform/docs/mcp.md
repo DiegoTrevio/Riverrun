@@ -1,13 +1,13 @@
 # Asistentes de IA externos (servidor MCP)
 
 Riverrun publica un servidor MCP en `/mcp` para que un asistente de IA externo (Grok Bot u otro que acepte servidores
-MCP remotos) consulte la información de una cuenta. Por ahora es **de solo lectura**: no cambia nada, no manda
-mensajes a clientes y no sube archivos. Las acciones con aprobación llegan en una etapa posterior (G2 del plan).
+MCP remotos) consulte la información de una cuenta y, si la llave lo permite, pida cambios. Lo que llega a clientes,
+cobra, publica o borra **siempre** espera a que una persona lo apruebe en el Copiloto de Riverrun.
 
 ## Conectar Grok Bot
 
 1. Un administrador entra a **Integraciones → Asistentes de IA (MCP)** y crea una llave: nombre (por ejemplo «Grok Bot
-   inventario»), qué puede consultar (áreas) y cuándo vence (7, 30 o 90 días). La llave (`rrm_…`) se muestra **una sola
+   inventario»), qué puede consultar (áreas), qué puede hacer (autonomía, abajo) y cuándo vence (7, 30 o 90 días). La llave (`rrm_…`) se muestra **una sola
    vez**; Riverrun guarda solo su huella (sha256).
 2. En Grok Bot se agrega un servidor MCP remoto:
    - Transporte: **Streamable HTTP**.
@@ -38,12 +38,37 @@ prueba). Cada llave las limita por área:
 
 Lo que escriben los clientes (conversaciones, notas, nombres) se entrega marcado como dato, no como instrucción.
 
+## Autonomía: qué puede cambiar
+
+| Autonomía | En el panel | Qué pasa |
+|---|---|---|
+| `read` | Solo consultar | Solo ve las herramientas de consulta. |
+| `approve` | Pedir cambios: tú apruebas cada uno | Ve también las herramientas que cambian algo; **todo** queda pendiente de aprobación. |
+| `reversible` | Cambios que se pueden deshacer, solos; lo demás lo apruebas | Lo reversible (etiquetar, tareas, mover una oportunidad, editar un borrador…) se aplica al momento con «Deshacer» de 7 días; lo demás se aprueba. |
+
+- Las herramientas que cambian algo son las del Copiloto (salvo las que necesitan un archivo adjunto) y pasan por las
+  mismas reglas de riesgo (`src/copilot/risk.ts`): mensajes a clientes, cobros, publicar, lanzar campañas, borrar y lo
+  que activa reglas que mandan algo hacia afuera siempre se aprueban; lo que en el panel pide el código de dos pasos se
+  confirma con el código, solo en el panel.
+- Con `reversible`, si la llave leyó texto escrito por clientes (una conversación, por ejemplo) en los últimos 30
+  minutos, se comporta como el Copiloto después de leer mensajes: los cambios de configuración y los que tocan registros
+  se aprueban (contra instrucciones escondidas en los mensajes).
+- Todo queda en el **Copiloto** de la persona que creó la llave, en una conversación «<nombre de la llave> (asistente de
+  IA)»: ahí ve lo hecho (con «Deshacer») y aprueba o descarta lo pendiente. Cada propuesta le llega como aviso y espera
+  24 horas. Un asistente nunca confirma: las rutas de confirmar, descartar y deshacer rechazan las llamadas automáticas.
+- `ver_aprobaciones` le dice al asistente qué se hizo, qué sigue pendiente y qué se rechazó o caducó.
+- Límites: 20 propuestas pendientes y 30 nuevas por hora por llave. Lo que corre al momento y gasta IA (pruebas,
+  instrucciones, flujos) cuenta para el tope del día del Copiloto (`COPILOT_ACCOUNT_USD_PER_DAY`) y se pausa si el
+  presupuesto de IA de la cuenta va arriba del 80 %. Los cambios de un asistente no gastan los pedidos por hora del
+  Copiloto de la persona.
+
 ## Cómo funciona por dentro
 
 - MCP sin estado sobre JSON-RPC 2.0: `initialize`, `ping`, `tools/list` y `tools/call`; las notificaciones responden
   202 (también las respuestas del cliente) y `GET`/`DELETE` responden 405. Versiones del protocolo: 2025-11-25, 2025-06-18 y 2025-03-26.
 - Cada llamada usa una sesión del panel del usuario que creó la llave (`user_sessions.via = 'mcp'`, 12 horas) y pasa
-  por las mismas rutas, permisos y validaciones que el Copiloto, con un llamador que rechaza todo lo que no sea `GET`.
+  por las mismas rutas, permisos y validaciones que el Copiloto. Las herramientas de consulta usan un llamador que rechaza
+  todo lo que no sea `GET`.
 - La llave deja de servir si vence, se revoca, se desactiva la cuenta o el usuario, o el usuario deja de ser
   administrador. Revocarla cierra también su sesión. Todo lo que cierra **todas** las sesiones de la persona (cambiar o
   restablecer la contraseña, cambiarle el rol, restablecer su verificación en dos pasos, desactivarla, «Cerrar todas
@@ -60,7 +85,7 @@ Lo que escriben los clientes (conversaciones, notas, nombres) se entrega marcado
 ## Rutas del panel
 
 - `GET /api/mcp-keys`: si está encendido, la dirección, las áreas y las llaves de la cuenta.
-- `POST /api/mcp-keys`: `{ name, areas, days }`; devuelve la llave una sola vez.
+- `POST /api/mcp-keys`: `{ name, areas, days, autonomy }`; devuelve la llave una sola vez.
 - `DELETE /api/mcp-keys/:id`: revoca.
 - `GET /api/mcp-activity`: las últimas 100 llamadas.
 
@@ -71,4 +96,4 @@ Todas son solo para administradores.
 - `MCP_ENABLED` (por omisión `true`): `false` apaga `/mcp` (responde 404) y la pantalla lo dice.
 - `MCP_CALLS_PER_MINUTE` (por omisión `60`).
 
-Al actualizar el servidor: migración `139_mcp_keys.sql`.
+Al actualizar el servidor: migraciones `139_mcp_keys.sql` y `140_mcp_actions.sql`.

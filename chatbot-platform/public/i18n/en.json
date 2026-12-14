@@ -6806,7 +6806,6 @@
  "La conexión con asistentes de IA está apagada en esta instalación.": "The AI assistant connection is turned off on this installation.",
  "Qué puede consultar": "What it can look up",
  "¿Revocar esta llave? El asistente que la use dejará de entrar en ese momento.": "Revoke this key? The assistant using it will lose access right away.",
- "Conecta Grok Bot u otro asistente de IA que acepte servidores MCP para que consulte tu información de Riverrun. Por ahora solo puede consultar: no cambia nada ni escribe a tus clientes.": "Connect Grok Bot or another AI assistant that supports MCP servers so it can look up your Riverrun information. For now it can only look things up: it does not change anything or message your customers.",
  "Dirección del servidor:": "Server address:",
  "En tu asistente agrega un servidor MCP remoto (Streamable HTTP) con esta dirección y, como autenticación, el encabezado Authorization: Bearer seguido de tu llave.": "In your assistant, add a remote MCP server (Streamable HTTP) with this address and, for authentication, the header Authorization: Bearer followed by your key.",
  "Creada por": "Created by",
@@ -6820,5 +6819,16 @@
  "Máximo {0} llaves activas: revoca alguna que ya no uses": "Maximum {0} active keys: revoke one you no longer use",
  "Guía de Riverrun": "Riverrun guide",
  "Explica qué es Riverrun, cómo se llaman sus partes y cómo usar estas herramientas. Úsala antes que las demás si es la primera vez.": "Explains what Riverrun is, what its parts are called and how to use these tools. Use it before the others the first time.",
- "No se pudo cargar esta sección. Recarga la página.": "This section could not be loaded. Reload the page."
+ "No se pudo cargar esta sección. Recarga la página.": "This section could not be loaded. Reload the page.",
+ "Solo consultar": "Look up only",
+ "Pedir cambios: tú apruebas cada uno": "Request changes: you approve each one",
+ "Cambios que se pueden deshacer, solos; lo demás lo apruebas": "Undoable changes on its own; you approve the rest",
+ "Conecta Grok Bot u otro asistente de IA que acepte servidores MCP para que trabaje con tu información de Riverrun. Tú decides si solo consulta o si también pide cambios. Lo que llega a tus clientes, cobra, publica o borra siempre espera tu aprobación en el Copiloto.": "Connect Grok Bot or another AI assistant that supports MCP servers so it can work with your Riverrun information. You decide whether it only looks things up or can also request changes. Anything that reaches your customers, charges, publishes or deletes always waits for your approval in the Copilot.",
+ "Qué puede hacer": "What it can do",
+ "Lo que pide queda en el Copiloto, en una conversación con el nombre de la llave: ahí apruebas o deshaces.": "What it requests shows up in the Copilot, in a conversation named after the key: approve or undo it there.",
+ "«{0}» espera tu aprobación": "“{0}” is waiting for your approval",
+ "{0}. Revísalo en el Copiloto, en la conversación «{1}».": "{0}. Review it in the Copilot, in the “{1}” conversation.",
+ "Ver aprobaciones": "View approvals",
+ "Lo que esta conexión pidió cambiar: qué se hizo, qué sigue pendiente de aprobación y qué se rechazó o caducó (las 30 más recientes).": "What this connection asked to change: what was done, what is still waiting for approval and what was declined or expired (the 30 most recent).",
+ "Esto solo lo puede hacer una persona desde el panel": "Only a person can do this from the dashboard"
 }

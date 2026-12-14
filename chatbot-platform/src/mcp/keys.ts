@@ -17,6 +17,10 @@ const hashKey = (key: string): string => crypto.createHash('sha256').update(key)
 export const MCP_AREAS = ['cuenta', 'agente', 'automatizacion', 'contactos', 'conversaciones', 'agenda', 'oportunidades', 'cobros', 'cotizaciones', 'datos'] as const satisfies readonly Area[];
 export type McpArea = (typeof MCP_AREAS)[number];
 
+/** Cuánto puede hacer una llave: solo consultar, pedir cambios que alguien aprueba, o además aplicar lo reversible. */
+export const MCP_AUTONOMY = ['read', 'approve', 'reversible'] as const;
+export type McpAutonomy = (typeof MCP_AUTONOMY)[number];
+
 export const MCP_KEY_MAX_DAYS = 90;
 export const MCP_KEY_DEFAULT_DAYS = 30;
 export const MCP_KEYS_PER_ACCOUNT = 10;
@@ -32,6 +36,11 @@ export interface McpKey {
   areas: McpArea[];
   expires_at: Date;
   session_id: string | null;
+  autonomy: McpAutonomy;
+  /** Hilo del Copiloto donde quedan sus cambios y propuestas. */
+  thread_id: string | null;
+  /** Hasta cuándo cuenta como que leyó texto de clientes. */
+  tainted_until: Date | null;
 }
 
 /** "rrm_" + 32 caracteres aleatorios. Se muestra una sola vez. */
@@ -53,7 +62,7 @@ export function bearerKey(header: unknown): string | null {
  */
 export async function verifyMcpKey(raw: string): Promise<{ key: McpKey; user: User & { password_hash: string } } | null> {
   const key = await queryOne<McpKey>(
-    `SELECT k.id, k.user_id, k.account_id, k.name, k.areas, k.expires_at, k.session_id
+    `SELECT k.id, k.user_id, k.account_id, k.name, k.areas, k.expires_at, k.session_id, k.autonomy, k.thread_id, k.tainted_until
        FROM mcp_keys k JOIN accounts a ON a.id = k.account_id
       WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND a.active`,
     [hashKey(raw)],
@@ -113,4 +122,12 @@ export async function revokeMcpKey(id: string): Promise<boolean> {
 /** Borra la bitácora de más de 90 días. */
 export async function pruneMcpActivity(): Promise<void> {
   await query(`DELETE FROM mcp_activity WHERE created_at < now() - interval '90 days'`);
+}
+
+/** Minutos que una llave cuenta como contaminada después de leer texto escrito por clientes. */
+export const MCP_TAINT_MINUTES = 30;
+
+/** La llave leyó texto de clientes: por un rato, sus cambios se tratan como en el Copiloto tras leer mensajes. */
+export async function markKeyTainted(keyId: string): Promise<void> {
+  await query(`UPDATE mcp_keys SET tainted_until = now() + make_interval(mins => $2) WHERE id = $1`, [keyId, MCP_TAINT_MINUTES]);
 }

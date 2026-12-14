@@ -23,7 +23,7 @@ export interface Turn {
   /** Paquetes de herramientas que tuvo cargados (el siguiente pedido los conserva; migración 115). */
   packs: string[];
   /** «Confirmar y seguir» (migración 116): de dónde salió, de qué pedido sigue y lo que anotó que faltaba. */
-  origin: 'user' | 'continuation'; parent_turn_id: string | null; chain_depth: number; continue_plan: string;
+  origin: 'user' | 'continuation' | 'mcp'; parent_turn_id: string | null; chain_depth: number; continue_plan: string;
 }
 export interface StoredToolCall { id: string; name: string; arguments: string }
 export interface Message {
@@ -224,10 +224,11 @@ export async function taintedTurnIds(threadId: string): Promise<Set<string>> {
  * su costo parcial: así los pedidos en paralelo no se cuelan bajo el tope del día.
  */
 export async function recentTurns(userId: string, accountId: string, client?: pg.PoolClient) {
-  const sql = `SELECT (SELECT count(*)::int FROM copilot_turns WHERE user_id = $1 AND started_at > now() - interval '1 hour') AS user_hour,
+  const sql = `SELECT (SELECT count(*)::int FROM copilot_turns WHERE user_id = $1 AND origin <> 'mcp' AND started_at > now() - interval '1 hour') AS user_hour,
             day.turns AS account_day, day.running AS account_running,
             (day.usd + day.running * $3::float8)::float8 AS account_day_usd
-       FROM (SELECT count(*)::int AS turns,
+       -- Los cambios de un asistente externo (origin 'mcp') no gastan los pedidos del Copiloto, pero su IA sí cuenta.
+       FROM (SELECT count(*) FILTER (WHERE origin <> 'mcp')::int AS turns,
                     count(*) FILTER (WHERE status = 'running')::int AS running,
                     coalesce(sum(cost_usd) FILTER (WHERE status <> 'running'), 0)::float8 AS usd
                FROM copilot_turns WHERE account_id = $2 AND started_at > now() - interval '24 hours') day`;

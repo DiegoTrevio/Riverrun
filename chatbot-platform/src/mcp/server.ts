@@ -15,8 +15,9 @@ import { accountInfo } from '../copilot/runner.js';
 import { makeCaller, ToolError, type Inject } from '../copilot/executor.js';
 import type { Ctx, ToolDef } from '../copilot/registry.js';
 import type { User } from '../types.js';
-import { bearerKey, recordMcpCall, sessionCookieFor, verifyMcpKey, type McpKey } from './keys.js';
-import { GUIDE_LISTING, GUIDE_TEXT, GUIDE_TOOL, listing, toolsForKey } from './tools.js';
+import { bearerKey, markKeyTainted, recordMcpCall, sessionCookieFor, verifyMcpKey, type McpKey } from './keys.js';
+import { GUIDE_LISTING, GUIDE_TEXT, GUIDE_TOOL, isReadTool, listing, PENDING_LISTING, PENDING_TOOL, toolsForKey } from './tools.js';
+import { keyActions, runChange } from './actions.js';
 
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 const SERVER_INFO = { name: 'riverrun', title: 'Riverrun', version: '1.0.0' };
@@ -114,7 +115,7 @@ async function handle(deps: { inject: Inject }, req: FastifyRequest, reply: Fast
     case 'ping':
       return rpcResult(msg.id, {});
     case 'tools/list':
-      return rpcResult(msg.id, { tools: [GUIDE_LISTING, ...toolsForKey(plainUser, key.areas).map(listing)] });
+      return rpcResult(msg.id, { tools: [GUIDE_LISTING, ...(key.autonomy === 'read' ? [] : [PENDING_LISTING]), ...toolsForKey(plainUser, key.areas, key.autonomy).map(listing)] });
     case 'tools/call':
       return rpcResult(msg.id, await callTool(deps, req, key, user, plainUser, msg.params ?? {}));
     default:
@@ -137,8 +138,9 @@ async function callTool(
   };
   if (await limited(`mcp-key:${key.id}`, config.mcp.perMinute, 60_000)) return done(errorResult('Demasiadas llamadas por minuto con esta llave. Espera un momento.'), 'limite');
   if (name === GUIDE_TOOL) return done({ content: [{ type: 'text', text: GUIDE_TEXT }], isError: false });
+  if (name === PENDING_TOOL && key.autonomy !== 'read') return done({ content: [{ type: 'text', text: JSON.stringify(await keyActions(key)) }], isError: false });
 
-  const def: ToolDef | undefined = toolsForKey(plainUser, key.areas).find((t) => t.name === name);
+  const def: ToolDef | undefined = toolsForKey(plainUser, key.areas, key.autonomy).find((t) => t.name === name);
   if (!def) return done(errorResult(`La herramienta «${name}» no existe o esta llave no la incluye.`), 'no_disponible');
   const parsed = def.schema.safeParse(params.arguments ?? {});
   if (!parsed.success) return done(errorResult(`Datos inválidos: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'argumentos'}: ${i.message}`).slice(0, 8).join('; ')}`), 'datos_invalidos');
@@ -146,6 +148,10 @@ async function callTool(
   try {
     const cookie = await sessionCookieFor(key, user, req.ip);
     const { timezone } = await accountInfo(key.account_id);
+    if (!isReadTool(def)) {
+      const out = await runChange({ inject: deps.inject, key, user: plainUser, cookie, ip: req.ip, timezone, def, args: parsed.data });
+      return done({ content: [{ type: 'text', text: out.text }], isError: out.isError }, out.code ?? '');
+    }
     const call = makeCaller({ inject: deps.inject, cookie, accountId: key.account_id, superadmin: user.role === 'superadmin', ip: req.ip, readOnly: true, userAgent: 'riverrun-mcp' });
     const ctx: Ctx = {
       user: plainUser, accountId: key.account_id, timezone, call, page: {}, threadId: `mcp-${key.id}`, turnId: randomUUID(),
@@ -153,6 +159,8 @@ async function callTool(
       scope: new Set(), tainted: true,
     };
     const res = await def.execute(parsed.data, ctx);
+    // Leyó texto de clientes: por un rato sus cambios piden aprobación como en el Copiloto (src/mcp/actions.ts).
+    if (res.untrusted && key.autonomy !== 'read') await markKeyTainted(key.id);
     return done({ content: [{ type: 'text', text: toolText(res.title, res.data, !!res.untrusted) }], isError: false });
   } catch (e) {
     if (e instanceof ToolError) {
