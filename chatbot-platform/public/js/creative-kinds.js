@@ -8,8 +8,12 @@
 /** Calidades del comercial (las mismas que la herramienta de video usa para elegir «el comercial»). */
 export const QUALITIES = [
   ['borrador', 'Borrador (barato, para probar)'], ['economico', 'Económico'], ['final', 'Final'],
-  ['realista', 'Realista (tu producto real en cada toma)'], ['cine', 'Cine (cámara, lente, luz y colores a elegir)'],
+  ['realista', 'Realista (tu producto real en cada toma)'], ['realista_hd', 'Realista en 1080p (para la entrega final)'],
+  ['realista_kling', 'Realista con manos o personas'], ['cine', 'Cine (cámara, lente, luz y colores a elegir)'],
 ];
+
+/** Calidades que arrancan de tu producto real: permiten ver primero los cuadros de inicio y fin. */
+export const PREVIEW_QUALITIES = ['economico', 'realista', 'realista_hd', 'realista_kling'];
 
 export const CINE_CONTROLS = {
   camara: { label: 'Movimiento de cámara', values: [['dolly-in', 'Acercarse despacio'], ['dolly-out', 'Alejarse despacio'], ['slow-zoom-in', 'Zoom lento hacia adentro'], ['drone-orbit', 'Dron girando alrededor'], ['crane-up', 'Grúa que sube'], ['tracking', 'Seguir al sujeto'], ['side-tracking', 'Seguir de lado'], ['arc-left', 'Arco a la izquierda'], ['arc-right', 'Arco a la derecha'], ['pan-left', 'Paneo a la izquierda'], ['pan-right', 'Paneo a la derecha'], ['tilt-up', 'Inclinar hacia arriba'], ['handheld', 'Cámara en mano'], ['static-shot', 'Cámara fija'], ['robot-arm', 'Brazo robótico'], ['aerial-pullback', 'Toma aérea que se aleja'], ['bullet-time', 'Tiempo congelado'], ['whip-pan', 'Barrido rápido'], ['dolly-zoom', 'Efecto vértigo'], ['rack-focus', 'Cambio de foco'], ['pov', 'Punto de vista']] },
@@ -118,9 +122,10 @@ export const KINDS = {
     collect: (v) => pick(v, ['pieza', 'instruccion']) },
 
   /* ---------------- Contenido: videos ---------------- */
-  comercial: { section: 'contenido', group: 'Videos', label: 'Comercial de tu producto', help: 'Un comercial completo con varias tomas, música y cierre. Los controles de cine se usan solo con la calidad Cine.',
-    fields: [{ key: 'calidad', type: 'select', label: 'Calidad', options: QUALITIES, default: 'final' }, cine, brief],
-    collect: (v) => ({ ...pick(v, ['calidad', 'brief']), ...(v.calidad === 'cine' ? { cine: v.cine || {} } : {}) }) },
+  comercial: { section: 'contenido', group: 'Videos', label: 'Comercial de tu producto', help: 'Un comercial completo con varias tomas, música y cierre. Las calidades realistas usan tu producto real al inicio y al final de cada toma y revisan que no cambie. Los controles de cine se usan solo con la calidad Cine.',
+    fields: [{ key: 'calidad', type: 'select', label: 'Calidad', options: QUALITIES, default: 'final' }, { key: 'vista_previa', type: 'check', label: 'Ver primero los cuadros de inicio y fin de cada toma (solo calidades realistas y económica; cuesta centavos y el video se paga después)' }, cine, brief],
+    collect: (v) => ({ ...pick(v, ['calidad', 'brief']), ...(v.calidad === 'cine' ? { cine: v.cine || {} } : {}),
+      ...(v.vista_previa ? { vista_previa: true } : {}) }) },   // con otra calidad el servidor lo explica antes de cobrar
   video_ideas: { section: 'contenido', group: 'Videos', label: 'Ideas de video (guiones)', help: 'Propuestas de guion que puedes editar y convertir en video.',
     fields: [{ key: 'cantidad', type: 'number', label: 'Cuántas ideas (1 a 5)', min: 1, max: 5, default: 3 }, { key: 'duracion', type: 'number', label: 'Duración en segundos (4 a 30)', min: 4, max: 30, default: 15 }, { key: 'voz', type: 'select', label: 'Voz', options: voices(true), default: 'narrador' }, { key: 'idioma', type: 'select', label: 'Idioma', options: LANGUAGES, default: 'es' }, brief],
     collect: (v) => pick(v, ['cantidad', 'duracion', 'voz', 'idioma', 'brief']) },

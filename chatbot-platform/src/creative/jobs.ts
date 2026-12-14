@@ -104,7 +104,9 @@ const cineMessage = { message: 'El modo cine ya usa su propio modelo: quita el m
 export const VIDEO_STYLES = ['anime', 'caricatura', 'animacion_3d', 'juguete', 'comic', 'stop_motion', 'tejido', 'low_poly', 'pixel_art', 'neon', 'videojuego_retro', 'gouache'] as const;
 const fromScript = { modelo_video: VideoModel, cine: CineOptions.optional(), guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
 const pid = { product_id: z.string().uuid() };
-const Quality = z.enum(['borrador', 'economico', 'final', 'realista', 'cine']);
+const Quality = z.enum(['borrador', 'economico', 'final', 'realista', 'realista_hd', 'realista_kling', 'cine']);
+/** Calidades que arrancan de tu producto real pegado en la escena: aceptan la vista previa de cuadros. */
+export const PREVIEW_QUALITIES = ['economico', 'realista', 'realista_hd', 'realista_kling'] as const;
 /** El video sobre el que se trabaja: exactamente uno (del estudio, subido o el comercial de esa calidad). */
 function fromVideo(kind: 'video_corregir' | 'video_alargar' | 'video_cambiar_producto' | 'video_mover' | 'video_estilo') {
   const instruccion = kind === 'video_corregir' ? z.string().trim().min(3).max(500) : z.string().trim().max(500).default('');
@@ -157,8 +159,9 @@ export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief }).strict().default({ sin_generar: false }) }),
   z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
-  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), brief: Brief }).strict()
-    .refine((o) => !o.cine || o.calidad === 'cine', { message: 'Los controles de cine son solo para la calidad cine', path: ['cine'] }) }),
+  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), vista_previa: z.boolean().optional(), brief: Brief }).strict()
+    .refine((o) => !o.cine || o.calidad === 'cine', { message: 'Los controles de cine son solo para la calidad cine', path: ['cine'] })
+    .refine((o) => !o.vista_previa || (PREVIEW_QUALITIES as readonly string[]).includes(o.calidad), { message: 'La vista previa de cuadros es para las calidades realista y económica', path: ['vista_previa'] }) }),
   // Publicidad: conceptos de anuncio dibujados por Higgsfield Ads Studio (vidios/ads_studio.py).
   z.object({ kind: z.literal('conceptos'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(4), formato: z.enum(['1:1', '4:5', '9:16', '16:9']).default('1:1'), con_texto: z.boolean().default(false), idioma: VideoLanguage.default('es'), brief: Brief }).strict().default({ cantidad: 4, formato: '1:1', con_texto: false, idioma: 'es' }) }),
   // Estudios de Marketing Studio (vidios/marketing_studio.py): fotos de estudio y fichas (Contenido), anuncios gráficos

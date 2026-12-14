@@ -110,8 +110,11 @@ def selected_take(project: Project, job_id: str) -> dict | None:
     return next((x for x in done if x["take"] == ss.get("selected", 1)), None) or (done[0] if done else None)
 
 
-def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, log: Log = print) -> Path:
-    """Composite the REAL product cut-out into the scene → flat PNG + editable files (editor/PSD/SVG/layers)."""
+def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, log: Log = print,
+                 info: dict | None = None) -> Path:
+    """Composite the REAL product cut-out into the scene → flat PNG + editable files (editor/PSD/SVG/layers).
+
+    `info` (optional) receives product_rect: where the product landed, relative to the frame (x, y, w, h)."""
     from PIL import Image
 
     from .composite import compose, flatten
@@ -127,6 +130,10 @@ def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, 
         log(f"  ⚠ {job['id']}: tu foto se amplió {up:.1f}× y puede verse suave; sube una foto más grande "
             f"(al menos {int(product.width * up)} px de ancho de producto)")
     flat = flatten(scene.size, layers)
+    if info is not None:
+        from .anchors import product_rect
+
+        info["product_rect"] = product_rect(layers, scene.size)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     flat.save(out_path)
     formats = (project.settings.get("editable") or {}).get("formats")
@@ -473,13 +480,35 @@ def shot_keyframe(project: Project, client: HiggsfieldClient, state, shot: dict,
     folder = project.output_dir / project.tier / "keyframes"
     scene = folder / f"{shot['id']}_t{n}_escena{_ext_from_url(urls[0])}"
     client.download(urls[0], scene)
-    frame = compose_take(project, job, scene, folder / f"{shot['id']}_t{n}.png", log)
+    info: dict = {}
+    frame = compose_take(project, job, scene, folder / f"{shot['id']}_t{n}.png", log, info=info)
     url = client.upload_file(frame)
     from .brief import take_key
 
+    rect = info.get("product_rect")
     state.set_take(shot["id"], n, keyframe_url=url, keyframe_file=str(frame.relative_to(project.dir)),
                    keyframe_direction=take_key(project),
-                   keyframe_scene=str(scene.relative_to(project.dir)))
+                   keyframe_scene=str(scene.relative_to(project.dir)),
+                   keyframe_rect=list(rect) if rect else None)
+    end_keyframe(project, client, state, shot, n, frame, rect, log)
+    return url
+
+
+def end_keyframe(project: Project, client: HiggsfieldClient, state, shot: dict, n: int, first: Path,
+                 rect, log: Log = print) -> str | None:
+    """Ancla doble: el último cuadro = el primero con la cámara más cerca (recorte, sin costo). Ver vidios/anchors.py."""
+    from .anchors import anchors_on, end_move, make_end_frame
+
+    clear = {"end_keyframe_url": None, "end_keyframe_file": None, "end_keyframe_window": None}
+    move = end_move(project, shot) if anchors_on(project) and rect else None
+    if not move:
+        state.set_take(shot["id"], n, **clear)
+        return None
+    out, win = make_end_frame(first, tuple(rect), move, first.with_name(f"{first.stem}_fin.png"))
+    url = client.upload_file(out)
+    state.set_take(shot["id"], n, end_keyframe_url=url, end_keyframe_file=str(out.relative_to(project.dir)),
+                   end_keyframe_window=list(win))
+    log(f"  🖼  último cuadro fiel {shot['id']} (take {n}): tu producto real, cámara {move['zoom']:.2f}× más cerca")
     return url
 
 
