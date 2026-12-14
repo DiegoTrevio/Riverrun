@@ -10,7 +10,8 @@ import type { Caller } from './executor.js';
 import type { Link, Page, Preview, UndoRecipe } from './store.js';
 import type { CopilotFile } from './files.js';
 
-export type Area = 'cuenta' | 'agente' | 'automatizacion' | 'contactos' | 'conversaciones' | 'agenda' | 'oportunidades' | 'cobros' | 'cotizaciones' | 'datos';
+export type Area = 'cuenta' | 'agente' | 'automatizacion' | 'contactos' | 'conversaciones' | 'agenda' | 'oportunidades' | 'cobros' | 'cotizaciones' | 'datos'
+  | 'inventario' | 'contenido' | 'publicaciones';
 /** `code`: se confirma escribiendo el código de verificación en la tarjeta (las acciones que en el panel lo piden). */
 export type Level = 'read' | 'reversible' | 'confirm' | 'code';
 
@@ -36,6 +37,9 @@ export const PACKS = [
   { id: 'campanas', resumen: 'Campañas masivas: crear, lanzar, cancelar' },
   { id: 'cuenta', resumen: 'Ajustes del negocio: horario y días festivos' },
   { id: 'datos', resumen: 'Estadísticas del negocio' },
+  { id: 'inventario', resumen: 'Inventario de unidades (casas, autos, piezas): ver qué hay, apartar, marcar vendida, cambiar precio o ubicación' },
+  { id: 'contenido', resumen: 'Diseños, fotos, videos y anuncios del motor creativo: ver productos, trabajos y piezas; pedir uno nuevo (con costo)' },
+  { id: 'publicaciones', resumen: 'Publicaciones en redes: ver el calendario, preparar borradores y publicar o programar' },
 ] as const;
 export type Pack = (typeof PACKS)[number]['id'];
 export const PACK_IDS = PACKS.map((p) => p.id) as Pack[];
@@ -44,6 +48,7 @@ export const PACK_IDS = PACKS.map((p) => p.id) as Pack[];
 const AREA_PACK: Record<Area, Pack> = {
   cuenta: 'cuenta', agente: 'agente', automatizacion: 'automatizacion', contactos: 'contactos', conversaciones: 'conversaciones',
   agenda: 'agenda', oportunidades: 'oportunidades', cobros: 'cobros', cotizaciones: 'cotizaciones', datos: 'datos',
+  inventario: 'inventario', contenido: 'contenido', publicaciones: 'publicaciones',
 };
 
 export const packOf = (def: Pick<ToolDef, 'pack' | 'area'>): Pack => def.pack ?? AREA_PACK[def.area];

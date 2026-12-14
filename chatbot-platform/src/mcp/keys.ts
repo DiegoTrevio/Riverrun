@@ -14,7 +14,7 @@ import type { Area } from '../copilot/registry.js';
 const hashKey = (key: string): string => crypto.createHash('sha256').update(key).digest('hex');
 
 /** Áreas que se pueden dar a una llave (las del Copiloto que tienen herramientas de lectura por MCP). */
-export const MCP_AREAS = ['cuenta', 'agente', 'automatizacion', 'contactos', 'conversaciones', 'agenda', 'oportunidades', 'cobros', 'cotizaciones', 'datos'] as const satisfies readonly Area[];
+export const MCP_AREAS = ['cuenta', 'agente', 'automatizacion', 'contactos', 'conversaciones', 'agenda', 'oportunidades', 'cobros', 'cotizaciones', 'datos', 'inventario', 'contenido', 'publicaciones'] as const satisfies readonly Area[];
 export type McpArea = (typeof MCP_AREAS)[number];
 
 /** Cuánto puede hacer una llave: solo consultar, pedir cambios que alguien aprueba, o además aplicar lo reversible. */

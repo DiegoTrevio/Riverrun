@@ -16,6 +16,9 @@ const AREA_LABELS = {
   cobros: 'Cobros',
   cotizaciones: 'Cotizaciones',
   datos: 'Estadísticas',
+  inventario: 'Inventario',
+  contenido: 'Contenido y Publicidad',
+  publicaciones: 'Publicaciones en redes',
 };
 const DAYS = [7, 30, 90];
 const AUTONOMY_LABELS = {

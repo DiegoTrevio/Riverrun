@@ -35,8 +35,22 @@ prueba). Cada llave las limita por área:
 | `cobros` | Cobros | `ver_cobros` |
 | `cotizaciones` | Cotizaciones | `ver_cotizaciones` |
 | `datos` | Estadísticas | `estadisticas` |
+| `inventario` | Inventario | `ver_inventario`; con autonomía, `cambiar_unidad` (apartar, vendida, precio, ubicación) |
+| `contenido` | Contenido y Publicidad | `ver_contenido` (productos, trabajos, piezas); con autonomía, `pedir_contenido` y `cancelar_contenido` |
+| `publicaciones` | Publicaciones en redes | `ver_publicaciones` (redes y calendario); con autonomía, `publicar` |
 
 Lo que escriben los clientes (conversaciones, notas, nombres) se entrega marcado como dato, no como instrucción.
+
+### Inventario, contenido y publicaciones
+
+Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que también se pueden pedir en el panel:
+
+- `cambiar_unidad` es reversible: guarda cómo estaba la unidad y «Deshacer» la regresa si nadie la cambió después.
+- `pedir_contenido` gasta dinero del complemento de contenido: la tarjeta muestra el costo máximo y se confirma con el
+  código de dos pasos (la ruta de trabajos solo acepta al Copiloto con el permiso de un uso que da ese código). Sin
+  verificación en dos pasos (`MFA_REQUIRED=false`) no se puede pedir desde el Copiloto ni por MCP.
+- `publicar` como borrador es reversible; «ahora» o «programar» se aprueba. Las fotos y videos salen de piezas del motor
+  creativo (`POST /api/social-media/from-asset`), sin descargarlas y volver a subirlas.
 
 ## Autonomía: qué puede cambiar
 

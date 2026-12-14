@@ -6830,5 +6830,10 @@
  "{0}. Revísalo en el Copiloto, en la conversación «{1}».": "{0}. Review it in the Copilot, in the “{1}” conversation.",
  "Ver aprobaciones": "View approvals",
  "Lo que esta conexión pidió cambiar: qué se hizo, qué sigue pendiente de aprobación y qué se rechazó o caducó (las 30 más recientes).": "What this connection asked to change: what was done, what is still waiting for approval and what was declined or expired (the 30 most recent).",
- "Esto solo lo puede hacer una persona desde el panel": "Only a person can do this from the dashboard"
+ "Esto solo lo puede hacer una persona desde el panel": "Only a person can do this from the dashboard",
+ "Inventario": "Inventory",
+ "Contenido y Publicidad": "Content and Advertising",
+ "Publicaciones en redes": "Social media posts",
+ "Solo se publican fotos o videos": "Only photos or videos can be posted",
+ "El archivo de esa pieza ya no está guardado": "That piece's file is no longer stored"
 }
