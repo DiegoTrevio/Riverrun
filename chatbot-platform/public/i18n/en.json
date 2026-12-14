@@ -6807,7 +6807,6 @@
  "Qué puede consultar": "What it can look up",
  "¿Revocar esta llave? El asistente que la use dejará de entrar en ese momento.": "Revoke this key? The assistant using it will lose access right away.",
  "Dirección del servidor:": "Server address:",
- "En tu asistente agrega un servidor MCP remoto (Streamable HTTP) con esta dirección y, como autenticación, el encabezado Authorization: Bearer seguido de tu llave.": "In your assistant, add a remote MCP server (Streamable HTTP) with this address and, for authentication, the header Authorization: Bearer followed by your key.",
  "Creada por": "Created by",
  "Puede consultar": "Can look up",
  "Aún no tienes llaves para asistentes de IA.": "You don't have any AI assistant keys yet.",
@@ -6835,5 +6834,18 @@
  "Contenido y Publicidad": "Content and Advertising",
  "Publicaciones en redes": "Social media posts",
  "Solo se publican fotos o videos": "Only photos or videos can be posted",
- "El archivo de esa pieza ya no está guardado": "That piece's file is no longer stored"
+ "El archivo de esa pieza ya no está guardado": "That piece's file is no longer stored",
+ "Conectar un asistente de IA": "Connect an AI assistant",
+ "Permitir": "Allow",
+ "No permitir": "Don't allow",
+ "El pedido ya se resolvió": "The request was already resolved",
+ "El pedido no existe o ya venció. Vuelve a conectar desde el asistente.": "The request does not exist or has expired. Connect again from the assistant.",
+ "En tu asistente agrega un servidor MCP remoto (Streamable HTTP) con esta dirección. Si te deja iniciar sesión (OAuth), elige esa opción: te traerá aquí para aprobar qué puede hacer. Si pide una llave, crea una abajo y ponla en el encabezado Authorization: Bearer.": "In your assistant, add a remote MCP server (Streamable HTTP) with this address. If it lets you sign in (OAuth), choose that: it will bring you here to approve what it can do. If it asks for a key, create one below and put it in the Authorization: Bearer header.",
+ "Se aprobó, descartó o falló lo que pidió un asistente de IA conectado (Grok Bot…)": "Something a connected AI assistant (Grok Bot…) asked for was approved, declined or failed",
+ "Terminó un trabajo de Contenido o Publicidad (imágenes o videos)": "A Content or Advertising job finished (images or videos)",
+ "Publicar ahora en las redes": "Post now on social media",
+ "Un asistente que se presenta como": "An assistant that calls itself",
+ "quiere conectarse a": "wants to connect to",
+ "Sitio al que regresa:": "Site it returns to:",
+ "El nombre lo escribió el propio asistente: lo que cuenta es el sitio de regreso. Si no lo reconoces, no permitas. Aprueba solo si tú lo pediste desde tu asistente. Lo que llega a tus clientes, cobra, publica o borra siempre espera tu aprobación en el Copiloto. Puedes revocar la conexión cuando quieras en Integraciones.": "The assistant wrote its own name: what matters is the return site. If you don't recognize it, don't allow. Approve only if you asked for it from your assistant. Anything that reaches your customers, charges, publishes or deletes always waits for your approval in the Copilot. You can revoke the connection anytime in Integrations."
 }

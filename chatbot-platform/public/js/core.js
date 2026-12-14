@@ -71,6 +71,8 @@ async function requestApi(method, url, body, isForm, retried = false, quiet = fa
   if (res.status === 401 && !url.endsWith('/login')) {
     // El motivo (p. ej. «Tu sesión se cerró por inactividad») se muestra en la pantalla de entrar.
     if (['session_idle', 'challenge_expired'].includes(data?.code)) { try { sessionStorage.setItem('login-notice', data.error); } catch { /* sin storage */ } }
+    // Conectar un asistente de IA: después de entrar se regresa a esa pantalla (el pedido dura 10 minutos).
+    if (location.hash.startsWith('#/autorizar-ia')) { try { sessionStorage.setItem('login-return', JSON.stringify({ hash: location.hash, at: Date.now() })); } catch { /* sin storage */ } }
     location.hash = '#/login';
     throw new Error('Sesión expirada');
   }

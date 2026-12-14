@@ -16,6 +16,8 @@ import { makeCaller, ToolError, type Inject } from '../copilot/executor.js';
 import type { Ctx, ToolDef } from '../copilot/registry.js';
 import type { User } from '../types.js';
 import { bearerKey, markKeyTainted, recordMcpCall, sessionCookieFor, verifyMcpKey, type McpKey } from './keys.js';
+import { resourceMetadataUrl } from './oauth.js';
+import { MCP_SKILLS, promptListing, skillPrompt } from './skills.js';
 import { GUIDE_LISTING, GUIDE_TEXT, GUIDE_TOOL, isReadTool, listing, PENDING_LISTING, PENDING_TOOL, toolsForKey } from './tools.js';
 import { keyActions, runChange } from './actions.js';
 
@@ -68,7 +70,7 @@ function badOrigin(req: FastifyRequest): boolean {
   try { return new URL(origin).origin !== new URL(config.publicBaseUrl).origin; } catch { return true; }
 }
 
-const unauthorized = (reply: FastifyReply) => reply.code(401).header('www-authenticate', 'Bearer realm="riverrun-mcp"').send({ error: 'Falta una llave válida: Authorization: Bearer rrm_…' });
+const unauthorized = (reply: FastifyReply) => reply.code(401).header('www-authenticate', `Bearer realm="riverrun-mcp", resource_metadata="${resourceMetadataUrl()}"`).send({ error: 'Falta una llave válida: Authorization: Bearer rrm_…' });
 
 export async function mcpRoutes(app: FastifyInstance, deps: { inject: Inject }): Promise<void> {
   // Sin flujo de eventos del servidor: GET y DELETE no aplican (lo indica la especificación con 405).
@@ -108,7 +110,7 @@ async function handle(deps: { inject: Inject }, req: FastifyRequest, reply: Fast
     case 'initialize':
       return rpcResult(msg.id, {
         protocolVersion: negotiateVersion(msg.params?.protocolVersion),
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions: GUIDE_TEXT,
       });
@@ -118,6 +120,13 @@ async function handle(deps: { inject: Inject }, req: FastifyRequest, reply: Fast
       return rpcResult(msg.id, { tools: [GUIDE_LISTING, ...(key.autonomy === 'read' ? [] : [PENDING_LISTING]), ...toolsForKey(plainUser, key.areas, key.autonomy).map(listing)] });
     case 'tools/call':
       return rpcResult(msg.id, await callTool(deps, req, key, user, plainUser, msg.params ?? {}));
+    // Habilidades para cada bot (Jefe, Inventario, Diseñador, Marketing): instrucciones listas para usar.
+    case 'prompts/list':
+      return rpcResult(msg.id, { prompts: MCP_SKILLS.map(promptListing) });
+    case 'prompts/get': {
+      const prompt = skillPrompt(typeof msg.params?.name === 'string' ? msg.params.name : '');
+      return prompt ? rpcResult(msg.id, prompt) : rpcError(msg.id, -32602, 'No existe esa habilidad');
+    }
     default:
       return rpcError(msg.id, -32601, `Método no disponible: ${msg.method}`);
   }

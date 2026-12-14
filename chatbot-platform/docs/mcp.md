@@ -6,6 +6,19 @@ cobra, publica o borra **siempre** espera a que una persona lo apruebe en el Cop
 
 ## Conectar Grok Bot
 
+Hay dos formas. Paso a paso con los cuatro bots (Jefe, Inventario, Diseñador, Marketing): [grok-bot.md](grok-bot.md).
+
+### Con inicio de sesión (OAuth, recomendado)
+
+1. En Grok Bot se agrega un servidor MCP remoto con la dirección `${PUBLIC_BASE_URL}/mcp` y se elige iniciar sesión.
+2. Grok Bot se registra solo (registro dinámico) y abre Riverrun en **Conectar un asistente de IA** (`#/autorizar-ia`).
+   Si no hay sesión, primero pide entrar y luego regresa a esa pantalla.
+3. Un administrador elige qué puede consultar, qué puede hacer y cuándo vence, y pulsa **Permitir** (pide el código de
+   dos pasos si pasaron más de 15 minutos). Grok Bot recibe su acceso y la conexión aparece en Integraciones como una
+   llave más: se revoca igual.
+
+### Con una llave
+
 1. Un administrador entra a **Integraciones → Asistentes de IA (MCP)** y crea una llave: nombre (por ejemplo «Grok Bot
    inventario»), qué puede consultar (áreas), qué puede hacer (autonomía, abajo) y cuándo vence (7, 30 o 90 días). La llave (`rrm_…`) se muestra **una sola
    vez**; Riverrun guarda solo su huella (sha256).
@@ -78,7 +91,8 @@ Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que tambié
 
 ## Cómo funciona por dentro
 
-- MCP sin estado sobre JSON-RPC 2.0: `initialize`, `ping`, `tools/list` y `tools/call`; las notificaciones responden
+- MCP sin estado sobre JSON-RPC 2.0: `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list` y `prompts/get`
+  (las habilidades de cada bot, ver [grok-bot.md](grok-bot.md)); las notificaciones responden
   202 (también las respuestas del cliente) y `GET`/`DELETE` responden 405. Versiones del protocolo: 2025-11-25, 2025-06-18 y 2025-03-26.
 - Cada llamada usa una sesión del panel del usuario que creó la llave (`user_sessions.via = 'mcp'`, 12 horas) y pasa
   por las mismas rutas, permisos y validaciones que el Copiloto. Las herramientas de consulta usan un llamador que rechaza
@@ -96,6 +110,38 @@ Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que tambié
 - Máximo 10 llaves activas por cuenta. Un mensaje de más de 64 KB se rechaza (413) antes de leerlo y una respuesta de
   más de 60,000 caracteres se recorta con aviso. Un error interno responde JSON-RPC -32603.
 
+## OAuth 2.1 por dentro
+
+Sigue la [especificación de autorización de MCP](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization):
+
+- `GET /.well-known/oauth-protected-resource` (RFC 9728) y `GET /.well-known/oauth-authorization-server` (RFC 8414).
+  El 401 de `/mcp` trae `WWW-Authenticate: Bearer …, resource_metadata="…"` para que el asistente los encuentre.
+- `POST /oauth/register` (RFC 7591): clientes públicos, sin secreto. Direcciones de regreso solo `https` o `http` a
+  `localhost`/`127.0.0.1`; 20 registros por hora por IP. Un asistente que se registró y nunca se conectó se borra a
+  los 30 días.
+- `GET /oauth/authorize`: exige `response_type=code`, PKCE `S256` y una dirección de regreso registrada (si no
+  coincide, muestra un error y **no** redirige). Si trae `resource`, debe ser `${PUBLIC_BASE_URL}/mcp`. Guarda el pedido
+  10 minutos y lleva al panel.
+- Aprobar crea una fila en `mcp_keys` con `oauth_client_id` y un código de un uso (5 minutos, solo su huella).
+- `POST /oauth/token` (formulario): `authorization_code` con `code_verifier`, o `refresh_token`. Entrega una llave de
+  acceso `rrm_…` que dura **1 hora** (sin pasar del vencimiento elegido) y una de renovación `rrr_…` que **cambia en cada
+  uso**: la anterior y su llave de acceso dejan de servir. Un código usado dos veces revoca la conexión entera.
+- Rutas del panel: `GET /api/mcp-oauth/requests/:id`, `POST …/approve` (`{ areas, autonomy, days }`, pide el código
+  de dos pasos si toca) y `POST …/deny`; solo administradores.
+
+## Avisos por webhook para las rutinas
+
+Una rutina de Grok Bot puede arrancar al recibir un webhook. En **Integraciones → Webhooks** se crea uno con la
+dirección que da la rutina y se eligen estos eventos (no vienen en «todos los eventos»):
+
+- `ai.approval_resolved`: la persona aprobó, descartó o falló algo que pidió un asistente conectado. Trae `approval`
+  (`id`, `tool`, `title`, `status` = `done`/`failed`/`declined`, `error`, `key {id, name}`, `resolved_at`).
+- `content.finished`: terminó un trabajo de Contenido o Publicidad. Trae `job` (`id`, `kind`, `status` =
+  `done`/`error`/`canceled`, `product_id`, `assets`, `error`, `url`).
+
+Ninguno lleva datos de clientes. Los demás eventos (contacto nuevo, cita, cobro pagado, cotización aceptada…) también
+sirven para rutinas; ver [integraciones.md](integraciones.md#2-webhooks).
+
 ## Rutas del panel
 
 - `GET /api/mcp-keys`: si está encendido, la dirección, las áreas y las llaves de la cuenta.
@@ -110,4 +156,5 @@ Todas son solo para administradores.
 - `MCP_ENABLED` (por omisión `true`): `false` apaga `/mcp` (responde 404) y la pantalla lo dice.
 - `MCP_CALLS_PER_MINUTE` (por omisión `60`).
 
-Al actualizar el servidor: migraciones `139_mcp_keys.sql` y `140_mcp_actions.sql`.
+Al actualizar el servidor: migraciones `139_mcp_keys.sql`, `140_mcp_actions.sql` y `141_mcp_oauth.sql`. Para OAuth,
+`PUBLIC_BASE_URL` debe ser la dirección pública con `https` (la que ve Grok Bot).

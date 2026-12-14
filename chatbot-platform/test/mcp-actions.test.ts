@@ -140,3 +140,19 @@ t('los cambios de un asistente no gastan los pedidos por hora del Copiloto de la
   assert.equal((await store.recentTurns(u.id, h.accountId)).user_hour, 0);
 });
 
+
+t('webhook ai.approval_resolved: avisa a la rutina del asistente al aprobar o descartar lo que pidió', async () => {
+  const ep = await owner('POST', '/api/webhook-endpoints', { url: 'http://127.0.0.1:9/grok', description: 'Rutina de Grok Bot', events: ['ai.approval_resolved'] });
+  assert.equal(ep.statusCode, 200, ep.body);
+  const k = await newKey('approve');
+  for (const texto of ['Mandar catálogo', 'Llamar el martes']) assert.equal((await tool(k.key, 'crear_tarea', { contacto_id: contactId, texto })).isError, false);
+  const { rows: [key] } = await pool.query(`SELECT thread_id FROM mcp_keys WHERE id = $1`, [k.id]);
+  const { rows: actions } = await pool.query(`SELECT id, args_hash FROM copilot_actions WHERE thread_id = $1 AND tool = 'crear_tarea' ORDER BY created_at`, [key.thread_id]);
+  assert.equal((await owner('POST', `/api/copilot/actions/${actions[0].id}/confirm`, { seen_hash: actions[0].args_hash })).statusCode, 200);
+  assert.equal((await owner('POST', `/api/copilot/actions/${actions[1].id}/decline`)).statusCode, 200);
+  const { rows } = await pool.query(`SELECT body FROM webhook_events WHERE account_id = $1 AND type = 'ai.approval_resolved' ORDER BY created_at`, [h.accountId]);
+  assert.deepEqual(rows.map((r) => [r.body.data.approval.id, r.body.data.approval.status, r.body.data.approval.key.name]), [
+    [actions[0].id, 'done', 'Grok approve'], [actions[1].id, 'declined', 'Grok approve'],
+  ]);
+  assert.equal(JSON.stringify(rows).includes('5215511130001'), false, 'sin datos del cliente');
+});

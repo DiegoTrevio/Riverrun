@@ -95,3 +95,15 @@ t('un trabajo de contenido no se pide desde el Copiloto sin el código; el estim
   const est = await h.app.inject({ method: 'POST', url: '/api/creative/estimate', payload: { kind: 'imagenes', product_id: unitId, options: {} }, headers: { cookie: owner.cookie, 'x-copilot': '1' } });
   assert.doesNotMatch(est.body, /El Copiloto no hace esta acción/);
 });
+
+t('webhook content.finished: avisa cuando termina un trabajo de Contenido, sin datos de clientes', async () => {
+  const { contentFinished } = await import('../src/mcp/events.js');
+  const ep = await owner('POST', '/api/webhook-endpoints', { url: 'http://127.0.0.1:9/grok', description: 'Rutina de Grok Bot', events: ['content.finished'] });
+  assert.equal(ep.statusCode, 200, ep.body);
+  const jobId = '00000000-0000-4000-8000-0000000000aa';
+  await contentFinished({ id: jobId, account_id: h.accountId, kind: 'fotos', product_id: null }, 'error', { code: 'motor', message: 'El motor no respondió' });
+  const { rows } = await pool.query(`SELECT body FROM webhook_events WHERE account_id = $1 AND type = 'content.finished'`, [h.accountId]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual({ ...rows[0].body.data.job, url: undefined }, { id: jobId, kind: 'fotos', status: 'error', product_id: null, assets: 0, error: 'El motor no respondió', url: undefined });
+  assert.match(rows[0].body.data.job.url, /#\/contenido$/);
+});

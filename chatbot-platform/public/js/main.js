@@ -74,7 +74,7 @@ export async function render() {
   fill($app, shell(parts[0] || 'home', content));
   try {
     // El maestro con «Todos los perfiles»: lo que es de un perfil pide elegirlo (en vez de un error del servidor).
-    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes'].includes(parts[0])) await view('admin', 'needAccount', content);
+    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia'].includes(parts[0])) await view('admin', 'needAccount', content);
     else if (parts[0] === 'agentes' && parts[1] === 'conexion') await view('channels', 'viewChannel', content, parts[2]);
     else if (parts[0] === 'agentes' && parts[1] === 'nuevo') await view('agentwizard', 'viewNewAgent', content, params);
     else if (!parts.length || ['agentes', 'asistentes'].includes(parts[0])) await view('dashboard', 'viewDashboard', content, params, !parts.length);
@@ -85,6 +85,7 @@ export async function render() {
     else if (parts[0] === 'conectar-facebook') await view('meta', 'viewMetaConnect', content, parts[1] || '', params);
     else if (parts[0] === 'conectar') await view('agent-connections', 'goLegacyConnections', params);
     else if (parts[0] === 'ajustes') await view('dashboard', 'viewSettingsHub', content);
+    else if (parts[0] === 'autorizar-ia') await view('ai-authorize', 'viewAuthorizeAi', content, params);
     else if (parts[0] === 'integraciones') await view('integrations', 'viewIntegrations', content, params);
     else if (parts[0] === 'datos-clientes') await view('contact-fields', 'viewContactFields', content);
     else if (parts[0] === 'marcas') await view('brandadmin', 'viewBrands', content);

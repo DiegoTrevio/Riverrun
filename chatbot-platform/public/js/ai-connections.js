@@ -5,7 +5,7 @@ import { withAcct } from './session.js';
 /* ------------------------------ Asistentes de IA (MCP) ------------------------------ */
 
 /** Nombre de cada área que se puede dar a una llave. */
-const AREA_LABELS = {
+export const AREA_LABELS = {
   cuenta: 'Datos del negocio',
   agente: 'Asistente y sus pruebas',
   automatizacion: 'Automatizaciones',
@@ -21,7 +21,7 @@ const AREA_LABELS = {
   publicaciones: 'Publicaciones en redes',
 };
 const DAYS = [7, 30, 90];
-const AUTONOMY_LABELS = {
+export const AUTONOMY_LABELS = {
   read: 'Solo consultar',
   approve: 'Pedir cambios: tú apruebas cada uno',
   reversible: 'Cambios que se pueden deshacer, solos; lo demás lo apruebas',
@@ -61,7 +61,7 @@ export async function aiConnectionsSection() {
     h('p', { class: 'muted small' }, 'Conecta Grok Bot u otro asistente de IA que acepte servidores MCP para que trabaje con tu información de Riverrun. Tú decides si solo consulta o si también pide cambios. Lo que llega a tus clientes, cobra, publica o borra siempre espera tu aprobación en el Copiloto.'),
     h('div', { class: 'card' },
       h('p', {}, 'Dirección del servidor: ', h('code', {}, info.url)),
-      h('p', { class: 'muted small' }, 'En tu asistente agrega un servidor MCP remoto (Streamable HTTP) con esta dirección y, como autenticación, el encabezado Authorization: Bearer seguido de tu llave.')),
+      h('p', { class: 'muted small' }, 'En tu asistente agrega un servidor MCP remoto (Streamable HTTP) con esta dirección. Si te deja iniciar sesión (OAuth), elige esa opción: te traerá aquí para aprobar qué puede hacer. Si pide una llave, crea una abajo y ponla en el encabezado Authorization: Bearer.')),
     rows.length
       ? h('div', { class: 'card' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Nombre'), h('th', {}, 'Creada por'), h('th', {}, 'Puede consultar'), h('th', {}, 'Qué puede hacer'), h('th', {}, 'Vence'), h('th', {}, 'Último uso'), h('th', {}, h('span', { class: 'sr-only' }, 'Acciones')))),

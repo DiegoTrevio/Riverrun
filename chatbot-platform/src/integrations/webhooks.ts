@@ -38,6 +38,8 @@ export const EVENT_TYPES = {
   'quote.rejected': 'El equipo rechazó una cotización por aprobar',
   'pipeline.stage_changed': 'Una solicitud cambió de columna en un pipeline',
   'conversation.sent': 'Conversación enviada a tu app (resumen o completa, por una regla, el equipo o la API)',
+  'ai.approval_resolved': 'Se aprobó, descartó o falló lo que pidió un asistente de IA conectado (Grok Bot…)',
+  'content.finished': 'Terminó un trabajo de Contenido o Publicidad (imágenes o videos)',
   ping: 'Prueba de conexión',
 } as const;
 export type PublicEvent = keyof typeof EVENT_TYPES;
@@ -303,6 +305,11 @@ export async function sampleEventData(accountId: string, type: PublicEvent): Pro
     case 'contact.tag_added': return { ...base, tag: contact.tags?.[0] ?? 'vip' };
     case 'quote.sent': case 'quote.accepted': case 'quote.rejected':
       return { ...base, quote: { id: '00000000-0000-4000-8000-000000000006', folio: 'COT-0001', kind: 'final', total: '$1,500.00', valid_until: '2026-11-15' } };
+    // Sin datos de clientes: van a la rutina del asistente de IA, no a un CRM.
+    case 'ai.approval_resolved':
+      return { approval: { id: '00000000-0000-4000-8000-000000000008', tool: 'publicar', title: 'Publicar ahora en las redes', status: 'done', error: null, key: { id: '00000000-0000-4000-8000-000000000009', name: 'Grok Bot' }, resolved_at: '2026-11-03T16:00:00.000Z' } };
+    case 'content.finished':
+      return { job: { id: '00000000-0000-4000-8000-000000000010', kind: 'fotos', status: 'done', product_id: null, assets: 4, error: null, url: `${config.publicBaseUrl}/#/contenido` } };
     case 'pipeline.stage_changed':
       return { ...base, pipeline: { id: '00000000-0000-4000-8000-000000000007', name: 'Ventas', stage_id: 'interesado', stage_name: 'Interesado', stage_kind: 'open', from_stage_id: 'nuevo', from_stage_name: 'Nuevo', reason: 'El cliente pidió precios', value: 0, currency: 'MXN' } };
     case 'conversation.sent':

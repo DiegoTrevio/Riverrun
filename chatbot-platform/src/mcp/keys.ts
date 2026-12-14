@@ -11,7 +11,7 @@ import type { User } from '../types.js';
 import type { Area } from '../copilot/registry.js';
 
 /** Igual que las llaves de la API (`routes/integrations.ts`), sin importar esas rutas desde las tareas de fondo. */
-const hashKey = (key: string): string => crypto.createHash('sha256').update(key).digest('hex');
+export const hashKey = (key: string): string => crypto.createHash('sha256').update(key).digest('hex');
 
 /** Áreas que se pueden dar a una llave (las del Copiloto que tienen herramientas de lectura por MCP). */
 export const MCP_AREAS = ['cuenta', 'agente', 'automatizacion', 'contactos', 'conversaciones', 'agenda', 'oportunidades', 'cobros', 'cotizaciones', 'datos', 'inventario', 'contenido', 'publicaciones'] as const satisfies readonly Area[];
@@ -64,7 +64,7 @@ export async function verifyMcpKey(raw: string): Promise<{ key: McpKey; user: Us
   const key = await queryOne<McpKey>(
     `SELECT k.id, k.user_id, k.account_id, k.name, k.areas, k.expires_at, k.session_id, k.autonomy, k.thread_id, k.tainted_until
        FROM mcp_keys k JOIN accounts a ON a.id = k.account_id
-      WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND a.active`,
+      WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND (k.access_expires_at IS NULL OR k.access_expires_at > now()) AND a.active`,
     [hashKey(raw)],
   );
   if (!key) return null;

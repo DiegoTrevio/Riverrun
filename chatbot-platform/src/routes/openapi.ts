@@ -71,6 +71,8 @@ const EVENT_DATA: Record<string, Schema> = {
   'quote.rejected': withContext({ quote: ref('Quote') }, ['quote']),
   'pipeline.stage_changed': withContext({ pipeline: { type: 'object', description: 'Pipeline, columna nueva y anterior, motivo y valor' } }, ['pipeline']),
   'conversation.sent': ref('ConversationExport'),
+  'ai.approval_resolved': { type: 'object', required: ['approval'], properties: { approval: { type: 'object', description: 'Lo que pidió el asistente: id, tool, title, status (done, failed, declined), error, key {id, name} y resolved_at' } } },
+  'content.finished': { type: 'object', required: ['job'], properties: { job: { type: 'object', description: 'Trabajo de Contenido o Publicidad: id, kind, status (done, error, canceled), product_id, assets (piezas listas), error y url' } } },
   ping: { type: 'object', properties: { message: { type: 'string' }, contact: ref('WebhookContact') } },
 };
 

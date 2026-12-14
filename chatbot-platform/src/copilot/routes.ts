@@ -21,6 +21,7 @@ import fs from 'node:fs/promises';
 import * as store from '../store/index.js';
 import { parse } from '../routes/util.js';
 import { confirmAction, declineAction, undoAction, undoTurn } from './actions.js';
+import { approvalResolved } from '../mcp/events.js';
 import { parsePage } from './page.js';
 import { startTurnInBackground, type RunnerDeps } from './runner.js';
 import { safeLink } from './summarize.js';
@@ -229,6 +230,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
     }), req.body);
     const cookie = sessionCookie(req);
     const done = await confirmAction(deps, { action, user: req.user, cookie, ip: req.ip, seenHash: b.seen_hash, code: b.code, sessionId: req.sessionId });
+    if (['done', 'failed'].includes(done.status)) await approvalResolved(done);
     // «Confirmar y seguir»: si el pedido anotó lo que faltaba, el Copiloto sigue solo (con los mismos límites).
     const continued = b.seguir && done.status === 'done' ? await maybeContinue(deps, { action: done, user: req.user, cookie, ip: req.ip }) : null;
     return { ...actionOut(done), continued_turn: turnOut(continued) };
@@ -236,7 +238,9 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
 
   api.post('/api/copilot/actions/:id/decline', async (req: any) => {
     const action = await ownAction(req);
-    return actionOut(await declineAction({ action, user: req.user }));
+    const declined = await declineAction({ action, user: req.user });
+    await approvalResolved(declined);
+    return actionOut(declined);
   });
 
   api.post('/api/copilot/actions/:id/undo', async (req: any) => {
