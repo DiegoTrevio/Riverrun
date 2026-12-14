@@ -142,7 +142,8 @@ function photosCard(p) {
 function jobForm(sectionKey, product, assets) {
   const kinds = kindsOf(sectionKey);
   const studioVideos = (list) => list.filter((a) => a.kind === 'video' && a.meta?.copy?.video_id).map((a) => [a.meta.copy.video_id, `${a.meta.copy.guion?.titulo || 'Video'} (${fmtDate(a.created_at)})`]);
-  const ctx = { product, videos: studioVideos(assets) };
+  const characters = (list) => list.filter((a) => a.kind === 'image' && a.meta?.copy?.personaje).map((a) => [a.meta.copy.personaje, `${a.meta.copy.nombre || 'Personaje'} (personaje de tu marca)`]);
+  const ctx = { product, videos: studioVideos(assets), characters: characters(assets) };
   const status = h('div', { role: 'status', 'aria-live': 'polite' });
   const body = h('div', { class: 'stack' });
   const groups = [...new Set(kinds.map((k) => KINDS[k].group))];
@@ -185,7 +186,7 @@ function jobForm(sectionKey, product, assets) {
   return {
     el,
     /** Videos del estudio para elegir (cambian cuando termina un trabajo); el formulario abierto no se toca. */
-    setVideos(list) { ctx.videos = studioVideos(list); },
+    setVideos(list) { ctx.videos = studioVideos(list); ctx.characters = characters(list); },
     /** Abre el formulario con un trabajo y valores ya puestos (botones de la galería). */
     open(kind, preset) {
       if (!kinds.includes(kind)) return;
@@ -208,8 +209,10 @@ function control(f, values, ctx) {
   if (values[f.key] === undefined && f.default !== undefined) values[f.key] = structuredClone(f.default);
   const set = (v) => { values[f.key] = v; };
   switch (f.type) {
-    case 'select':
-      return field(f.label, h('select', { name: f.key, onchange: (e) => set(e.target.value) }, f.options.map(([v, l]) => h('option', { value: v, selected: values[f.key] === v }, l))), f.help);
+    case 'select': {
+      const options = typeof f.options === 'function' ? f.options(ctx) : f.options;
+      return field(f.label, h('select', { name: f.key, onchange: (e) => set(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: values[f.key] === v }, l))), f.help);
+    }
     case 'number':
       return field(f.label, h('input', { type: 'number', name: f.key, min: f.min, max: f.max, value: values[f.key] ?? '', oninput: (e) => set(e.target.value === '' ? undefined : Number(e.target.value)) }), f.help);
     case 'text':
@@ -352,11 +355,12 @@ function videoActions(copy, form) {
 
 function piece(sectionKey, a, form) {
   const copy = a.meta?.copy || {};
-  const name = copy.guion?.titulo || copy.title || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
+  const name = copy.guion?.titulo || copy.title || copy.nombre || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
   const rev = copy.revision;
   const actions = sectionKey !== 'contenido' ? []
     : a.kind === 'video' && copy.video_id ? videoActions(copy, form)
-      : a.kind === 'image' && a.format ? [['Editar con palabras', () => form.open('editar', { pieza: a.format })]] : [];
+      : a.kind === 'image' && copy.personaje ? [['Hacer un video con este personaje', () => form.open('video_presentador', { presentador: copy.personaje })]]
+        : a.kind === 'image' && a.format && !copy.estudio ? [['Editar con palabras', () => form.open('editar', { pieza: a.format })]] : [];
   return h('figure', { class: 'cr-piece' },
     a.kind === 'video'
       ? h('video', { src: withAcct(a.url), controls: true, preload: 'metadata', playsinline: true, 'aria-label': name })

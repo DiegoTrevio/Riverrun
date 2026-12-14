@@ -170,6 +170,23 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `models.cinema-studio-4.controls`; el panel de Riverrun ofrece una selección y una prueba verifica que existan aquí).
 - **Conceptos de anuncio** (`vidios/ads_studio.py`, kind `conceptos`, Publicidad): Higgsfield Ads Studio, sin texto por
   omisión; con `con_texto` solo título y botón del producto, nunca precios. Pruebas: `tests/test_ads_studio.py`.
+- **Estudios de Marketing Studio** (`vidios/marketing_studio.py`, `settings.yaml → marketing_studio`; kinds `fotos_estudio`
+  y `marketplace` en Contenido, `anuncios_graficos` en Publicidad): Product shots, Marketplace design y Graphic ads son
+  `marketing-studio/image` con `preset_id` + `enhance_prompt: true` (1 foto, calidad alta), como sus playgrounds. Cada
+  estilo busca su preset con `GET /marketing-studio/image/presets?search=` (`HiggsfieldClient.get_json`, caché 24 h en
+  `<MOTOR_DATA_DIR>/cache/marketing-presets.json`); sin coincidencia, el `preset_id` del estudio; preset rechazado
+  (400/404/422) → mismo pedido sin preset. Un pedido por imagen. Fotos y fichas sin letras; anuncios gráficos solo con
+  título/subtítulo/botón del producto (bloquea si no hay), nunca precios. Precio por tokens: estimado por resolución.
+  Pruebas: `tests/test_marketing_studio.py`.
+- **Personaje de marca** (`vidios/ai_influencer.py`, kind `personaje`, `settings.yaml → ai_influencer`): AI Influencer
+  (`higgsfield/ai-influencer`, sin `prompt`: `tier` + `brief` + `item_image_urls` con `con_producto`) → hoja 16:9 que se
+  guarda como presentador propio de la cuenta (`presentadores/pj-xxxxxxxx.png` + `personajes/pj-….json` con nombre,
+  descripción y voz); `video_studio.actor_of(id, project)` lo encuentra. Pruebas: `tests/test_ai_influencer.py`.
+- **Modelo de imagen por trabajo**: `modelo_foto` / `modelo_escena` en `imagenes`, `variaciones` y `clonar`
+  (`service_kinds.with_models`, validado contra `image_models.*.uses`); con modelo elegido, una foto hecha con otro modelo
+  cuenta como pendiente y las variaciones forman otro juego. Nuevos en el catálogo: `seedream-5-pro-edit` (foto),
+  `seedream-5-pro`, `ideogram-4`, `soul-standard` (escena). Kling Image 4.0 sin campos publicados. Pruebas:
+  `tests/test_image_model_choice.py`. `marketing-studio-image`/`flare` cobran por tokens: estimado 0.48 (calidad alta 2k).
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 

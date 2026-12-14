@@ -186,6 +186,9 @@ class FakeHiggsfield:
         self.video_bytes = video_bytes
         self.missing_paths = tuple(missing_paths)   # model paths that answer 404 (unverified path)
         self._png = None
+        self.presets = []                # items of GET /marketing-studio/image/presets
+        self.preset_gets = []            # search terms asked for
+        self.reject_presets = False      # True: a submit with preset_id answers 422 (preset gone)
 
     def png_bytes(self):
         if self._png is None:
@@ -229,13 +232,21 @@ class FakeHiggsfield:
             if r.get("image"):
                 return httpx.Response(200, json={"status": "completed", "images": [{"url": f"https://cdn.test/out/{rid}.png"}]})
             return httpx.Response(200, json={"status": "completed", "video": {"url": f"https://cdn.test/out/{rid}.mp4"}})
+        if request.method == "GET" and "/marketing-studio/image/presets" in url:
+            assert request.headers["Authorization"] == "Key id:secret"
+            term = request.url.params.get("search", "")
+            self.preset_gets.append(term)
+            items = [p for p in self.presets if term.lower() in json.dumps(p).lower()]
+            return httpx.Response(200, json={"total": len(items), "cursor": None, "items": items})
         if request.method == "POST" and url.startswith("https://api.higgsfield.ai/"):
             assert request.headers.get("Idempotency-Key")
+            if self.reject_presets and b"preset_id" in request.content:
+                return httpx.Response(422, json={"detail": "preset not found"})
             if any(url.endswith(m) for m in self.missing_paths):
                 return httpx.Response(404, text="model not found")
             body = json.loads(request.content)
             rid = f"req{len(self.submits) + 1}"
-            self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body["prompt"]),
+            self.requests[rid] = {"polls": 0, "fail": bool(self.fail_shot and self.fail_shot in body.get("prompt", "")),
                                   "image": not any(v in url for v in ("seedance", "kling-video", "-to-video",
                                                                          "cinema-studio", "genjutsu"))}
             self.submits.append((url, body))
@@ -687,7 +698,7 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     ratios = [b["aspect_ratio"] for _, b in fake.submits[:10]]
     assert ratios.count("1:1") == 2 and "16:9" in ratios and "9:16" in ratios
     st = images_state(p)
-    assert st.spent == pytest.approx(7 * 0.04 + 4 * 0.0126)
+    assert st.spent == pytest.approx(7 * 0.04 + 4 * 0.48)
     picks = selected_images(p)
     assert len(picks) == 7 and all(x.suffix == ".png" for x in picks)
     # resume: nothing re-submitted
@@ -699,8 +710,8 @@ def test_generate_images_with_qc_retry_and_budget(project_dir):
     fake2 = FakeHiggsfield()
     (p2.output_dir / "state.json").unlink()
     logs2 = []
-    generate_images(p2, make_client(fake2), log=logs2.append, sleep=lambda s: None, budget=0.06, designs=[])
-    assert len(fake2.submits) == 2 and any("Tope de presupuesto" in l for l in logs2)   # 0.04 + 0.0126, next won't fit
+    generate_images(p2, make_client(fake2), log=logs2.append, sleep=lambda s: None, budget=0.53, designs=[])
+    assert len(fake2.submits) == 2 and any("Tope de presupuesto" in l for l in logs2)   # 0.04 + 0.48, next won't fit
 
 
 def test_unverified_image_path_gives_actionable_error(project_dir):

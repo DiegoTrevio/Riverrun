@@ -268,6 +268,88 @@ ads_studio:
   price_verified: false
   languages: {es: es, en: en, pt: pt, fr: fr}
 
+# ─────────────────────────── ESTUDIOS DE MARKETING STUDIO (Product shots, Graphic ads, Marketplace) ───────────────
+# Trabajos "fotos_estudio" y "marketplace" (Contenido) y "anuncios_graficos" (Publicidad), en vidios/marketing_studio.py.
+# En Higgsfield los tres son Marketing Studio Image con un preset (`preset_id`) y `enhance_prompt: true`: así lo hacen
+# sus playgrounds (open.higgsfield.ai/models/workflows/product-shots|graphic-ads|marketplace-design, dic 2026). Con
+# enhance_prompt el pedido lleva 1 o 2 fotos (producto primero) y calidad alta (docs …/marketing-studio-image/
+# generate-and-edit). Los presets se listan en GET /marketing-studio/image/presets (con `search`); cada estilo de abajo
+# busca el suyo por nombre y, si no lo encuentra, usa el preset del playground de su estudio (`preset_id`). Si Higgsfield
+# rechaza el preset, se pide otra vez sin preset (un pedido rechazado no se cobra). Textos: fotos y fichas van SIN
+# letras; los anuncios gráficos solo con el título, subtítulo y botón del producto escritos tal cual, nunca precios.
+marketing_studio:
+  path: marketing-studio/image
+  presets_path: /marketing-studio/image/presets
+  presets_cache_hours: 24
+  max_images: 4                     # un pedido por imagen (el modelo devuelve una)
+  max_refs_sin_preset: 4            # sin preset (respaldo) se mandan hasta 4 fotos del producto
+  aspect_ratios: ["auto", "1:1", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9", "21:9"]
+  resolutions: ["1k", "2k", "4k"]
+  default_resolution: 2k
+  allowed_fields: [prompt, quality, preset_id, image_urls, moderation, resolution, aspect_ratio, enhance_prompt]
+  # Se cobra por tokens. Playground de los tres estudios: ~$0.41 por generación a 2k en calidad alta y $0.72 a 4k (con
+  # 15 % de descuento $0.61). Estimados altos hasta confirmarlos con la consola.
+  price_per_image_usd: {1k: 0.25, 2k: 0.48, 4k: 0.80}
+  price_verified: false
+  estudios:
+    fotos_estudio:
+      nombre: "Fotos de estudio"
+      preset_id: 05d695d1-ea1f-5d1a-92ef-1ed8642558b5     # el del playground de Product shots
+      con_texto: false
+      pedido: >-
+        Professional product photography campaign image of {product}. Keep the product exactly as in the reference
+        photo: same shape, colors, label and proportions.
+      estilos:
+        estudio: {nombre: "Estudio con fondo limpio", buscar: "studio", nota: "clean seamless studio backdrop, controlled softbox lighting"}
+        lifestyle: {nombre: "En un lugar real (lifestyle)", buscar: "lifestyle", nota: "real-life setting where the product is naturally used, natural light"}
+        con_modelo: {nombre: "Con una persona usándolo", buscar: "model", nota: "a fictional person naturally using or holding the product, face partly out of focus"}
+        editorial: {nombre: "Editorial de revista", buscar: "editorial", nota: "editorial magazine still life, bold composition, refined props"}
+    marketplace:
+      nombre: "Fichas para tiendas en línea"
+      preset_id: f188a40a-098a-5fb3-bffc-eedfeaf9ecd7     # el del playground de Marketplace design
+      con_texto: false
+      pedido: >-
+        Marketplace listing image of {product} for an online store catalog (Mercado Libre, Amazon, Shopify). Keep the
+        product exactly as in the reference photo: same shape, colors, label and proportions.
+      estilos:
+        fondo_blanco: {nombre: "Fondo blanco (foto principal)", buscar: "white", nota: "pure white background, product centered and filling most of the frame, soft natural shadow"}
+        podio: {nombre: "Producto en podio", buscar: "podium", nota: "product on simple stepped podiums with a soft colored backdrop"}
+        detalle: {nombre: "Detalle y materiales", buscar: "detail", nota: "close-up showing materials, texture and build quality"}
+        en_uso: {nombre: "En uso", buscar: "lifestyle", nota: "product in use in a realistic setting, clear and uncluttered"}
+    anuncios_graficos:
+      nombre: "Anuncios gráficos"
+      preset_id: ef84af61-57cd-5f2e-b3ca-209d8038563c     # el del playground de Graphic ads
+      con_texto: true
+      pedido: >-
+        Graphic social media ad design featuring {product}, with bold layout, typography area and brand colors. Keep
+        the product exactly as in the reference photo: same shape, colors, label and proportions.
+      estilos:
+        moderno: {nombre: "Moderno y limpio", buscar: "minimal", nota: "minimal modern layout, generous negative space"}
+        llamativo: {nombre: "Llamativo y colorido", buscar: "bold", nota: "bold colorful graphic layout with strong contrast"}
+        elegante: {nombre: "Elegante (premium)", buscar: "luxury", nota: "elegant premium layout, dark tones, refined typography"}
+        producto_heroe: {nombre: "Producto protagonista", buscar: "product", nota: "large hero product shot with a short headline area, clean background"}
+
+# ─────────────────────────── PERSONAJE DE MARCA (AI Influencer) ───────────────────────────
+# Trabajo "personaje" (vidios/ai_influencer.py): una hoja de personaje (varias vistas de la misma persona o mascota,
+# 2K 16:9) con Higgsfield AI Influencer. Queda guardado en la cuenta como presentador propio: el estudio de video lo
+# usa como cualquier presentador (mismo rostro en cada video). Esquema: open.higgsfield.ai/models/higgsfield/
+# ai-influencer/api-reference (dic 2026). Personas ficticias: nunca alguien real o famoso.
+ai_influencer:
+  path: higgsfield/ai-influencer
+  price_per_sheet_usd: 0.05         # publicado, igual para todos los tipos
+  price_verified: true
+  allowed_fields: [tier, selection, image_url, item_image_urls, brief, seed, variation_index, body_color,
+                   pinned_species, trait_variants]
+  max_item_refs: 3                  # fotos del producto que el personaje puede llevar o usar
+  brief_max: 4000
+  tipos: {persona: normal, gato: cats, perro: dogs, ave: birds, capibara: capybaras}
+  voces:
+    femenina: "friendly, warm female voice, mid pitch, neutral Mexican accent"
+    masculina: "calm, confident male voice, medium-low pitch, neutral Mexican accent"
+    juvenil: "energetic, bright young voice, quick but clear delivery"
+    madura: "warm, trustworthy mature voice, measured pace"
+    caricatura: "playful, expressive cartoon-like voice, clear diction"
+
 # Niveles de calidad. Se eligen con --calidad. Cada uno puede cambiar resolución, audio, takes y modelo (model:).
 #   borrador: barato para explorar un vehículo/estilo nuevo (≈1/5 del costo de 1080p)
 #   final:    entrega estándar para Reels/TikTok
@@ -348,8 +430,11 @@ image_models:
     defaults:
       quality: high
     allowed_fields: [prompt, quality, preset_id, image_urls, moderation, resolution, aspect_ratio, enhance_prompt]
-    price_per_image_usd: 0.0126   # precio publicado en higgsfield.ai/higgsfield-api
-    price_verified: true
+    # Se cobra por tokens: los $0.0126 publicados son el mínimo (1k, calidad baja, 21:9). En calidad alta el
+    # playground de Product shots marca ~$0.41 por imagen a 2k y $0.72 a 4k: estimado alto para que el tope no se quede
+    # corto (antes estaba en 0.0126 y el tope de gasto se subestimaba). Confirmar con la consola.
+    price_per_image_usd: 0.48
+    price_verified: false
   marketing-studio-flare:
     uses: [foto, escena]
     label: "Marketing Studio Image 2.5 Flare · campañas de producto, más calidad"
@@ -366,7 +451,7 @@ image_models:
     defaults:
       quality: high
     allowed_fields: [prompt, image_urls, preset_id, enhance_prompt, resolution, aspect_ratio, quality, moderation]
-    price_per_image_usd: 0.06
+    price_per_image_usd: 0.48     # mismo cobro por tokens que 2.0 en calidad alta (ver arriba): estimado alto
     price_verified: false
   qwen-image-3-edit:
     uses: [foto]
@@ -421,8 +506,78 @@ image_models:
     defaults: {}
     allowed_fields: [prompt, aspect_ratio, resolution, enhance_prompt, custom_reference_id,
                      custom_reference_strength, style_id, style_strength, seed, batch_size]
-    price_per_image_usd: 0.0032
-    price_verified: false
+    price_per_image_usd: 0.0032   # publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  seedream-5-pro-edit:
+    uses: [foto]
+    label: "Seedream 5.0 Pro · fotos de producto y carteles con hasta 10 fotos de referencia"
+    path: bytedance/seedream/v5.0/pro/edit
+    # Ruta y campos del ejemplo de open.higgsfield.ai (dic 2026); el esquema completo no está publicado en texto.
+    verified: false
+    refs_field: image_urls
+    min_refs: 1
+    max_refs: 10
+    aspect_ratios: ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]
+    resolutions: ["1k", "2k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults: {}
+    allowed_fields: [prompt, image_urls, resolution, aspect_ratio]
+    price_per_image_usd: 0.108    # publicado: $0.054 a 1k/1.5k y $0.108 a 2k
+    price_verified: true
+  seedream-5-pro:
+    uses: [escena]
+    label: "Seedream 5.0 Pro · escenas detalladas de texto a imagen"
+    path: bytedance/seedream/v5.0/pro/text-to-image
+    verified: false               # mismo origen que la versión de edición
+    max_refs: 0
+    aspect_ratios: ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]
+    resolutions: ["1k", "2k"]
+    default_resolution: 2k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults: {}
+    allowed_fields: [prompt, resolution, aspect_ratio]
+    price_per_image_usd: 0.108
+    price_verified: true
+  ideogram-4:
+    uses: [escena]
+    label: "Ideogram 4.0 · escenas limpias con composición muy controlada"
+    path: ideogram/v4.0
+    verified: true                # docs.higgsfield.ai/docs/models/ideogram-4/generate (additionalProperties: false)
+    max_refs: 0                   # acepta una imagen para remezclar; aquí solo se usa para escenas vacías
+    aspect_ratios: ["1:1", "1:2", "2:1", "2:3", "3:2", "4:5", "5:4", "9:16", "16:9", "3:4", "4:3"]
+    fields:
+      aspect_ratio: aspect_ratio
+    defaults:
+      rendering_speed: QUALITY    # TURBO | DEFAULT | QUALITY
+    allowed_fields: [prompt, image_url, aspect_ratio, image_weight, rendering_speed]
+    prompt_max_chars: 2048
+    price_per_image_usd: 0.03     # publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  soul-standard:
+    uses: [escena]
+    label: "Higgsfield Soul · fotos de moda y estilo de vida"
+    path: higgsfield-ai/soul/standard
+    verified: true                # docs.higgsfield.ai/docs/models/soul-standard/generate
+    max_refs: 0
+    aspect_ratios: ["9:16", "16:9", "4:3", "3:4", "1:1", "2:3", "3:2"]
+    resolutions: ["720p", "1080p"]
+    default_resolution: 1080p
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+      num_images: batch_size
+    defaults: {}
+    allowed_fields: [prompt, aspect_ratio, enhance_prompt, style_id, style_strength, resolution, seed,
+                     custom_reference_id, custom_reference_strength, image_reference_url, batch_size]
+    price_per_image_usd: 0.0938   # publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  # Kling Image 4.0 ($0.063) todavía no publica su ruta ni sus campos en la documentación de la API: se agrega cuando
+  # aparezca (mismo caso que Kling 4.0 de video).
 default_image_model: marketing-studio-image   # fotos con tu producto (lifestyle, en uso, cenital…)
 # Escenas vacías del modo fiel y primeros cuadros (tu producto real se pega encima): Grok Imagine 2.0 da escenas que
 # parecen fotografiadas, no ilustradas; soul-cinema queda como alternativa de look más cinematográfico.

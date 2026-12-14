@@ -64,7 +64,7 @@ export const STUDIO_LANGUAGES = ['es', 'en', 'pt', 'fr'] as const;
  * Publicidad es un apartado propio (rutas `/api/advertising/...`): sus trabajos no se piden ni se listan en Contenido.
  * Usa el mismo complemento y el mismo tope de gasto que Contenido.
  */
-export const AD_KINDS = ['anuncios', 'video_anuncio', 'conceptos'] as const satisfies readonly CreativeKind[];
+export const AD_KINDS = ['anuncios', 'video_anuncio', 'conceptos', 'anuncios_graficos'] as const satisfies readonly CreativeKind[];
 export type Section = 'creative' | 'advertising';
 export const isAdKind = (kind: string) => (AD_KINDS as readonly string[]).includes(kind);
 export const sectionOf = (kind: string): Section => (isAdKind(kind) ? 'advertising' : 'creative');
@@ -114,11 +114,31 @@ export const VIDEO_STUDIO_INPUTS = [
     z.object({ kind: z.literal(kind), ...pid, options: fromVideo(kind) })),
 ] as const;
 
+/**
+ * Modelos de imagen de Higgsfield que el negocio puede elegir por trabajo (claves de motor-creativo/config/settings.yaml →
+ * image_models; una prueba revisa que existan con ese uso). Foto = la IA redibuja el producto; escena = el fondo del modo
+ * fiel, donde va tu producto real.
+ */
+export const PHOTO_MODELS = ['marketing-studio-image', 'marketing-studio-flare', 'grok-image-2', 'seedream-5-pro-edit', 'qwen-image-3-edit'] as const;
+export const SCENE_MODELS = ['grok-image-2', 'marketing-studio-image', 'seedream-5-pro', 'ideogram-4', 'soul-standard', 'soul-cinema', 'soul-2'] as const;
+const withModels = { modelo_foto: z.enum(PHOTO_MODELS).optional(), modelo_escena: z.enum(SCENE_MODELS).optional() };
+const sceneModel = { modelo_escena: z.enum(SCENE_MODELS).optional() };
+/** Tipos y voces del personaje de marca (settings.yaml → ai_influencer). */
+export const CHARACTER_TYPES = ['persona', 'gato', 'perro', 'ave', 'capibara'] as const;
+export const CHARACTER_VOICES = ['femenina', 'masculina', 'juvenil', 'madura', 'caricatura'] as const;
+const marketingOptions = {
+  cantidad: z.number().int().min(1).max(4).default(2),
+  formato: z.enum(['auto', '1:1', '3:4', '4:3', '2:3', '3:2', '9:16', '16:9', '21:9']).default('1:1'),
+  estilo: z.string().regex(/^[a-z0-9][a-z0-9_]{0,39}$/, 'Estilo inválido').optional(),
+  resolucion: z.enum(['1k', '2k', '4k']).optional(),
+  brief: Brief,
+};
+
 /** Opciones por tipo de trabajo (las del contrato). */
 export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('marca'), options: z.object({ url: PublicUrl }).strict() }),
   z.object({ kind: z.literal('recorte'), product_id: z.string().uuid(), options: z.object({ forzar: z.boolean().default(false) }).strict().default({ forzar: false }) }),
-  z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief }).strict().default({}) }),
+  z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief, ...withModels }).strict().default({}) }),
   z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief }).strict().default({ sin_generar: false }) }),
   z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
@@ -126,10 +146,17 @@ export const JobInput = z.discriminatedUnion('kind', [
     .refine((o) => !o.cine || o.calidad === 'cine', { message: 'Los controles de cine son solo para la calidad cine', path: ['cine'] }) }),
   // Publicidad: conceptos de anuncio dibujados por Higgsfield Ads Studio (vidios/ads_studio.py).
   z.object({ kind: z.literal('conceptos'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(4), formato: z.enum(['1:1', '4:5', '9:16', '16:9']).default('1:1'), con_texto: z.boolean().default(false), idioma: VideoLanguage.default('es'), brief: Brief }).strict().default({ cantidad: 4, formato: '1:1', con_texto: false, idioma: 'es' }) }),
+  // Estudios de Marketing Studio (vidios/marketing_studio.py): fotos de estudio y fichas (Contenido), anuncios gráficos
+  // (Publicidad). Los estilos son los de motor-creativo/config/settings.yaml → marketing_studio (el motor los revisa).
+  ...(['fotos_estudio', 'marketplace', 'anuncios_graficos'] as const).map((kind) => z.object({ kind: z.literal(kind), ...pid, options: z.object({
+    ...marketingOptions, ...(kind === 'anuncios_graficos' ? { con_texto: z.boolean().default(true) } : {}),
+  }).strict().default(kind === 'anuncios_graficos' ? { cantidad: 2, formato: '1:1', con_texto: true } : { cantidad: 2, formato: '1:1' }) })),
+  // Personaje de marca con AI Influencer (vidios/ai_influencer.py); queda como presentador propio de la cuenta.
+  z.object({ kind: z.literal('personaje'), ...pid, options: z.object({ nombre: z.string().trim().min(1).max(40), descripcion: z.string().trim().min(3).max(600), tipo: z.enum(CHARACTER_TYPES).default('persona'), voz: z.enum(CHARACTER_VOICES).default('femenina'), con_producto: z.boolean().default(false) }).strict() }),
   // Estudio de imagen (vidios/studio.py). `idea_id`: una idea guardada; Riverrun pone su pedido como `brief` antes de mandarlo.
   z.object({ kind: z.literal('ideas'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(6), tema: z.string().trim().max(300).optional(), brief: Brief }).strict().default({ cantidad: 6 }) }),
-  z.object({ kind: z.literal('variaciones'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, idea_id: z.string().uuid().optional() }).strict().default({ cantidad: 4, formato: '4:5', nuevas: false }) }),
-  z.object({ kind: z.literal('clonar'), product_id: z.string().uuid(), options: z.object({ referencia: StyleRef, cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('variaciones'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, idea_id: z.string().uuid().optional(), ...sceneModel }).strict().default({ cantidad: 4, formato: '4:5', nuevas: false }) }),
+  z.object({ kind: z.literal('clonar'), product_id: z.string().uuid(), options: z.object({ referencia: StyleRef, cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, ...sceneModel }).strict() }),
   z.object({ kind: z.literal('traducir'), product_id: z.string().uuid(), options: z.object({ idioma: z.enum(STUDIO_LANGUAGES), plantillas: z.array(Slug).min(1).max(20).optional() }).strict() }),
   z.object({ kind: z.literal('editar'), product_id: z.string().uuid(), options: z.object({ pieza: Slug, instruccion: z.string().trim().min(3).max(300) }).strict() }),
   ...VIDEO_STUDIO_INPUTS,

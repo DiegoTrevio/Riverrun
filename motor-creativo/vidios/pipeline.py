@@ -92,10 +92,17 @@ class State:
         self.save()
         return t
 
-    def charge(self, sid: str, n: int, usd: float, what: str = "video"):
+    def charge(self, sid: str, n: int, usd: float, what: str = "video", mark: bool = False):
+        """Add to the ledger. `mark` also sets the take's `charged` in the same save (a restart never charges twice)."""
         td = self.tier_data()
         td["spent_usd"] = round(float(td["spent_usd"]) + usd, 4)
         td["ledger"].append({"shot": sid, "take": n, "usd": round(usd, 4), "what": what, "at": _now()})
+        if mark:
+            t = self.take(sid, n)
+            if t is None:
+                t = {"take": n}
+                self.shot(sid)["takes"].append(t)
+            t.update(charged=True, updated=_now())
         self.save()
 
     @property

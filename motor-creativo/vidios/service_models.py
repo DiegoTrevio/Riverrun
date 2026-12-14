@@ -11,10 +11,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 IMAGE_STUDIO_KINDS = ("ideas", "variaciones", "clonar", "traducir", "editar")   # estudio de imagen (studio.py)
 VIDEO_STUDIO_KINDS = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
                       "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover")      # estudio de video: opciones en video_studio_models.py
+MARKETING_KINDS = ("fotos_estudio", "marketplace", "anuncios_graficos")   # Marketing Studio (marketing_studio.py)
 KINDS = ("marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "conceptos", "comercial",
+         *MARKETING_KINDS, "personaje",
          *IMAGE_STUDIO_KINDS,
          *VIDEO_STUDIO_KINDS)
 Kind = Literal["marca", "recorte", "imagenes", "disenos", "anuncios", "video_anuncio", "conceptos", "comercial",
+               "fotos_estudio", "marketplace", "anuncios_graficos", "personaje",
                "ideas", "variaciones", "clonar", "traducir", "editar",
                "video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
                "video_traducir", "video_corregir", "video_alargar", "video_cambiar_producto", "video_mover"]
@@ -184,7 +187,19 @@ class WithBrief(Strict):
     brief: Optional[str] = Field(default=None, max_length=BRIEF_MAX)
 
 
-class ImagenesOpts(WithBrief):
+class WithModels(WithBrief):
+    """Higgsfield image models for this run (keys of settings.yaml → image_models; empty = the default ones).
+    `modelo_foto` makes the photos that redraw the product, `modelo_escena` the empty scenes of the faithful mode."""
+    modelo_foto: Optional[str] = Field(default=None, max_length=60)
+    modelo_escena: Optional[str] = Field(default=None, max_length=60)
+
+    @field_validator("modelo_foto", "modelo_escena")
+    @classmethod
+    def _check_model(cls, v):
+        return _ids([v], "modelo")[0] if v else None
+
+
+class ImagenesOpts(WithModels):
     solo: Optional[list[str]] = Field(default=None, max_length=20)
 
     @field_validator("solo")
@@ -223,6 +238,38 @@ class ConceptosOpts(WithBrief):
     idioma: Literal["es", "en", "pt", "fr"] = "es"
 
 
+MarketingFormat = Literal["auto", "1:1", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9", "21:9"]
+STYLE_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,39}$")
+
+
+class MarketingOpts(WithBrief):
+    """Product shots / Marketplace design with Marketing Studio (the styles are in settings.yaml → marketing_studio)."""
+    cantidad: int = Field(default=2, ge=1, le=4)
+    formato: MarketingFormat = "1:1"
+    estilo: Optional[str] = Field(default=None, max_length=40)
+    resolucion: Optional[Literal["1k", "2k", "4k"]] = None
+
+    @field_validator("estilo")
+    @classmethod
+    def _check_style(cls, v):
+        if v and not STYLE_RE.fullmatch(v):
+            raise ValueError("estilo no válido")
+        return v or None
+
+
+class AnunciosGraficosOpts(MarketingOpts):
+    con_texto: bool = True           # only the product's own title, subtitle and button, never prices
+
+
+class PersonajeOpts(Strict):
+    """Brand character with AI Influencer (ai_influencer.py); types and voices in settings.yaml → ai_influencer."""
+    nombre: str = Field(min_length=1, max_length=40)
+    descripcion: str = Field(min_length=3, max_length=600)
+    tipo: str = Field(default="persona", max_length=20)
+    voz: str = Field(default="femenina", max_length=20)
+    con_producto: bool = False
+
+
 class VideoAnuncioOpts(Strict):
     objetivo: Optional[str] = Field(default=None, max_length=30)
     duracion: Optional[float] = None
@@ -249,7 +296,7 @@ class IdeasOpts(WithBrief):
     tema: Optional[str] = Field(default=None, max_length=300)
 
 
-class VariacionesOpts(WithBrief):
+class VariacionesOpts(WithModels):
     cantidad: int = Field(default=4, ge=1, le=4)
     formato: StudioFormat = "4:5"
     nuevas: bool = False
@@ -288,7 +335,8 @@ class EditarOpts(Strict):
 
 OPTIONS = {"marca": MarcaOpts, "recorte": RecorteOpts, "imagenes": ImagenesOpts, "disenos": DisenosOpts,
            "anuncios": AnunciosOpts, "video_anuncio": VideoAnuncioOpts, "conceptos": ConceptosOpts,
-           "comercial": ComercialOpts,
+           "comercial": ComercialOpts, "fotos_estudio": MarketingOpts, "marketplace": MarketingOpts,
+           "anuncios_graficos": AnunciosGraficosOpts, "personaje": PersonajeOpts,
            "ideas": IdeasOpts, "variaciones": VariacionesOpts, "clonar": ClonarOpts, "traducir": TraducirOpts,
            "editar": EditarOpts}
 

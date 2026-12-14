@@ -210,6 +210,12 @@ class HiggsfieldClient:
             url = f"{self.base_url}/requests/{request_id}/status"
         return self._request("GET", url).json()
 
+    def get_json(self, path: str, params: dict[str, Any] | None = None) -> dict:
+        """Authenticated GET of a catalog endpoint of the API host (e.g. Marketing Studio presets)."""
+        if not path.startswith("/") or "//" in path or ".." in path:
+            raise HiggsfieldError(f"Ruta no válida para la API de Higgsfield: {path[:80]}")
+        return self._request("GET", f"{self.base_url}{path}", params=params or {}).json()
+
     def wait(
         self,
         request_id: str,
