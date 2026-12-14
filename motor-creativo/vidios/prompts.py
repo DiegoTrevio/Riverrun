@@ -414,9 +414,33 @@ def build_image_payload(project: Project, model_cfg: dict, prompt: str, ref_urls
         payload[fields["resolution"]] = pick_resolution(model_cfg, resolution or (project.settings.get("images") or {}).get("resolution"))
     if fields.get("num_images"):
         payload[fields["num_images"]] = 1
+    if model_cfg.get("brand_colors_field"):
+        palette = brand_palette(project, int(model_cfg.get("max_brand_colors", 5)))
+        if palette:
+            payload[model_cfg["brand_colors_field"]] = [{"rgb": list(c)} for c in palette]
     payload.update(model_cfg.get("defaults") or {})
     payload.update(project.data.get("image_model_args") or {})
     return payload
+
+
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
+
+
+def brand_palette(project: Project, limit: int = 5) -> list[tuple[int, int, int]]:
+    """The brand's own colors (brand.colors, #RRGGBB) as RGB, without repeats; empty if the brand has none."""
+    colors = ((project.data.get("brand") or {}).get("colors") or {})
+    out: list[tuple[int, int, int]] = []
+    for value in colors.values() if isinstance(colors, dict) else colors:
+        m = _HEX.match(str(value or "").strip())
+        if not m:
+            continue
+        c = m.group(1) if len(m.group(1)) == 6 else "".join(ch * 2 for ch in m.group(1))
+        rgb = (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+        if rgb not in out:
+            out.append(rgb)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def pick_resolution(model_cfg: dict, wanted: str | None) -> str | None:

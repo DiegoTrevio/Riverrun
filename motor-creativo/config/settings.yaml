@@ -12,6 +12,7 @@ video_reference_syntax: "@Video{n}"
 # Para agregar uno nuevo: búscalo en https://console.higgsfield.ai, copia su "path" y describe sus campos.
 models:
   seedance-2.5-ref:
+    studio_role: referencias             # el negocio lo puede elegir en el estudio de video
     label: "Seedance 2.5 · referencia a video (recomendado: fiel y el más barato por segundo)"
     path: bytedance/seedance-2.5/reference-to-video
     refs_field: image_urls       # fotos del vehículo
@@ -42,6 +43,7 @@ models:
   #    El producto no lo redibuja la IA: arranca idéntico a tu foto y solo se le da movimiento.
   #    Esquema: docs.higgsfield.ai/docs/models/seedance-2-5/image-to-video (additionalProperties: false).
   seedance-2.5-i2v:
+    studio_role: primer_cuadro             # el negocio lo puede elegir en el estudio de video
     label: "Seedance 2.5 · imagen a video desde tu producto real (el más realista y fiel)"
     path: bytedance/seedance-2.5/image-to-video
     input: image
@@ -64,6 +66,7 @@ models:
     price_per_second_usd: {480p: 0.118, 720p: 0.275, 1080p: 0.63}
 
   kling-o3-ref:
+    studio_role: referencias             # el negocio lo puede elegir en el estudio de video
     label: "Kling O3 · referencia a video (alternativa si Seedance deforma el producto)"
     path: kling-video/o3/image-reference
     refs_field: image_urls
@@ -89,6 +92,7 @@ models:
   #    escena barata (ver keyframes.mode: composite), así el producto sale fiel sin pagar Seedance.
   #    input: image = el modelo no recibe tus fotos, solo ese primer cuadro (first_frame_field).
   hailuo-2.3-i2v:
+    studio_role: primer_cuadro             # el negocio lo puede elegir en el estudio de video
     label: "MiniMax Hailuo 2.3 · imagen a video (el más barato; 768p fijo, 6 o 10 s)"
     path: minimax/hailuo-2.3/standard/image-to-video
     input: image
@@ -104,6 +108,7 @@ models:
     allowed_fields: [prompt, duration, image_url, prompt_optimizer]
     price_per_second_usd: 0.0467    # precio de lista publicado (con descuento llegó a $0.0117/s)
   wan-3-i2v:
+    studio_role: primer_cuadro             # el negocio lo puede elegir en el estudio de video
     label: "Wan 3.0 · imagen a video (barato, 480p–1080p, 2–30 s)"
     path: alibaba/wan-3.0/image-to-video
     input: image
@@ -124,6 +129,7 @@ models:
     # publicado "desde $0.038/s"; 720p/1080p estimados con la misma proporción que Seedance (confírmalos)
     price_per_second_usd: {480p: 0.038, 720p: 0.089, 1080p: 0.2}
   kling-2.5-turbo-i2v:
+    studio_role: primer_cuadro             # el negocio lo puede elegir en el estudio de video
     label: "Kling 2.5 Turbo Pro · imagen a video (barato, 5 o 10 s)"
     path: kling-video/v2.5-turbo/pro/image-to-video
     input: image
@@ -138,6 +144,71 @@ models:
       negative_prompt: "morphing, warping, melting, deformed product, extra parts, text, watermark"
     allowed_fields: [prompt, image_url, duration, cfg_scale, negative_prompt]
     price_per_second_usd: 0.042     # precio de lista publicado
+
+  # ── Modelos de video baratos que el negocio puede elegir en el estudio de video (modelo_video). Esquemas de
+  #    docs.higgsfield.ai (dic 2026, additionalProperties: false).
+  minimax-h3-ref:
+    studio_role: referencias
+    label: "MiniMax H3 · referencias a video en 2K (barato; sin voz ni sonido, 5–15 s)"
+    path: minimax/h3/reference-to-video
+    refs_field: image_urls
+    video_refs_field: video_urls
+    max_refs: 9
+    max_video_refs: 3
+    min_duration: 5
+    max_duration: 15
+    aspect_ratios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
+    resolutions: []                     # siempre 2K
+    prompt_max_chars: 7000
+    fields:
+      duration: duration
+      aspect_ratio: aspect_ratio
+    defaults: {aigc_watermark: false}
+    allowed_fields: [prompt, duration, image_urls, video_urls, audio_urls, resolution, aspect_ratio, aigc_watermark]
+    # open.higgsfield.ai/pricing (oct 2026): $0.065/s a 2K para texto, imagen o referencias. higgsfield.ai/higgsfield-api
+    # lista H3 Lite en $0.025/s y Highspeed en $0.04/s sin decir su ruta: se usa el más alto.
+    price_per_second_usd: 0.065
+    price_verified: true
+  minimax-h3-i2v:
+    studio_role: primer_cuadro
+    label: "MiniMax H3 · desde foto en 2K (barato; sin voz ni sonido, 5–15 s)"
+    path: minimax/h3/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    min_duration: 5
+    max_duration: 15
+    aspect_ratios: []                   # sigue la proporción de la foto
+    resolutions: []                     # siempre 2K
+    prompt_max_chars: 7000
+    fields:
+      duration: duration
+    defaults: {aigc_watermark: false}
+    allowed_fields: [prompt, image_url, duration, resolution, aspect_ratio, end_image_url, aigc_watermark]
+    price_per_second_usd: 0.065
+    price_verified: true
+  pixverse-6-i2v:
+    studio_role: primer_cuadro
+    label: "PixVerse 6 · desde foto con voz y sonido (de los más baratos, 1–15 s)"
+    path: pixverse/v6/image-to-video
+    input: image
+    first_frame_field: image_url
+    max_refs: 0
+    min_duration: 1
+    max_duration: 15
+    aspect_ratios: []                   # sin aspect_ratio: sigue la foto
+    resolutions: ["720p", "1080p"]      # también 360p y 540p; el estudio usa 480p/720p/1080p
+    prompt_max_chars: 5000
+    fields:
+      duration: duration
+      resolution: resolution
+      audio: generate_audio
+    defaults:
+      negative_prompt: "morphing, warping, melting, deformed product, extra parts, new text, watermark"
+    allowed_fields: [prompt, image_url, duration, resolution, end_image_url, generate_audio, seed, negative_prompt]
+    # higgsfield.ai/higgsfield-api publica "PixVerse 6: $0.025/s" sin decir resolución: estimado alto por resolución.
+    price_per_second_usd: {720p: 0.06, 1080p: 0.12}
+    price_verified: false
 
   # ── Nivel CINE: Cinema Studio 4.0 de Higgsfield. Mismas referencias que Seedance (fotos, videos, audio) más
   #    controles de dirección: movimiento de cámara, lente, luz, ritmo, paleta… (docs.higgsfield.ai/docs/models/
@@ -248,7 +319,53 @@ video_tools:
     allowed_fields: [video_url, image_urls, prompt, resolution]
     price_per_second_usd: {480p: 0.16, 720p: 0.36, 1080p: 0.85}
     price_verified: false
-  fuente_min_segundos: 4             # los cuatro piden un video fuente de al menos 4 s
+  mover_ligero:                      # Genjutsu Light motion transfer: lo mismo que «mover», ~2 veces más barato
+    label: "Copiar el movimiento de un video (versión económica)"
+    path: higgsfield/genjutsu-light/motion-transfer/v1.0
+    source_field: video_url
+    refs_field: image_urls
+    min_refs: 1
+    max_refs: 8
+    max_source_seconds: 15           # solo procesa los primeros 15 s del video fuente
+    resolutions: ["480p", "720p", "1080p"]
+    defaults: {}
+    allowed_fields: [video_url, image_urls, prompt, resolution]
+    # open.higgsfield.ai/pricing lista higgsfield/genjutsu-light/motion-transfer/v1.0 "desde $0.050/s"; por resolución
+    # (eachlabs.ai, dic 2026): 480p $0.0739, 720p $0.1471, 1080p $0.2936. Campos como los de Genjutsu (no publicados en
+    # docs.higgsfield.ai): price_verified false hasta la primera corrida.
+    price_per_second_usd: {480p: 0.0739, 720p: 0.1471, 1080p: 0.2936}
+    price_verified: false
+  estilo:                            # Genjutsu Restyle: el mismo video (movimiento y cámara) en otro estilo visual
+    label: "Cambiar el estilo de un video"
+    path: higgsfield/genjutsu/restyle/v1.0
+    source_field: video_url
+    refs_field: image_urls           # opcional: cómo se ve el personaje (no se usa: el estilo cambia todo el cuadro)
+    max_refs: 0
+    preset_field: preset_id          # la documentación de Restyle no pide resolución mínima (Genjutsu swap/motion sí)
+    presets_path: /models/higgsfield/genjutsu/restyle/v1.0/presets
+    presets_cache_hours: 24
+    resolutions: ["480p", "720p", "1080p"]
+    defaults: {}
+    allowed_fields: [video_url, preset_id, image_urls, prompt, resolution]
+    # docs.higgsfield.ai/docs/models/genjutsu/restyle (dic 2026): por segundo del video fuente (hasta 30 s).
+    price_per_second_usd: {480p: 0.318, 720p: 0.681, 1080p: 1.632}
+    price_verified: true
+    # Estilos que se ofrecen (nombre en Riverrun → nombre exacto del preset en el catálogo de Higgsfield). El id se
+    # busca en el catálogo (GET presets_path) y se guarda unas horas; si un estilo desaparece, el trabajo avisa.
+    estilos:
+      anime: {nombre: "Anime", preset: "Cel-Shaded CG Anime"}
+      caricatura: {nombre: "Caricatura 2D", preset: "Expressive 2D Animation"}
+      animacion_3d: {nombre: "Animación 3D cálida", preset: "Warm Painterly 3D Animation"}
+      juguete: {nombre: "Juguete 3D", preset: "Rounded Toy CGI"}
+      comic: {nombre: "Cómic 3D", preset: "Comic 3D"}
+      stop_motion: {nombre: "Títeres de fieltro (stop motion)", preset: "Felt Puppet Stop Motion"}
+      tejido: {nombre: "Mundo tejido", preset: "Knitted Yarn World"}
+      low_poly: {nombre: "Low poly", preset: "Chunky Textured Low-Poly"}
+      pixel_art: {nombre: "Pixel art", preset: "Nighttime Anime Pixel Art"}
+      neon: {nombre: "Neón 3D", preset: "Neon Graphic Cinematic 3D"}
+      videojuego_retro: {nombre: "Videojuego retro", preset: "Retro Game 3D"}
+      gouache: {nombre: "Ilustración en gouache", preset: "Textured Gouache Character Illustration"}
+  fuente_min_segundos: 4             # todos piden un video fuente de al menos 4 s
   fuente_max_segundos: 30            # más largo se recorta a 30 s (y se cobra hasta 30 s)
   genjutsu_min_pixeles: 409600       # Genjutsu pide al menos 640x640 (o equivalente) por cuadro
 
@@ -576,8 +693,45 @@ image_models:
                      custom_reference_id, custom_reference_strength, image_reference_url, batch_size]
     price_per_image_usd: 0.0938   # publicado en higgsfield.ai/higgsfield-api
     price_verified: true
-  # Kling Image 4.0 ($0.063) todavía no publica su ruta ni sus campos en la documentación de la API: se agrega cuando
-  # aparezca (mismo caso que Kling 4.0 de video).
+  z-image-turbo:
+    uses: [escena]
+    label: "Z-Image Turbo · escenas rápidas y baratas"
+    path: z-image/turbo
+    verified: true                # docs.higgsfield.ai/docs/models/z-image-turbo/generate (additionalProperties: false)
+    max_refs: 0
+    aspect_ratios: ["1:1", "2:3", "3:2", "3:4", "4:3", "7:9", "9:7", "9:16", "16:9", "21:9"]
+    resolutions: ["1k", "2k"]
+    default_resolution: 2k
+    prompt_max_chars: 800
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    defaults:
+      prompt_extend: false        # true lo cobra en la tarifa "mejorada"
+    allowed_fields: [prompt, seed, resolution, aspect_ratio, prompt_extend]
+    price_per_image_usd: 0.015    # publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  recraft-4-1:
+    uses: [escena]
+    label: "Recraft 4.1 · fondos y gráficos con los colores de tu marca"
+    path: recraft/v4.1/text-to-image
+    verified: true                # docs.higgsfield.ai/docs/models/recraft-v4-1/text-to-image (additionalProperties: false)
+    max_refs: 0
+    aspect_ratios: ["1:1", "2:1", "1:2", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "6:10", "14:10", "10:14", "16:9", "9:16"]
+    resolutions: ["1k"]           # esta ruta solo hace 1K
+    default_resolution: 1k
+    fields:
+      aspect_ratio: aspect_ratio
+      resolution: resolution
+    brand_colors_field: colors    # los colores de tu marca van como paleta preferida ([{rgb: [r, g, b]}])
+    max_brand_colors: 5
+    defaults:
+      output_format: png
+    allowed_fields: [prompt, resolution, aspect_ratio, output_format, colors, background_color]
+    price_per_image_usd: 0.035    # publicado en higgsfield.ai/higgsfield-api
+    price_verified: true
+  # Kling Image 4.0 ($0.063) ya tiene precio en higgsfield.ai/higgsfield-api, pero su ruta y sus campos todavía no
+  # están en docs.higgsfield.ai (dic 2026): se agrega cuando aparezcan (igual que Kling 4.0 de video).
 default_image_model: marketing-studio-image   # fotos con tu producto (lifestyle, en uso, cenital…)
 # Escenas vacías del modo fiel y primeros cuadros (tu producto real se pega encima): Grok Imagine 2.0 da escenas que
 # parecen fotografiadas, no ilustradas; soul-cinema queda como alternativa de look más cinematográfico.

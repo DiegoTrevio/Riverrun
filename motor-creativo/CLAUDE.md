@@ -187,6 +187,16 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   cuenta como pendiente y las variaciones forman otro juego. Nuevos en el catálogo: `seedream-5-pro-edit` (foto),
   `seedream-5-pro`, `ideogram-4`, `soul-standard` (escena). Kling Image 4.0 sin campos publicados. Pruebas:
   `tests/test_image_model_choice.py`. `marketing-studio-image`/`flare` cobran por tokens: estimado 0.48 (calidad alta 2k).
+- **Extras de Higgsfield** (pruebas en `tests/test_higgsfield_extra.py`): `modelo_video` por trabajo en el estudio de
+  video (modelos con `studio_role: referencias|primer_cuadro` en `models`; `video_studio.chosen_model` y `model_problem`
+  bloquean voz sin `fields.audio`, duración fuera de rango, referencia o presentador sin soporte; `audio_values` de Kling
+  = "on"). Nuevos: `minimax-h3-ref`/`-i2v` (2K, $0.065/s, sin audio), `pixverse-6-i2v` (estimado). `video_estilo` =
+  Genjutsu Restyle (`video_tools.estilo`, preset por nombre exacto del catálogo `GET /models/higgsfield/genjutsu/restyle/
+  v1.0/presets`, caché 24 h en `<data>/cache/genjutsu-restyle-presets.json`; precio publicado). `video_mover` con
+  `economico` = Genjutsu Light (`video_tools.mover_ligero`, `max_source_seconds: 15`, campos no publicados en docs) y
+  `presentador` (retrato primero en `image_urls`). Escenas `z-image-turbo` y `recraft-4-1` (`brand_colors_field: colors`
+  → `prompts.brand_palette`). Sin integrar: Kling 4.0 y Kling Image 4.0 (precio sí, esquema no publicado); Lipsync,
+  VoiceLab, Upscale, Relight, quitar fondo y Face Swap solo existen en la app web de Higgsfield.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 

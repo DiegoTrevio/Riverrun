@@ -105,7 +105,7 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | --- | --- | --- | --- |
 | `marca` | null | `{"url": "https://…"}` | Perfil de marca + productos de la tienda (`outputs` json) |
 | `recorte` | sí | `{"forzar": bool}` | Recorte del producto para revisar (gratis) |
-| `imagenes` | sí | `{"solo": ["01-hero"], "modelo_foto"?, "modelo_escena"?}` (todo opcional) | Fotos de producto (con otro modelo, las que se hicieron con otro se rehacen) |
+| `imagenes` | sí | `{"solo": ["01-hero"], "modelo_foto"?, "modelo_escena"?}` (todo opcional; escenas también con `z-image-turbo` o `recraft-4-1`, que usa los colores de la marca) | Fotos de producto (con otro modelo, las que se hicieron con otro se rehacen) |
 | `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` (sin plantillas de Publicidad) | Diseños editables |
 | `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad) |
 | `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) (Publicidad) |
@@ -119,12 +119,20 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `video_guion` | sí | `{"guion": Guion, "formato": "vertical|cuadrado|horizontal|retrato", "duracion": 4–30, "cantidad": 1–4, "resolucion": "480p|720p|1080p"?, "idioma", "voz": "narrador|sin_voz", "foto": "nombre en refs"?}` | Videos desde el guion (con `foto`: esa foto real es el primer cuadro) |
 | `video_presentador` | sí | lo de `video_guion` sin `voz`/`foto` + `"presentador": "sofia"` (o el id `pj-…` de un `personaje` de la cuenta) | Persona de IA que dice el guion con el producto |
 | `video_clonar` | sí | lo de `video_guion` sin `foto` + `"referencia": "…mp4"`, `"presentador"?` | Mismo ritmo y tomas que el video subido, con este producto |
-| `video_variaciones` | sí | `{"video": "v-1a2b3c4d-1", "guion": Guion, "formato"?, "duracion"?, "cantidad", "resolucion"?}` | Nuevas versiones de un video del estudio |
+
+`modelo_video` (opcional en `video_guion`, `video_presentador`, `video_clonar` y `video_variaciones`; no junto con `cine`):
+el modelo de Higgsfield para ese video. Con el producto como referencia: `seedance-2.5-ref` (el de siempre),
+`kling-o3-ref` (con sonido) o `minimax-h3-ref` (2K, $0.065/s, sin voz ni sonido, 5–15 s). Desde una `foto`:
+`seedance-2.5-i2v` (el de siempre), `pixverse-6-i2v` (con sonido, 720p/1080p), `minimax-h3-i2v`, `wan-3-i2v`,
+`kling-2.5-turbo-i2v` (5 o 10 s) o `hailuo-2.3-i2v` (6 o 10 s). El motor bloquea antes de gastar lo que el modelo no
+puede hacer (voz en un modelo sin sonido, duración fuera de su rango, video de referencia o presentador sin soporte).
+| `video_variaciones` | sí | `{"video": "v-1a2b3c4d-1", "guion": Guion, "formato"?, "duracion"?, "cantidad", "resolucion"?, "modelo_video"?}` | Nuevas versiones de un video del estudio |
 | `video_traducir` | sí | `{"video": "v-1a2b3c4d-1", "idioma": "en", "resolucion"?}` | El mismo video en otro idioma (pide `ANTHROPIC_API_KEY` en el motor) |
 | `video_corregir` | sí | `{"video"│"referencia"│"comercial": …, "instruccion": "…", "resolucion"?}` | El mismo video con lo que se pidió cambiado (Seedance 2.5 video-edit) |
 | `video_alargar` | sí | `{"video"│"referencia"│"comercial": …, "duracion": 4–30, "instruccion"?, "resolucion"?}` | La misma escena continúa (Seedance 2.5 video-extend); si Higgsfield devuelve solo lo nuevo, el motor lo une al original |
 | `video_cambiar_producto` | sí | `{"video"│"referencia"│"comercial": …, "instruccion"?, "resolucion"?}` | Este producto en lugar del que sale en el video; cámara, luz y movimiento se conservan (Genjutsu object swap) |
-| `video_mover` | sí | `{"video"│"referencia"│"comercial": …, "instruccion"?, "resolucion"?}` | El movimiento y la cámara de un video, con este producto (Genjutsu motion transfer) |
+| `video_mover` | sí | `{"video"│"referencia"│"comercial": …, "instruccion"?, "resolucion"?, "economico": bool, "presentador"?}` | El movimiento y la cámara de un video, con este producto (Genjutsu motion transfer). Con `presentador` (del catálogo o `pj-…`) esa persona hace el movimiento, por ejemplo un baile de moda. `economico`: Genjutsu Light, más o menos la mitad del precio y solo los primeros 15 s |
+| `video_estilo` | sí | `{"video"│"referencia"│"comercial": …, "estilo": "anime│caricatura│animacion_3d│juguete│comic│stop_motion│tejido│low_poly│pixel_art│neon│videojuego_retro│gouache", "instruccion"?, "resolucion"?}` | El mismo video (movimiento, cámara y ritmo) en otro estilo visual (Genjutsu Restyle). El motor busca el estilo en el catálogo de Higgsfield; si ya no existe, avisa sin gastar. Desde $0.32/s a 480p |
 | `conceptos` | sí | `{"cantidad": 1–8, "formato": "1:1│4:5│9:16│16:9", "con_texto": bool, "idioma"}` | Ideas de anuncio dibujadas por Higgsfield Ads Studio (Publicidad). Sin texto por omisión; con `con_texto` solo el título y el botón del producto, nunca precios |
 | `fotos_estudio` | sí | `{"cantidad": 1–4, "formato": "auto│1:1│3:4│4:3│2:3│3:2│9:16│16:9│21:9", "estilo": "estudio│lifestyle│con_modelo│editorial"?, "resolucion": "1k│2k│4k"?, "brief"?}` | Fotos de campaña con tu producto (Higgsfield Product shots: Marketing Studio Image con preset), sin letras |
 | `marketplace` | sí | lo de `fotos_estudio` con `"estilo": "fondo_blanco│podio│detalle│en_uso"?` | Imágenes para fichas de tiendas en línea (Marketplace design), sin letras |

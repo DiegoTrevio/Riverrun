@@ -823,7 +823,7 @@ def _run_conceptos(ctx: RunContext) -> list[dict]:
 
 
 ESTIMATORS["conceptos"], RUNNERS["conceptos"] = _est_conceptos, _run_conceptos
-VIDEO_TOOLS = ("video_corregir", "video_alargar", "video_cambiar_producto", "video_mover")
+VIDEO_TOOLS = ("video_corregir", "video_alargar", "video_cambiar_producto", "video_mover", "video_estilo")
 ESTIMATORS.update({k: _est_video_tool(k) for k in VIDEO_TOOLS})
 RUNNERS.update({k: _run_video_tool(k) for k in VIDEO_TOOLS})
 
