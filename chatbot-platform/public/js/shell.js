@@ -44,6 +44,7 @@ const SECTIONS = {
   cotizaciones: ['cotizaciones'],
   automation: ['automation'],
   estadisticas: ['estadisticas'],
+  equipo: ['equipo'],
   ajustes: ['ajustes', 'datos-clientes', 'users', 'accounts', 'negocio', 'planes', 'marcas', 'sistema', 'plan', 'consumo', 'logs', 'password', 'integraciones', 'redes'],
 };
 
@@ -181,6 +182,7 @@ export function shell(active, content) {
       isAdmin() ? item('#/cotizaciones', 'quote', 'Cotizaciones', 'cotizaciones') : null,
       state.meta.receivables_enabled ? item('#/cobros', 'card', 'Cobros', 'cobros') : null,
       isAdmin() ? item('#/automation', 'zap', 'Automatización', 'automation') : null,
+      isAdmin() ? item('#/equipo', 'team', 'Equipo', 'equipo') : null,
       isAdmin() ? item('#/estadisticas', 'chart', 'Reportes', 'estadisticas') : null),
     h('div', { class: 'spacer' }),
     h('div', { class: 'nav-foot' },

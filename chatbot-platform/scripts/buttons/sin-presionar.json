@@ -633,7 +633,17 @@
     "ads.js|button|Guardar|click|0",
     "ads.js|button|Cancelar|click|0",
     "ads.js|button|Guardar metas|click|0",
-    "ads.js|button|Revisar ahora|click|0"
+    "ads.js|button|Revisar ahora|click|0",
+    "team.js|button|Actualizar|click|0",
+    "team.js|button|Enviar tarea|click|0",
+    "team.js|select||change|0",
+    "team.js|select||change|1",
+    "team.js|select||change|2",
+    "team.js|button||click|0",
+    "team.js|button|Guardar|click|0",
+    "team.js|button|Trabajar ahora|click|0",
+    "team.js|button|Memoria|click|0",
+    "team.js|button|Cancelar|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -972,6 +982,16 @@
     "ads.js|button|Guardar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
     "ads.js|button|Cancelar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
     "ads.js|button|Guardar metas|click|0": "Estado no alcanzado: el revisor de campañas solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ad-judge.test.ts prueba metas y «Revisar ahora» en el servidor",
-    "ads.js|button|Revisar ahora|click|0": "Estado no alcanzado: el revisor de campañas solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ad-judge.test.ts prueba metas y «Revisar ahora» en el servidor"
+    "ads.js|button|Revisar ahora|click|0": "Estado no alcanzado: el revisor de campañas solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ad-judge.test.ts prueba metas y «Revisar ahora» en el servidor",
+    "team.js|button|Actualizar|click|0": "Estado no alcanzado: vuelve a dibujar la página del equipo, sin otra acción",
+    "team.js|button|Enviar tarea|click|0": "Otra prueba: test/team.test.ts y test/team-e2e.test.ts cubren la API del equipo que usa",
+    "team.js|select||change|0": "Estado no alcanzado: cambia el horario de un agente en la página del equipo antes de Guardar",
+    "team.js|select||change|1": "Estado no alcanzado: el día solo aparece con horario semanal",
+    "team.js|select||change|2": "Estado no alcanzado: la hora solo aparece con horario diario o semanal",
+    "team.js|button||click|0": "Otra prueba: test/team.test.ts y test/team-e2e.test.ts cubren la API del equipo que usa (encender y apagar un agente)",
+    "team.js|button|Guardar|click|0": "Otra prueba: test/team.test.ts y test/team-e2e.test.ts cubren la API del equipo que usa",
+    "team.js|button|Trabajar ahora|click|0": "Estado no alcanzado: solo aparece con un agente encendido; correrlo usa la IA (test/team.test.ts cubre la ruta)",
+    "team.js|button|Memoria|click|0": "Otra prueba: test/team.test.ts y test/team-e2e.test.ts cubren la API del equipo que usa (notas de cada agente)",
+    "team.js|button|Cancelar|click|0": "Estado no alcanzado: solo aparece con una tarea pendiente (test/team.test.ts cubre la ruta)"
   }
 }

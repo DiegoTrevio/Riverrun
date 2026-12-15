@@ -69,6 +69,10 @@ function fillParams(url: string): string | null {
     [/^\/api\/quote-templates\/:id/, 'quote_template'],
     [/^\/api\/quote-calculators\/:id/, 'calculator'],
     [/^\/api\/team\/:userId/, 'user'],
+    // Equipo de agentes: una tarea de B no la ve ni la cancela nadie de A. Los agentes (:role) son siempre los de la
+    // cuenta de quien pregunta (no hay un id de otra cuenta que probar): un nombre que no es de un agente da 400.
+    [/^\/api\/team\/tasks\/:id/, 'team_task'],
+    [/^\/api\/team\/agents\/:role/, 'team_role'],
     [/^\/api\/social-accounts\/:id/, 'social'],
     [/^\/api\/ads\/connections\/:id/, 'ad_connection'],
     [/^\/api\/ads\/whatsapp\/:id/, 'ad_whatsapp'],
@@ -97,7 +101,7 @@ function fillParams(url: string): string | null {
   const hit = byPrefix.find(([re]) => re.test(url));
   if (!hit) return null;
   return url
-    .replace(/:(id|cid|iid|kid|model|key|mid|userId)\b/, B[hit[1]])
+    .replace(/:(id|cid|iid|kid|model|key|mid|userId|role)\b/, B[hit[1]])
     .replace(':session', 'sesion-b')
     .replace(':photoId', B.creative_photo).replace(':sid', B.sequence).replace(':receipt','1').replace(':format', 'pdf');
 }
@@ -217,6 +221,11 @@ before(async () => {
     [{ title: `Aviso ${MARK}`, body: MARK }])).rows[0].id;
   B.user_device = (await pool.query(
     `INSERT INTO user_devices (user_id, device_hash, trust_hash, trusted_until) VALUES ((SELECT id FROM users WHERE email = 'admin@b.mx'), 'disp-b', 'confianza-b', now() + interval '30 days') RETURNING id`)).rows[0].id;
+  B.team_task = (await pool.query(
+    `INSERT INTO team_tasks (account_id, kind, from_agent, to_agent, title, payload) VALUES ($1, 'objetivo', 'owner', 'jefe', $2, $3) RETURNING id`,
+    [B.account, `Meta ${MARK}`, JSON.stringify({ objetivo: MARK })])).rows[0].id;
+  B.team_role = B.account;
+  await pool.query(`INSERT INTO team_memory (account_id, role, note) VALUES ($1, 'jefe', $2)`, [B.account, `Nota ${MARK}`]);
   B.user_session = (await pool.query(`SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'admin@b.mx' AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 1`)).rows[0].id;
   await h.idle();
 });
@@ -254,6 +263,13 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
   assert.equal((await pool.query('SELECT state FROM ai_spend WHERE id=$1',[B.budget_entry])).rows[0].state,'unknown');
   assert.equal((await adminB('GET', `/api/conversations/${B.conv}`)).json().conversation.status, 'bot');
   assert.equal((await pool.query('SELECT trust_hash FROM user_devices WHERE id = $1', [B.user_device])).rows[0].trust_hash, 'confianza-b', 'nadie de A olvidó su dispositivo');
+  assert.equal((await pool.query('SELECT status FROM team_tasks WHERE id = $1', [B.team_task])).rows[0].status, 'open', 'nadie de A canceló la tarea del equipo de B');
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM team_memory WHERE account_id = $1`, [B.account])).rows[0].n, 1, 'nadie de A borró la memoria del equipo de B');
+  for (const url of ['/api/team/agents/jefe/notes', `/api/team/agents/jefe/notes?account_id=${B.account}`, `/api/team?account_id=${B.account}`]) {
+    const res = await adminA('GET', url);
+    assert.equal(res.statusCode, 200, res.body);
+    assert.ok(!res.body.includes(MARK), `admin A → GET ${url} filtró el equipo de B`);
+  }
 });
 
 t('listados y rutas sin parámetros: A nunca ve datos de B (aunque pida ?account_id=B)', async () => {
