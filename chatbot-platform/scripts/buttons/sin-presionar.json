@@ -620,7 +620,9 @@
     "ads.js|button|Conectar|click|0",
     "ads.js|button|Actualizar|click|0",
     "ads.js|button|Desconectar|click|0",
-    "ads.js|select||change|0"
+    "ads.js|select||change|0",
+    "activity.js|select||change|0",
+    "activity.js|button|Ver más|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -945,6 +947,8 @@
     "ads.js|button|Conectar|click|0": "Otra prueba: test:ads:ux lo presiona",
     "ads.js|button|Actualizar|click|0": "Otra prueba: test:ads:ux lo presiona",
     "ads.js|button|Desconectar|click|0": "Otra prueba: test:ads:ux lo presiona",
-    "ads.js|select||change|0": "Otra prueba: test:ads:ux lo presiona"
+    "ads.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
+    "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
+    "activity.js|button|Ver más|click|0": "Otra prueba: test:ads:ux lo presiona"
   }
 }
