@@ -57,10 +57,21 @@ export function renderLogin() {
  */
 export function afterLogin(r, next = '#/') {
   state.me = null;
+  if (next === '#/') next = loginReturn() || next;
   try { sessionStorage.setItem('after-mfa', next); } catch { /* sin storage */ }
   if (r.mfa === 'verify') location.hash = '#/login/codigo';
   else if (r.mfa === 'enroll') location.hash = '#/login/configurar';
   else location.hash = next;
+}
+
+/** A dónde regresar después de entrar (solo la pantalla de conectar un asistente de IA, y solo 10 minutos: lo que dura el pedido). */
+function loginReturn() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('login-return') || 'null');
+    sessionStorage.removeItem('login-return');
+    const fresh = saved && Date.now() - Number(saved.at) < 10 * 60_000;
+    return fresh && /^#\/autorizar-ia\?req=[\w-]+$/.test(saved.hash) ? saved.hash : null;
+  } catch { return null; }
 }
 
 export function publicCard(title, ...kids) {

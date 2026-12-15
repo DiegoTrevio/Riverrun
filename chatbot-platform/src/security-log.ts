@@ -29,6 +29,7 @@ export type SecurityKind =
   | 'ip.blocked' | 'ip.unblocked'
   | 'contact.erased' | 'account.deleted' | 'account.entered'
   | 'apikey.created' | 'apikey.revoked' | 'webhook_secret.rotated'
+  | 'mcp.key_created' | 'mcp.key_revoked' | 'mcp.oauth_denied' | 'mcp.oauth_reuse'
   | 'copilot.code_confirmed'
   | `alert.${string}`;
 

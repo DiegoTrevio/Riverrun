@@ -59,6 +59,8 @@ Cada entrega es un `POST` con JSON:
 | `quote.sent` / `quote.accepted` / `quote.rejected` | Cotización enviada, aceptada por el cliente o rechazada por el equipo. Trae `quote` (folio, tipo, total, vigencia) |
 | `pipeline.stage_changed` | Una solicitud cambió de columna en un pipeline |
 | `conversation.sent` | Se envió una conversación a tu app: resumen, completa o ambos (ver abajo) |
+| `ai.approval_resolved` | Se aprobó, descartó o falló algo que pidió un asistente de IA conectado (Grok Bot…); ver [mcp.md](mcp.md#avisos-por-webhook-para-las-rutinas) |
+| `content.finished` | Terminó un trabajo de Contenido o Publicidad (`job` con estado y piezas listas) |
 | `ping` | «Enviar prueba» de conexión |
 
 «Todos los eventos» (`"*"`, al crear un webhook por la API) son los de siempre: los de cobros, cotizaciones y `appointment.rescheduled` se eligen uno por uno, para que un Zap que ya funciona no empiece a recibir avisos de otro tipo. Desde el panel se eligen con casillas.

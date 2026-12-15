@@ -20,6 +20,11 @@ function monitorLimit(name: string, fallback: number, max: number) {
   return value;
 }
 
+/** Un número mayor que cero; si la variable trae otra cosa, el valor por omisión (un NaN apagaría el límite). */
+function positiveOr(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 function list(value: string): string[] {
   return value.split(',').map((s) => s.trim()).filter(Boolean);
 }
@@ -174,6 +179,15 @@ export const config = {
    */
   quoteBuilder: {
     model: env('OPENROUTER_QUOTE_BUILDER_MODEL', useOpenRouter ? 'google/gemini-3.8-flash' : 'gpt-4.1'),
+  },
+  /**
+   * Conexión MCP (`/mcp`): asistentes de IA externos como Grok Bot usan las herramientas de lectura del Copiloto con una
+   * llave por persona (docs/mcp.md). `MCP_ENABLED=false` la apaga para todas las cuentas.
+   */
+  mcp: {
+    enabled: env('MCP_ENABLED', 'true') === 'true',
+    /** Llamadas a herramientas por llave y por minuto. */
+    perMinute: positiveOr(Number(env('MCP_CALLS_PER_MINUTE', '60')), 60),
   },
   copilot: {
     enabled: env('COPILOT_ENABLED', 'true') === 'true',
