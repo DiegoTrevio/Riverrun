@@ -8,6 +8,7 @@
  *  - Pedir contenido gasta dinero del complemento: se confirma con el código de verificación (la ruta solo lo acepta
  *    con el permiso de un uso que da ese código).
  *  - Un borrador de publicación es reversible; publicar o programar sale a las redes del negocio y se confirma.
+ *  - Traer el inventario a Contenido es reversible (Deshacer quita los productos que creó) y no gasta.
  *  - Anuncio a WhatsApp: armarlo y revisarlo con Meta es reversible (no publica ni gasta); pausarlo se confirma.
  *    Publicarlo gasta dinero de la tarjeta del negocio cada día: eso queda en el panel (Anuncios), escribiendo el
  *    presupuesto y con el código de verificación; ni el Copiloto ni los asistentes externos lo publican.
@@ -239,6 +240,36 @@ export const cancelarContenido = defineTool({
   },
 });
 
+export const traerInventarioAContenido = defineTool({
+  name: 'traer_inventario_a_contenido',
+  area: 'contenido',
+  roles: ['admin'],
+  description: 'Trae a Contenido los conceptos del inventario (lista de precios) con su precio y sus fotos, para pedir con ellos fotos, videos o anuncios al motor creativo. Sin ids trae los activos y disponibles. Si ya estaban, actualiza nombre, precio y fotos nuevas. No gasta.',
+  schema: z.object({ unidad_ids: z.array(Id).max(100).optional().describe('Ids de ver_inventario; vacío = todo lo disponible') }),
+  label: () => 'Trayendo el inventario a Contenido…',
+  risk: () => 'reversible',
+  async execute(a, ctx) {
+    const r = await ctx.call.send<any>('POST', '/api/creative/products/from-inventory', a.unidad_ids?.length ? { item_ids: a.unidad_ids } : {});
+    return {
+      title: `Traje el inventario a Contenido: ${r.created} nuevos, ${r.updated} actualizados`,
+      links: [links.content('contenido')],
+      ...(r.created_ids?.length ? { undo: { label: 'Deshacer', custom: { tool: 'traer_inventario_a_contenido', params: { ids: r.created_ids } } } } : {}),
+      data: {
+        nuevos: r.created, actualizados: r.updated, fotos_copiadas: r.photos_added, producto_ids: r.product_ids,
+        omitidos: r.skipped?.length ? r.skipped.slice(0, 20).map((x: any) => ({ unidad_id: x.item_id, nombre: x.name, motivo: x.reason })) : undefined,
+        siguiente: 'Con producto_id se piden fotos o videos con pedir_contenido (gasta, con código) y el anuncio con preparar_anuncio_whatsapp.',
+      },
+    };
+  },
+  // Deshacer quita solo los productos que este paso creó (los que ya existían se quedan como estaban).
+  async undo(p: { ids: string[] }, ctx) {
+    for (const id of p.ids ?? []) {
+      try { await ctx.call.send('DELETE', path`/api/creative/products/${id}`); }
+      catch (e: any) { if (e?.status !== 404) throw e; }
+    }
+  },
+});
+
 /* ------------------------------ Publicaciones ------------------------------ */
 
 export const verPublicaciones = defineTool({
@@ -334,7 +365,7 @@ export const verAnunciosWhatsapp = defineTool({
   name: 'ver_anuncios_whatsapp',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Anuncios a WhatsApp (Facebook e Instagram con botón que abre WhatsApp): los borradores y publicados con su estado, las cuentas publicitarias de Meta conectadas (con su id) y las fotos de Publicidad que se pueden usar.',
+  description: 'Anuncios a WhatsApp (Facebook e Instagram con botón que abre WhatsApp): los borradores y publicados con su estado, las cuentas publicitarias de Meta conectadas (con su id) y las fotos y videos del motor creativo que se pueden usar.',
   schema: z.object({}),
   label: () => 'Revisando los anuncios a WhatsApp…',
   risk: () => 'read',
@@ -348,7 +379,7 @@ export const verAnunciosWhatsapp = defineTool({
         publicar_encendido: w.launch_enabled,
         tope_diario: w.max_daily_budget,
         cuentas_publicitarias: w.ad_accounts.map((a: any) => ({ conexion_id: a.connection_id, cuenta_id: a.platform_id, nombre: a.name, moneda: a.currency })),
-        fotos: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, formato: a.format, red: a.platform })),
+        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform })),
         anuncios: w.drafts.slice(0, 30).map(adOut),
         nota: 'Publicar (gasta cada día) lo hace la persona en Anuncios, escribiendo el presupuesto y con su código.',
       },
@@ -359,7 +390,7 @@ export const verAnunciosWhatsapp = defineTool({
 const AdDraft = z.object({
   conexion_id: Id.describe('conexion_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
   cuenta_id: z.string().min(1).max(120).describe('cuenta_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
-  foto_id: Id.describe('Id de una foto de Publicidad (ver_anuncios_whatsapp)'),
+  pieza_id: Id.describe('Id de una foto o un video del motor creativo (piezas de ver_anuncios_whatsapp)'),
   nombre: z.string().min(1).max(120).describe('Nombre interno'),
   titulo: z.string().min(1).max(60),
   texto: z.string().min(1).max(1000),
@@ -382,7 +413,7 @@ export const prepararAnuncioWhatsapp = defineTool({
   available: zernioEnabled,
   async execute(a, ctx) {
     const d = await ctx.call.send<any>('POST', '/api/ads/whatsapp', {
-      connection_id: a.conexion_id, ad_account_id: a.cuenta_id, asset_id: a.foto_id, name: a.nombre, headline: a.titulo, body: a.texto,
+      connection_id: a.conexion_id, ad_account_id: a.cuenta_id, asset_id: a.pieza_id, name: a.nombre, headline: a.titulo, body: a.texto,
       daily_budget: a.presupuesto_diario, countries: a.paises.map((c) => c.toUpperCase()), age_min: a.edad_min, age_max: a.edad_max,
       welcome_text: a.bienvenida, prefill_text: a.texto_escrito,
     });
@@ -425,4 +456,4 @@ export const pausarAnuncioWhatsapp = defineTool({
 });
 
 export const BUSINESS_TOOLS: ToolDef[] = [verInventario, cambiarUnidad, verContenido, pedirContenido, cancelarContenido, verPublicaciones, publicar,
-  verAnunciosWhatsapp, prepararAnuncioWhatsapp, pausarAnuncioWhatsapp];
+  verAnunciosWhatsapp, prepararAnuncioWhatsapp, pausarAnuncioWhatsapp, traerInventarioAContenido];

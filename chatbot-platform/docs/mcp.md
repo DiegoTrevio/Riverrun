@@ -49,7 +49,7 @@ prueba). Cada llave las limita por área:
 | `cotizaciones` | Cotizaciones | `ver_cotizaciones` |
 | `datos` | Estadísticas | `estadisticas` |
 | `inventario` | Inventario | `ver_inventario`; con autonomía, `cambiar_unidad` (apartar, vendida, precio, ubicación) |
-| `contenido` | Contenido, Publicidad y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas) y `ver_anuncios_whatsapp`; con autonomía, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp` y `pausar_anuncio_whatsapp` |
+| `contenido` | Contenido, Publicidad y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas) y `ver_anuncios_whatsapp`; con autonomía, `traer_inventario_a_contenido`, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp` y `pausar_anuncio_whatsapp` |
 | `publicaciones` | Publicaciones en redes | `ver_publicaciones` (redes y calendario); con autonomía, `publicar` |
 
 Lo que escriben los clientes (conversaciones, notas, nombres) se entrega marcado como dato, no como instrucción.
@@ -64,7 +64,9 @@ Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que tambié
   verificación en dos pasos (`MFA_REQUIRED=false`) no se puede pedir desde el Copiloto ni por MCP.
 - `publicar` como borrador es reversible; «ahora» o «programar» se aprueba. Las fotos y videos salen de piezas del motor
   creativo (`POST /api/social-media/from-asset`), sin descargarlas y volver a subirlas.
-- `preparar_anuncio_whatsapp` es reversible: arma el borrador y le pide a Meta que lo revise sin publicar ni gastar;
+- `traer_inventario_a_contenido` es reversible y no gasta: copia a Contenido los conceptos del inventario con su precio
+  y fotos (traerlos otra vez los actualiza); «Deshacer» quita los productos que creó.
+- `preparar_anuncio_whatsapp` es reversible (con una foto o un video del motor): arma el borrador y le pide a Meta que lo revise sin publicar ni gastar;
   «Deshacer» lo borra. `pausar_anuncio_whatsapp` se aprueba. **Publicar un anuncio no es herramienta**: gasta cada día de
   la tarjeta del negocio, así que solo se hace en *Anuncios*, escribiendo el presupuesto y con el código de dos pasos
   (ver [anuncios.md](anuncios.md#anuncio-a-whatsapp)).

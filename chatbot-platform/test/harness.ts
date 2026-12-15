@@ -306,7 +306,9 @@ const extServer = http.createServer((req, res) => {
       if (p === '/ads/messaging' && m === 'POST') {
         if (zer.adsMessagingFail) { const f = zer.adsMessagingFail; zer.adsMessagingFail = null; return json(f.status, f.body); }
         if (!zer.accounts.has(body.accountId)) return json(404, { error: { type: 'not_found', message: 'Account not found' } });
-        for (const f of ['adAccountId', 'name', 'headline', 'body', 'imageUrl']) if (!body[f]) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: `${f} is required`, param: f } });
+        for (const f of ['adAccountId', 'name', 'headline', 'body']) if (!body[f]) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: `${f} is required`, param: f } });
+        // Como Zernio: exactamente uno de `imageUrl` o `video` (con `url` o `id`).
+        if (!body.imageUrl === !(body.video?.url || body.video?.id)) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: 'exactly one of imageUrl / video is required', param: 'imageUrl' } });
         if (body.preset !== 'click_to_whatsapp') return json(400, { error: { type: 'invalid_request_error', message: 'destination or preset required', param: 'preset' } });
         if (body.validateOnly) return json(200, { validateOnly: true, results: [{ node: 'campaign', status: 'validated' }, { node: 'adSet', status: 'validated' }, { node: 'creative', status: 'unverified', reason: 'media checked at create time' }, { node: 'ad', status: 'skipped' }], message: 'Validation passed' });
         const key = String(req.headers['idempotency-key'] ?? '');

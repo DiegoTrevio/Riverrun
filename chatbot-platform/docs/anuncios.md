@@ -29,14 +29,16 @@ Todo pasa por la API de anuncios de [Zernio](https://docs.zernio.com) con la mis
 
 Un anuncio de Facebook e Instagram con el botón *Enviar mensaje*: quien lo toca abre WhatsApp con el negocio y el agente le contesta. Es el *Click-to-WhatsApp* de Meta, creado con `POST /v1/ads/messaging` de Zernio (`preset: click_to_whatsapp`) con la conexión de anuncios de Meta del negocio.
 
-1. **Armar** (borrador): cuenta publicitaria de Meta conectada, una foto de *Publicidad* (por ahora solo fotos), nombre, título, texto, presupuesto diario, países, edades y, si se quiere, el mensaje de bienvenida con el texto que el cliente ya trae escrito.
-2. **Revisar**: la foto se sube una vez a Zernio y el anuncio se manda con `validateOnly: true`. Meta dice si lo aceptaría **sin crear nada ni gastar**; lo que rechaza queda en español (número de WhatsApp sin ligar a la página, falta de método de pago, presupuesto bajo el mínimo…). Cualquier cambio al borrador lo regresa a *Borrador*.
+1. **Armar** (borrador): cuenta publicitaria de Meta conectada, una foto o un video del motor creativo (de *Contenido* o *Publicidad*; el video hasta 100 MB), nombre, título, texto, presupuesto diario, países, edades y, si se quiere, el mensaje de bienvenida con el texto que el cliente ya trae escrito.
+2. **Revisar**: la foto o el video se sube una vez a Zernio (el video va como `video: { url }` en lugar de `imageUrl`; Meta toma la portada de un cuadro del video) y el anuncio se manda con `validateOnly: true`. Meta dice si lo aceptaría **sin crear nada ni gastar**; lo que rechaza queda en español (número de WhatsApp sin ligar a la página, falta de método de pago, presupuesto bajo el mínimo…). Cualquier cambio al borrador lo regresa a *Borrador*.
 3. **Publicar**: solo administradores, con el código de dos pasos reciente, sobre la versión exacta que Meta revisó, escribiendo otra vez el presupuesto diario y bajo el tope de la instalación. Se manda con una llave de idempotencia por versión (`riverrun-ctwa-<id>-v<versión>`), así un reintento nunca crea un segundo anuncio. Si Meta lo crea pero no lo enciende queda *Pausado* con el motivo. Uno que se queda *Publicando* más de 5 minutos pasa a *No se publicó* para revisarlo y reintentarlo.
 4. **Pausar y reanudar** la campaña (`PUT /v1/ads/campaigns/{id}/status`). Reanudar vuelve a gastar: pide el código y la publicación encendida.
 
 **Publicar está apagado por omisión.** Se enciende por instalación con `ADS_LAUNCH_ENABLED=true`; `ADS_MAX_DAILY_BUDGET` (por omisión 1000, en la moneda de la cuenta publicitaria) es el tope por anuncio. Meta cobra el gasto a la tarjeta de la cuenta publicitaria del negocio, no a Riverrun ni a Zernio.
 
 El Copiloto y los asistentes externos (Hermes, Grok Bot) pueden ver, armar y revisar (`preparar_anuncio_whatsapp`, reversible) y pausar (se aprueba). **Publicar no es herramienta**: solo lo hace una persona en esta pantalla.
+
+**El flujo completo:** *Contenido → Traer del inventario* copia los conceptos disponibles del bot con su precio y fotos; con ese producto se piden fotos o un video de anuncio al motor (gasta del complemento, se confirma); la pieza se elige en el anuncio a WhatsApp, Meta lo revisa y una persona lo publica. Quien toca el anuncio cae en el WhatsApp del negocio y el agente le contesta con el mismo inventario.
 
 Lo que necesita el negocio en Meta: los anuncios de Meta conectados en *Anuncios*, una tarjeta en la cuenta publicitaria y el número de WhatsApp Business ligado a la página de Facebook.
 

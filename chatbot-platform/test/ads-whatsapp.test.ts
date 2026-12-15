@@ -25,6 +25,8 @@ let video: string;
 
 // PNG de 1×1 (la firma es lo que se revisa antes de subir).
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+// Inicio de un MP4 (caja `ftyp`): basta para que se reconozca como video.
+const MP4 = Buffer.concat([Buffer.from('0000001866747970', 'hex'), Buffer.from('mp42'), Buffer.alloc(16)]);
 const draftBody = (over: Record<string, unknown> = {}) => ({
   connection_id: connectionId, ad_account_id: 'act_111', asset_id: photo, name: 'Promo diciembre', headline: 'Habitación doble 20% menos',
   body: 'Escríbenos por WhatsApp y apartamos tu fecha.', daily_budget: 150, countries: ['mx'], age_min: 25, age_max: 55,
@@ -46,9 +48,10 @@ async function asset(accountId: string, kind: 'image' | 'video', file: string) {
     [accountId, product, `llave-${kind}-${file}-0001`])).rows[0].id;
   const rel = `${accountId}/creativo/${file}`;
   fs.mkdirSync(path.join(config.uploadsDir, accountId, 'creativo'), { recursive: true });
-  fs.writeFileSync(path.join(config.uploadsDir, rel), PNG);
+  const bytes = kind === 'video' ? MP4 : PNG;
+  fs.writeFileSync(path.join(config.uploadsDir, rel), bytes);
   return (await pool.query(`INSERT INTO creative_assets (account_id, job_id, product_id, kind, motor_output_id, file_path, sha256, bytes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [accountId, job, product, kind, `out-${file}`, rel, 'c'.repeat(64), PNG.length])).rows[0].id as string;
+    [accountId, job, product, kind, `out-${file}`, rel, 'c'.repeat(64), bytes.length])).rows[0].id as string;
 }
 
 async function metaConnection(accountId: string, zid: string, adAccount: string) {
@@ -79,21 +82,21 @@ after(async () => {
   await pool.end();
 });
 
-t('solo administradores; la pantalla trae las cuentas publicitarias de Meta y las fotos de Publicidad, con lanzar apagado', async () => {
+t('solo administradores; la pantalla trae las cuentas publicitarias de Meta y las fotos y videos del motor, con lanzar apagado', async () => {
   assert.equal((await agent('GET', '/api/ads/whatsapp')).statusCode, 403);
   const r = await owner('GET', '/api/ads/whatsapp');
   assert.equal(r.statusCode, 200, r.body);
   const o = r.json();
   assert.equal(o.launch_enabled, false);
   assert.deepEqual(o.ad_accounts.map((a: any) => [a.platform_id, a.currency]), [['act_111', 'MXN']]);
-  assert.deepEqual(o.assets.map((a: any) => a.id), [photo], 'solo fotos de este negocio');
+  assert.deepEqual(o.assets.map((a: any) => [a.id, a.kind]).sort(), [[photo, 'image'], [video, 'video']].sort(), 'solo piezas de este negocio');
 });
 
-t('armar: la cuenta publicitaria debe ser de su conexión de Meta, la pieza una foto suya y la bienvenida con su texto', async () => {
+t('armar: la cuenta publicitaria debe ser de su conexión de Meta, la pieza suya y la bienvenida con su texto', async () => {
   for (const [over, why] of [
     [{ ad_account_id: 'act_999' }, /cuenta publicitaria/],
     [{ connection_id: otherConnectionId, ad_account_id: 'act_999' }, /cuenta publicitaria/],
-    [{ asset_id: video }, /foto/],
+    [{ asset_id: crypto.randomUUID() }, /no existe/],
     [{ prefill_text: '' }, /texto que el cliente/],
     [{ age_min: 50, age_max: 30 }, /edad/],
     [{ countries: ['MEX'] }, /dos letras/],
@@ -107,6 +110,25 @@ t('armar: la cuenta publicitaria debe ser de su conexión de Meta, la pieza una 
   const r = await owner('POST', '/api/ads/whatsapp', draftBody());
   assert.equal(r.statusCode, 200, r.body);
   assert.deepEqual([r.json().status, r.json().currency, r.json().countries, r.json().daily_budget], ['draft', 'MXN', ['MX'], 150]);
+});
+
+t('con un video: se sube una vez y va a Meta como `video` (sin `imageUrl`); un PNG con nombre de video no pasa', async () => {
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ asset_id: video, name: 'Con video' }))).json();
+  const r = await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
+  assert.equal(r.statusCode, 200, r.body);
+  const sent = [...ext.requests].reverse().find((x) => x.path === '/api/v1/ads/messaging')!;
+  assert.match(sent.body.video?.url, /^https:\/\/cdn\.zernio\.example\/up\//);
+  assert.equal(sent.body.imageUrl, undefined, 'foto o video, nunca los dos');
+  assert.equal(r.json().status, 'checked');
+
+  const fake = await asset(h.accountId, 'video', 'no-es-video.mp4');
+  fs.writeFileSync(path.join(config.uploadsDir, `${h.accountId}/creativo/no-es-video.mp4`), PNG);
+  const bad = (await owner('POST', '/api/ads/whatsapp', draftBody({ asset_id: fake, name: 'Video falso' }))).json();
+  const n = zer.adsCreated.length;
+  const c = await owner('POST', `/api/ads/whatsapp/${bad.id}/check`);
+  assert.equal(c.statusCode, 400, c.body);
+  assert.match(c.json().error, /MP4/);
+  assert.equal(zer.adsCreated.length, n);
 });
 
 t('«Revisar» manda el anuncio a Meta en modo de solo revisión: no crea nada ni gasta, y queda listo en esa versión', async () => {
@@ -294,7 +316,7 @@ t('Copiloto y asistentes externos: ven y arman (revisado por Meta, con «Deshace
 
   const before = zer.adsCreated.length;
   const made = await tool('preparar_anuncio_whatsapp', {
-    conexion_id: connectionId, cuenta_id: 'act_111', foto_id: photo, nombre: 'Desde Hermes', titulo: 'Fin de semana', texto: 'Escríbenos por WhatsApp',
+    conexion_id: connectionId, cuenta_id: 'act_111', pieza_id: photo, nombre: 'Desde Hermes', titulo: 'Fin de semana', texto: 'Escríbenos por WhatsApp',
     presupuesto_diario: 120, paises: ['mx'], bienvenida: 'Hola', texto_escrito: 'Quiero informes',
   });
   assert.equal(made.isError, false, made.content[0].text);
