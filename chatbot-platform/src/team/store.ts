@@ -4,6 +4,7 @@
  */
 import { query, queryOne, withTransaction } from '../db.js';
 import { logEvent } from '../logs.js';
+import { accountOwner } from '../identity/ownership.js';
 import { notifyUsers } from '../automation/store.js';
 import { CATALOG, isRole, type Autonomy, type Role, type RoleDef, type Schedule, ScheduleSchema } from './catalog.js';
 import { CONTRACTS, checkPayload, isTaskKind, issues, type TaskKind } from './contracts.js';
@@ -232,15 +233,10 @@ function ownerBody(kind: TaskKind, p: Record<string, unknown>): string {
   return lines.join('\n\n').slice(0, 2000) || 'Revisa el equipo en el panel.';
 }
 
-/** Personas a las que se avisa: el dueño de la cuenta si es administrador activo, si no, los administradores. */
+/** Persona a la que se avisa: el dueño de la cuenta (la regla única de src/identity/ownership.ts). */
 export async function ownerIds(accountId: string): Promise<string[]> {
-  const rows = await query<{ id: string; is_owner: boolean }>(
-    `SELECT u.id, (u.id = a.owner_user_id) AS is_owner FROM users u JOIN accounts a ON a.id = u.account_id
-      WHERE u.account_id = $1 AND u.active AND u.role = 'admin' ORDER BY (u.id = a.owner_user_id) DESC, u.created_at LIMIT 5`,
-    [accountId],
-  );
-  const owner = rows.find((r) => r.is_owner);
-  return owner ? [owner.id] : rows.map((r) => r.id);
+  const owner = await accountOwner(accountId);
+  return owner ? [owner.id] : [];
 }
 
 export async function notifyOwner(accountId: string, title: string, body: string): Promise<void> {
