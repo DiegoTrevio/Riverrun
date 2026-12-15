@@ -71,6 +71,7 @@ function fillParams(url: string): string | null {
     [/^\/api\/team\/:userId/, 'user'],
     [/^\/api\/social-accounts\/:id/, 'social'],
     [/^\/api\/ads\/connections\/:id/, 'ad_connection'],
+    [/^\/api\/ads\/whatsapp\/:id/, 'ad_whatsapp'],
     [/^\/api\/wa-templates\/:id/, 'wa_template'],
     [/^\/api\/booking-links\/:id/, 'booking_link'],
     [/^\/api\/social-comments\/:id/, 'social_comment'],
@@ -172,6 +173,7 @@ before(async () => {
   B.pipeline = (await ok200(adminB('POST', '/api/pipelines', { name: `Pipeline ${MARK}`, stages: [{ name: 'Nuevo' }, { name: 'Ganado', kind: 'won' }] }))).id;
   B.social = (await pool.query(`INSERT INTO social_accounts (account_id, zernio_account_id, profile_id, platform, username, display_name) VALUES ($1, 'acc_b_aislamiento', 'prof_b', 'linkedin', 'b', $2) RETURNING id`, [B.account, `Red ${MARK}`])).rows[0].id;
   B.ad_connection = (await pool.query(`INSERT INTO ad_connections (account_id, zernio_account_id, profile_id, network, platform, display_name) VALUES ($1, 'ads_b_aislamiento', 'prof_b', 'google', 'googleads', $2) RETURNING id`, [B.account, `Anuncios ${MARK}`])).rows[0].id;
+  B.ad_whatsapp = (await pool.query(`INSERT INTO ad_whatsapp_drafts (account_id, connection_id, ad_account_id, name, body, daily_budget, currency) VALUES ($1, $2, 'act_b', $3, 'Escríbenos', 100, 'MXN') RETURNING id`, [B.account, B.ad_connection, `Anuncio ${MARK}`])).rows[0].id;
   B.wa_template = (await pool.query(`INSERT INTO wa_templates (account_id, social_account_id, name, language, status, components) VALUES ($1, $2, 'aviso_b', 'es_MX', 'APPROVED', $3) RETURNING id`, [B.account, B.social, JSON.stringify([{ type: 'BODY', text: `Hola ${MARK}` }])])).rows[0].id;
   const postB = (await pool.query(`INSERT INTO social_posts (account_id, social_account_id, platform_post_id, caption) VALUES ($1, $2, 'post_b', $3) RETURNING id`, [B.account, B.social, `Post ${MARK}`])).rows[0].id;
   B.social_comment = (await pool.query(`INSERT INTO social_comments (account_id, social_account_id, post_id, platform, platform_post_id, comment_id, text) VALUES ($1, $2, $3, 'linkedin', 'post_b', 'cb1', $4) RETURNING id`, [B.account, B.social, postB, `Comentario ${MARK}`])).rows[0].id;

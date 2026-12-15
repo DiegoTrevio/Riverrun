@@ -86,6 +86,15 @@ export const zer = {
   adsFail: 0,
   /** Las campañas llegan sin datos de paginación y cada página llena (no se puede saber si ya llegaron todas). */
   adsNoPagination: false,
+  /**
+   * Anuncios que abren WhatsApp (POST /ads/messaging): los que se crearon de verdad (sin `validateOnly`), la respuesta de
+   * error de la siguiente llamada (`{ status, body }`, una sola vez), si Meta no enciende el anuncio y los cambios de
+   * estado de campañas (PUT /ads/campaigns/:id/status).
+   */
+  adsCreated: [] as any[],
+  adsMessagingFail: null as null | { status: number; body: any },
+  adsActivationFails: false,
+  adStatusChanges: [] as Array<{ campaignId: string; status: string; platform: string }>,
 };
 /** Graph de Meta simulado para «Conectar con Facebook»: páginas que devuelve me/accounts y tokens que Meta retiró. */
 export const metaFake = {
@@ -293,6 +302,27 @@ const extServer = http.createServer((req, res) => {
       if (/^\/connect\/[a-z]+\/ads$/.test(p) && m === 'GET') {
         if (zer.adsAlready) { const id = zer.adsAlready; zer.adsAlready = ''; return json(200, { alreadyConnected: true, accountId: id, platform: zer.accounts.get(id)?.platform, username: zer.accounts.get(id)?.username }); }
         return json(200, { authUrl: `https://zernio.example/ads-auth/${++ext.n}`, state: 'st' });
+      }
+      if (p === '/ads/messaging' && m === 'POST') {
+        if (zer.adsMessagingFail) { const f = zer.adsMessagingFail; zer.adsMessagingFail = null; return json(f.status, f.body); }
+        if (!zer.accounts.has(body.accountId)) return json(404, { error: { type: 'not_found', message: 'Account not found' } });
+        for (const f of ['adAccountId', 'name', 'headline', 'body', 'imageUrl']) if (!body[f]) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: `${f} is required`, param: f } });
+        if (body.preset !== 'click_to_whatsapp') return json(400, { error: { type: 'invalid_request_error', message: 'destination or preset required', param: 'preset' } });
+        if (body.validateOnly) return json(200, { validateOnly: true, results: [{ node: 'campaign', status: 'validated' }, { node: 'adSet', status: 'validated' }, { node: 'creative', status: 'unverified', reason: 'media checked at create time' }, { node: 'ad', status: 'skipped' }], message: 'Validation passed' });
+        const key = String(req.headers['idempotency-key'] ?? '');
+        const seen = key && zer.idem.get(`ads:${key}`);
+        if (seen) return json(201, JSON.parse(seen));
+        const n = ++ext.n;
+        const out = { adType: 'single', ad: { _id: `ad_${n}`, platformCampaignId: `cmp_${n}`, platformAdSetId: `set_${n}`, platformAdId: `pad_${n}`, status: zer.adsActivationFails ? 'paused' : 'pending_review' },
+          message: zer.adsActivationFails ? 'activation_failed: Meta refused to activate the ad' : 'Ad created and submitted for review' };
+        zer.adsCreated.push({ ...body, idempotencyKey: key });
+        if (key) zer.idem.set(`ads:${key}`, JSON.stringify(out));
+        return json(201, out);
+      }
+      const statusMatch = /^\/ads\/campaigns\/([^/]+)\/status$/.exec(p);
+      if (statusMatch && m === 'PUT') {
+        zer.adStatusChanges.push({ campaignId: decodeURIComponent(statusMatch[1]), status: body.status, platform: body.platform });
+        return json(200, { success: true, updated: 1 });
       }
       if (p.startsWith('/ads/') && m === 'GET') {
         const acc = url.searchParams.get('accountId') ?? '';
