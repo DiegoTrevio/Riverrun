@@ -9,6 +9,8 @@ import { config } from '../config.js';
 import { queryOne } from '../db.js';
 import { ipLimitKey, limited } from '../identity/rate-limit.js';
 import { logEvent } from '../logs.js';
+import { stepUp } from '../identity/step-up.js';
+import { checkDraft, createDraft, deleteDraft, launchDraft, setDraftRunning, updateDraft, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
 
@@ -71,7 +73,81 @@ export async function adsRoutes(api: FastifyInstance) {
     await disconnectAdConnection(accountId, idParam(req));
     return { ok: true };
   });
+
+  /* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
+
+  api.get('/api/ads/whatsapp', admins, async (req: any) => whatsappAdsOverview(await accountOf(req)));
+
+  api.post('/api/ads/whatsapp', admins, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    if (await limited(`ads-wa-draft:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Creaste muchos anuncios en la última hora; espera un poco.');
+    return createDraft(accountId, req.user.id, parse(adDraftSchema, req.body ?? {}));
+  });
+
+  api.put('/api/ads/whatsapp/:id', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    return updateDraft(accountId, idParam(req), parse(adDraftSchema, req.body ?? {}));
+  });
+
+  api.delete('/api/ads/whatsapp/:id', admins, async (req: any) => {
+    await deleteDraft(await accountOf(req), idParam(req));
+    return { ok: true };
+  });
+
+  /** «Revisar»: Meta lo revisa sin crearlo ni gastar. */
+  api.post('/api/ads/whatsapp/:id/check', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    zernioOn();
+    const id = idParam(req);
+    if (await limited(`ads-wa-check:${id}`, 10, 60_000)) throw new HttpError(429, 'Espera un minuto antes de volver a revisar.');
+    return checkDraft(accountId, id);
+  });
+
+  /**
+   * «Lanzar»: crea el anuncio en Meta y empieza a gastar. Administrador con su código reciente (o la tarjeta del
+   * Copiloto con el código), el presupuesto escrito de nuevo y el lanzamiento encendido en la instalación.
+   */
+  api.post('/api/ads/whatsapp/:id/launch', { ...admins, ...stepUp }, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    zernioOn();
+    const id = idParam(req);
+    const { confirm_budget } = parse(z.object({ confirm_budget: z.coerce.number().positive(), account_id: z.string().uuid().optional() }), req.body ?? {});
+    if (await limited(`ads-wa-launch:${accountId}`, 30, 60 * 60_000)) throw new HttpError(429, 'Publicaste muchos anuncios en la última hora; espera un poco.');
+    return launchDraft(accountId, id, req.user.id, confirm_budget);
+  });
+
+  api.post('/api/ads/whatsapp/:id/pause', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    zernioOn();
+    return setDraftRunning(accountId, idParam(req), false);
+  });
+
+  /** Reanudar vuelve a gastar: lo mismo que lanzar (código reciente). */
+  api.post('/api/ads/whatsapp/:id/resume', { ...admins, ...stepUp }, async (req: any) => {
+    const accountId = await accountOf(req);
+    zernioOn();
+    return setDraftRunning(accountId, idParam(req), true);
+  });
 }
+
+/** Lo que se escribe en un anuncio a WhatsApp (los límites de Meta para un anuncio sencillo). */
+const adDraftSchema = z.object({
+  account_id: z.string().uuid().optional(),
+  connection_id: z.string().uuid(),
+  ad_account_id: z.string().trim().min(1).max(120),
+  asset_id: z.string().uuid().nullable().optional().transform((v) => v ?? null),
+  name: z.string().trim().min(1, 'Ponle nombre al anuncio').max(120),
+  headline: z.string().trim().min(1, 'Escribe el título del anuncio').max(60),
+  body: z.string().trim().min(1, 'Escribe el texto del anuncio').max(1000),
+  daily_budget: z.coerce.number().positive('El presupuesto diario debe ser mayor a cero').max(1_000_000),
+  countries: z.array(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Países con su código de dos letras (MX, US…)')).min(1).max(25).default(['MX']),
+  age_min: z.coerce.number().int().min(13).max(65).default(18),
+  age_max: z.coerce.number().int().min(13).max(65).default(65),
+  welcome_text: z.string().trim().max(300).default(''),
+  prefill_text: z.string().trim().max(160).default(''),
+}).transform(({ account_id: _a, ...rest }) => rest as AdDraftInput);
 
 export async function adsPublicRoutes(app: FastifyInstance) {
   /** Zernio vuelve aquí al terminar de autorizar los anuncios de una red (solo desde el panel; un solo uso). */

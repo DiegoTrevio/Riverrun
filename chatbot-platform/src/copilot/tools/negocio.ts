@@ -8,8 +8,12 @@
  *  - Pedir contenido gasta dinero del complemento: se confirma con el código de verificación (la ruta solo lo acepta
  *    con el permiso de un uso que da ese código).
  *  - Un borrador de publicación es reversible; publicar o programar sale a las redes del negocio y se confirma.
+ *  - Anuncio a WhatsApp: armarlo y revisarlo con Meta es reversible (no publica ni gasta); pausarlo se confirma.
+ *    Publicarlo gasta dinero de la tarjeta del negocio cada día: eso queda en el panel (Anuncios), escribiendo el
+ *    presupuesto y con el código de verificación; ni el Copiloto ni los asistentes externos lo publican.
  */
 import { createHash } from 'node:crypto';
+import { zernioEnabled } from '../../channels/zernio.js';
 import { z } from 'zod';
 import { path, ToolError } from '../executor.js';
 import { defineTool, type Ctx, type ToolDef } from '../registry.js';
@@ -313,4 +317,112 @@ export const publicar = defineTool({
   },
 });
 
-export const BUSINESS_TOOLS: ToolDef[] = [verInventario, cambiarUnidad, verContenido, pedirContenido, cancelarContenido, verPublicaciones, publicar];
+
+/* ------------------------------ Anuncio a WhatsApp ------------------------------ */
+
+const AD_STATUS: Record<string, string> = {
+  draft: 'borrador', checked: 'revisado por Meta', launching: 'publicándose', launched: 'publicado', paused: 'pausado', failed: 'no se publicó',
+};
+const adOut = (d: any) => ({
+  id: d.id, nombre: d.name, estado: AD_STATUS[d.status] ?? d.status, listo_para_publicar: d.ready_to_launch, presupuesto_diario: d.daily_budget,
+  moneda: d.currency, titulo: d.headline, texto: String(d.body ?? '').slice(0, 300), paises: d.countries, edades: `${d.age_min}-${d.age_max}`,
+  problemas: d.problems?.length ? d.problems : undefined, avisos: d.warnings?.length ? d.warnings : undefined, error: d.error || undefined,
+  publicado: d.launched_at ?? undefined,
+});
+
+export const verAnunciosWhatsapp = defineTool({
+  name: 'ver_anuncios_whatsapp',
+  area: 'contenido',
+  roles: ['admin'],
+  description: 'Anuncios a WhatsApp (Facebook e Instagram con botón que abre WhatsApp): los borradores y publicados con su estado, las cuentas publicitarias de Meta conectadas (con su id) y las fotos de Publicidad que se pueden usar.',
+  schema: z.object({}),
+  label: () => 'Revisando los anuncios a WhatsApp…',
+  risk: () => 'read',
+  available: zernioEnabled,
+  async execute(_a, ctx) {
+    const w = await ctx.call.get<any>('/api/ads/whatsapp');
+    return {
+      title: `Revisé los anuncios a WhatsApp: ${w.drafts.length}`,
+      links: [links.ads()],
+      data: {
+        publicar_encendido: w.launch_enabled,
+        tope_diario: w.max_daily_budget,
+        cuentas_publicitarias: w.ad_accounts.map((a: any) => ({ conexion_id: a.connection_id, cuenta_id: a.platform_id, nombre: a.name, moneda: a.currency })),
+        fotos: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, formato: a.format, red: a.platform })),
+        anuncios: w.drafts.slice(0, 30).map(adOut),
+        nota: 'Publicar (gasta cada día) lo hace la persona en Anuncios, escribiendo el presupuesto y con su código.',
+      },
+    };
+  },
+});
+
+const AdDraft = z.object({
+  conexion_id: Id.describe('conexion_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
+  cuenta_id: z.string().min(1).max(120).describe('cuenta_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
+  foto_id: Id.describe('Id de una foto de Publicidad (ver_anuncios_whatsapp)'),
+  nombre: z.string().min(1).max(120).describe('Nombre interno'),
+  titulo: z.string().min(1).max(60),
+  texto: z.string().min(1).max(1000),
+  presupuesto_diario: z.number().positive().max(1_000_000).describe('En la moneda de la cuenta publicitaria'),
+  paises: z.array(z.string().regex(/^[A-Za-z]{2}$/)).min(1).max(25).default(['MX']).describe('Códigos de dos letras'),
+  edad_min: z.number().int().min(13).max(65).default(18),
+  edad_max: z.number().int().min(13).max(65).default(65),
+  bienvenida: z.string().max(300).default('').describe('Mensaje que el cliente ve al abrir WhatsApp (opcional)'),
+  texto_escrito: z.string().max(160).default('').describe('Lo que el cliente ya trae escrito (obligatorio si hay bienvenida)'),
+});
+
+export const prepararAnuncioWhatsapp = defineTool({
+  name: 'preparar_anuncio_whatsapp',
+  area: 'contenido',
+  roles: ['admin'],
+  description: 'Arma un anuncio a WhatsApp en borrador y le pide a Meta que lo revise sin publicarlo ni gastar. Devuelve si Meta lo aceptaría y qué falta. Publicarlo lo hace la persona en Anuncios.',
+  schema: AdDraft,
+  label: () => 'Armando un anuncio a WhatsApp…',
+  risk: () => 'reversible',
+  available: zernioEnabled,
+  async execute(a, ctx) {
+    const d = await ctx.call.send<any>('POST', '/api/ads/whatsapp', {
+      connection_id: a.conexion_id, ad_account_id: a.cuenta_id, asset_id: a.foto_id, name: a.nombre, headline: a.titulo, body: a.texto,
+      daily_budget: a.presupuesto_diario, countries: a.paises.map((c) => c.toUpperCase()), age_min: a.edad_min, age_max: a.edad_max,
+      welcome_text: a.bienvenida, prefill_text: a.texto_escrito,
+    });
+    let checked = d;
+    let checkError: string | undefined;
+    try { checked = await ctx.call.send<any>('POST', path`/api/ads/whatsapp/${d.id}/check`, {}); }
+    catch (e: any) { checkError = e?.message || 'Meta no pudo revisarlo ahora; se puede revisar en Anuncios.'; }
+    return {
+      title: `Armé el anuncio a WhatsApp «${a.nombre}»`,
+      links: [links.ads()],
+      undo: { label: 'Deshacer', custom: { tool: 'preparar_anuncio_whatsapp', params: { id: d.id } } },
+      data: { ...adOut(checked), error_al_revisar: checkError, siguiente: 'Para publicarlo, la persona pulsa «Publicar» en Anuncios.' },
+    };
+  },
+  async undo(p: { id: string }, ctx) {
+    await ctx.call.send('DELETE', path`/api/ads/whatsapp/${p.id}`);
+  },
+});
+
+export const pausarAnuncioWhatsapp = defineTool({
+  name: 'pausar_anuncio_whatsapp',
+  area: 'contenido',
+  roles: ['admin'],
+  description: 'Pausa un anuncio a WhatsApp publicado: deja de mostrarse y de gastar. Se confirma antes. Reanudarlo se hace en Anuncios.',
+  schema: z.object({ anuncio_id: Id }),
+  label: () => 'Preparando la pausa del anuncio…',
+  risk: () => ({ level: 'confirm', reasons: ['El anuncio deja de mostrarse en Facebook e Instagram.'] }),
+  available: zernioEnabled,
+  async preview(a, ctx) {
+    const w = await ctx.call.get<any>('/api/ads/whatsapp');
+    const d = w.drafts.find((x: any) => x.id === a.anuncio_id);
+    if (!d) throw new ToolError('no_encontrado', 'Ese anuncio no existe');
+    if (d.status !== 'launched') throw new ToolError('datos_invalidos', `El anuncio está ${AD_STATUS[d.status] ?? d.status}; solo se pausan los publicados.`);
+    return { title: `Pausar el anuncio «${d.name}»`, lines: [`Presupuesto: ${d.daily_budget} ${d.currency} al día.`] };
+  },
+  async execute(a, ctx) {
+    await ctx.call.send('POST', path`/api/ads/whatsapp/${a.anuncio_id}/pause`, {});
+    return { title: 'Pausé el anuncio a WhatsApp', links: [links.ads()], data: { estado: 'pausado' } };
+  },
+});
+
+export const BUSINESS_TOOLS: ToolDef[] = [verInventario, cambiarUnidad, verContenido, pedirContenido, cancelarContenido, verPublicaciones, publicar,
+  verAnunciosWhatsapp, prepararAnuncioWhatsapp, pausarAnuncioWhatsapp];

@@ -1,6 +1,6 @@
 # Anuncios de todas las redes
 
-La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar los administradores de anuncios de cada red: cuánto se gasta hoy, en 7 y en 30 días, qué campañas están activas, cuáles tienen un problema y qué hay que revisar. En esta primera etapa **solo se ve**: pausar, cambiar presupuestos y crear anuncios llegan después.
+La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar los administradores de anuncios de cada red: cuánto se gasta hoy, en 7 y en 30 días, qué campañas están activas, cuáles tienen un problema y qué hay que revisar. Las campañas de todas las redes **solo se ven**; el único anuncio que se crea desde aquí es el **anuncio a WhatsApp** de Meta (abajo).
 
 ## Cómo funciona
 
@@ -25,12 +25,29 @@ Todo pasa por la API de anuncios de [Zernio](https://docs.zernio.com) con la mis
 - Campañas con filtros por red y estado (por omisión, las activas); se muestran las 500 con más gasto.
 - Nunca ve ids ni enlaces de Zernio.
 
+## Anuncio a WhatsApp
+
+Un anuncio de Facebook e Instagram con el botón *Enviar mensaje*: quien lo toca abre WhatsApp con el negocio y el agente le contesta. Es el *Click-to-WhatsApp* de Meta, creado con `POST /v1/ads/messaging` de Zernio (`preset: click_to_whatsapp`) con la conexión de anuncios de Meta del negocio.
+
+1. **Armar** (borrador): cuenta publicitaria de Meta conectada, una foto de *Publicidad* (por ahora solo fotos), nombre, título, texto, presupuesto diario, países, edades y, si se quiere, el mensaje de bienvenida con el texto que el cliente ya trae escrito.
+2. **Revisar**: la foto se sube una vez a Zernio y el anuncio se manda con `validateOnly: true`. Meta dice si lo aceptaría **sin crear nada ni gastar**; lo que rechaza queda en español (número de WhatsApp sin ligar a la página, falta de método de pago, presupuesto bajo el mínimo…). Cualquier cambio al borrador lo regresa a *Borrador*.
+3. **Publicar**: solo administradores, con el código de dos pasos reciente, sobre la versión exacta que Meta revisó, escribiendo otra vez el presupuesto diario y bajo el tope de la instalación. Se manda con una llave de idempotencia por versión (`riverrun-ctwa-<id>-v<versión>`), así un reintento nunca crea un segundo anuncio. Si Meta lo crea pero no lo enciende queda *Pausado* con el motivo. Uno que se queda *Publicando* más de 5 minutos pasa a *No se publicó* para revisarlo y reintentarlo.
+4. **Pausar y reanudar** la campaña (`PUT /v1/ads/campaigns/{id}/status`). Reanudar vuelve a gastar: pide el código y la publicación encendida.
+
+**Publicar está apagado por omisión.** Se enciende por instalación con `ADS_LAUNCH_ENABLED=true`; `ADS_MAX_DAILY_BUDGET` (por omisión 1000, en la moneda de la cuenta publicitaria) es el tope por anuncio. Meta cobra el gasto a la tarjeta de la cuenta publicitaria del negocio, no a Riverrun ni a Zernio.
+
+El Copiloto y los asistentes externos (Hermes, Grok Bot) pueden ver, armar y revisar (`preparar_anuncio_whatsapp`, reversible) y pausar (se aprueba). **Publicar no es herramienta**: solo lo hace una persona en esta pantalla.
+
+Lo que necesita el negocio en Meta: los anuncios de Meta conectados en *Anuncios*, una tarjeta en la cuenta publicitaria y el número de WhatsApp Business ligado a la página de Facebook.
+
+Se guarda en `ad_whatsapp_drafts` (migración `143_ad_whatsapp.sql`); al publicarlo, la campaña aparece en la lista de campañas con la siguiente actualización.
+
 ## Costo
 
 Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Zernio (sumando todos los negocios). **Sin tarjeta registrada en Zernio, la sincronización se detiene al llegar a 500**; el panel lo dice con un aviso. Cada conexión de anuncios también cuenta como cuenta conectada en Zernio; hoy no cuenta contra el límite de redes del plan.
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica la migración 142. No hay variables nuevas: basta con la llave de Zernio en *Sistema → Redes sociales*.
+`./riverrun update` aplica las migraciones 142 y 143. Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además `ADS_LAUNCH_ENABLED=true` (y, si se quiere, `ADS_MAX_DAILY_BUDGET`).
 
-Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts` y `npm run test:ads:ux`.
+Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts` y `npm run test:ads:ux`.
