@@ -226,6 +226,8 @@ before(async () => {
     [B.account, `Meta ${MARK}`, JSON.stringify({ objetivo: MARK })])).rows[0].id;
   B.team_role = B.account;
   await pool.query(`INSERT INTO team_memory (account_id, role, note) VALUES ($1, 'jefe', $2)`, [B.account, `Nota ${MARK}`]);
+  // Gasto del equipo de B (lo que muestra «Gasto de IA del equipo»): no debe aparecer en ninguna lectura de A.
+  await pool.query(`INSERT INTO team_runs (account_id, role, trigger, status, cost_usd, summary) VALUES ($1, 'reporte', 'manual', 'ok', 1.2345, $2)`, [B.account, `Turno ${MARK}`]);
   B.user_session = (await pool.query(`SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'admin@b.mx' AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 1`)).rows[0].id;
   await h.idle();
 });

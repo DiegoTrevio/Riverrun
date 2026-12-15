@@ -1,8 +1,17 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { HttpError, requireRole, targetAccount } from '../access.js';
+import { platformAiCap } from '../ai/budget.js';
+import { getPlan, getSubscription } from '../billing/service.js';
+import { chargeWithExtras, offersTeam, setTeamAddon, teamAddonBlocker } from '../billing/social-extras.js';
+import { taxPercent, teamChargeCents } from '../billing/tax.js';
+import { ProviderError } from '../billing/types.js';
 import { query } from '../db.js';
+import { ownerStepUp } from '../identity/ownership.js';
 import { limited } from '../identity/rate-limit.js';
+import { teamAccess } from '../team/access.js';
+import { enableRecommended, teamSetup } from '../team/setup.js';
+import { providerFailure } from './billing.js';
 import { AUTONOMIES, CATALOG, ROLES, ScheduleSchema, autonomyRank, type Role } from '../team/catalog.js';
 import { CONTRACTS, TASK_KINDS } from '../team/contracts.js';
 import type { TeamDeps } from '../team/runner.js';
@@ -14,6 +23,9 @@ import { parse } from './util.js';
  * Equipo de agentes (src/team/): ver a los 13 agentes, encenderlos, cambiar su horario, autonomía y tope del mes,
  * correrlos a mano, mandarles tareas, cancelar tareas y ver o borrar la memoria de cada uno. Solo dueño y
  * administradores. El Copiloto, MCP y los propios agentes no usan estas rutas (no pueden cambiar al equipo).
+ *
+ * Se vende como complemento (src/team/access.ts): encender o apagar el complemento es del dueño con verificación
+ * reciente, como cambiar de plan; «Primeros pasos» dice qué falta y enciende los agentes recomendados que ya pueden.
  */
 
 const accountQuery = z.object({ account_id: z.string().uuid().optional() });
@@ -53,12 +65,38 @@ const taskOut = (t: ts.TaskRow) => ({
   finished_at: t.finished_at, expires_at: t.expires_at,
 });
 
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
+
+/** El complemento para el panel: si se puede encender, su precio y el total mensual exacto con y sin él (con IVA). */
+async function addonInfo(accountId: string) {
+  const sub = await getSubscription(accountId);
+  const plan = sub ? await getPlan(sub.plan_key) : null;
+  if (!sub || !plan) return { on: false, available: false, blocked: 'Para encender el Equipo de agentes necesitas un plan activo.', price_cents: 0, net_cents: 0, currency: null, tax_percent: 0, ai_usd: 0, total_now_cents: 0, total_on_cents: 0, total_off_cents: 0 };
+  const extras = Number(sub.social_extras ?? 0);
+  const on = !!sub.team_addon;
+  return {
+    on,
+    available: offersTeam(plan),
+    // Apagarlo siempre se puede; encenderlo, solo con una suscripción que se ajuste sola.
+    blocked: on ? '' : teamAddonBlocker(sub, plan),
+    price_cents: teamChargeCents(plan),
+    net_cents: Number(plan.team_addon_cents ?? 0),
+    currency: plan.currency,
+    tax_percent: taxPercent(plan.currency),
+    ai_usd: Number(plan.team_ai_usd_per_month ?? 0),
+    // Lo que se cobra hoy y lo que se cobraría desde el siguiente periodo encendiéndolo o apagándolo.
+    total_now_cents: chargeWithExtras(plan, extras, !!sub.team_addon_billed),
+    total_on_cents: chargeWithExtras(plan, extras, true),
+    total_off_cents: chargeWithExtras(plan, extras, false),
+  };
+}
+
 export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
   const admins = { preHandler: requireRole('admin') };
 
   api.get('/api/team', admins, async (req: any) => {
     const accountId = await accountOf(req);
-    const [agents, tasks, runs, spend, open] = await Promise.all([
+    const [agents, tasks, runs, spend, open, access, addon, cap] = await Promise.all([
       ts.listAgents(accountId),
       ts.listTasks(accountId, { limit: 60 }),
       ts.listRuns(accountId, { limit: 40 }),
@@ -67,7 +105,11 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
         [accountId],
       ),
       query<{ to_agent: string; n: number }>(`SELECT to_agent, count(*)::int AS n FROM team_tasks WHERE account_id = $1 AND status IN ('open', 'claimed', 'waiting') GROUP BY to_agent`, [accountId]),
+      teamAccess(accountId),
+      addonInfo(accountId),
+      platformAiCap(accountId),
     ]);
+    const monthUsd = spend.reduce((n, s) => n + Number(s.usd), 0);
     const spent = new Map(spend.map((s) => [s.role, Number(s.usd)]));
     const pending = new Map(open.map((o) => [o.to_agent, o.n]));
     const lastRun = new Map<string, ts.RunRow>();
@@ -84,6 +126,15 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
           last_run: last ? { status: last.status, trigger: last.trigger, summary: last.summary, error: last.error, started_at: last.started_at } : null,
         };
       }),
+      // Quién puede usar el Equipo, el complemento y lo que lleva gastado este mes contra la IA que suma el complemento.
+      access: { allowed: access.allowed, reason: access.reason, message: access.message },
+      addon,
+      spend: {
+        month_usd: round4(monthUsd),
+        allowance_usd: access.addon ? addon.ai_usd : null,
+        platform_cap_usd: cap,
+        by_agent: spend.map((s) => ({ role: s.role, usd: round4(Number(s.usd)) })).sort((a, b) => b.usd - a.usd),
+      },
       tasks: tasks.map(taskOut),
       runs: runs.map((r) => ({ id: r.id, role: r.role, trigger: r.trigger, status: r.status, cost_usd: Number(r.cost_usd), steps: r.steps, summary: r.summary, error: r.error, task_id: r.task_id, started_at: r.started_at, finished_at: r.finished_at })),
       // Lo que el dueño puede mandar y a quién.
@@ -101,6 +152,10 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
     }
     const { account_id: _a, ...patch } = body;
     void _a;
+    if (patch.enabled) {
+      const access = await teamAccess(accountId);
+      if (!access.allowed) throw new HttpError(402, access.message, undefined, { code: 'team_addon' });
+    }
     try {
       const a = await ts.updateAgent(accountId, role, patch, req.user.id);
       return { role, enabled: a.enabled, schedule: a.schedule, autonomy: a.autonomy, monthly_budget_usd: a.monthly_budget_usd, model: a.model };
@@ -115,8 +170,46 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
     if (await limited(`team-run:${accountId}:${role}`, 5, 10 * 60_000)) throw new HttpError(429, 'Ya lo corriste varias veces; espera unos minutos.');
     const agent = await ts.getAgent(accountId, role);
     if (!agent.enabled) throw new HttpError(409, `Enciende a ${CATALOG[role].title} antes de correrlo.`);
-    const started = runNow(deps, accountId, role);
-    return reply.code(202).send({ started, running: !started });
+    const result = runNow(deps, accountId, role);
+    return reply.code(202).send({ started: result === 'started', running: result === 'running', account_busy: result === 'account_busy' });
+  });
+
+  /**
+   * Encender o apagar el complemento. Del dueño con verificación reciente (como cambiar de plan): cambia lo que se le
+   * cobra. Al apagarlo, si la cuenta ya no tiene acceso por otra razón, se apagan sus agentes (memoria y tareas quedan).
+   */
+  api.post('/api/team/addon', { ...admins, ...ownerStepUp }, async (req: any) => {
+    humansOnly(req);
+    const { on } = parse(z.object({ account_id: z.string().uuid().optional(), on: z.boolean() }).strict(), req.body ?? {});
+    const accountId = await accountOf(req);
+    if (await limited(`team-addon:${accountId}`, 10, 60 * 60_000)) throw new HttpError(429, 'Cambiaste el complemento varias veces; espera un rato.');
+    try {
+      await setTeamAddon(accountId, on);
+    } catch (e) {
+      if (e instanceof ProviderError) throw await providerFailure(e, on ? 'encender el Equipo de agentes' : 'apagar el Equipo de agentes');
+      throw e;
+    }
+    let disabled = 0;
+    if (!on && !(await teamAccess(accountId)).allowed) {
+      disabled = (await query(`UPDATE team_agents SET enabled = false, updated_by = $2, updated_at = now() WHERE account_id = $1 AND enabled RETURNING role`, [accountId, req.user.id])).length;
+    }
+    return { addon: await addonInfo(accountId), agents_disabled: disabled };
+  });
+
+  /** «Primeros pasos»: qué falta para que el equipo trabaje y qué agentes conviene encender primero. */
+  api.get('/api/team/setup', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const { access, items, recommended } = await teamSetup(accountId);
+    return { access: { allowed: access.allowed, reason: access.reason, message: access.message }, items, recommended };
+  });
+
+  /** «Encender los recomendados»: solo los que ya tienen lo que necesitan; dice cuáles se saltó y por qué. */
+  api.post('/api/team/recommended', admins, async (req: any) => {
+    humansOnly(req);
+    const accountId = await accountOf(req);
+    const access = await teamAccess(accountId);
+    if (!access.allowed) throw new HttpError(402, access.message, undefined, { code: 'team_addon' });
+    return enableRecommended(accountId, req.user.id);
   });
 
   api.post('/api/team/tasks', admins, async (req: any) => {

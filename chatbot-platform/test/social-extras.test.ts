@@ -68,8 +68,8 @@ t('al conectar o quitar redes se ajusta el cobro una sola vez y se avisa al nego
     `INSERT INTO subscriptions (account_id, provider, provider_customer_id, provider_subscription_id, plan_key, status, current_period_end)
      VALUES ($1, 'mercadopago', 'cus_redes', 'pre_redes', 'riverrun', 'active', now() + interval '20 days')`, [acc]);
   const calls: number[] = [];
-  const saved = providers.mercadopago.setSocialExtras;
-  providers.mercadopago.setSocialExtras = async (_sub, _plan, n) => { calls.push(n); };
+  const saved = providers.mercadopago.setExtras;
+  providers.mercadopago.setExtras = async (_sub, _plan, w) => { calls.push(w.social); };
   try {
     const add = (i: number) => pool.query(`INSERT INTO social_accounts (account_id, zernio_account_id, profile_id, platform, status) VALUES ($1, $2, 'prof', 'instagram', 'active')`, [acc, `acc_redes_${i}`]);
     for (let i = 0; i < 5; i++) await add(i);
@@ -87,10 +87,10 @@ t('al conectar o quitar redes se ajusta el cobro una sola vez y se avisa al nego
     assert.deepEqual(calls, [2, 0]);
     // Un fallo del proveedor no da por hecho el cambio: se reintenta en la siguiente revisión.
     await add(7); await add(8); await add(9);
-    providers.mercadopago.setSocialExtras = async () => { throw new Error('Mercado Pago no respondió'); };
+    providers.mercadopago.setExtras = async () => { throw new Error('Mercado Pago no respondió'); };
     assert.equal(await extras.syncAllSocialExtras(), 0);
     assert.equal((await pool.query(`SELECT social_extras FROM subscriptions WHERE account_id = $1`, [acc])).rows[0].social_extras, 0);
-    providers.mercadopago.setSocialExtras = async (_sub, _plan, n) => { calls.push(n); };
+    providers.mercadopago.setExtras = async (_sub, _plan, w) => { calls.push(w.social); };
     // No se toca una suscripción con los cobros detenidos por una disputa, que se cancela, o vencida en Mercado Pago.
     for (const state of [`collection_paused = true`, `cancel_at_period_end = true`, `status = 'past_due', past_due_since = now()`]) {
       await pool.query(`UPDATE subscriptions SET ${state} WHERE account_id = $1`, [acc]);
@@ -108,6 +108,6 @@ t('al conectar o quitar redes se ajusta el cobro una sola vez y se avisa al nego
     assert.equal(await extras.syncAllSocialExtras(), 1);
     assert.deepEqual(calls, [2, 0, 3, 3]);
   } finally {
-    providers.mercadopago.setSocialExtras = saved;
+    providers.mercadopago.setExtras = saved;
   }
 });

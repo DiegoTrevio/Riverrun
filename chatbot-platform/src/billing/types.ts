@@ -19,6 +19,10 @@ export interface Plan {
   social_accounts_included?: number;
   /** Precio sin IVA de cada red extra por periodo (0 = el plan no cobra redes de más). */
   social_account_extra_cents?: number;
+  /** Precio sin IVA del Equipo de agentes por periodo (0 = el plan no lo ofrece como complemento). */
+  team_addon_cents?: number;
+  /** IA al mes (USD) que suma el Equipo al tope del plan mientras está encendido. */
+  team_ai_usd_per_month?: number | string;
 }
 
 export interface Subscription {
@@ -49,6 +53,16 @@ export interface Subscription {
   collection_paused: boolean;
   /** Redes extra que ya se cobran en el proveedor (`syncSocialExtras`). */
   social_extras?: number;
+  /** El dueño encendió el Equipo de agentes (complemento de pago). */
+  team_addon?: boolean;
+  /** El Equipo ya se cobra en el proveedor (lo último que se le pidió y confirmó). */
+  team_addon_billed?: boolean;
+}
+
+/** Lo que se cobra aparte del plan cada periodo: redes extra y el Equipo de agentes. */
+export interface Extras {
+  social: number;
+  team: boolean;
 }
 
 /** Estado de una suscripción tal como lo informa el proveedor, ya normalizado. */
@@ -171,10 +185,12 @@ export interface BillingProvider {
   schedulePlanChange?(sub: Subscription, plan: Plan): Promise<void>;
   cancelScheduledChange?(sub: Subscription): Promise<void>;
   /**
-   * Cobra `extras` redes extra cada periodo, desde el siguiente cobro y sin prorratear: Stripe con un concepto aparte
-   * (cantidad = redes extra), Mercado Pago cambiando el monto de la suscripción. 0 las quita.
+   * Cobra lo que va aparte del plan cada periodo, desde el siguiente cobro y sin prorratear: `social` redes extra y, con
+   * `team`, el Equipo de agentes. Stripe con un concepto aparte para cada uno (redes: cantidad = redes extra; Equipo:
+   * cantidad 1), Mercado Pago cambiando el monto de la suscripción. 0 / false los quita. Lo que ya se cobra sale de
+   * `sub.social_extras` y `sub.team_addon_billed`.
    */
-  setSocialExtras(sub: Subscription, plan: Plan, extras: number): Promise<void>;
+  setExtras(sub: Subscription, plan: Plan, want: Extras): Promise<void>;
   /** Estado actual de una suscripción (conciliación: por si un aviso se perdió). */
   subscriptionState(subscriptionId: string, plans: Plan[], now?: Date): Promise<SubscriptionState>;
   /** Cobros confirmados de la suscripción desde `since` (conciliación: los que no llegaron por aviso). */

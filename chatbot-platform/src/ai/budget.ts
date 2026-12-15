@@ -120,13 +120,17 @@ export async function warnDefaultCapAccounts(now=new Date()):Promise<boolean> {
 }
 /** Tope de IA al mes que pone la plataforma: la excepción de la cuenta, el de su plan o el de la prueba (null = sin tope). */
 export async function platformAiCap(accountId:string,client?:import('pg').PoolClient):Promise<number|null> {
- const sql=`SELECT a.status,a.ai_usd_override,p.key AS plan_key,p.ai_usd_per_month FROM accounts a LEFT JOIN plans p ON p.key=a.plan WHERE a.id=$1`;
+ // El Equipo de agentes encendido como complemento (y con la suscripción vigente) suma su IA al tope del plan.
+ const sql=`SELECT a.status,a.ai_usd_override,p.key AS plan_key,p.ai_usd_per_month,
+   CASE WHEN s.team_addon AND s.status IN ('active','past_due') THEN coalesce(p.team_ai_usd_per_month,0) ELSE 0 END AS team_usd
+   FROM accounts a LEFT JOIN plans p ON p.key=a.plan LEFT JOIN subscriptions s ON s.account_id=a.id WHERE a.id=$1`;
  const r=client?(await client.query(sql,[accountId])).rows[0]:await queryOne<any>(sql,[accountId]);
  if(!r)return null;
  if(r.ai_usd_override!==null)return Number(r.ai_usd_override);
- if(r.ai_usd_per_month!==null&&r.ai_usd_per_month!==undefined)return Number(r.ai_usd_per_month);
+ const team=Number(r.team_usd??0);
+ if(r.ai_usd_per_month!==null&&r.ai_usd_per_month!==undefined)return Number(r.ai_usd_per_month)+team;
  // Un plan sin su propio tope lleva el de por omisión (PLAN_DEFAULT_AI_USD).
- if(r.plan_key&&config.signup.planDefaultAiUsd>0)return config.signup.planDefaultAiUsd;
+ if(r.plan_key&&config.signup.planDefaultAiUsd>0)return config.signup.planDefaultAiUsd+team;
  if(r.status==='trial'&&config.signup.trialAiUsd>0)return config.signup.trialAiUsd;
  // Una cuenta activa sin plan ni excepción tampoco queda sin tope (AI-20).
  return r.status==='active'&&config.signup.planDefaultAiUsd>0?config.signup.planDefaultAiUsd:null;

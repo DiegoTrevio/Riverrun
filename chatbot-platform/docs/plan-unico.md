@@ -19,6 +19,15 @@ Los dos incluyen lo mismo:
 | Archivos | 5 GB |
 | Tope interno de IA (no se publica) | 20 USD al mes |
 
+Complemento opcional, que el dueño enciende desde **Equipo de agentes**:
+
+| Complemento | Precio | Suma al tope de IA |
+|---|---|---|
+| Equipo de agentes | $1,200 MXN + IVA ($1,392) o $69 USD al mes | 15 USD al mes |
+
+Los precios del Equipo son **provisionales**: el dueño decide el precio final (constantes `TEAM_ADDON_MXN_CENTS`,
+`TEAM_ADDON_USD_CENTS` y `TEAM_AI_USD_PER_MONTH` en `src/billing/single-plan.ts`).
+
 ## Cómo se aplica
 
 En el servidor:
@@ -75,6 +84,26 @@ que cobra Zernio por red en su tarifa más alta, más la comisión de cobro.
 - Precios, registro y Mi plan muestran «5 redes sociales incluidas; cada red extra $120 MXN + IVA al mes».
 - Código: `src/billing/social-extras.ts`; precio por plan en las columnas `social_accounts_included` y
   `social_account_extra_cents` de `plans` (0 = el plan no cobra redes de más).
+
+## Equipo de agentes (complemento)
+
+El dueño (con verificación reciente) lo enciende o apaga desde **Equipo de agentes**; antes de confirmar ve el nuevo
+total mensual exacto. Mientras está encendido:
+
+- Se cobra **$1,200 MXN + IVA** ($1,392) o **$69 USD** al mes por el mismo camino que las redes extra: en Stripe, un
+  concepto «Equipo de agentes» (cantidad 1); en Mercado Pago, el monto de la suscripción. Mismo candado, mismas reglas de
+  cuándo se ajusta (no con cancelación pendiente, cobros detenidos o un cambio de plan esperando), mismo aviso por correo
+  y mismo registro de errores. Sin prorratear: el cobro completo empieza en el siguiente periodo.
+- El tope de IA de la cuenta sube 15 USD (20 + 15 = 35 USD al mes en el plan único).
+- Apagarlo deja de cobrarlo desde el siguiente periodo y apaga los agentes de la cuenta (su memoria y sus tareas se
+  conservan).
+
+Cuánto cuesta en el peor caso: el Equipo gastando sus 15 USD de IA, de 69 USD que se cobran (en pesos, unos 300 de
+1,200). Un mes muy pesado con todo encendido: 60 + 15 = **75 USD de 218** (149 + 69).
+
+Sin el complemento, los agentes se pueden encender solo en prueba (con el tope de IA de prueba, sin IA extra), en
+cuentas activadas a mano sin plan (sin límite, como hoy) o si el superadmin lo habilita para esa cuenta (casilla
+**Equipo** en **Cuentas**).
 
 ## Topar un límite
 

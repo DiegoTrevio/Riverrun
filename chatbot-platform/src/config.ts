@@ -198,6 +198,13 @@ export const config = {
     /** Llamadas a herramientas por llave y por minuto. */
     perMinute: positiveOr(Number(env('MCP_CALLS_PER_MINUTE', '60')), 60),
   },
+  /** Equipo de agentes (src/team/scheduler.ts): cuántos turnos corren a la vez en este proceso. */
+  team: {
+    /** Turnos a la vez, sumando todas las cuentas. */
+    maxConcurrent: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_CONCURRENT', '4')), 4))),
+    /** Turnos a la vez de una misma cuenta: una cuenta con muchos agentes no acapara los lugares. */
+    maxPerAccount: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_PER_ACCOUNT', '2')), 2))),
+  },
   copilot: {
     enabled: env('COPILOT_ENABLED', 'true') === 'true',
     /** Un modelo capaz de encadenar herramientas; con límites de gasto necesita su precio en ai_prices. */

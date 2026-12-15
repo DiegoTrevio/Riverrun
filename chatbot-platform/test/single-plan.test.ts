@@ -19,6 +19,17 @@ test('el plan único cuesta 2,500 MXN + IVA y 149 USD al mes, con redes extra a 
   assert.equal(mx.ai_usd_per_month, us.ai_usd_per_month);
 });
 
+test('el Equipo de agentes se vende aparte: 1,200 MXN + IVA o 69 USD, con 15 USD más de IA y margen de sobra', () => {
+  const [mx, us] = single.singlePlans();
+  assert.deepEqual([mx.team_addon_cents, us.team_addon_cents], [120_000, 6_900]);
+  assert.deepEqual([mx.team_ai_usd_per_month, us.team_ai_usd_per_month], [15, 15]);
+  assert.equal(tax.teamChargeCents(mx), 139_200, 'con IVA en pesos');
+  assert.equal(tax.teamChargeCents(us), 6_900, 'sin IVA en dólares');
+  // Aun gastando todo su tope de IA, el Equipo cuesta menos de la mitad de lo que se cobra (en pesos, con el dólar a 20).
+  assert.ok(us.team_ai_usd_per_month < us.team_addon_cents / 100 / 2);
+  assert.ok(mx.team_ai_usd_per_month * 20 < mx.team_addon_cents / 100 / 2);
+});
+
 test('el plan no limita los mensajes y aun con 100,000 al mes cuesta menos de la mitad de lo que se cobra', () => {
   const [mx, us] = single.singlePlans();
   assert.equal(mx.limits.messages_per_month, undefined, 'sin límite de mensajes');
@@ -74,6 +85,8 @@ t('aplicar el plan único crea los dos precios y apaga los demás planes sin bor
   assert.deepEqual([us.price_cents, us.currency, us.public], [14_900, 'USD', false], 'el de dólares queda privado hasta tener la versión en inglés');
   assert.equal(mx.limits.social_accounts, undefined, 'sin límite de redes');
   assert.deepEqual([mx.inc, mx.extra, us.inc, us.extra], [5, 12_000, 5, 700]);
+  const team = (await pool.query(`SELECT key, team_addon_cents AS cents, team_ai_usd_per_month::float AS ai FROM plans WHERE key LIKE 'riverrun%' ORDER BY key`)).rows;
+  assert.deepEqual(team.map((r) => [r.key, r.cents, r.ai]), [['riverrun', 120_000, 15], ['riverrun-usd', 6_900, 15]]);
 
   // Precios publica solo el plan en pesos, con su total con IVA.
   const page = await h.app.inject({ method: 'GET', url: '/precios' });

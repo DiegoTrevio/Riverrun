@@ -165,7 +165,7 @@ export async function viewUsers(root) {
 /* ------------------------------ Cuentas ------------------------------ */
 
 export async function viewAccounts(root) {
-  const [accounts, brake] = await Promise.all([api('GET', '/api/accounts'), api('GET', '/api/billing/card-check-brake').catch(() => ({ on: false }))]);
+  const [accounts, brake, team] = await Promise.all([api('GET', '/api/accounts'), api('GET', '/api/billing/card-check-brake').catch(() => ({ on: false })), api('GET', '/api/system/team').catch(() => null)]);
   state.accounts = accounts;
   const n = { name: '', withOwner: true, owner: { name: '', email: '' } };
   const ownerBox = h('div', {},
@@ -195,6 +195,7 @@ export async function viewAccounts(root) {
         const acc = await run(() => api('POST', '/api/accounts', body), n.withOwner ? `Cuenta creada: invitamos a ${n.owner.email}` : 'Cuenta creada');
         if (acc) { state.accounts = [...state.accounts, acc]; await enterAccount(acc.id, { redraw: false }); state.me = null; render(); }
       } }, 'Crear perfil')),
+    team ? teamOverviewCard(team) : null,
     h('div', { class: 'card' },
       h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Perfil'), h('th', {}, 'Estado'), h('th', {}, 'WhatsApp'), h('th', { class: 'num' }, 'Conversaciones (mes / total)'), h('th', { class: 'num' }, 'IA (mes)'), h('th', {}, 'Última actividad'), h('th', {}, 'Acciones'))),
@@ -219,6 +220,11 @@ export async function viewAccounts(root) {
             // Módulos contratados: Atención (el chatbot) y Vendedor (el vendedor automatizado), cada uno por separado.
             moduleToggle(a, 'support_enabled', 'Atención (chatbot)'),
             moduleToggle(a, 'sales_enabled', 'Vendedor'),
+            // Equipo de agentes sin el complemento (sin cobro): excepción del superadmin, cuenta por cuenta.
+            h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: !!a.team_override, 'aria-label': `Equipo de agentes sin complemento para ${a.name}`, onchange: async (e) => {
+              if (!(await run(() => api('PUT', `/api/accounts/${a.id}`, { team_override: e.target.checked }), e.target.checked ? 'Equipo habilitado sin complemento' : 'Equipo solo con complemento'))) { e.target.checked = !e.target.checked; return; }
+              render();
+            } }), 'Equipo sin complemento'),
             !a.support_enabled && !a.sales_enabled ? h('div', { class: 'small error' }, 'Sin módulos: el asistente no contesta') : null),
           h('td', {}, a.whatsapp_state ? h('span', { class: `badge ${a.whatsapp_state === 'open' ? 'green' : 'orange'}` }, { open: 'conectado', close: 'desconectado', connecting: 'conectando' }[a.whatsapp_state] || a.whatsapp_state) : h('span', { class: 'muted small' }, '—')),
           h('td', { class: 'num' }, `${a.conversations_month} / ${a.conversations}`),
@@ -481,6 +487,27 @@ export function statusBadge(a) {
 }
 
 /** Interruptor de un módulo contratado de la cuenta (Atención o Vendedor). */
+const TEAM_ACCESS = { addon: 'Complemento', trial: 'Prueba', override: 'Sin complemento', sin_plan: 'Sin plan' };
+const cents = (n, currency) => `$${(Number(n || 0) / 100).toFixed(2)} ${currency || ''}`.trim();
+
+/** Equipo de agentes por cuenta (solo lectura): complemento, agentes encendidos, gasto de IA del mes y margen. */
+function teamOverviewCard(t) {
+  if (!t.rows.length) return null;
+  const rate = t.mxn_per_usd ? `Margen en pesos con el tipo de cambio del último cobro en dólares (${t.mxn_per_usd} MXN por USD).` : 'Sin cobros en dólares con tipo de cambio: el margen en pesos no se calcula y se muestran las dos monedas.';
+  return h('div', { class: 'card' },
+    h('h2', { style: 'margin-top:0' }, 'Equipo de agentes'),
+    h('p', { class: 'small muted' }, 'Precio del complemento sin IVA, gasto de IA del equipo este mes (USD) y lo que queda. ', rate),
+    h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Perfil'), h('th', {}, 'Equipo'), h('th', { class: 'num' }, 'Agentes encendidos'), h('th', { class: 'num' }, 'IA del equipo (mes)'), h('th', { class: 'num' }, 'Precio'), h('th', { class: 'num' }, 'Margen'))),
+      h('tbody', {}, t.rows.map((r) => h('tr', {},
+        h('td', {}, r.name),
+        h('td', {}, r.access ? TEAM_ACCESS[r.access] || r.access : h('span', { class: 'muted' }, 'Apagado')),
+        h('td', { class: 'num' }, String(r.agents_on)),
+        h('td', { class: 'num' }, usd(r.spend_usd)),
+        h('td', { class: 'num' }, r.addon ? cents(r.addon_cents, r.currency) : '—'),
+        h('td', { class: 'num' }, !r.addon ? '—' : r.margin_cents != null ? cents(r.margin_cents, r.currency) : `${cents(r.addon_cents, r.currency)} − ${usd(r.spend_usd)}`))))));
+}
+
 function moduleToggle(a, key, label) {
   return h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: !!a[key], 'aria-label': `${label} para ${a.name}`, onchange: async (e) => {
     const on = e.target.checked;
