@@ -2,6 +2,21 @@ import type { z } from 'zod';
 import type { Transport } from '../engine/transport.js';
 import type { Channel, ChannelType, Contact } from '../types.js';
 
+/**
+ * El anuncio del que vino el mensaje (Click-to-WhatsApp, Messenger o Instagram): lo manda Meta en el primer mensaje que
+ * el cliente escribe al tocar el anuncio. Solo se guarda el id del anuncio y lo que se ve de él (nunca se sigue el enlace).
+ */
+export interface AdReferral {
+  /** Id del anuncio en Meta (el mismo que se guarda al lanzar el anuncio a WhatsApp). */
+  adId: string;
+  /** Enlace https del anuncio o la publicación (si Meta lo da). */
+  sourceUrl?: string;
+  /** Título del anuncio. */
+  headline?: string;
+  /** Id del clic (ctwa_clid) que da Meta para medir conversiones. */
+  clickId?: string;
+}
+
 /** Mensaje entrante normalizado, igual para todas las plataformas. */
 export interface InboundMessage {
   messageId: string;
@@ -33,6 +48,8 @@ export interface InboundMessage {
     /** Duración de la nota de voz (para el costo de la transcripción). */
     seconds?: number;
   };
+  /** El cliente llegó tocando un anuncio (para saber qué anuncio trae chats y ventas). */
+  ad?: AdReferral;
 }
 
 export interface WebhookRequest {

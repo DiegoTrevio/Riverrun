@@ -455,5 +455,42 @@ export const pausarAnuncioWhatsapp = defineTool({
   },
 });
 
+const VERDICT_ES: Record<string, string> = {
+  esperar: 'esperar', seguir: 'seguir', vigilar: 'vigilar', pausar: 'pausar', escalar: 'sugerir más presupuesto', revisar: 'revisar en Meta',
+};
+
+export const verRevisorCampanas = defineTool({
+  name: 'ver_revisor_campanas',
+  area: 'contenido',
+  roles: ['admin'],
+  description: 'Revisor de campañas: metas de costo por chat y por venta, y por cada anuncio a WhatsApp publicado su gasto, chats, ventas y veredicto (seguir, vigilar, pausar…) con su porqué. Solo lee.',
+  schema: z.object({}),
+  label: () => 'Revisando el revisor de campañas…',
+  risk: () => 'read',
+  available: zernioEnabled,
+  async execute(_a, ctx) {
+    const j = await ctx.call.get<any>('/api/ads/judge');
+    return {
+      title: `Revisé el revisor de campañas: ${j.results.length} anuncios`,
+      links: [links.ads()],
+      data: {
+        metas: {
+          costo_por_chat: j.settings.target_cost_per_chat, costo_por_venta: j.settings.target_cost_per_sale, dias_minimos: j.settings.min_days,
+          impresiones_minimas: j.settings.min_impressions, pausa_automatica: j.settings.auto_pause, encendido: j.settings.enabled,
+        },
+        anuncios: j.results.slice(0, 30).map((r: any) => ({
+          id: r.draft_id, nombre: r.name, estado: AD_STATUS[r.status] ?? r.status, moneda: r.currency, gasto: r.spend, chats: r.chats,
+          costo_por_chat: r.cost_per_chat ?? undefined, ventas: r.sales, costo_por_venta: r.cost_per_sale ?? undefined,
+          veredicto: VERDICT_ES[r.verdict] ?? r.verdict, por_que: r.reason, presupuesto_sugerido: r.suggested_budget ?? undefined,
+        })),
+        ultimas_decisiones: j.judgments.slice(0, 10).map((x: any) => ({
+          anuncio: x.name, veredicto: VERDICT_ES[x.verdict] ?? x.verdict, accion: x.action, cuando: x.decided_at,
+        })),
+        nota: 'El revisor solo pausa (si la pausa automática está encendida); nunca reanuda ni sube presupuestos: eso lo decide la persona.',
+      },
+    };
+  },
+});
+
 export const BUSINESS_TOOLS: ToolDef[] = [verInventario, cambiarUnidad, verContenido, pedirContenido, cancelarContenido, verPublicaciones, publicar,
-  verAnunciosWhatsapp, prepararAnuncioWhatsapp, pausarAnuncioWhatsapp, traerInventarioAContenido];
+  verAnunciosWhatsapp, prepararAnuncioWhatsapp, pausarAnuncioWhatsapp, verRevisorCampanas, traerInventarioAContenido];

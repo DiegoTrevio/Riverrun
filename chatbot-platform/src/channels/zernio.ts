@@ -9,6 +9,7 @@ import { ChannelConfigSchemas, type Channel, type ImageAsset } from '../types.js
 import { INBOUND_MEDIA_MAX_BYTES, readCapped, signedImageUrl } from './media.js';
 import type { ChannelAdapter, InboundMessage, ParseResult, WebhookRequest } from './types.js';
 import { platformSecret } from '../platform-secrets.js';
+import { fromMetaReferral } from '../ads/referral.js';
 import { drainZernioBudget, noteZernioLimit, takeZernioAccountBudget, takeZernioBudget, type ZernioPriority } from './zernio-budget.js';
 
 /**
@@ -267,6 +268,8 @@ export function parseZernioEvent(body: any, accountId = ''): ParseResult {
   const files: any[] = Array.isArray(m.attachments) ? m.attachments : m.attachment ? [m.attachment] : m.attachmentUrl ? [{ url: m.attachmentUrl }] : [];
   const file = files[0];
   const type: InboundMessage['type'] = file ? attachmentType(file) : text ? 'text' : 'other';
+  // El anuncio del que vino el chat (Click-to-WhatsApp, Messenger o Instagram): Zernio reenvía el `referral` de Meta.
+  const ad = event === 'message.received' && !fromMe ? fromMetaReferral(tap.referral ?? m.metadata?.referral ?? m.referral) : null;
   const msg: InboundMessage = {
     messageId,
     // La conversación de Zernio identifica al cliente y permite responder en el mismo hilo.
@@ -279,6 +282,7 @@ export function parseZernioEvent(body: any, accountId = ''): ParseResult {
     timestamp: Number.isNaN(created) ? Math.floor(Date.now() / 1000) : Math.floor(created / 1000),
     ...(payload && !fromMe ? { payload: String(payload).slice(0, 200) } : {}),
     ...(file ? { media: { url: typeof file.url === 'string' ? file.url : undefined, mimeType: file.mimeType, filename: file.name ?? file.filename, size: Number(file.size) || undefined } } : {}),
+    ...(ad ? { ad } : {}),
   };
   return { messages: [msg] };
 }

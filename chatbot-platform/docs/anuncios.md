@@ -44,12 +44,48 @@ Lo que necesita el negocio en Meta: los anuncios de Meta conectados en *Anuncios
 
 Se guarda en `ad_whatsapp_drafts` (migración `143_ad_whatsapp.sql`); al publicarlo, la campaña aparece en la lista de campañas con la siguiente actualización.
 
+## Revisor de campañas
+
+El revisor decide, cada hora, si cada anuncio a WhatsApp publicado **sigue, se vigila, espera más datos, se pausa o merece más presupuesto**, y explica por qué con las cifras reales («Cada chat cuesta $166.67 MXN (3 chats con $500 MXN); tu meta es $100 MXN y se tolera hasta $150 MXN»). Está en *Anuncios → Revisor de campañas* (solo administradores) y el Copiloto lo lee con `ver_revisor_campanas`.
+
+**De qué anuncio vino cada chat.** Meta manda el anuncio en el primer mensaje que el cliente escribe al tocarlo: por Evolution llega en `contextInfo.externalAdReply` (`sourceType: 'ad'`, `sourceId`, `sourceUrl`, `title`, `ctwaClid`; se busca en cualquier `contextInfo` del mensaje) y por Zernio en `metadata.referral` (el `referral` de Meta: `ad_id` de Messenger/Instagram o `source_id` con `source_type: 'ad'` de WhatsApp Cloud). Solo se acepta lo que claramente es un anuncio, con id de hasta 80 caracteres (`[A-Za-z0-9_.:-]`), enlaces https de hasta 500 y título recortado a 200 (`src/ads/referral.ts`). Se guarda una fila por conversación y anuncio en `ad_referrals` (con cuántos mensajes trajo); si algo falla al guardarla, el mensaje se atiende igual.
+
+**Las cifras de cada anuncio** (`adResults`): gasto, impresiones y clics de Meta (los mismos 30 días de la sincronización); **chats** = conversaciones distintas que llegaron por ese anuncio desde que se publicó; **ventas** = tarjetas de esas conversaciones que entraron a una columna de tipo «ganado» del embudo después de que llegó el chat. El valor de las ventas solo se suma si el embudo está en la moneda del anuncio (nunca se convierten monedas).
+
+**Metas del negocio** (`ad_judge_settings`): costo por chat **T**, costo por venta **S** (opcional), días mínimos (1–30, por omisión 3) e impresiones mínimas (0–1,000,000, por omisión 1,000). Sin fila de metas el revisor está encendido, con la pausa automática apagada y sin meta: solo espera.
+
+| # | Regla | Cuándo | Veredicto |
+|---|---|---|---|
+| 1 | `datos_viejos` | La conexión de Meta no está activa, las cifras tienen más de 3 horas o la campaña aún no aparece | esperar |
+| 2 | `sin_meta` | No hay meta de costo por chat | esperar |
+| 3 | `rechazado` | Meta rechazó la campaña o alguno de sus anuncios | revisar |
+| 4 | `sin_chats` | 0 chats y gasto ≥ 3T (aplica aun en los días de aprendizaje) | pausar |
+| 5 | `aprendizaje` | Menos de los días mínimos y gasto < 3T | esperar |
+| 6 | `pocos_datos` | Gasto < 2T o impresiones bajo el mínimo | esperar |
+| 7 | `chat_caro` | Costo por chat > 1.5T (con al menos un chat) | pausar |
+| 8 | `sin_ventas` / `venta_cara` | Con S: gasto ≥ 3S sin ventas, o costo por venta > 1.5S | pausar |
+| 9 | `vigilar` | Costo por chat > T (o con 0 chats entre 2T y 3T), o con S, costo por venta > S | vigilar |
+| 10 | `escalar` | Costo por chat ≤ 0.7T con al menos 10 chats (y, con S, ventas en meta) | sugerir +20 % de presupuesto diario |
+| 11 | `seguir` | Todo lo demás: dentro de la meta | seguir |
+
+Gana la primera regla que aplica, en ese orden. La decisión es una función pura (`judge` en `src/ads/judge.ts`): mismas cifras y metas, misma decisión.
+
+**Lo que hace con la decisión** (`runJudge`, cada hora en los negocios con anuncios publicados, y con *Revisar ahora*, máximo 3 veces por minuto; una sola revisión por negocio a la vez):
+
+- Revisa solo los anuncios **publicados**; uno pausado no se vuelve a revisar.
+- Anota la decisión en `ad_judgments` (veredicto, regla, porqué, cifras y metas que vio) cuando cambia el veredicto o la regla, o cuando la anterior tiene más de 24 horas.
+- **Pausa automática apagada por omisión**: el revisor solo dice qué haría. Encendida, con el veredicto «pausar» pausa la campaña en Meta (`PUT /v1/ads/campaigns/{id}/status`) y lo anota como `paused`; si Meta o Zernio no lo aceptan queda `pause_failed` con el error y se reintenta en la siguiente vuelta. Con datos viejos (regla 1) nunca pausa.
+- «Escalar» queda como **sugerencia** (`suggested`) con el presupuesto propuesto: lo aprueba una persona.
+- **Nunca reanuda una campaña ni sube un presupuesto.** Las dos cosas gastan dinero y las decide una persona en esta pantalla.
+
+Rutas (administradores): `GET /api/ads/judge` (metas, cada anuncio con su veredicto y las últimas 50 decisiones), `PUT /api/ads/judge/settings` y `POST /api/ads/judge/run`. Migración `145_ad_judge.sql`. Pruebas: `test/ad-judge.unit.test.ts` (cada regla y sus bordes), `test/ad-referral.unit.test.ts` (lectura del anuncio en Evolution y Zernio) y `test/ad-judge.test.ts` (de punta a punta).
+
 ## Costo
 
 Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Zernio (sumando todos los negocios). **Sin tarjeta registrada en Zernio, la sincronización se detiene al llegar a 500**; el panel lo dice con un aviso. Cada conexión de anuncios también cuenta como cuenta conectada en Zernio; hoy no cuenta contra el límite de redes del plan.
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142 y 143. Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además `ADS_LAUNCH_ENABLED=true` (y, si se quiere, `ADS_MAX_DAILY_BUDGET`).
+`./riverrun update` aplica las migraciones 142, 143 y 145 (revisor de campañas). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además `ADS_LAUNCH_ENABLED=true` (y, si se quiere, `ADS_MAX_DAILY_BUDGET`).
 
-Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts` y `npm run test:ads:ux`.
+Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts` y `npm run test:ads:ux`.

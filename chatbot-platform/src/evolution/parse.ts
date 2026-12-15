@@ -1,4 +1,5 @@
-import { describeInbound, type InboundMessage } from '../channels/types.js';
+import { fromContextInfo } from '../ads/referral.js';
+import { describeInbound, type AdReferral, type InboundMessage } from '../channels/types.js';
 
 /**
  * Normaliza el payload del webhook de Evolution API (evento messages.upsert)
@@ -33,6 +34,28 @@ function unwrap(message: any): any {
     m = inner;
   }
   return m;
+}
+
+/**
+ * El anuncio del que vino el mensaje: el `contextInfo` con `externalAdReply` puede venir junto al mensaje
+ * (`d.contextInfo`), en `messageContextInfo` o dentro del tipo de mensaje (p. ej. `extendedTextMessage.contextInfo`).
+ * Nunca falla: sin anuncio reconocible devuelve undefined.
+ */
+function adOf(d: any, raw: any, msg: any): AdReferral | undefined {
+  try {
+    const places: unknown[] = [d?.contextInfo, d?.message?.messageContextInfo, raw?.messageContextInfo, msg?.messageContextInfo];
+    for (const m of [msg, raw]) {
+      if (!m || typeof m !== 'object') continue;
+      for (const v of Object.values(m)) if (v && typeof v === 'object') places.push((v as any).contextInfo);
+    }
+    for (const ci of places) {
+      const ad = fromContextInfo(ci);
+      if (ad) return ad;
+    }
+  } catch {
+    /* forma desconocida: sin anuncio */
+  }
+  return undefined;
 }
 
 function digits(s: string) {
@@ -100,6 +123,7 @@ function parseOne(d: any, instance: string): IncomingMessage | null {
   } else if (msg.protocolMessage || msg.senderKeyDistributionMessage) {
     return null; // mensajes de sistema (borrados, llaves, etc.)
   }
+  const ad = key.fromMe ? undefined : adOf(d, d.message, msg);
 
   return {
     instance,
@@ -112,6 +136,7 @@ function parseOne(d: any, instance: string): IncomingMessage | null {
     text: String(text ?? '').trim(),
     timestamp: Number(d.messageTimestamp ?? Math.floor(Date.now() / 1000)),
     ...(media ? { media } : {}),
+    ...(ad ? { ad } : {}),
   };
 }
 
