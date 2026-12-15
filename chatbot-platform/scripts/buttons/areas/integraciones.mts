@@ -1,5 +1,9 @@
-/** Integraciones: un webhook de punta a punta (crear, enviar una prueba que llega, borrar) y una llave de la API (crear, revocar). */
+/**
+ * Integraciones: un webhook de punta a punta (crear, enviar una prueba que llega, borrar), una llave de la API (crear,
+ * revocar), una llave de asistente de IA (generar, revocar) y conectar un asistente con OAuth (permitir y no permitir).
+ */
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { ext, waitFor } from '../../../test/harness.js';
 import { toast, type AreaContext } from '../areas.mts';
 
@@ -43,5 +47,52 @@ export const checks = {
     await page.locator('dialog').getByRole('button', { name: 'Continuar' }).click();
     await page.waitForTimeout(400);
     assert.ok((await pool.query(`SELECT revoked_at FROM api_keys WHERE id = $1`, [row.id])).rows[0].revoked_at, 'la llave sigue activa');
+  },
+  'Generar llave para el asistente la muestra una vez; Revocar la desactiva': async ({ h, pool, open, go }: AreaContext) => {
+    const { page } = await open('admin');
+    await go(page, 'integraciones');
+    const form = page.locator('.card', { has: page.getByRole('button', { name: 'Generar llave para el asistente' }) });
+    await form.getByLabel('Nombre').fill('Grok de la auditoría');
+    await form.getByRole('button', { name: 'Generar llave para el asistente' }).click();
+    const shown = page.getByRole('dialog', { name: 'Tu llave nueva' });
+    assert.match(await shown.locator('input').inputValue(), /^rrm_/);
+    await shown.getByRole('button', { name: 'Ya la copié' }).click();
+    const row = (await pool.query(`SELECT id FROM mcp_keys WHERE account_id = $1 AND name = 'Grok de la auditoría'`, [h.accountId])).rows[0];
+    assert.ok(row, 'la llave no quedó guardada');
+    await page.locator('tr', { hasText: 'Grok de la auditoría' }).getByRole('button', { name: 'Revocar' }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Continuar' }).click();
+    await page.waitForTimeout(400);
+    assert.ok((await pool.query(`SELECT revoked_at FROM mcp_keys WHERE id = $1`, [row.id])).rows[0].revoked_at, 'la llave sigue activa');
+  },
+  'Conectar un asistente (OAuth): No permitir regresa sin acceso; Permitir crea la conexión con lo elegido': async ({ h, pool, open, go }: AreaContext) => {
+    const redirect = `${process.env.EVOLUTION_URL}/oauth-vuelta`;
+    const reg = await h.app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: 'Grok de prueba', redirect_uris: [redirect] } });
+    const clientId = (reg.json() as { client_id: string }).client_id;
+    const challenge = crypto.createHash('sha256').update('v'.repeat(50)).digest('base64url');
+    const request = async () => {
+      const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 's1' });
+      const r = await h.app.inject({ method: 'GET', url: `/oauth/authorize?${q}` });
+      return String(r.headers.location).split('#/')[1];
+    };
+    const { page } = await open('admin');
+    await go(page, await request());
+    // El navegador de la auditoría no sale del panel: basta ver a dónde intenta regresar.
+    const denied = page.waitForRequest(/oauth-vuelta\?error=access_denied/);
+    await page.getByRole('button', { name: 'No permitir' }).click();
+    await denied;
+
+    // Otra pestaña: la primera se quedó en la página de error del regreso bloqueado.
+    const { page: second } = await open('admin');
+    await go(second, await request());
+    await second.getByRole('checkbox', { name: 'Inventario' }).check();
+    const [what, days] = await second.locator('main select').all();
+    await what.selectOption('approve');
+    await days.selectOption('7');
+    const allowed = second.waitForRequest(/oauth-vuelta\?code=rra_/);
+    await second.getByRole('button', { name: 'Permitir', exact: true }).click();
+    await allowed;
+    const key = (await pool.query(`SELECT areas, autonomy FROM mcp_keys WHERE account_id = $1 AND oauth_client_id = $2`, [h.accountId, clientId])).rows[0];
+    assert.ok(key?.areas.includes('inventario'), JSON.stringify(key));
+    assert.equal(key.autonomy, 'approve');
   },
 };

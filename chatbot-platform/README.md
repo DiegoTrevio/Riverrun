@@ -315,6 +315,7 @@ El **Copiloto** es un panel lateral (botón en el menú, o Ctrl/⌘ + .) donde a
 - **Encendido:** viene encendido en todas las cuentas; el superadministrador lo apaga cuenta por cuenta en **Cuentas** (casilla «Copiloto»). `COPILOT_ENABLED=false` lo apaga en toda la plataforma.
 - **Modelo y costo:** `OPENROUTER_COPILOT_MODEL` (por defecto `deepseek/deepseek-v4.1-flash-1017`, el que pasó la prueba con la IA real; debe saber usar herramientas) y `OPENROUTER_COPILOT_FALLBACK_MODELS`. Se cobra del presupuesto de IA de la cuenta (tipo «Copiloto» en Consumo) y no arranca si el presupuesto va arriba del 80 %, para no dejar sin IA al agente de los clientes. Límites por pedido, por usuario y por cuenta en las variables `COPILOT_*` (ver `.env.example`), con un tope de gasto de 3 USD por cuenta en 24 horas (`COPILOT_ACCOUNT_USD_PER_DAY`).
 - Diseño, catálogo de herramientas y seguridad: [docs/copiloto.md](docs/copiloto.md).
+- **Asistentes de IA externos (MCP)**: Grok Bot u otro asistente que acepte servidores MCP puede consultar la cuenta y pedir cambios (lo delicado siempre con aprobación) con una llave que un administrador crea en Integraciones → Asistentes de IA. Se conecta con inicio de sesión (OAuth) o con llave; cómo conectarlo y qué puede ver: [docs/mcp.md](docs/mcp.md). Equipo de bots (Jefe, Inventario, Diseñador, Marketing), sus textos y rutinas por webhook: [docs/grok-bot.md](docs/grok-bot.md).
 
 ## Primeros pasos en el panel
 

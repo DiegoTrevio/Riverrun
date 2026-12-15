@@ -13,6 +13,7 @@ import { attachmentAbsolutePath } from '../attachments.js';
 import { query, queryOne } from '../db.js';
 import { COPILOT_BLOCKED, fromCopilot, stepUp } from '../identity/step-up.js';
 import { limited } from '../identity/rate-limit.js';
+import { copilotGranted } from '../identity/copilot-grant.js';
 import { logEvent } from '../logs.js';
 import { assertUploadAllowed } from '../billing/limits.js';
 import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
@@ -59,9 +60,12 @@ async function ownedProduct(req: any): Promise<{ accountId: string; id: string }
   return { accountId, id };
 }
 
-/** Lo que gasta: nunca desde el Copiloto, y con tope por hora. */
+/**
+ * Lo que gasta, con tope por hora. Desde el Copiloto (o un asistente externo por MCP): un estimado sí (no gasta), un
+ * trabajo solo con el permiso de un uso que da la persona al escribir su código en la tarjeta de esa propuesta.
+ */
 async function spendingAccount(req: any, what: 'jobs' | 'estimates'): Promise<string> {
-  if (fromCopilot(req)) throw new HttpError(403, COPILOT_BLOCKED);
+  if (fromCopilot(req) && what === 'jobs' && !copilotGranted(req)) throw new HttpError(403, COPILOT_BLOCKED);
   const accountId = await enabledAccount(req);
   const max = what === 'jobs' ? CREATIVE_LIMITS.jobsPerHour : CREATIVE_LIMITS.estimatesPerHour;
   if (await limited(`creative-${what}:${accountId}`, max, HOUR)) throw new HttpError(429, 'Hiciste muchos pedidos de contenido en la última hora; espera un rato.');
