@@ -186,8 +186,19 @@ class CineOpts(Strict):
 
 
 class WithBrief(Strict):
-    """A job may bring its own brief: it replaces the product's brief for that run only (empty = the product's)."""
+    """A job may bring its own brief: it replaces the product's brief for that run only (empty = the product's).
+
+    `estilo_visual` (settings.yaml → looks: realista, animacion_3d, caricatura…): one style for every shot, scene and
+    photo of the run. Empty = what the brief says («video animado») or realista (vidios/looks.py)."""
     brief: Optional[str] = Field(default=None, max_length=BRIEF_MAX)
+    estilo_visual: Optional[str] = Field(default=None, max_length=40)
+
+    @field_validator("estilo_visual")
+    @classmethod
+    def _check_look(cls, v):
+        if v and not STYLE_RE.fullmatch(v):
+            raise ValueError("estilo_visual no válido")
+        return v or None
 
 
 class WithModels(WithBrief):
@@ -282,6 +293,7 @@ class ComercialOpts(WithBrief):
     calidad: str = Field(default="borrador", max_length=20)
     cine: Optional[CineOpts] = None      # solo con calidad cine: cámara, lente, luz, paleta… de Cinema Studio 4.0
     tomas: Optional[list[str]] = Field(default=None, max_length=20)
+    vista_previa: bool = False           # solo los cuadros de inicio y fin de cada toma, para aprobarlos antes del video
 
     @field_validator("tomas")
     @classmethod

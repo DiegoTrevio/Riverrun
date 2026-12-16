@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { queryOne } from '../db.js';
+import { VISUAL_STYLES } from '../creative/looks.js';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const list = (max: number, each: number) => z.array(text(each)).max(max);
@@ -31,7 +32,7 @@ export const AGENT_URGENT_KINDS = URGENT_KINDS.filter((k) => k !== 'agente_bajo_
 
 export const TASK_KINDS = [
   'objetivo', 'plan', 'brief_creativo', 'revision_marca', 'pieza_lista', 'variantes', 'ganadora', 'campana_lista', 'resultados_anuncios',
-  'venta', 'interesado_sin_cierre', 'calificacion_chats', 'hallazgo', 'reporte', 'aviso',
+  'venta', 'interesado_sin_cierre', 'calificacion_chats', 'hallazgo', 'reporte', 'aviso', 'pieza_terminada',
 ] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
@@ -75,19 +76,29 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       publico: text(300),
       canal: z.enum(['anuncio_whatsapp', 'redes', 'catalogo', 'otro']),
       formato: text(100).optional(),
+      /** Qué pieza se pide: decide el tipo de trabajo del motor creativo. */
+      pieza: z.enum(['foto', 'diseno', 'video', 'anuncio']).optional(),
+      /** Realista o no (animación 3D, caricatura…). Sin él, lo que diga `pedido` o realista. */
+      estilo_visual: z.enum(VISUAL_STYLES).optional(),
+      /** Lo que pidió el dueño o el cliente, en sus palabras: va tal cual como brief del motor. */
+      pedido: text(1500).optional(),
     }),
     result: z.object({ resumen: text(1000), trabajo: text(200).optional() }),
     fromOwner: true,
   },
   revision_marca: {
     about: 'Pedir que se revise una pieza o un texto contra la marca y las reglas (precios, promesas, tono) antes de usarlo.',
-    payload: z.object({ que: text(200), texto: text(3000), producto_id: Id.optional(), contexto: text(600).optional() }),
+    payload: z.object({ que: text(200), texto: text(3000), producto_id: Id.optional(), contexto: text(600).optional(), pieza_ids: z.array(Id).max(12).optional() }),
     result: z.object({ dictamen: z.enum(['aprobado', 'cambios', 'bloquear']), motivos: list(8, 300).default([]) }),
     fromOwner: true,
   },
   pieza_lista: {
     about: 'Una pieza aprobada por marca, lista para que Campaña, Orgánico o el Probador de creativos la usen.',
-    payload: z.object({ que: text(200), texto: text(3000), producto_id: Id.optional(), trabajo: text(200).optional() }),
+    payload: z.object({
+      que: text(200), texto: text(3000), producto_id: Id.optional(), trabajo: text(200).optional(),
+      /** Las piezas terminadas (ids de ver_contenido → piezas): Campaña usa una como pieza_id del anuncio. */
+      pieza_ids: z.array(Id).min(1).max(12).optional(),
+    }),
     result: z.object({ resumen: text(1000) }),
   },
   variantes: {
@@ -97,7 +108,7 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       producto_id: Id.optional(),
       /** Qué cambia entre las variantes (una sola variable: foto, gancho, texto, llamada a la acción…). */
       variable: text(120),
-      variantes: z.array(z.object({ nombre: text(60), texto: text(3000), cambio: text(300) }).strict()).min(2).max(3),
+      variantes: z.array(z.object({ nombre: text(60), texto: text(3000), cambio: text(300), pieza_id: Id.optional() }).strict()).min(2).max(3),
       metrica: z.enum(['costo_por_chat', 'costo_por_venta']),
       /** Días mínimos corriendo y chats mínimos por variante antes de declarar ganadora. */
       dias_minimos: z.number().int().min(1).max(30).default(3),
@@ -208,6 +219,18 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
   aviso: {
     about: 'Aviso del sistema: una tarea que mandaste falló o caducó.',
     payload: z.object({ tarea_id: Id, estado: z.enum(['failed', 'expired', 'cancelled']), titulo: text(200), motivo: text(500).optional() }),
+    systemOnly: true,
+  },
+  pieza_terminada: {
+    about: 'Aviso del sistema: el motor creativo terminó (o no pudo terminar) un trabajo que pediste y el dueño aprobó. Trae las piezas listas y el encargo original.',
+    payload: z.object({
+      trabajo_id: Id,
+      tipo: text(40),
+      estado: z.enum(['done', 'error', 'canceled']),
+      piezas: z.array(z.object({ id: Id, tipo: text(20), formato: z.string().max(80), red: z.string().max(40) })).max(20).default([]),
+      error: text(500).optional(),
+      encargo: z.record(z.string(), z.unknown()).optional(),
+    }),
     systemOnly: true,
   },
 };

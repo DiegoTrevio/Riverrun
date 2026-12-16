@@ -76,6 +76,18 @@ python -m vidios generar prueba --calidad economico --tomas 01 --takes 1 --presu
 Compara `output/borrador/shots/` contra `output/economico/shots/`: ¿cuál conserva mejor el producto? Eso decide
 qué calidad usar para producir barato.
 
+## 5b. Una toma realista con tu producto real · ~$1.50
+
+```bash
+python -m vidios generar prueba --calidad realista --tomas 01 --takes 1 --vista-previa --presupuesto 1
+python -m vidios generar prueba --calidad realista --tomas 01 --takes 1 --presupuesto 3
+```
+
+La primera línea solo hace los cuadros de inicio y fin (`output/realista/keyframes/01-…_t1.png` y `…_t1_fin.png`):
+revisa que el producto se vea bien puesto en la escena. La segunda hace el video y lo reutiliza. Revisa en
+`output/realista/shots/` que el producto no cambie y que el video termine en el cuadro de fin, y en `estado` qué dijo la
+revisión de fidelidad (`fidelidad`, parecido 0-1 al inicio, a la mitad y al final).
+
 ## 6. Un comercial completo en borrador · ~$2.95
 
 ```bash
@@ -118,6 +130,8 @@ No mandes el archivo `.env`.
 | El producto no sale fiel en el video del paso 3 | `reference_syntax` del modelo de video |
 | El saldo bajó distinto a lo que dice `estado` | `price_per_second_usd` / `price_per_image_usd` |
 | La revisión de calidad rechaza tomas buenas o aprueba malas | `qc.min_score` |
+| La revisión de fidelidad repite tomas buenas o deja pasar un producto cambiado | `fidelity_check.min_*` / `slack` |
+| El video realista no termina en el cuadro de fin o se ve un salto | `end_frame.zoom` (más chico) o `end_frame: none` en esa toma |
 | La escena no deja espacio al producto o al texto | `product_box` / `layout` de la plantilla |
 | Fotos de estudio, fichas o anuncios gráficos salen sin el estilo pedido | `marketing_studio.estudios.*.estilos.*.buscar` (nombre del preset en la lista de Higgsfield) o `preset_id` |
 | Fotos de estudio o modelos Marketing Studio cobran distinto | `marketing_studio.price_per_image_usd` / `image_models.marketing-studio-*.price_per_image_usd` |

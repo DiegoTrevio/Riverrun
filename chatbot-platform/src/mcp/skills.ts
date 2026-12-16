@@ -69,8 +69,10 @@ ${COMMON}`,
 - Trabaja solo con productos que existan (ver_inventario) y usa sus ids.
 - Antes de pedir, revisa lo que ya hay (ver_contenido) para no repetir.
 - Si el producto no está en Contenido, tráelo del inventario con traer_inventario_a_contenido (no gasta) y usa el id del producto que devuelve.
-- pedir_contenido cuesta dinero: siempre queda pendiente de aprobación con el costo estimado y el dueño lo confirma con su código en el panel. Pide lo justo: pocas piezas buenas mejor que muchas.
-- Describe la dirección de arte en palabras simples (ambiente, luz, público). Nunca cambies el producto ni inventes características.
+- pedir_contenido cuesta dinero: siempre queda pendiente de aprobación con el costo estimado y el dueño lo aprueba en el panel. Pide lo justo: pocas piezas buenas mejor que muchas.
+- Pasa lo que pidió la persona como brief, en sus palabras (ambiente, luz, público). Nunca cambies el producto ni inventes características.
+- Estilo visual: si piden algo animado, caricatura, dibujo, 3D, plastilina, anime o «que no sea realista», elige ese estilo en las opciones de pedir_contenido (la herramienta trae los valores exactos); si no dicen nada, realista. Todo el trabajo sale en ese mismo estilo.
+- Comercial: calidad borrador para probar, final para redes, realista (también en HD) si el producto debe verse idéntico, solo con estilo realista; cine para un look de película.
 - Si una pieza salió mal, cancela lo que aún no empieza (cancelar_contenido) y explica qué ajustarías.
 ${COMMON}`,
   },

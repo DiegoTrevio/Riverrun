@@ -182,6 +182,8 @@ async function userPrompt(accountId: string, task: ts.TaskRow | null, agent: ts.
   }
   parts.push(task.kind === 'aviso'
     ? 'Decide qué hacer (reintentar de otra forma, avisar a quien corresponda o dejarlo) y entrega con {"resumen": "…"}.'
+    : task.kind === 'pieza_terminada'
+    ? 'Si terminó bien, avisa con pieza_lista (con pieza_ids) a quien corresponda según el canal del encargo. Si falló, decide si lo vuelves a pedir de otra forma o lo explicas con un hallazgo. Entrega con {"resumen": "…"}.'
     : 'Cuando termines, usa entregar_tarea con el resultado de su contrato. Si pasaste partes a otros y necesitas sus resultados, termina tu turno sin entregar: volverás a esta tarea cuando terminen.');
   return parts.join('\n\n');
 }
@@ -431,6 +433,9 @@ async function runModel(deps: TeamDeps, o: {
         preview = tool.preview ? await tool.preview(args, ctx) : genericPreview(tool, args);
         contactIds = tool.targets ? (await tool.targets(args, ctx)).filter((t) => t.kind === 'contact').map((t) => t.id) : [];
       } catch (e) { return errorText(e); }
+      // Solo para el servidor: de qué agente y de qué tarea salió la propuesta. Cuando el trabajo de contenido aprobado
+      // termina, la pieza vuelve a ese agente con su encargo (src/team/content.ts).
+      preview = { ...preview, meta: { ...(preview.meta ?? {}), team_role: role, ...(task ? { team_task_id: task.id } : {}) } };
       proposals++;
       const action = await cs.insertAction({
         thread_id: thread.id, turn_id: turn.id, account_id: accountId, user_id: user.id, tool_call_id: call.id, tool: tool.name,

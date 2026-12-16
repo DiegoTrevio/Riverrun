@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import prompts
+from . import prompts, looks
 from .config import Project, load_named
 from .higgsfield import GenerationFailed, HiggsfieldClient, HiggsfieldError, extract_output_urls
 from .pipeline import (
@@ -88,6 +88,8 @@ def user_background(project: Project, template: dict) -> Path | None:
 def job_mode(project: Project, job: dict) -> str:
     """composite (real product, pixel-exact) needs a product_box; otherwise the model redraws the product."""
     mode = job.get("mode") or (project.settings.get("fidelity") or {}).get("default_mode", "composite")
+    if not looks.is_real(project):
+        return "generate"            # animado o dibujado: pegar la foto real en una escena dibujada no combina
     return "composite" if mode == "composite" and job.get("product_box") else "generate"
 
 
@@ -110,8 +112,11 @@ def selected_take(project: Project, job_id: str) -> dict | None:
     return next((x for x in done if x["take"] == ss.get("selected", 1)), None) or (done[0] if done else None)
 
 
-def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, log: Log = print) -> Path:
-    """Composite the REAL product cut-out into the scene → flat PNG + editable files (editor/PSD/SVG/layers)."""
+def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, log: Log = print,
+                 info: dict | None = None) -> Path:
+    """Composite the REAL product cut-out into the scene → flat PNG + editable files (editor/PSD/SVG/layers).
+
+    `info` (optional) receives product_rect: where the product landed, relative to the frame (x, y, w, h)."""
     from PIL import Image
 
     from .composite import compose, flatten
@@ -127,6 +132,10 @@ def compose_take(project: Project, job: dict, scene_path: Path, out_path: Path, 
         log(f"  ⚠ {job['id']}: tu foto se amplió {up:.1f}× y puede verse suave; sube una foto más grande "
             f"(al menos {int(product.width * up)} px de ancho de producto)")
     flat = flatten(scene.size, layers)
+    if info is not None:
+        from .anchors import product_rect
+
+        info["product_rect"] = product_rect(layers, scene.size)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     flat.save(out_path)
     formats = (project.settings.get("editable") or {}).get("formats")
@@ -190,7 +199,8 @@ def _review(project: Project, state: State, job: dict, n: int, description: str,
         result = review_take([project.dir / t["file"]], ref_paths, description, text,
                              qc.get("model", "claude-sonnet-5-5"), float(qc.get("min_score", 7)),
                              client=qc_client, noun=prompts.noun_of(project),
-                             media="composite" if composite else "image", floors=floors)
+                             media="composite" if composite else "image", floors=floors,
+                             style_rule=looks.qc_rule(project, "image"))
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {job['id']} take {n}: {exc}")
         return None
@@ -473,13 +483,35 @@ def shot_keyframe(project: Project, client: HiggsfieldClient, state, shot: dict,
     folder = project.output_dir / project.tier / "keyframes"
     scene = folder / f"{shot['id']}_t{n}_escena{_ext_from_url(urls[0])}"
     client.download(urls[0], scene)
-    frame = compose_take(project, job, scene, folder / f"{shot['id']}_t{n}.png", log)
+    info: dict = {}
+    frame = compose_take(project, job, scene, folder / f"{shot['id']}_t{n}.png", log, info=info)
     url = client.upload_file(frame)
     from .brief import take_key
 
+    rect = info.get("product_rect")
     state.set_take(shot["id"], n, keyframe_url=url, keyframe_file=str(frame.relative_to(project.dir)),
                    keyframe_direction=take_key(project),
-                   keyframe_scene=str(scene.relative_to(project.dir)))
+                   keyframe_scene=str(scene.relative_to(project.dir)),
+                   keyframe_rect=list(rect) if rect else None)
+    end_keyframe(project, client, state, shot, n, frame, rect, log)
+    return url
+
+
+def end_keyframe(project: Project, client: HiggsfieldClient, state, shot: dict, n: int, first: Path,
+                 rect, log: Log = print) -> str | None:
+    """Ancla doble: el último cuadro = el primero con la cámara más cerca (recorte, sin costo). Ver vidios/anchors.py."""
+    from .anchors import anchors_on, end_move, make_end_frame
+
+    clear = {"end_keyframe_url": None, "end_keyframe_file": None, "end_keyframe_window": None}
+    move = end_move(project, shot) if anchors_on(project) and rect else None
+    if not move:
+        state.set_take(shot["id"], n, **clear)
+        return None
+    out, win = make_end_frame(first, tuple(rect), move, first.with_name(f"{first.stem}_fin.png"))
+    url = client.upload_file(out)
+    state.set_take(shot["id"], n, end_keyframe_url=url, end_keyframe_file=str(out.relative_to(project.dir)),
+                   end_keyframe_window=list(win))
+    log(f"  🖼  último cuadro fiel {shot['id']} (take {n}): tu producto real, cámara {move['zoom']:.2f}× más cerca")
     return url
 
 
@@ -551,7 +583,10 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
         noun = prompts.noun_of(project)
         prompt = (f"Edit the FIRST image: {instruction}. Keep everything else in the first image unchanged. The {noun} "
                   f"must stay exactly identical to the reference photos (the other images): same shape, proportions, "
-                  "colors, materials, labels, logos and printed text. Photorealistic, no added text or watermarks.")
+                  "colors, materials, labels, logos and printed text. "
+                  + ("Photorealistic, no added text or watermarks." if looks.is_real(project) else
+                     f"{looks.adjective(project)}, in the same visual style as the first image, no added text or "
+                     "watermarks."))
         payload = prompts.build_image_payload(project, model_cfg, prompt, [cur_url, *ref_urls], aspect)
         edits = [*((current or {}).get("edits") or []), instruction]
 

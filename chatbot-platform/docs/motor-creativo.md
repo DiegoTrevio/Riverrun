@@ -17,6 +17,17 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   paleta y qué evitar) para fotos, escenas, primeros cuadros y tomas de video, y el control de calidad revisa que se
   cumpla. Si el pedido cambia, lo hecho con el pedido anterior cuenta como pendiente (se rehace y se cobra en el estimado).
   La foto de catálogo con fondo limpio no cambia con el pedido. La IA nunca escribe textos, precios ni logos en la imagen.
+- **Estilo visual elegible y consistente:** `imagenes`, `disenos`, `variaciones`, `clonar`, `comercial`, `video_guion`,
+  `video_presentador`, `video_clonar`, `video_variaciones`, `anuncios` y `conceptos` aceptan
+  `"estilo_visual": "realista│animacion_3d│caricatura│ilustracion│plastilina│anime"` (motor: `vidios/looks.py`, textos en
+  `settings.yaml → looks`). Sin él, el motor lo toma del pedido («video animado tipo caricatura», «que no sea realista»)
+  o usa realista (el brief del producto no decide el estilo: describe el producto). El mismo estilo va en todas las tomas, primeros cuadros, escenas, fotos, dirección de arte y revisión de
+  calidad del trabajo, y el producto se sigue reconociendo (silueta, colores, etiqueta) aunque esté dibujado. Con un estilo
+  dibujado nunca se pega la foto real (el primer cuadro lo dibuja la IA con tus fotos de referencia), así que las calidades
+  `realista`, `realista_hd` y `realista_kling` y la vista previa de cuadros solo aceptan el estilo realista (error claro
+  antes de cobrar). Las fotos y escenas en un estilo dibujado también se dibujan completas (no se pega la foto real
+  sobre una escena dibujada). Cambiar de estilo cuenta como pedido nuevo: lo hecho en otro estilo se rehace. `editar`
+  conserva el estilo con que se hizo la pieza; `traducir` solo cambia textos.
 - **Publicidad es un apartado propio:** los trabajos `anuncios` y `video_anuncio` (y sus plantillas, marcadas
   `section: publicidad` en `config/designs/`) son de Publicidad, no de Contenido. Comparten marca, productos, complemento
   y tope de gasto (decisión de Diego, 2026-12-10); en Riverrun viven en `/api/advertising/...` y `disenos` rechaza esas
@@ -109,7 +120,7 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` (sin plantillas de Publicidad) | Diseños editables |
 | `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad) |
 | `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) (Publicidad) |
-| `comercial` | sí | `{"calidad": "borrador|economico|final|realista|cine", "tomas": ["01"], "cine": {…}?}` (tomas opcional; `cine` solo con calidad cine) | Tomas + `final.mp4` |
+| `comercial` | sí | `{"calidad": "borrador|economico|final|realista|realista_hd|realista_kling|cine", "tomas": ["01"], "cine": {…}?, "vista_previa": bool?}` (tomas opcional; `cine` solo con calidad cine; `vista_previa` solo con economico y realista*) | Tomas + `final.mp4`; con `vista_previa`, solo las imágenes `inicio-<toma>` y `fin-<toma>` (el comercial después las reutiliza y no las vuelve a cobrar) |
 | `ideas` | sí | `{"cantidad": 1-8, "tema": "…"?}` | Ideas para elegir (`outputs` json), gratis (Claude) |
 | `variaciones` | sí | `{"cantidad": 1-4, "formato": "1:1|4:5|9:16|16:9", "nuevas": bool, "modelo_escena"?}` | Imágenes del pedido con el producto real |
 | `clonar` | sí | `{"referencia": "ab12cd34.png", "cantidad": 1-4, "formato": "…", "nuevas": bool, "modelo_escena"?}` | Imágenes con el estilo de una referencia |

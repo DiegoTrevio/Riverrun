@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfg
-from . import prompts
+from . import looks, prompts
 from . import video_scripts as vs
 from .service_work import ServiceError, describe_file
 
@@ -425,8 +425,10 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     noun = prompts.noun_of(project)
     vtag = prompts.video_tags(project, 1)[0] if has_video else ""
     shape = "" if spec.get("foto") else f"{ratio_of(spec['formato'])} "      # image to video follows the photo's shape
-    parts = [f"{shape}social media video ad, {int(spec['duracion'])} seconds, photorealistic, "
-             "filmed like a real commercial, not CGI."]
+    real = looks.is_real(project)
+    parts = [f"{shape}social media video ad, {int(spec['duracion'])} seconds, "
+             + ("photorealistic, filmed like a real commercial, not CGI." if real
+                else f"{looks.text(project, 'video')}")]
     if actor:
         parts.append(f"The presenter is the person in {prompts.reference_tags(project, 1)[0]}: {actor['descripcion']}. "
                      f"Keep their face, hair and clothes identical in every shot. Voice: {actor.get('voz', '')}.")
@@ -443,7 +445,7 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     if spec["voz"] != "sin_voz":
         audio += f" All speech is in {lang}, clearly pronounced, matching the quoted lines word for word."
     tail = [audio, "No subtitles, no captions, no on-screen text, no logos, no watermarks. "
-            "Natural hands and realistic physics."]
+            + ("Natural hands and realistic physics." if real else looks.text(project, "avoid"))]
     limit = int(_video_model(project, spec)[1].get("prompt_max_chars") or 4000)
     scenes = _scene_lines(spec, "the presenter" if actor else "the off-screen narrator", lang)
     room = limit - len(" ".join(_closed(p) for p in parts + tail if p)) - 2   # -2: the space and its period

@@ -6799,6 +6799,10 @@
  "Cambiar el estilo de un video": "Change the style of a video",
  "El mismo video, con el mismo movimiento, en otro estilo: anime, juguete 3D, stop motion… Cuesta más que los demás (desde $0.32 por segundo).": "The same video, with the same motion, in another style: anime, 3D toy, stop motion… It costs more than the others (from $0.32 per second).",
  "Cambiar estilo": "Change style",
+ "Realista en 1080p (para la entrega final)": "Realistic in 1080p (for final delivery)",
+ "Realista con manos o personas": "Realistic with hands or people",
+ "La vista previa de cuadros es para las calidades realista y económica": "The frame preview is for the realistic and budget qualities",
+ "Ver primero los cuadros de inicio y fin de cada toma (solo calidades realistas y económica; cuesta centavos y el video se paga después)": "See the first and last frames of each shot first (realistic and budget qualities only; costs cents and you pay for the video later)",
  "Listo: los anuncios de esa red quedaron conectados. Las primeras cifras llegan en unos minutos.": "Done: that network's ads are connected. The first numbers arrive in a few minutes.",
  "Esa cuenta de anuncios no pertenece a este negocio. Vuelve a pulsar «Conectar» e inicia sesión con la cuenta correcta.": "That ad account doesn't belong to this business. Click “Connect” again and sign in with the right account.",
  "Esa cuenta de anuncios ya está conectada en otro negocio.": "That ad account is already connected to another business.",
@@ -7334,5 +7338,13 @@
  "Subir de nivel a {0}": "Raise {0}'s level",
  "El Entrenador propone pasarlo de «{0}» a «{1}»: {2} % de aciertos en {3} decisiones medidas ({4} días) y su última prueba pasó. No cambia nada hasta que lo apruebes en el Equipo. Gastar, publicar, escribir a clientes y cambiar precios siguen esperando tu aprobación en cualquier nivel.": "The Coach proposes moving it from “{0}” to “{1}”: {2} % hits over {3} measured decisions ({4} days) and its last test passed. Nothing changes until you approve it in the Team. Spending, publishing, messaging customers and changing prices still wait for your approval at every level.",
  "{0} bajó a «{1}»": "{0} dropped to “{1}”",
- "Su calificación cayó a {0} % de aciertos en {1} decisiones medidas ({2} días), menos de {3} %: pasó de «{4}» a «{5}». Revisa sus decisiones en el Equipo; subirlo otra vez es decisión tuya.": "Its score fell to {0} % hits over {1} measured decisions ({2} days), below {3} %: it went from “{4}” to “{5}”. Review its decisions in the Team; raising it again is your call."
+ "Su calificación cayó a {0} % de aciertos en {1} decisiones medidas ({2} días), menos de {3} %: pasó de «{4}» a «{5}». Revisa sus decisiones en el Equipo; subirlo otra vez es decisión tuya.": "Its score fell to {0} % hits over {1} measured decisions ({2} days), below {3} %: it went from “{4}” to “{5}”. Review its decisions in the Team; raising it again is your call.",
+ "Realista (como filmado o fotografiado)": "Realistic (as if filmed or photographed)",
+ "Animación 3D": "3D animation",
+ "Ilustración": "Illustration",
+ "Plastilina (stop motion)": "Clay (stop motion)",
+ "Estilo visual": "Visual style",
+ "Según lo que pidas (realista si no dices nada)": "Based on your request (realistic if you don't say)",
+ "Todo el trabajo sale en el mismo estilo. Si escribes «animado» o «caricatura» en tu pedido, se toma de ahí.": "The whole job comes out in the same style. If your request says “animated” or “cartoon”, it is taken from there.",
+ "Un comercial completo con varias tomas, música y cierre. Las calidades realistas usan tu producto real al inicio y al final de cada toma y revisan que no cambie; con un estilo animado o dibujado usa borrador, económico, final o cine. Los controles de cine se usan solo con la calidad Cine.": "A complete commercial with several shots, music and an ending. Realistic qualities use your real product at the start and end of each shot and check that it doesn't change; with an animated or drawn style use draft, budget, final or cinema. Cinema controls are only used with the Cinema quality."
 }

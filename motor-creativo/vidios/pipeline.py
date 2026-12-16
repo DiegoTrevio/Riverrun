@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import prompts
+from . import prompts, looks
+from .anchors import anchors_on
 from .config import VIDEO_EXTS, Project
 from .higgsfield import GenerationFailed, HiggsfieldClient, HiggsfieldError, extract_output_urls, file_sha256
 
@@ -243,6 +244,7 @@ def make_keyframe(project, client, state, shot, n, description, ref_urls, log, r
     wanted = take_key(project)                   # a first frame made for another brief is never reused
     existing = state.take(shot["id"], n) or {}
     if existing.get("keyframe_url") and not redo and str(existing.get("keyframe_direction") or "") == wanted:
+        _ensure_end_frame(project, client, state, shot, n, log)
         return existing["keyframe_url"]
     if not redo and kf.get("reuse_on_retry", True):
         # QC retries are almost always about motion, not the frame: reuse the shot's first frame (no new spend)
@@ -250,9 +252,12 @@ def make_keyframe(project, client, state, shot, n, description, ref_urls, log, r
                      if t.get("keyframe_url") and str(t.get("keyframe_direction") or "") == wanted), None)
         if prev:
             state.set_take(shot["id"], n, keyframe_url=prev["keyframe_url"], keyframe_file=prev.get("keyframe_file"),
-                           keyframe_direction=wanted)
+                           keyframe_direction=wanted, keyframe_rect=prev.get("keyframe_rect"),
+                           end_keyframe_url=prev.get("end_keyframe_url"), end_keyframe_file=prev.get("end_keyframe_file"),
+                           end_keyframe_window=prev.get("end_keyframe_window"))
+            _ensure_end_frame(project, client, state, shot, n, log)
             return prev["keyframe_url"]
-    if kf.get("mode", "composite") == "composite" or project.model.get("input") == "image":
+    if prompts.composite_first_frame(project):
         from .images import shot_keyframe
 
         return shot_keyframe(project, client, state, shot, n, log, limit)   # real product, pixel-exact
@@ -279,6 +284,20 @@ def make_keyframe(project, client, state, shot, n, description, ref_urls, log, r
     state.set_take(shot["id"], n, keyframe_url=urls[0], keyframe_file=str(dest.relative_to(project.dir)),
                    keyframe_direction=take_key(project))
     return urls[0]
+
+
+def _ensure_end_frame(project, client, state, shot, n, log) -> None:
+    """Un primer cuadro reutilizado sin su último cuadro (falló al subirlo) lo recupera: es un recorte gratis."""
+    if not anchors_on(project):
+        return
+    t = state.take(shot["id"], n) or {}
+    if t.get("end_keyframe_url") or not t.get("keyframe_rect") or not t.get("keyframe_file"):
+        return
+    first = project.dir / t["keyframe_file"]
+    if first.exists():
+        from .images import end_keyframe
+
+        end_keyframe(project, client, state, shot, n, first, t["keyframe_rect"], log)
 
 
 def match_shots(project: Project, only: list[str] | None) -> list[dict]:
@@ -308,7 +327,8 @@ def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, descrip
         shot_text = (f"{prompts.pick(project, shot.get('action'))}. Camera: {prompts.pick(project, shot.get('camera'))}"
                      + qc_text(direction_of(project)))
         result = review_take(frames, ref_paths, description, shot_text, qc.get("model", "claude-sonnet-5-5"),
-                             float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project))
+                             float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project),
+                             style_rule=looks.qc_rule(project))
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {sid} take {n}: {exc}")
         return None
@@ -318,6 +338,39 @@ def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, descrip
     probs = f" · {'; '.join(result['problems'][:2])}" if result["problems"] else ""
     log(f"  {mark} QC {sid} take {n}: {result['score']}/10{probs}")
     return result
+
+
+def fidelity_on(project: Project) -> bool:
+    """Revisión gratis del producto (vidios/anchors.py) en tomas que arrancan de tu producto real."""
+    return (bool(project.tier_cfg.get("fidelity")) and bool((project.settings.get("fidelity_check") or {}).get("enabled"))
+            and prompts.composite_first_frame(project))
+
+
+def review(project: Project, state: State, sid: str, n: int, shot: dict, description: str,
+           ref_paths: list[Path], qc_client: Any, qc_on: bool, log: Log) -> dict | None:
+    """Primero la revisión gratis del producto; si el producto cambió, la toma se reprueba sin gastar en Claude.
+    Si pasa, el QC de Claude (si está) revisa lo demás."""
+    from .anchors import check_take
+
+    fid = None
+    if fidelity_on(project):
+        t = state.take(sid, n) or {}
+        fid = check_take(project, t, project.dir / t["file"], project.output_dir / project.tier / "qc_frames")
+        if fid and not fid["passed"]:
+            fid["at"] = _now()
+            state.set_take(sid, n, qc=fid)
+            log(f"  ✗ fidelidad {sid} take {n}: {'; '.join(fid['problems'][:2])}")
+            return fid
+    result = run_qc(project, state, sid, n, shot, description, ref_paths, qc_client, log) if qc_on else None
+    if result is not None:
+        if fid:
+            state.set_take(sid, n, qc={**result, "similarity": fid.get("similarity")})
+        return result
+    if fid:
+        fid["at"] = _now()
+        state.set_take(sid, n, qc=fid)
+        log(f"  ✓ fidelidad {sid} take {n}: el producto se mantiene igual ({fid['score']}/10)")
+    return fid
 
 
 def best_take(shot_state: dict) -> dict | None:
@@ -339,6 +392,30 @@ def _shot_ok(shot_state: dict, qc_on: bool) -> bool:
     return any((t.get("qc") or {}).get("passed") for t in done) or all(not t.get("qc") for t in done)
 
 
+def _preview_frames(project, client, state, shots, takes, description, ref_urls, log, redo, limit) -> State:
+    """Solo los cuadros ancla (inicio y, si aplica, fin) de cada toma; nada de video. Si el tope no alcanza, falla
+    (BudgetExceeded): una vista previa incompleta no se entrega como si estuviera completa."""
+    for shot in shots:
+        for n in range(1, takes + 1):
+            make_keyframe(project, client, state, shot, n, description, ref_urls, log, redo, limit)
+    log(f"■ vista previa lista · gastado en '{project.tier}': ${state.spent:.2f}")
+    return state
+
+
+def preview_files(project: Project, shots: list[dict] | None = None) -> list[tuple[str, Path]]:
+    """(nombre, archivo) de los cuadros de inicio y fin de cada toma, en orden."""
+    state = load_state(project)
+    out = []
+    for shot in shots if shots is not None else project.shots():
+        takes = [t for t in state.shot(shot["id"])["takes"] if t.get("keyframe_file")]
+        for t in takes:
+            suffix = f"-t{t['take']}" if len(takes) > 1 else ""
+            for label, key in (("inicio", "keyframe_file"), ("fin", "end_keyframe_file")):
+                if t.get(key) and (project.dir / t[key]).exists():
+                    out.append((f"{label}-{shot['id']}{suffix}", project.dir / t[key]))
+    return out
+
+
 # ============================================================================ main loop
 def generate(
     project: Project,
@@ -351,13 +428,19 @@ def generate(
     qc_client: Any = None,
     budget: float | None = None,
     max_retries: int | None = None,
+    preview: bool = False,
 ) -> State:
+    """Genera las tomas. Con `preview`, solo los cuadros de inicio y fin de cada toma (para aprobarlos antes de pagar el
+    video); la corrida normal después los reutiliza."""
     state = load_state(project)
+    if preview and not prompts.composite_first_frame(project):
+        raise HiggsfieldError("La vista previa de cuadros es para las calidades que arrancan de tu producto real")
     takes = int(takes or project.takes)
     poll = project.settings.get("polling") or {}
     qc_cfg = project.settings.get("qc") or {}
     qc_on = _qc_available(project, qc_client)
-    retries_allowed = int(qc_cfg.get("max_retries", 0) if max_retries is None else max_retries) if qc_on else 0
+    check_on = qc_on or fidelity_on(project)            # Claude y/o la revisión gratis del producto
+    retries_allowed = int(qc_cfg.get("max_retries", 0) if max_retries is None else max_retries) if check_on else 0
     limit = _budget_limit(project, budget)
     shots = match_shots(project, only)
     if not shots:
@@ -368,10 +451,11 @@ def generate(
         f"{len(shots)} tomas × {takes} take(s) con {project.model_key} · tope ${limit:.2f} (gastado ${state.spent:.2f})")
     if (qc_cfg.get("enabled")) and not qc_on:
         log("  ⚠ control de calidad apagado: define ANTHROPIC_API_KEY para revisar y reintentar automáticamente")
+    for shot in shots:
+        if shot.get("safe_note"):
+            log(f"  ↪ {shot['id']}: {shot['safe_note']}")
 
-    if prompts.first_frame_needed(project) and (
-            (project.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
-            or project.model.get("input") == "image"):
+    if prompts.composite_first_frame(project):
         from .cutout import CutoutError, product_cutout
 
         try:   # fail before spending: every first frame needs the real product cut out of your photo
@@ -388,6 +472,8 @@ def generate(
     description = get_description(project, state, log, ref_paths=ref_paths)
     nonce = _now() if redo else ""
     by_id = {s["id"]: s for s in shots}
+    if preview:
+        return _preview_frames(project, client, state, shots, takes, description, ref_urls, log, redo, limit)
 
     def submit(shot: dict, n: int, fix_hint: str = "") -> tuple[str, int, str] | None:
         sid = shot["id"]
@@ -407,9 +493,11 @@ def generate(
         if vids and not project.model.get("video_refs_field"):
             log(f"  ⚠ {project.model_key} no acepta referencias de video; se ignoran en {sid}")
             vids = []
+        end_url = (state.take(sid, n) or {}).get("end_keyframe_url") if keyframe_url and anchors_on(project) else None
         prompt = prompts.build_prompt(project, shot, description, len(ref_urls), has_keyframe=bool(keyframe_url),
-                                      n_videos=len(vids), video_mode="draft" if draft else "motion", fix_hint=fix_hint)
-        payload = prompts.build_payload(project, shot, prompt, ref_urls, keyframe_url, vids)
+                                      n_videos=len(vids), video_mode="draft" if draft else "motion", fix_hint=fix_hint,
+                                      has_end_frame=bool(end_url))
+        payload = prompts.build_payload(project, shot, prompt, ref_urls, keyframe_url, vids, end_keyframe_url=end_url)
         try:
             prompts.validate_payload(project.model_key, project.model, payload)
             sub = client.submit(project.model["path"], payload, _idem_key(project, project.tier, sid, n, payload, nonce))
@@ -448,8 +536,8 @@ def generate(
                 t = state.take(shot["id"], n) or {}
                 fresh = is_current(project, t)          # made for the brief in effect (else: redo it)
                 if not redo and fresh and t.get("status") == "completed" and t.get("file"):
-                    if qc_on and not t.get("qc") and (project.dir / t["file"]).exists():  # interrupted before QC
-                        run_qc(project, state, shot["id"], n, shot, description, ref_paths, qc_client, log)
+                    if check_on and not t.get("qc") and (project.dir / t["file"]).exists():  # interrupted before QC
+                        review(project, state, shot["id"], n, shot, description, ref_paths, qc_client, qc_on, log)
                     continue
                 if not redo and fresh and t.get("request_id") and t.get("status") not in ("completed", *BAD):
                     log(f"  ↻ retomando {shot['id']} take {n}")
@@ -493,8 +581,8 @@ def generate(
                         continue
                     state.set_take(sid, n, url=urls[0], file=str(dest.relative_to(project.dir)))
                     log(f"  ✓ {sid} take {n} listo")
-                    if qc_on:
-                        run_qc(project, state, sid, n, by_id[sid], description, ref_paths, qc_client, log)
+                    if check_on:
+                        review(project, state, sid, n, by_id[sid], description, ref_paths, qc_client, qc_on, log)
                 elif st in BAD:
                     err = str(GenerationFailed(rid, st, data))
                     state.set_take(sid, n, error=err)
@@ -514,7 +602,7 @@ def generate(
             for shot in shots:
                 sid = shot["id"]
                 ss = state.shot(sid)
-                if _shot_ok(ss, qc_on) or retries_used.get(sid, 0) >= retries_allowed:
+                if _shot_ok(ss, check_on) or retries_used.get(sid, 0) >= retries_allowed:
                     continue
                 failing = [t for t in ss["takes"] if t.get("qc")]
                 worst_fix = ""
@@ -546,7 +634,7 @@ def generate(
         bt = best_take(ss)
         if bt:
             ss["selected"] = bt["take"]
-        if not _shot_ok(ss, qc_on):
+        if not _shot_ok(ss, check_on):
             problems.append(shot["id"])
     state.save()
 

@@ -14,7 +14,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import prompts
+from . import looks, prompts
 from . import video_scripts as vs
 from .service_work import ServiceError, describe_file
 
@@ -56,7 +56,8 @@ def build_prompt(project, opts) -> str:
              "Use the reference photos as the exact product: same shape, colors, label and proportions.",
              f"What the business wants: {ask}." if ask else "",
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
-             "Photorealistic, premium, each concept with a different idea, setting and composition."]
+             f"{looks.adjective(project)}, premium, each concept with a different idea, setting and composition."
+             + ("" if looks.is_real(project) else f" {looks.text(project, 'photo')}")]
     words = [str(copy.get(k) or "").strip() for k in ("title", "cta") if copy.get(k)]
     if opts.con_texto and words:
         parts.append("The only words allowed in the image are, written exactly: " +

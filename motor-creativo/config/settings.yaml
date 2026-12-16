@@ -60,6 +60,7 @@ models:
       audio: generate_audio
     defaults:
       bitrate_mode: high
+    last_frame_field: end_image_url      # ancla doble: el último cuadro también es tu producto real (end_frame)
     allowed_fields: [prompt, duration, image_url, end_image_url, resolution, bitrate_mode, generate_audio]
     # higgsfield.ai/higgsfield-api (9-dic-2026) publica una sola tarifa de Seedance 2.5 para texto, imagen o
     # referencias ($0.1177/s); 720p/1080p con la misma proporción que seedance-2.5-ref.
@@ -71,6 +72,7 @@ models:
     path: kling-video/o3/image-reference
     refs_field: image_urls
     first_frame_field: first_frame_url
+    last_frame_field: last_frame_url     # nivel realista_kling: primer y último cuadro reales + tus fotos
     max_refs: 7
     min_duration: 3
     max_duration: 15
@@ -480,12 +482,61 @@ tiers:
   economico: {model: hailuo-2.3-i2v, resolution: 720p, audio: false, takes: 1}
   # realista: el primer cuadro es tu producto real pegado en la escena que pidió el cliente, y Seedance 2.5 le da
   # movimiento. Mismo precio por segundo que final, más una escena vacía por toma (~$0.04).
-  realista: {model: seedance-2.5-i2v, resolution: 720p, audio: true, takes: 1}
+  # anchors: el último cuadro también es tu producto real (ver end_frame) · safe_motion: tomas de máximo 6 s y sin
+  # giros que muestren lados del producto de los que no hay foto (ver safe_motion).
+  realista: {model: seedance-2.5-i2v, resolution: 720p, audio: true, takes: 1, anchors: true, safe_motion: true, fidelity: true}
+  # realista_hd: lo mismo en 1080p para la entrega final (≈2.3× el precio por segundo de 720p).
+  realista_hd: {model: seedance-2.5-i2v, resolution: 1080p, audio: true, takes: 1, anchors: true, safe_motion: true, fidelity: true}
+  # realista_kling: respaldo para tomas con manos o personas. Kling O3 recibe a la vez el primer cuadro, el último
+  # cuadro y tus fotos del producto (first_frame: true = arranca del cuadro con tu producto real).
+  realista_kling: {model: kling-o3-ref, audio: true, takes: 1, first_frame: true, anchors: true, safe_motion: true, fidelity: true}
   # cine: Cinema Studio 4.0 con referencias de tu producto y los controles de cámara, lente, luz y paleta que elijas.
   cine: {model: cinema-studio-4, resolution: 720p, audio: true, takes: 1}
 default_tier: final
 # Orden de calidad (mejor primero): 'montar' y 'elegir' sin --calidad usan la mejor toma disponible en este orden.
-tier_priority: [hd, cine, realista, final, economico, borrador]
+tier_priority: [realista_hd, hd, cine, realista, realista_kling, final, economico, borrador]
+
+# ─────────────────────────── ANCLA DOBLE, MOVIMIENTO SEGURO Y REVISIÓN DE FIDELIDAD ───────────────────────────
+# Niveles con anchors: true (realista, realista_hd, realista_kling). El último cuadro de cada toma es el primero (tu
+# producto real, pixeles exactos) con la cámara un poco más cerca: el modelo tiene que llegar a él, así el producto no
+# se deforma a medio video. No cuesta: se recorta del primer cuadro (vidios/anchors.py).
+end_frame:
+  zoom: 1.12                 # 1.12 = la cámara termina 12 % más cerca del producto
+  by_camera:                 # palabras de la cámara de la toma → otro movimiento (gana el primero que coincida)
+    - {match: [pull back, pulls back, pull-back, dolly out, dolly-out, zoom out, pulls away], move: none}  # se aleja: sin último cuadro
+    - {match: [truck left, pan left, slides left], move: {zoom: 1.08, shift: [-0.06, 0]}}
+    - {match: [truck right, pan right, slides right, slides slowly sideways, sideways], move: {zoom: 1.08, shift: [0.06, 0]}}
+    - {match: [crane up, tilt up, rises, rising], move: {zoom: 1.08, shift: [0, -0.06]}}
+    - {match: [crane down, tilt down, descends], move: {zoom: 1.08, shift: [0, 0.06]}}
+    - {match: [static, does not move, locked-off, locked off, tripod], move: {zoom: 1.03}}
+
+# Niveles con safe_motion: true. La IA solo ve tu producto desde los ángulos de tus fotos: si la toma lo gira, inventa el
+# otro lado. Una toma con estas palabras cambia a un acercamiento lento, salvo que el modelo reciba tus fotos
+# (Kling O3) y haya al menos min_photos_to_orbit fotos.
+safe_motion:
+  max_seconds: 6
+  min_photos_to_orbit: 2
+  unsafe: [orbit, 360, turntable, circles, circling, arc around, rotates around, revolves]   # en la cámara de la toma
+  unsafe_action: [camera circles, camera orbits, camera rotates, turntable, rotates on its, spins on its, turns around]
+  fallback_camera: "slow, smooth dolly push-in toward the {noun}, steady gimbal, the {noun} keeps the same side facing the camera"
+  fallback_action: "the {noun} stays perfectly still while soft highlights and reflections glide slowly across its surfaces"
+  constraint: >-
+    The {noun} keeps the same side facing the camera for the whole shot; never show sides of it that are not visible
+    in the opening frame. Only the camera and the light move; the {noun} itself never bends, melts or changes.
+
+# Niveles con fidelity: true. Revisión gratis (sin Claude) de cada toma con primer cuadro fiel: compara la zona del
+# producto al inicio, a la mitad y al final del video con tu producto real. Si cambió, la toma cuenta como reprobada y
+# se repite (qc.max_retries). Umbrales = parecido 0-1 (correlación de la imagen en grises): ajustarlos con los
+# primeros videos reales.
+fidelity_check:
+  enabled: true
+  min_start: 0.75
+  min_middle: 0.5
+  min_end: 0.65
+  slack: 0.15                # busca el producto hasta 15 % corrido (la cámara del modelo no sigue un camino recto)
+  fix_hint: >-
+    Keep the {noun} rigid and identical to the opening frame: same shape, proportions, label, logo and printed text in
+    every frame; move only the camera and the light.
 
 # Al generar final/hd de una toma que ya tiene un borrador aprobado, usar ese borrador como referencia de
 # movimiento (video_urls) para que el resultado se parezca a lo que aprobaste. Requiere modelo con video_refs_field.
@@ -895,6 +946,120 @@ anti_ai_look: >-
   No plastic or waxy surfaces, no over-smoothed or airbrushed textures, no oversaturated HDR glow, no
   impossible or mismatched reflections, no floating objects, no warped background lines, props at true scale.
 
+# Estilo visual de cada pieza (vidios/looks.py). El negocio lo elige con `estilo_visual` en el pedido o lo dice en el
+# brief («video animado», «tipo caricatura», «que no sea realista»); sin nada, realista. El mismo estilo manda en todas
+# las tomas, primeros cuadros, escenas, fotos, dirección de arte y revisión de una corrida (nada de mezclar).
+# realista usa los textos de arriba (realism, realism_photo, realism_scene, anti_ai_look); los demás los reemplazan:
+#   adjective: abre los prompts cortos · video / photo / scene: el bloque de estilo · avoid: lo que delata un mal render
+#   constraints: cómo se respeta el producto dibujado · qc_video / qc_image: qué califica la revisión en vez de realismo
+# real: false = no se pega la foto real del producto (las calidades realista* no aplican; el primer cuadro lo dibuja la IA).
+looks:
+  realista:
+    nombre: "Realista (como filmado)"
+    real: true
+  animacion_3d:
+    nombre: "Animación 3D"
+    real: false
+    adjective: "Stylized 3D animated"
+    video: >-
+      High-end stylized 3D animated commercial, feature-film animation quality: clean stylized shapes, soft global
+      illumination, subsurface scattering, gentle rim light, smooth expressive animation with squash-and-stretch
+      only on people and props, cinematic virtual camera. Every shot in the same 3D animated style.
+    photo: >-
+      High-end stylized 3D render in the style of a modern animated feature film: clean stylized shapes, soft global
+      illumination, gentle rim light, rich but harmonious colors.
+    scene: >-
+      Stylized 3D animated set in the style of a modern animated feature film, soft global illumination, clean
+      shapes and believable perspective.
+    avoid: >-
+      Never mix live-action footage or real photographs with the animation; no uncanny realistic human skin, no
+      cheap low-poly look, no flickering textures, no warped geometry.
+    constraints: >-
+      The {noun} is drawn in the same 3D animated style but stays clearly recognizable as the reference product:
+      same silhouette, proportions, colors, label layout and logo position in every frame. No duplicated objects,
+      no added logos, no new text, no watermarks, no people unless described.
+    qc_video: "consistent stylized 3D animation in every frame (no live-action or photo elements mixed in), smooth motion, clean render"
+    qc_image: "a clean stylized 3D render in one consistent animated style, no photo elements pasted in"
+  caricatura:
+    nombre: "Caricatura 2D"
+    real: false
+    adjective: "Hand-drawn 2D cartoon"
+    video: >-
+      2D cartoon animation: bold clean outlines, flat cel shading with simple shadows, bright friendly colors,
+      expressive cartoon motion with smooth in-betweens, painted backgrounds. Every shot in the same 2D cartoon style.
+    photo: >-
+      2D cartoon illustration: bold clean outlines, flat cel shading, bright friendly colors, simple painted background.
+    scene: >-
+      2D cartoon background painting with clean outlines, flat colors and simple, readable perspective.
+    avoid: >-
+      Never mix photographs or 3D renders with the cartoon; no messy sketch lines, no off-model drawings between
+      frames, no flickering outlines.
+    constraints: >-
+      The {noun} is drawn as a 2D cartoon but stays clearly recognizable as the reference product: same silhouette,
+      proportions, colors, label layout and logo position in every frame. No duplicated objects, no added logos, no new
+      text, no watermarks, no people unless described.
+    qc_video: "one consistent 2D cartoon style in every frame (clean outlines, flat colors, no photo or 3D elements), smooth animation"
+    qc_image: "one consistent 2D cartoon style (clean outlines, flat colors), no photo elements pasted in"
+  ilustracion:
+    nombre: "Ilustración"
+    real: false
+    adjective: "Illustrated"
+    video: >-
+      Animated illustration: painterly editorial illustration style with visible brush and paper texture, limited
+      harmonious palette, gentle parallax camera moves and subtle animated details. Every shot in the same illustrated style.
+    photo: >-
+      Editorial illustration with visible brush and paper texture, limited harmonious palette and elegant composition.
+    scene: >-
+      Painterly illustrated background with brush and paper texture, limited palette and clear perspective.
+    avoid: >-
+      Never mix photographs or 3D renders with the illustration; no muddy colors, no style changes between frames.
+    constraints: >-
+      The {noun} is illustrated in the same style but stays clearly recognizable as the reference product: same
+      silhouette, proportions, colors, label layout and logo position. No duplicated objects, no added logos, no new
+      text, no watermarks, no people unless described.
+    qc_video: "one consistent illustrated style in every frame (same brushwork and palette), no photo elements mixed in"
+    qc_image: "one consistent illustrated style (brushwork, palette), no photo elements pasted in"
+  plastilina:
+    nombre: "Plastilina (stop motion)"
+    real: false
+    adjective: "Claymation stop-motion"
+    video: >-
+      Claymation stop-motion animation: handmade plasticine characters and sets with visible fingerprints and soft
+      clay texture, miniature practical lighting, slightly stepped stop-motion movement at 12 frames per second.
+      Every shot in the same clay stop-motion style.
+    photo: >-
+      Claymation still: handmade plasticine miniature set with visible clay texture and fingerprints, soft miniature
+      practical lighting, shallow depth of field like a tabletop photo.
+    scene: >-
+      Handmade plasticine miniature set with clay texture, soft practical lighting and tabletop scale.
+    avoid: >-
+      Never mix live-action people or photographs with the clay; no glossy CGI plastic, no smooth computer motion.
+    constraints: >-
+      The {noun} is modeled in clay but stays clearly recognizable as the reference product: same silhouette,
+      proportions, colors, label layout and logo position. No duplicated objects, no added logos, no new text, no
+      watermarks, no people unless described.
+    qc_video: "one consistent clay stop-motion look in every frame (handmade texture, miniature light), no live-action mixed in"
+    qc_image: "one consistent claymation look (handmade texture, miniature set), no photo elements pasted in"
+  anime:
+    nombre: "Anime"
+    real: false
+    adjective: "Anime-style"
+    video: >-
+      Japanese anime-style animation: clean line art, cel shading with crisp shadows, luminous painted skies and
+      backgrounds, dynamic but readable camera moves. Every shot in the same anime style.
+    photo: >-
+      Anime-style illustration: clean line art, cel shading, luminous painted background.
+    scene: >-
+      Anime-style painted background with luminous light, clean perspective and rich detail.
+    avoid: >-
+      Never mix photographs or 3D renders with the anime look; no off-model drawings between frames, no flicker.
+    constraints: >-
+      The {noun} is drawn in anime style but stays clearly recognizable as the reference product: same silhouette,
+      proportions, colors, label layout and logo position. No duplicated objects, no added logos, no new text, no
+      watermarks, no people unless described.
+    qc_video: "one consistent anime style in every frame (line art, cel shading), no photo or 3D elements mixed in"
+    qc_image: "one consistent anime style (line art, cel shading), no photo elements pasted in"
+
 # Dirección creativa: lo que pide el cliente (brief, en sus palabras) se vuelve dirección de arte para todos los
 # prompts (lugar, luz, ambiente, utilería, paleta y qué evitar). Necesita ANTHROPIC_API_KEY; sin ella el pedido
 # llega a los prompts tal cual. Se guarda en output/direccion.json y cambiar el pedido rehace solo lo afectado.
@@ -993,7 +1158,7 @@ service:
   max_logo_bytes: 5000000        # logo de la marca (PNG/JPG/WEBP/SVG)
   max_photos: 12                 # fotos por producto
   max_variants: 3                # comerciales distintos por producto (variants del PUT)
-  allowed_tiers: [borrador, economico, final, realista, cine]   # calidades que acepta el trabajo "comercial"
+  allowed_tiers: [borrador, economico, final, realista, realista_hd, realista_kling, cine]   # calidades que acepta el trabajo "comercial"
   max_budget_usd: 200            # tope absoluto de budget_usd por trabajo
   max_reference_bytes: 15000000  # imagen de referencia para clonar un estilo (JPG/PNG/WEBP)
   max_references: 20             # referencias guardadas por producto (se borran las más viejas)

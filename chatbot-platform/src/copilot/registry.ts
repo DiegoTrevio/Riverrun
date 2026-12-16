@@ -130,6 +130,12 @@ export interface ToolDef<A = any> {
    * (permiso de un uso, `identity/copilot-grant.ts`). Sin esto, una propuesta `code` no abre ninguna ruta delicada.
    */
   grants?: string[];
+  /**
+   * También abre esas rutas al aprobar una propuesta `confirm` (no solo `code`). Para herramientas que bajan a `confirm`
+   * cuando la cuenta no usa verificación en dos pasos (pedir_contenido): la persona aprueba la tarjeta viendo el costo,
+   * igual que en el panel, y el permiso sigue siendo de un uso y solo para esa propuesta.
+   */
+  grantOnConfirm?: boolean;
   /** Cuántas peticiones a esas rutas hace al ejecutarse (por omisión, 1). */
   grantUses?: number;
 }

@@ -96,14 +96,19 @@ def video_duration(path: Path) -> float:
 
 def extract_frames(video: Path, out_dir: Path, count: int = 4, max_side: int = 768) -> list[Path]:
     """Evenly spaced frames (skipping the very first/last instants) for visual review."""
+    return frames_at(video, out_dir, [(i + 0.5) / count for i in range(count)], max_side)
+
+
+def frames_at(video: Path, out_dir: Path, fractions: list[float], max_side: int = 768, tag: str = "f") -> list[Path]:
+    """One frame at each fraction (0-1) of the video's duration."""
     dur = video_duration(video)
     if dur <= 0.2:
         raise MediaError(f"Video vacío: {video.name}")
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = []
-    for i in range(count):
-        t = dur * (i + 0.5) / count
-        dest = out_dir / f"{video.stem}_f{i}.jpg"
+    for i, frac in enumerate(fractions):
+        t = min(max(dur * float(frac), 0.0), max(dur - 0.05, 0.0))
+        dest = out_dir / f"{video.stem}_{tag}{i}.jpg"
         try:
             subprocess.run(
                 [_ffbin("ffmpeg"), "-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file", "-ss", f"{t:.3f}",

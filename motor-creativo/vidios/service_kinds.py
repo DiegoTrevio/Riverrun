@@ -101,9 +101,11 @@ class RunContext:
 
 # ============================================================================ shared helpers
 def _qc_retries(project) -> int:
+    from .pipeline import fidelity_on
+
     qc = project.settings.get("qc") or {}
     on = bool(qc.get("enabled")) and bool(os.getenv("ANTHROPIC_API_KEY"))
-    return int(qc.get("max_retries", 0)) if on else 0
+    return int(qc.get("max_retries", 0)) if on or fidelity_on(project) else 0   # la revisión gratis también repite
 
 
 def with_brief(project, opts):
@@ -112,7 +114,18 @@ def with_brief(project, opts):
     brief = getattr(opts, "brief", None)
     if brief:
         project.data["brief"] = brief
+    with_look(project, opts)
     return with_models(project, opts)
+
+
+def with_look(project, opts=None) -> str:
+    """El estilo visual de la corrida (elegido o dicho en el brief; vidios/looks.py) en project.data['look']."""
+    from . import looks
+
+    try:
+        return looks.apply(project, opts)
+    except ValueError as exc:
+        raise ServiceError("invalid", str(exc)) from exc
 
 
 MODEL_ROLES = (("modelo_foto", "image_model", "foto"), ("modelo_escena", "scene_model", "escena"))
@@ -349,14 +362,23 @@ def _comercial_projects(ws: Workspace, project, calidad: str, cine=None) -> list
         raise ServiceError("invalid", f"calidad: usa {', '.join(allowed)}")
     acc = project.data["motor"]["account_id"]
     names = cfg.variant_names(project.data) or [None]
+    from . import looks
+
     brief = project.data.get("brief")
+    look = project.data.get("look")
+    try:                                            # las calidades realista* pegan tu foto real: solo con estilo realista
+        looks.check_tier(project.settings, look or looks.DEFAULT, calidad)
+    except ValueError as exc:
+        raise ServiceError("invalid", str(exc)) from exc
     out = [ws.load(acc, project.dir.name, calidad, v) for v in names]
     chosen = cine.model_dump() if cine is not None else {}
     if any(chosen.values()) and not out[0].model.get("controls"):
         raise ServiceError("invalid", "Los controles de cine (cámara, lente, luz…) son solo para la calidad cine")
-    for p in out:                                   # the job's brief (if any) reaches every variant
+    for p in out:                                   # the job's brief and style reach every variant (all the same)
         if brief:
             p.data["brief"] = brief
+        if look:
+            p.data["look"] = look
         try:                                        # camera, lens, light… chosen by the business (Cinema Studio)
             controls = prompts.cine_controls(p.model, chosen)
         except cfg.ConfigError as exc:
@@ -384,18 +406,27 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
         retries = _qc_retries(p)
         kf = prompts.keyframe_cost(p) if prompts.first_frame_needed(p) else 0.0
         label = f"{p.variant} · " if p.variant else ""
+        if opts.vista_previa and not prompts.composite_first_frame(p):
+            raise ServiceError("invalid", "La vista previa de cuadros es para las calidades realista, realista_hd, "
+                                          "realista_kling y económico")
         for shot in shots:
             for n in range(1, p.takes + 1):
                 t = state.take(shot["id"], n) or {}
-                if not is_current(p, t):
+                current = is_current(p, t)
+                frame_ready = current and bool(t.get("keyframe_url"))   # ya hecho (p. ej. en la vista previa)
+                if opts.vista_previa:
+                    if not frame_ready:
+                        est.add(f"cuadros de inicio y fin {label}{shot['id']} ({p.tier})", kf)
+                    continue
+                if not current:
                     pass                                # made for another brief: it is redone (and paid)
                 elif t.get("status") == "completed" and t.get("file"):
                     continue
                 elif t.get("request_id") and t.get("status") not in ("completed", *BAD):
                     continue                            # already submitted and charged: it is re-polled, not paid
-                est.add(f"toma {label}{shot['id']} ({p.tier})", prompts.shot_cost(p, shot) + kf, retries)
-        composite_kf = (p.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
-        if prompts.first_frame_needed(p) and (composite_kf or p.model.get("input") == "image") and not est.blocked:
+                est.add(f"toma {label}{shot['id']} ({p.tier})", prompts.shot_cost(p, shot) + (0.0 if frame_ready else kf),
+                        retries)
+        if prompts.composite_first_frame(p) and not est.blocked:
             est.blocked = cutout_block(p)
 
 
@@ -481,6 +512,17 @@ def _est_traducir(ws, project, opts, est: Estimate) -> None:
     if not any(_has_background(project, d) for d in names) and not est.blocked:
         est.blocked = {"code": "invalid", "message": "Todavía no hay diseños que traducir: genéralos primero"}
     _claude_block(est, "Traducir")
+
+
+def _keep_look(project, job: dict) -> str:
+    """Editar una pieza conserva el estilo visual con que se hizo (lo guarda _run_studio_images); si no lo trae, el del
+    proyecto o realista."""
+    from . import looks
+
+    if job.get("look") in looks.catalog(project.settings):
+        project.data["look"] = job["look"]
+        return job["look"]
+    return with_look(project)
 
 
 def _edit_target(project, pieza: str) -> tuple[str | None, dict]:
@@ -653,13 +695,22 @@ def run_video_anuncio(ctx: RunContext) -> list[dict]:
 
 def run_comercial(ctx: RunContext) -> list[dict]:
     from .assemble import assemble
-    from .pipeline import generate, load_state, selected_clips
+    from .pipeline import generate, load_state, match_shots, preview_files, selected_clips
 
     base = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     outs = []
     for p in _comercial_projects(ctx.ws, base, ctx.opts.calidad, ctx.opts.cine):
         ctx.check_cancel()
         client = ctx.client()
+        if ctx.opts.vista_previa:               # cuadros de inicio y fin para aprobar antes de pagar el video
+            generate(p, client, only=ctx.opts.tomas or None, budget=load_state(p).spent + ctx.budget_left(),
+                     log=ctx.log, preview=True)
+            prefix = f"{p.variant}-" if p.variant else ""
+            frames = preview_files(p, match_shots(p, ctx.opts.tomas or None))
+            if not frames:
+                raise ServiceError("motor_error", "No se pudo preparar ningún cuadro; intenta de nuevo")
+            outs.extend(describe_file(p.dir, f, "image", fmt=f"{prefix}{name}") for name, f in frames)
+            continue
         generate(p, client, only=ctx.opts.tomas or None, budget=load_state(p).spent + ctx.budget_left(), log=ctx.log)
         ctx.check_cancel()
         clips = selected_clips(p, p.tier)
@@ -690,7 +741,8 @@ def _run_studio_images(ctx: RunContext, project, jobs: list[dict], label: str) -
     from .images import generate_images, images_state, selected_image
 
     brief = str(project.data.get("brief") or "")
-    jobs = [{**j, "brief": brief} for j in jobs]      # editing one later keeps the look it was made with
+    look = project.data.get("look")
+    jobs = [{**j, "brief": brief, "look": look} for j in jobs]   # editing one later keeps the brief and style it was made with
     studio.save_jobs(project, jobs, ctx.log)
     if _image_todo(project, jobs):
         client = ctx.client()
@@ -716,6 +768,7 @@ def run_variaciones(ctx: RunContext) -> list[dict]:
 
 def run_clonar(ctx: RunContext) -> list[dict]:
     project = with_models(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
+    with_look(project, ctx.opts)                     # copia el estilo de la referencia, pero en el estilo visual pedido
     _, jobs, _ = _clone_setup(ctx.ws, project, ctx.opts, ctx.job["job_id"], log=ctx.log)
     return _run_studio_images(ctx, project, jobs, "imágenes con ese estilo")
 
@@ -742,6 +795,7 @@ def run_editar(ctx: RunContext) -> list[dict]:
 
     project = ctx.ws.load(ctx.account_id, ctx.product_id)
     design, job = _edit_target(project, ctx.opts.pieza)
+    _keep_look(project, job)
     current = {**resolve_copy(project, images_state(project)), **(design_overrides(project, design).get("copy") or {})} \
         if design else {}
     plan = _studio(studio.plan_edit, project, bool(design), current, ctx.opts.instruccion)

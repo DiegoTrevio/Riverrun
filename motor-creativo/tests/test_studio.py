@@ -211,6 +211,28 @@ def test_edit_a_variation_keeps_its_own_look(env, claude):  # noqa: F811
     assert edited["outputs"][0]["format"] == piece
 
 
+def test_clone_in_a_chosen_style_and_edit_keeps_that_style(env, claude):  # noqa: F811
+    env.product(n_photos=1)
+    env.approve_cutout()
+    name = env.post(f"{env.purl}/referencias", files={"file": ("me-gusta.png", _png_bytes(env), "image/png")}).json()["name"]
+    opts = {"referencia": name, "cantidad": 1, "formato": "1:1", "estilo_visual": "caricatura"}
+    claude({"estilo": "A white marble countertop by a sunny window, eucalyptus sprigs.", "resumen_es": "Mármol blanco"})
+    real = env.estimate("clonar", {**opts, "estilo_visual": "realista"})
+    job = env.run("clonar", opts, budget=1)
+    assert job["status"] == "done", job
+    prompt = env.fake.submits[-1][1]["prompt"]
+    assert "marble countertop" in prompt and "2D cartoon" in prompt                # la referencia, en el estilo pedido
+    assert "EMPTY scene" not in prompt              # se dibuja el producto en el estilo, no se pega la foto real
+    assert real["free"] is False                                                  # otro estilo = otra imagen
+
+    piece = job["outputs"][0]["format"]
+    claude({"texto": {"title": "x"}, "color_titulo": "", "escena": "add a few lemons"})
+    edited = env.run("editar", {"pieza": piece, "instruccion": "agrega limones"}, budget=1)
+    assert edited["status"] == "done", edited
+    last = env.fake.submits[-1][1]["prompt"]
+    assert "lemons" in last and "2D cartoon" in last                              # la edición no la vuelve foto
+
+
 # ----------------------------------------------------------------------------- never invent (review)
 def test_guards_keep_figures_as_written_and_block_invented_offers(env, claude):  # noqa: F811
     assert studio.numbers_in("1.5 kg") != studio.numbers_in("15 kg")

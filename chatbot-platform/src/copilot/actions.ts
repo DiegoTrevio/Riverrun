@@ -82,7 +82,7 @@ export async function confirmAction(deps: RunnerDeps, o: {
     throw new HttpError(409, 'Los datos de la propuesta ya no son válidos; pídela de nuevo');
   }
   // Permiso de un uso para las rutas delicadas que esta herramienta declara; se revoca al terminar, pase lo que pase.
-  const grant = withCode && def.grants?.length && o.sessionId
+  const grant = (withCode || (action.risk === 'confirm' && def.grantOnConfirm)) && def.grants?.length && o.sessionId
     ? mintCopilotGrant({ userId: user.id, sessionId: o.sessionId, actionId: action.id, routes: def.grants, uses: def.grantUses })
     : undefined;
   if (withCode) {

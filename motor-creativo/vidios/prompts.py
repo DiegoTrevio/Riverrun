@@ -103,11 +103,16 @@ def constraints_for(project: Project, extra: str = "") -> str:
     """Global constraints + profile constraints + what the brief says to avoid + the anti-'AI look' list."""
     from .brief import direction_of
 
+    from . import looks
+
     settings = project.settings
     extra_c = _clean(project.vehicle.get("extra_constraints"))
     extra_c = extra_c[:1].upper() + extra_c[1:]
     avoid = _clean(direction_of(project).get("avoid"))
-    parts = [settings.get("constraints") or "", extra_c, _clean(settings.get("anti_ai_look")),
+    # Estilo dibujado: el producto se reconoce pero va dibujado (no «mismos materiales»); lo que delata un mal render
+    # de ese estilo reemplaza a la lista anti-«look de IA» de la foto real.
+    base = looks.text(project, "constraints", settings.get("constraints") or "")
+    parts = [base, extra_c, looks.text(project, "avoid", _clean(settings.get("anti_ai_look"))),
              f"Avoid: {avoid.rstrip('.')}." if avoid else "", extra]
     return fill(_clean(" ".join(p for p in parts if p)), project)
 
@@ -138,6 +143,16 @@ def physics_for(project: Project, shot: dict | None = None, still: bool = False)
         moving = pick_for_type(moving, project.subject_type, project.category, project)
     return f"{base} {motion}".strip() if moving else base
 
+def _style_section(project: Project) -> tuple[str, str, int]:
+    """Realismo (estilo realista) o el estilo elegido. El estilo dibujado nunca se recorta: es lo que hace que todas
+    las tomas se vean iguales."""
+    from . import looks
+
+    if looks.is_real(project):
+        return ("Realism", _clean(project.settings.get("realism")), 5)
+    return ("Style", looks.text(project, "video"), 9)
+
+
 def build_prompt(
     project: Project,
     shot: dict,
@@ -147,6 +162,7 @@ def build_prompt(
     n_videos: int = 0,
     video_mode: str = "motion",   # "motion" = copy camera move of a reference clip; "draft" = re-render approved draft
     fix_hint: str = "",
+    has_end_frame: bool = False,  # ancla doble: el último cuadro también es el producto real (vidios/anchors.py)
 ) -> str:
     style = project.style
     settings = project.settings
@@ -167,6 +183,9 @@ def build_prompt(
     else:
         tags = reference_tags(project, n_refs)
         refs = f"Use {', '.join(tags)} as the exact visual reference for the {noun}; match it precisely."
+    if has_end_frame:
+        refs += (f" The provided last frame is exactly where this shot ends: the camera arrives at it smoothly and the "
+                 f"{noun} looks identical at the start, during and at the end of the shot.")
     if n_videos:
         vt = ", ".join(video_tags(project, n_videos))
         if video_mode == "draft":
@@ -191,7 +210,7 @@ def build_prompt(
         ("Art direction", art_direction(project), 8),
         ("Look", look_of(style), 4),
         ("Physics", physics_for(project, shot), 6),
-        ("Realism", _clean(settings.get("realism")), 5),
+        _style_section(project),
     ]
     if project.fmt.get("audio") and project.vehicle.get("sound"):
         sections.append(("Sound", _clean(project.vehicle.get("sound")), 2))
@@ -200,6 +219,12 @@ def build_prompt(
         sections.append(("Notes", extra, 8))
     if fix_hint:
         sections.append(("Important fix", _clean(fix_hint), 9))
+    safe = settings.get("safe_motion") or {}
+    if project.tier_cfg.get("safe_motion") and safe.get("constraint"):
+        from .anchors import can_orbit
+
+        if not can_orbit(project, safe):
+            sections.append(("Product", _clean(fill(str(safe["constraint"]), project)), 9))
     sections.append(("Constraints", constraints_for(project), 8))
 
     limit = int(project.model.get("prompt_max_chars", 4000))
@@ -228,6 +253,7 @@ def build_payload(
     ref_urls: list[str],
     keyframe_url: str | None = None,
     video_urls: list[str] | None = None,
+    end_keyframe_url: str | None = None,
 ) -> dict:
     m = project.model
     fields = m.get("fields") or {}
@@ -242,6 +268,8 @@ def build_payload(
         payload[m["video_refs_field"]] = list(video_urls)[: int(m.get("max_video_refs", len(video_urls)))]
     if keyframe_url and m.get("first_frame_field"):
         payload[m["first_frame_field"]] = keyframe_url
+    if end_keyframe_url and m.get("last_frame_field"):
+        payload[m["last_frame_field"]] = end_keyframe_url
 
     duration = shot_duration(m, shot)
     if fields.get("duration"):
@@ -263,11 +291,14 @@ def build_payload(
 
 def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs: int) -> str:
     """Still-image prompt for the optional keyframe step: the first frame of the shot."""
+    from . import looks
+
     style = project.style
     tags = reference_tags(project, n_refs)
     art = art_direction(project)
+    real = looks.is_real(project)
     lines = [
-        f"Photorealistic film still. Use {', '.join(tags)} as the exact reference for the {noun_of(project)}; "
+        f"{looks.adjective(project)} film still. Use {', '.join(tags)} as the exact reference for the {noun_of(project)}; "
         "keep its shape, colors, materials and every detail identical.",
         subject_line(project, description),
         f"Moment: the first frame of this shot, {pick(project, shot.get('action'))}.",
@@ -276,7 +307,8 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
         f"Lighting: {style_value(project, 'light')}.",
         f"Art direction: {art}." if art else "",
         f"Look: {look_of(style)}.",
-        "Real photograph, no CGI, no text, no logos added, no watermark.",
+        ("Real photograph, no CGI, no text, no logos added, no watermark." if real
+         else f"{looks.text(project, 'photo')} No text, no logos added, no watermark."),
     ]
     return " ".join(x for x in lines if x)
 
@@ -292,12 +324,28 @@ def shot_duration(model: dict, shot: dict) -> int:
 
 def first_frame_needed(project: Project) -> bool:
     """Image-to-video models always start from a keyframe; reference models only if keyframes are enabled."""
-    return project.model.get("input") == "image" or bool((project.settings.get("keyframes") or {}).get("enabled"))
+    return (project.model.get("input") == "image" or bool(project.tier_cfg.get("first_frame"))
+            or bool((project.settings.get("keyframes") or {}).get("enabled")))
+
+
+def composite_first_frame(project: Project) -> bool:
+    """El primer cuadro es tu producto real pegado en una escena (no lo dibuja la IA).
+
+    Con un estilo dibujado (animación, caricatura…) nunca: una foto pegada en una caricatura rompe el estilo, así que el
+    primer cuadro lo dibuja la IA en ese estilo con tus fotos como referencia (keyframes.model_path)."""
+    from . import looks
+
+    if not first_frame_needed(project) or not looks.is_real(project):
+        return False
+    return ((project.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
+            or project.model.get("input") == "image" or bool(project.tier_cfg.get("first_frame")))
 
 
 def keyframe_cost(project: Project) -> float:
     kf = project.settings.get("keyframes") or {}
-    if kf.get("mode", "composite") == "composite":
+    from . import looks
+
+    if composite_first_frame(project) or (kf.get("mode", "composite") == "composite" and looks.is_real(project)):
         return float(scene_model(project)[1].get("price_per_image_usd", 0))
     return float(kf.get("price_per_image_usd", 0))
 
@@ -355,8 +403,10 @@ def build_image_prompt(
     syntax = (model_cfg or {}).get("reference_syntax") or p.settings.get("reference_syntax", "@Image{n}")
     tags = ", ".join(syntax.format(n=i) for i in range(1, n_refs + 1))
     scene = pick(p, shot.get("scene"))
-    realism = _clean(p.settings.get("realism_photo")) or (
-        "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render.")
+    from . import looks
+
+    realism = looks.text(p, "photo", _clean(p.settings.get("realism_photo")) or (
+        "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render."))
     parts: list[tuple[str, str, int]] = [
         ("", realism, 9),
         ("", f"Use {tags} as the exact visual reference for the {noun}; reproduce it faithfully." if n_refs else "", 9),
@@ -571,10 +621,14 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
     default_empty = ("an empty pedestal or surface prepared for a product shot, nothing standing on it"
                      if p.category == "product" else "an empty stretch of ground where a vehicle will be placed")
     empty = pick(p, job.get("empty_scene")) or default_empty
+    from . import looks
+
+    real = looks.is_real(p)
     parts = [
-        "Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
-        "a real camera, not CGI.",
-        _clean(p.settings.get("realism_scene")),
+        ("Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
+         "a real camera, not CGI." if real else
+         f"{looks.adjective(p)} image of an EMPTY scene prepared for a product shot."),
+        looks.text(p, "scene", _clean(p.settings.get("realism_scene"))),
         f"Scene: {empty}.",
         f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
         f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
@@ -596,8 +650,9 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
         f"Edit request: {_clean(job.get('edit'))}." if job.get("edit") else "",
         f"Important fix: {_clean(fix_hint)}." if fix_hint else "",
         f"Constraints: no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, "
-        "no logos, no watermarks; a believable real location with natural perspective.",
-        _clean(p.settings.get("anti_ai_look")),
+        "no logos, no watermarks; " + ("a believable real location with natural perspective." if real
+                                       else "a believable place drawn in that same style, with clear perspective."),
+        looks.text(p, "avoid", _clean(p.settings.get("anti_ai_look"))),
         (f"Avoid: {_clean(direction_of(p).get('avoid')).rstrip('.')}." if direction_of(p).get("avoid") else ""),
     ]
     prompt = " ".join(x for x in parts if x)
