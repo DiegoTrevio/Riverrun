@@ -10,7 +10,8 @@
  *   con los cobros vencidos y las oportunidades detenidas.
  * - Auditor (cada hora): mide cada venta contra la decisión del revisor de campañas que estaba vigente para su anuncio;
  *   avisa en el momento si el revisor pausó (o no pudo pausar) una campaña por gastar de más; una vez al día manda
- *   `resultados_anuncios` a Campaña, Probador, Estratega y Entrenador; y avisa de decisiones que esperan a una persona.
+ *   `resultados_anuncios` a Campaña, Probador, Estratega y Entrenador; avisa de decisiones que esperan a una persona; y
+ *   anota y mide las decisiones del equipo (src/team/measure.ts).
  *
  * Solo le mandan tareas a agentes encendidos (una tarea a uno apagado caducaría y le llegaría al dueño como falla).
  * Todo es de la cuenta: cada consulta va por `account_id`.
@@ -18,6 +19,7 @@
 import { query, queryOne } from '../db.js';
 import { CATALOG, type Role } from './catalog.js';
 import { tellOwner } from './digest.js';
+import { measurePass } from './measure.js';
 import { recordSales, staleLeads, SALES_LOOKBACK_DAYS, type SaleRow } from './sales.js';
 import * as ts from './store.js';
 
@@ -98,7 +100,7 @@ const enabled = async (accountId: string, role: Role) => (await ts.getAgent(acco
 const isLimit = (e: unknown) => e instanceof ts.TaskError && e.code === 'limite';
 
 /** Manda el hallazgo al Jefe (si está encendido) o al dueño; el mismo hallazgo no se repite en 20 horas. */
-async function sendFinding(accountId: string, role: Role, finding: Finding, out: RuleTurn): Promise<string> {
+export async function sendFinding(accountId: string, role: Role, finding: Finding, out: RuleTurn): Promise<string> {
   const payload = { hallazgo: finding.hallazgo, evidencia: finding.evidencia.slice(0, 8), ...(finding.sugerencia ? { sugerencia: finding.sugerencia } : {}) };
   const repeated = await queryOne(
     `SELECT 1 FROM team_tasks WHERE account_id = $1 AND from_agent = $2 AND kind = 'hallazgo' AND payload = $3::jsonb AND created_at > now() - interval '20 hours'`,
@@ -279,6 +281,9 @@ async function auditorTurn(accountId: string, timezone: string, scheduled: boole
 
   const results = await sendResults(accountId, out);
   if (results) notes.push(results);
+  // Medir (etapa 2): anota las decisiones del equipo y mide las que ya cumplieron su ventana (src/team/measure.ts).
+  const pass = await measurePass(accountId);
+  if (pass.measured) notes.push(`Medí ${pass.measured} decisión${pass.measured === 1 ? '' : 'es'} del equipo.`);
   const finding = await ruleFindings(accountId, 'auditor', timezone);
   if (finding) notes.push(await sendFinding(accountId, 'auditor', finding, out));
   return notes;

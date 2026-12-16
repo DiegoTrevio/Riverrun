@@ -110,6 +110,10 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       perdedoras: list(2, 120).default([]),
       motivo: text(600),
       cifras: list(8, 200).min(1),
+      /** Los borradores de la ganadora y de las perdedoras: con ellos el Auditor mide si la ganadora siguió ganando. */
+      borrador_ganadora: Id.optional(),
+      borradores_perdedores: z.array(Id).max(2).default([]),
+      metrica: z.enum(['costo_por_chat', 'costo_por_venta']).default('costo_por_chat'),
     }).strict(),
     result: z.object({ resumen: text(1000) }),
   },
@@ -174,6 +178,12 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       promedio: z.number().min(0).max(100),
       reprobadas: z.number().int().min(0).max(500),
       errores: list(8, 300).default([]),
+      /** Cada conversación calificada (solo su id y su nota): con esto se mide si la nota coincidió con cómo terminó el chat. */
+      calificadas: z.array(z.object({
+        conversacion_id: Id,
+        calificacion: z.number().min(0).max(100),
+        reprobada: z.boolean().default(false),
+      }).strict()).max(50).default([]),
     }).strict(),
     result: z.object({ resumen: text(1000) }),
   },
@@ -217,7 +227,14 @@ export async function checkPayload(accountId: string, kind: TaskKind, payload: R
     const sale = await queryOne(`SELECT 1 FROM team_sales WHERE id = $1 AND account_id = $2`, [payload.venta_id, accountId]);
     if (!sale) return 'Esa venta no está registrada en este negocio.';
   }
-  const drafts = kind === 'venta' ? [payload.borrador_id] : kind === 'resultados_anuncios' ? (payload.decisiones as { borrador_id: string }[]).map((d) => d.borrador_id) : [];
+  if (kind === 'calificacion_chats' && Array.isArray(payload.calificadas) && payload.calificadas.length) {
+    const convs = [...new Set((payload.calificadas as { conversacion_id: string }[]).map((c) => c.conversacion_id))];
+    const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM conversations WHERE id = ANY($1::uuid[]) AND account_id = $2`, [convs, accountId]))?.n ?? 0;
+    if (n !== convs.length) return 'Alguna de esas conversaciones no existe en este negocio.';
+  }
+  const drafts = kind === 'venta' ? [payload.borrador_id]
+    : kind === 'resultados_anuncios' ? (payload.decisiones as { borrador_id: string }[]).map((d) => d.borrador_id)
+      : kind === 'ganadora' ? [payload.borrador_ganadora, ...((payload.borradores_perdedores as string[] | undefined) ?? [])] : [];
   const ids = [...new Set(drafts.filter((d): d is string => typeof d === 'string'))];
   if (ids.length) {
     const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM ad_whatsapp_drafts WHERE id = ANY($1::uuid[]) AND account_id = $2`, [ids, accountId]))?.n ?? 0;

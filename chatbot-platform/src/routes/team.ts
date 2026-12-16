@@ -15,6 +15,8 @@ import { providerFailure } from './billing.js';
 import { AUTONOMIES, CATALOG, RETIRED_ROLES, ROLES, ScheduleSchema, autonomyRank, type Role } from '../team/catalog.js';
 import { CONTRACTS, TASK_KINDS, URGENT } from '../team/contracts.js';
 import { digestActive, pendingApprovals, queuedItems } from '../team/digest.js';
+import { EVAL_CASES, evalSummary, hasEvals, requestEval } from '../team/evals.js';
+import { MIN_MEASURED, SCORE_DAYS, agentScores, listDecisions } from '../team/measure.js';
 import type { TeamDeps } from '../team/runner.js';
 import { runNow } from '../team/scheduler.js';
 import * as ts from '../team/store.js';
@@ -22,7 +24,8 @@ import { parse } from './util.js';
 
 /**
  * Equipo de agentes (src/team/): ver a los 13 agentes, encenderlos, cambiar su horario, autonomía y tope del mes,
- * correrlos a mano, mandarles tareas, cancelar tareas y ver o borrar la memoria de cada uno. Solo dueño y
+ * correrlos a mano, mandarles tareas, cancelar tareas, ver o borrar la memoria de cada uno y ver su calificación, sus
+ * pruebas y sus decisiones medidas. Solo dueño y
  * administradores. El Copiloto, MCP y los propios agentes no usan estas rutas (no pueden cambiar al equipo).
  *
  * Se vende como complemento (src/team/access.ts): encender o apagar el complemento es del dueño con verificación
@@ -97,7 +100,7 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
 
   api.get('/api/team', admins, async (req: any) => {
     const accountId = await accountOf(req);
-    const [agents, tasks, runs, spend, open, access, addon, cap, approvals, queued, digest] = await Promise.all([
+    const [agents, tasks, runs, spend, open, access, addon, cap, approvals, queued, digest, scores, evals] = await Promise.all([
       ts.listAgents(accountId),
       ts.listTasks(accountId, { limit: 60 }),
       ts.listRuns(accountId, { limit: 40 }),
@@ -112,6 +115,8 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       pendingApprovals(accountId),
       queuedItems(accountId, 30),
       digestActive(accountId),
+      agentScores(accountId),
+      evalSummary(accountId),
     ]);
     const monthUsd = spend.reduce((n, s) => n + Number(s.usd), 0);
     const spent = new Map(spend.map((s) => [s.role, Number(s.usd)]));
@@ -128,6 +133,21 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
           spent_month_usd: Math.round((spent.get(a.role) ?? 0) * 10000) / 10000, model: a.model,
           running: !!a.running_until && new Date(a.running_until).getTime() > Date.now(), thread_id: a.thread_id, open_tasks: pending.get(a.role) ?? 0,
           last_run: last ? { status: last.status, trigger: last.trigger, summary: last.summary, error: last.error, started_at: last.started_at } : null,
+          // Calificación de 30 días (src/team/measure.ts): sin porcentaje con menos de MIN_MEASURED decisiones medidas.
+          score: (() => {
+            const sc = scores.get(a.role)!;
+            return { rate: sc.rate, enough: sc.enough, aciertos: sc.aciertos, errores: sc.errores, neutrales: sc.neutrales, pendientes: sc.pendientes, days: SCORE_DAYS, min_measured: MIN_MEASURED };
+          })(),
+          // Pruebas fijas (src/team/evals.ts): la última terminada y si hay una pendiente.
+          evals: (() => {
+            if (!hasEvals(a.role)) return null;
+            const e = evals.get(a.role);
+            const l = e?.last;
+            return {
+              cases: EVAL_CASES[a.role]?.length ?? 0, pending: !!e?.pending,
+              last: l ? { status: l.status, passed: l.passed, total: l.total, reason: l.reason, model: l.model, finished_at: l.finished_at, failed: (l.results ?? []).filter((r) => !r.ok).map((r) => ({ caso: r.caso, fallas: r.fallas, error: r.error ?? null })) } : null,
+            };
+          })(),
         };
       }),
       // Quién puede usar el Equipo, el complemento y lo que lleva gastado este mes contra la IA que suma el complemento.
@@ -171,8 +191,12 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       if (!access.allowed) throw new HttpError(402, access.message, undefined, { code: 'team_addon' });
     }
     try {
+      const before = patch.model !== undefined ? (await ts.getAgent(accountId, role)).model : null;
       const a = await ts.updateAgent(accountId, role, patch, req.user.id);
-      return { role, enabled: a.enabled, schedule: a.schedule, autonomy: a.autonomy, monthly_budget_usd: a.monthly_budget_usd, model: a.model };
+      // Cambiar el modelo no se bloquea: quedan pendientes sus pruebas y las corre el Entrenador en su siguiente turno.
+      const evalsPending = patch.model !== undefined && (patch.model ?? null) !== before && hasEvals(role);
+      if (evalsPending) await requestEval(accountId, role, 'modelo', req.user.id);
+      return { role, enabled: a.enabled, schedule: a.schedule, autonomy: a.autonomy, monthly_budget_usd: a.monthly_budget_usd, model: a.model, evals_pending: evalsPending };
     } catch (e) { asHttp(e); }
   });
 
@@ -249,6 +273,17 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       throw new HttpError(409, 'Esa tarea ya terminó');
     }
     return { task: taskOut(task) };
+  });
+
+  /** Las decisiones de un agente con su resultado medido (o vacío) y sus cifras, las más nuevas primero. */
+  api.get('/api/team/agents/:role/decisions', admins, async (req: any) => {
+    const role = roleParam(req);
+    const accountId = await accountOf(req);
+    const q = parse(z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), limit: z.coerce.number().int().min(1).max(50).default(20) }), {
+      page: req.query?.page, limit: req.query?.limit,
+    });
+    const { decisions, total } = await listDecisions(accountId, role, q.page, q.limit);
+    return { decisions, total, page: q.page, limit: q.limit };
   });
 
   api.get('/api/team/agents/:role/notes', admins, async (req: any) => {

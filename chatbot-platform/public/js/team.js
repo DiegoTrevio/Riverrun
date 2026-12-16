@@ -26,6 +26,34 @@ const openThread = (id) => import('./copilot.js').then((m) => m.openCopilotThrea
 const usd = (n) => `US$${Number(n || 0).toFixed(2)}`;
 const cents = (n, currency) => `$${new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format((n || 0) / 100)} ${currency}`;
 const hourLabel = (n) => `${String(n).padStart(2, '0')}:00`;
+const pct = (n) => `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(n)} %`;
+
+// Calificación (src/team/measure.ts): cómo se midió cada decisión y lo que significan sus cifras.
+const OUTCOME = { acierto: 'Acierto', error: 'Error', neutral: 'Neutral' };
+const EVAL_STATUS = { passed: 'Pasó', failed: 'Falló', error: 'No se pudo correr' };
+const MEASURE_RULE = {
+  sin_anuncio: 'El anuncio ya no existe', sin_cifras_nuevas: 'No hubo gasto nuevo para medir', sin_juicio: 'El revisor no pudo volver a juzgarlo',
+  sigue_mal: 'Al medir seguía mal', mejoro: 'Mejoró después de la decisión', vendio_despues: 'Vendió después de pausarlo',
+  sin_resultado_claro: 'Sin resultado claro', sigue_bien: 'Al medir seguía bien', empeoro: 'Empeoró después de la decisión',
+  vendio: 'Vendió después de la decisión', cerro: 'La tarjeta se ganó', perdido: 'La tarjeta se perdió', sin_tarjeta: 'La tarjeta ya no existe',
+  sigue_abierto: 'Siguió abierta 30 días', sin_borradores: 'La ganadora no traía sus borradores', sin_cifras: 'Sin cifras frescas de los borradores',
+  sin_resultados: 'Ninguna variante tuvo resultados', siguio_ganando: 'La ganadora siguió ganando', perdio: 'La ganadora quedó más de 20 % atrás',
+  empate: 'Empate (menos de 20 % de diferencia)', mala_y_vendio: 'Calificó mal un chat que vendió', buena_y_vendio: 'Calificó bien un chat que vendió',
+  buena_y_perdio: 'Calificó bien un chat que se perdió', mala_y_perdio: 'Calificó mal un chat que se perdió', mala_sin_venta: 'Calificó mal un chat que no vendió',
+  buena_sin_venta: 'Calificó bien un chat que no vendió', nota_media: 'Nota intermedia', rechazada: 'Rechazaste la propuesta', aprobada: 'Aprobaste la propuesta',
+  contradicha: 'La aprobaste, pero lo medido después la contradice', sin_propuesta: 'La propuesta ya no existe', sin_veredicto: 'Sin veredicto tuyo (caducó, falló o se deshizo)',
+};
+const EVIDENCE = {
+  gasto: 'Gasto', chats: 'Chats', ventas: 'Ventas', costo_por_chat: 'Costo por chat', regla_revisor: 'Regla del revisor',
+  gasto_antes: 'Gasto al decidir', gasto_ahora: 'Gasto al medir', chats_antes: 'Chats al decidir', chats_ahora: 'Chats al medir',
+  ventas_antes: 'Ventas al decidir', ventas_ahora: 'Ventas al medir', ventas_registradas_despues: 'Ventas anotadas después', veredicto_ahora: 'Juicio al medir',
+  dias_sin_movimiento: 'Días sin moverse', valor: 'Valor', estado_tarjeta: 'Tarjeta', calificacion: 'Nota', reprobada: 'Reprobada',
+  metrica: 'Métrica', costo_ganadora: 'Costo de la ganadora', costo_mejor_perdedora: 'Costo de la mejor perdedora', herramienta: 'Herramienta',
+  estado: 'Estado', dictamen: 'Dictamen',
+};
+const evidenceText = (e) => Object.entries(e || {})
+  .filter(([k, v]) => EVIDENCE[k] && v !== null && v !== undefined && !Array.isArray(v))
+  .map(([k, v]) => `${EVIDENCE[k]}: ${v === true ? 'sí' : v === false ? 'no' : v}`).join(' · ');
 
 function scheduleText(s) {
   if (!s || s.kind === 'off') return 'Solo cuando le llega una tarea';
@@ -229,7 +257,9 @@ function agentCard(a) {
     h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, a.title),
       h('span', { class: a.running ? 'badge accent' : a.enabled ? 'badge ok' : 'badge' }, a.running ? 'Trabajando' : a.enabled ? 'Encendido' : 'Apagado')),
     h('p', { class: 'small' }, a.summary),
-    a.role === 'entrenador' ? h('p', { class: 'small muted' }, 'La calificación de cada agente llega en la siguiente etapa: por ahora revisa el trabajo del equipo y le avisa al Jefe, sin puntajes.') : null,
+    a.role === 'entrenador' ? h('p', { class: 'small muted' }, 'Mide cada día las decisiones de los agentes y calcula su calificación de 30 días. Las lecciones y los niveles llegan en la siguiente etapa: la calificación no cambia lo que un agente puede hacer.') : null,
+    scoreLine(a),
+    evalLine(a),
     h('p', { class: 'small muted' },
       a.kind === 'reglas' ? 'Vigila con reglas fijas: no usa IA ni gasta.' : `Gastado este mes: ${usd(a.spent_month_usd)} de ${usd(a.monthly_budget_usd)}.`,
       ' ', `Tareas pendientes: ${a.open_tasks}.`, ' ', scheduleText(a.schedule), '.'),
@@ -244,7 +274,47 @@ function agentCard(a) {
       h('button', { class: a.enabled ? '' : 'primary', onclick: toggle }, a.enabled ? 'Apagar' : 'Encender'),
       h('button', { onclick: () => save(a.kind === 'ia' ? { autonomy: f.autonomy, schedule: f.schedule, monthly_budget_usd: f.monthly_budget_usd } : { schedule: f.schedule }) }, 'Guardar'),
       a.enabled ? h('button', { onclick: async () => { const r = await run(() => api('POST', withAcct(`/api/team/agents/${a.role}/run`), {})); if (r) { await dialog(a.title, h('p', {}, r.started ? 'Empezó a trabajar; actualiza en un momento para ver lo que hizo.' : r.account_busy ? 'Ya hay otros agentes de tu cuenta trabajando a la vez; inténtalo cuando termine alguno.' : 'Ya está trabajando; espera a que termine.'), 'Entendido'); render(); } } }, 'Trabajar ahora') : null,
-      a.kind === 'ia' ? h('button', { onclick: () => showNotes(a) }, 'Memoria') : null));
+      a.kind === 'ia' ? h('button', { onclick: () => showNotes(a) }, 'Memoria') : null,
+      h('button', { onclick: () => showDecisions(a, 1) }, 'Ver decisiones')));
+}
+
+/** Su calificación de 30 días: porcentaje de aciertos con sus cuentas, o «sin datos suficientes» (nunca un número inventado). */
+function scoreLine(a) {
+  const s = a.score;
+  if (!s) return null;
+  const measured = s.aciertos + s.errores;
+  return h('p', { class: 'small' },
+    h('strong', {}, s.enough ? `Calificación: ${pct(s.rate)} de aciertos` : 'Calificación: sin datos suficientes'),
+    ' ', h('span', { class: 'muted' }, s.enough
+      ? `en ${s.days} días (${s.aciertos} aciertos y ${s.errores} errores; ${s.neutrales} neutrales, ${s.pendientes} sin medir).`
+      : `(${measured} de ${s.min_measured} decisiones medidas en ${s.days} días; ${s.pendientes} sin medir).`));
+}
+
+/** Sus pruebas fijas: la última que corrió el Entrenador, o si hay una pendiente (al cambiarle el modelo). */
+function evalLine(a) {
+  const e = a.evals;
+  if (!e) return null;
+  const l = e.last;
+  return h('p', { class: 'small muted' },
+    l ? `Pruebas (${ago(l.finished_at)}): ${EVAL_STATUS[l.status] || l.status}, ${l.passed} de ${l.total}.` : `Pruebas: todavía no se corren (${e.cases} casos).`,
+    l && l.failed.length ? h('span', { translate: 'no' }, ` ${l.failed.map((f) => [f.caso, ...(f.fallas || []), f.error].filter(Boolean).join(': ')).join(' · ')}`) : null,
+    e.pending ? ' Pruebas pendientes: las corre el Entrenador en su siguiente turno.' : null);
+}
+
+/** Las decisiones del agente con su resultado y sus cifras, de 20 en 20. */
+async function showDecisions(a, page) {
+  const r = await api('GET', withAcct(`/api/team/agents/${a.role}/decisions?page=${page}&limit=20`));
+  const more = r.page * r.limit < r.total;
+  const body = r.decisions.length
+    ? h('ul', {}, r.decisions.map((d) => h('li', {},
+      h('span', { class: d.outcome === 'acierto' ? 'badge ok' : d.outcome === 'error' ? 'badge warn' : 'badge' }, d.outcome ? OUTCOME[d.outcome] : 'Sin medir'), ' ',
+      h('span', { translate: 'no' }, d.summary), ' ', h('span', { class: 'small muted' }, ago(d.made_at)),
+      d.rule ? h('div', { class: 'small' }, MEASURE_RULE[d.rule] || d.rule) : null,
+      evidenceText(d.evidence) ? h('div', { class: 'small muted', translate: 'no' }, evidenceText(d.evidence)) : null)))
+    : h('p', { class: 'muted' }, 'Todavía no hay decisiones anotadas de este agente.');
+  const next = await dialog(`Decisiones de ${a.title}`, h('div', {},
+    h('p', { class: 'small muted' }, `Página ${r.page}, ${r.total} en total. Se miden con reglas fijas, sin IA; lo que no se puede medir queda sin medir.`), body), more ? 'Ver más' : 'Cerrar');
+  if (next && more) await showDecisions(a, page + 1);
 }
 
 async function showNotes(a) {
