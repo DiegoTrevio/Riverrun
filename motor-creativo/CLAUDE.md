@@ -208,6 +208,13 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   `presentador` (retrato primero en `image_urls`). Escenas `z-image-turbo` y `recraft-4-1` (`brand_colors_field: colors`
   → `prompts.brand_palette`). Sin integrar: Kling 4.0 y Kling Image 4.0 (precio sí, esquema no publicado); Lipsync,
   VoiceLab, Upscale, Relight, quitar fondo y Face Swap solo existen en la app web de Higgsfield.
+- **Estilo visual** (`vidios/looks.py`, `settings.yaml → looks`, pruebas en `tests/test_looks.py`): `estilo_visual` en las
+  opciones (`WithBrief`) o inferido del brief con reglas (`looks.infer`: «animado», «caricatura», «que no sea realista»…);
+  `service_kinds.with_brief` → `looks.apply` lo deja en `project.data["look"]` (variantes del comercial lo heredan). Con un
+  estilo no realista: `prompts._style_section` (nunca se recorta), keyframe/foto/escena con los textos del estilo,
+  `constraints_for` usa `constraints`/`avoid` del estilo, `composite_first_frame` = False (el primer cuadro se dibuja con
+  `keyframes.model_path`), `qc.review_take(style_rule=)` califica consistencia del estilo, `brief.brief_hash` incluye el
+  estilo (lo de otro estilo se rehace), `looks.check_tier` rechaza `realista*`. Realista = prompts de siempre.
 - `config/`: `settings.yaml` (modelos, realismo, restricciones), `vehicles/`, `styles/`, `shotlists/`.
   Un proyecto puede sobrescribir todo en `projects/<p>/project.yaml` o traer sus propios YAML.
 

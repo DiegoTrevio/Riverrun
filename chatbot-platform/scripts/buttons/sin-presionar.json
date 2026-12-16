@@ -650,7 +650,12 @@
     "team.js|button|Encender los recomendados|click|0",
     "team.js|button||click|1",
     "team.js|button|Abrir en el Copiloto|click|0",
-    "team.js|button|Ver decisiones|click|0"
+    "team.js|button|Ver decisiones|click|0",
+    "team.js|button|Aprobar subida de nivel|click|0",
+    "team.js|button|Rechazar subida de nivel|click|0",
+    "team.js|button|Retirar lección|click|0",
+    "team.js|button|Aprobar lección|click|0",
+    "team.js|button|Rechazar lección|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1006,6 +1011,11 @@
     "team.js|button|Encender los recomendados|click|0": "Otra prueba: test/team-addon.test.ts cubre la API que usa (enciende los recomendados que ya tienen sus datos)",
     "team.js|button||click|1": "Otra prueba: test/team.test.ts y test/team-e2e.test.ts cubren la API del equipo que usa (encender y apagar un agente)",
     "team.js|button|Abrir en el Copiloto|click|0": "Estado no alcanzado: solo aparece con propuestas de un agente esperando aprobación; abre su conversación en el Copiloto (test/team.test.ts cubre los datos de la tarjeta)",
-    "team.js|button|Ver decisiones|click|0": "Otra prueba: test/team-calificacion.test.ts cubre la API que usa (decisiones de un agente, por cuenta y solo dueño o administradores)"
+    "team.js|button|Ver decisiones|click|0": "Otra prueba: test/team-calificacion.test.ts cubre la API que usa (decisiones de un agente, por cuenta y solo dueño o administradores)",
+    "team.js|button|Aprobar subida de nivel|click|0": "Estado no alcanzado: solo aparece con una propuesta de nivel del Entrenador esperando; test/team-lecciones.test.ts cubre la API que usa (aprobar sube un escalón, por cuenta y solo dueño o administradores)",
+    "team.js|button|Rechazar subida de nivel|click|0": "Estado no alcanzado: solo aparece con una propuesta de nivel del Entrenador esperando; test/team-lecciones.test.ts cubre la API que usa",
+    "team.js|button|Retirar lección|click|0": "Estado no alcanzado: solo aparece con lecciones activas de un agente; test/team-lecciones.test.ts cubre la API que usa (retirar deja pendientes sus pruebas)",
+    "team.js|button|Aprobar lección|click|0": "Estado no alcanzado: solo aparece con lecciones que propuso el Entrenador; test/team-lecciones.test.ts cubre la API que usa (tope de 10 activas, por cuenta y solo dueño o administradores)",
+    "team.js|button|Rechazar lección|click|0": "Estado no alcanzado: solo aparece con lecciones que propuso el Entrenador; test/team-lecciones.test.ts cubre la API que usa"
   }
 }

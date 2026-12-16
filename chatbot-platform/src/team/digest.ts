@@ -114,16 +114,37 @@ export async function queuedItems(accountId: string, limit = 50): Promise<Digest
 
 const who = (source: string) => (isRole(source) ? CATALOG[source].title : 'Tu equipo');
 
+/** Lo que propuso el Entrenador y espera al dueño en el Equipo (etapa 3): lecciones y subidas de nivel. */
+export interface PendingLearning { lessons: number; levels: number }
+
+/** Cuántas lecciones y propuestas de nivel esperan al dueño. */
+export async function pendingLearning(accountId: string): Promise<PendingLearning> {
+  const r = await queryOne<{ l: number; v: number }>(
+    `SELECT (SELECT count(*)::int FROM team_lessons WHERE account_id = $1 AND status = 'propuesta') AS l,
+            (SELECT count(*)::int FROM team_level_proposals WHERE account_id = $1 AND status = 'propuesta') AS v`,
+    [accountId],
+  );
+  return { lessons: r?.l ?? 0, levels: r?.v ?? 0 };
+}
+
 /** El texto del resumen (puro, para probarlo sin base). */
-export function digestText(approvals: PendingApproval[], items: Pick<DigestItem, 'kind' | 'source' | 'title'>[]): { title: string; body: string; count: number } | null {
+export function digestText(
+  approvals: PendingApproval[], items: Pick<DigestItem, 'kind' | 'source' | 'title'>[], learning: PendingLearning = { lessons: 0, levels: 0 },
+): { title: string; body: string; count: number } | null {
   const campaigns = items.filter((i) => i.kind === 'campana_lista');
   const findings = items.filter((i) => i.kind === 'hallazgo');
   const proposals = approvals.reduce((n, a) => n + a.count, 0);
-  const count = proposals + campaigns.length + findings.length;
+  const count = proposals + campaigns.length + findings.length + learning.lessons + learning.levels;
   if (!count) return null;
   const lines: string[] = [];
   if (proposals) {
     lines.push(`Propuestas que esperan tu aprobación en el Copiloto: ${approvals.map((a) => `${a.title} (${a.count})`).join(', ')}.`);
+  }
+  if (learning.lessons || learning.levels) {
+    lines.push(`El Entrenador propone en el Equipo: ${[
+      learning.lessons ? (learning.lessons === 1 ? '1 lección' : `${learning.lessons} lecciones`) : '',
+      learning.levels ? `${learning.levels} subida${learning.levels === 1 ? '' : 's'} de nivel` : '',
+    ].filter(Boolean).join(' y ')}. No cambia nada hasta que lo apruebes.`);
   }
   if (campaigns.length) lines.push(`Campañas listas para que las revises:\n${campaigns.slice(0, 8).map((c) => `• ${c.title}`).join('\n')}`);
   if (findings.length) lines.push(`Hallazgos del equipo:\n${findings.slice(0, 10).map((f) => `• ${who(f.source)}: ${f.title}`).join('\n')}${findings.length > 10 ? `\n• y ${findings.length - 10} más` : ''}`);
@@ -157,8 +178,8 @@ export async function flushDigest(accountId: string): Promise<number> {
       RETURNING id::text, kind, source, title, body, created_at`,
     [accountId],
   );
-  const approvals = await pendingApprovals(accountId);
-  const text = digestText(approvals, items.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()));
+  const [approvals, learning] = await Promise.all([pendingApprovals(accountId), pendingLearning(accountId)]);
+  const text = digestText(approvals, items.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()), learning);
   if (!text) {
     // Nada que decir: no cuenta como el resumen del día (la marca se quita para que el siguiente sí salga).
     await query(`DELETE FROM team_digest_items WHERE id = $1 AND account_id = $2`, [mark.id, accountId]);

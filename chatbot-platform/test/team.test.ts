@@ -82,7 +82,7 @@ t('el panel lista los 13 agentes apagados; encenderlos respeta la autonomía má
   assert.ok(body.owner_kinds.some((k: any) => k.kind === 'objetivo' && k.to.includes('jefe')));
   assert.ok(body.agents.some((a: any) => a.role === 'entrenador') && !body.agents.some((a: any) => a.role === 'reporte'));
   assert.equal(body.retired_roles.reporte, 'Reporte semanal (ahora lo hace el Jefe)');
-  assert.deepEqual(body.approvals.urgent.map((u: any) => u.key), ['campana_pausada', 'pago_o_precio', 'agente_sin_presupuesto']);
+  assert.deepEqual(body.approvals.urgent.map((u: any) => u.key), ['campana_pausada', 'pago_o_precio', 'agente_sin_presupuesto', 'agente_bajo_nivel']);
   const raise = await owner('PUT', '/api/team/agents/entrenador', { autonomy: 'reversible' });
   assert.equal(raise.statusCode, 400, raise.body);
   assert.equal((await owner('PUT', '/api/team/agents/reporte', { enabled: true })).statusCode, 400, 'el Reporte ya no es un agente');

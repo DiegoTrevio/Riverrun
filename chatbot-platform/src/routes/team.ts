@@ -16,6 +16,9 @@ import { AUTONOMIES, CATALOG, RETIRED_ROLES, ROLES, ScheduleSchema, autonomyRank
 import { CONTRACTS, TASK_KINDS, URGENT } from '../team/contracts.js';
 import { digestActive, pendingApprovals, queuedItems } from '../team/digest.js';
 import { EVAL_CASES, evalSummary, hasEvals, requestEval } from '../team/evals.js';
+import { MAX_ACTIVE_LESSONS, takesLessons } from '../team/lesson-rules.js';
+import { LessonError, approveLesson, lessonsByRole, rejectLesson, retireLesson } from '../team/lessons.js';
+import { AUTONOMY_NAME, LevelError, approveLevel, levelsByRole, recordOwnerChange, rejectLevel } from '../team/levels.js';
 import { MIN_MEASURED, SCORE_DAYS, agentScores, listDecisions } from '../team/measure.js';
 import type { TeamDeps } from '../team/runner.js';
 import { runNow } from '../team/scheduler.js';
@@ -35,6 +38,7 @@ import { parse } from './util.js';
 const accountQuery = z.object({ account_id: z.string().uuid().optional() });
 const accountOf = (req: any) => targetAccount(req.user, parse(accountQuery, { account_id: req.body?.account_id ?? req.query?.account_id }).account_id);
 const roleParam = (req: any) => parse(z.object({ role: z.enum(ROLES) }), req.params).role as Role;
+const idParam = (req: any) => parse(z.object({ id: z.string().uuid() }), req.params).id;
 
 /** Un agente (o el Copiloto) nunca cambia la configuración del equipo ni se manda tareas por el panel. */
 function humansOnly(req: any) {
@@ -60,6 +64,9 @@ const NewTaskBody = z.object({
 
 function asHttp(e: unknown): never {
   if (e instanceof ts.TaskError) throw new HttpError(e.code === 'limite' ? 429 : e.code === 'no_encontrado' ? 404 : 400, e.message);
+  if (e instanceof LessonError || e instanceof LevelError) {
+    throw new HttpError(e.code === 'no_encontrada' ? 404 : e.code === 'ya_decidida' || e.code === 'lleno' || e.code === 'caducada' || e.code === 'repetida' ? 409 : 400, e.message);
+  }
   throw e;
 }
 
@@ -118,6 +125,7 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       agentScores(accountId),
       evalSummary(accountId),
     ]);
+    const [lessons, levels] = await Promise.all([lessonsByRole(accountId), levelsByRole(accountId)]);
     const monthUsd = spend.reduce((n, s) => n + Number(s.usd), 0);
     const spent = new Map(spend.map((s) => [s.role, Number(s.usd)]));
     const pending = new Map(open.map((o) => [o.to_agent, o.n]));
@@ -146,6 +154,17 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
             return {
               cases: EVAL_CASES[a.role]?.length ?? 0, pending: !!e?.pending,
               last: l ? { status: l.status, passed: l.passed, total: l.total, reason: l.reason, model: l.model, finished_at: l.finished_at, failed: (l.results ?? []).filter((r) => !r.ok).map((r) => ({ caso: r.caso, fallas: r.fallas, error: r.error ?? null })) } : null,
+            };
+          })(),
+          // Lecciones (src/team/lessons.ts): activas, propuestas por el Entrenador y las últimas retiradas. Solo de esta cuenta.
+          lessons: takesLessons(a.role) ? { max_active: MAX_ACTIVE_LESSONS, ...(lessons.get(a.role) ?? { active: [], proposed: [], retired: [] }) } : null,
+          // Nivel (src/team/levels.ts): la propuesta de subirlo que espera al dueño y los últimos cambios con quién y por qué.
+          level: (() => {
+            const g = levels.get(a.role);
+            const p = g?.pending;
+            return {
+              pending: p ? { id: p.id, from: p.from_autonomy, to: p.to_autonomy, evidence: p.evidence, proposed_at: p.proposed_at } : null,
+              history: (g?.history ?? []).map((x) => ({ from: x.from_autonomy, to: x.to_autonomy, by: x.changed_by, reason: x.reason, changed_at: x.changed_at })),
             };
           })(),
         };
@@ -191,8 +210,11 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       if (!access.allowed) throw new HttpError(402, access.message, undefined, { code: 'team_addon' });
     }
     try {
-      const before = patch.model !== undefined ? (await ts.getAgent(accountId, role)).model : null;
+      const prev = await ts.getAgent(accountId, role);
+      const before = prev.model;
       const a = await ts.updateAgent(accountId, role, patch, req.user.id);
+      // Cada cambio de nivel queda en su historial (quién y por qué) y caduca la propuesta de subirlo que esperaba.
+      if (patch.autonomy && a.autonomy !== prev.autonomy) await recordOwnerChange(accountId, role, prev.autonomy, a.autonomy, req.user.id);
       // Cambiar el modelo no se bloquea: quedan pendientes sus pruebas y las corre el Entrenador en su siguiente turno.
       const evalsPending = patch.model !== undefined && (patch.model ?? null) !== before && hasEvals(role);
       if (evalsPending) await requestEval(accountId, role, 'modelo', req.user.id);
@@ -285,6 +307,45 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
     const { decisions, total } = await listDecisions(accountId, role, q.page, q.limit);
     return { decisions, total, page: q.page, limit: q.limit };
   });
+
+  /**
+   * Lecciones (etapa 3): el dueño o un administrador aprueba, rechaza o retira lo que propuso el Entrenador. Aprobar la
+   * 11.ª activa de un agente se rechaza (409): primero retira una. Cambiar las activas deja pendientes sus pruebas.
+   */
+  for (const action of ['approve', 'reject', 'retire'] as const) {
+    api.post(`/api/team/lessons/:id/${action}`, admins, async (req: any) => {
+      humansOnly(req);
+      const id = idParam(req);
+      const body = parse(z.object({ account_id: z.string().uuid().optional(), reason: z.string().trim().max(300).optional() }).strict(), req.body ?? {});
+      const accountId = await accountOf(req);
+      if (await limited(`team-lesson:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Hiciste muchos cambios a las lecciones en la última hora.');
+      try {
+        const l = action === 'approve' ? await approveLesson(accountId, id, req.user.id)
+          : action === 'reject' ? await rejectLesson(accountId, id, req.user.id)
+            : await retireLesson(accountId, id, req.user.id, body.reason || 'La retiraste en el panel.');
+        return { lesson: { id: l.id, role: l.role, text: l.text, status: l.status }, evals_pending: action !== 'reject' && hasEvals(l.role as Role) };
+      } catch (e) { asHttp(e); }
+    });
+  }
+
+  /**
+   * Subir de nivel: solo el dueño o un administrador aprueba lo que propuso el Entrenador (como cambiar la autonomía en
+   * el panel). La autonomía cambia solo al aprobar; nunca más que el máximo de su ficha.
+   */
+  for (const action of ['approve', 'reject'] as const) {
+    api.post(`/api/team/levels/:id/${action}`, admins, async (req: any) => {
+      humansOnly(req);
+      const id = idParam(req);
+      parse(z.object({ account_id: z.string().uuid().optional() }).strict(), req.body ?? {});
+      const accountId = await accountOf(req);
+      if (await limited(`team-level:${accountId}`, 30, 60 * 60_000)) throw new HttpError(429, 'Hiciste muchos cambios de nivel en la última hora.');
+      try {
+        const p = action === 'approve' ? await approveLevel(accountId, id, req.user.id) : await rejectLevel(accountId, id, req.user.id);
+        const agent = await ts.getAgent(accountId, p.role as Role);
+        return { proposal: { id: p.id, role: p.role, from: p.from_autonomy, to: p.to_autonomy, status: p.status }, autonomy: agent.autonomy, autonomy_name: AUTONOMY_NAME[agent.autonomy] };
+      } catch (e) { asHttp(e); }
+    });
+  }
 
   api.get('/api/team/agents/:role/notes', admins, async (req: any) => {
     const role = roleParam(req);

@@ -66,14 +66,23 @@ function withDefaults(accountId: string, role: Role, row: Partial<AgentRow> | nu
     model: row?.model ?? null,
     schedule: schedule.success ? schedule.data : def.schedule,
     monthly_budget_usd: row?.monthly_budget_usd !== undefined ? Number(row.monthly_budget_usd) : def.budgetUsd,
-    // Nunca más que la del catálogo, aunque la fila diga otra cosa.
-    autonomy: row?.autonomy && rank(row.autonomy) <= rank(def.autonomy) ? row.autonomy : def.autonomy,
+    // Nunca más que la del catálogo, aunque la fila diga otra cosa. Sin fila, el nivel con que empieza.
+    autonomy: row?.autonomy && rank(row.autonomy) <= rank(def.autonomy) ? row.autonomy : startAutonomy(role),
     thread_id: row?.thread_id ?? null,
     running_until: row?.running_until ?? null,
     updated_at: row?.updated_at ?? null,
   };
 }
 const rank = (a: Autonomy) => ['read', 'approve', 'reversible'].indexOf(a);
+/**
+ * Nivel con que empieza un agente nuevo: el máximo del catálogo, salvo «reversible», que se gana. Quien puede llegar a
+ * hacer cambios sin preguntar (Campaña) empieza pidiendo aprobación y sube cuando el Entrenador lo propone con buena
+ * calificación (80 % en 20 decisiones medidas) y el dueño lo aprueba (src/team/levels.ts).
+ */
+export function startAutonomy(role: Role): Autonomy {
+  const max = CATALOG[role].autonomy;
+  return max === 'reversible' ? 'approve' : max;
+}
 
 export async function getAgent(accountId: string, role: Role): Promise<AgentRow> {
   const row = await queryOne<AgentRow>(`SELECT * FROM team_agents WHERE account_id = $1 AND role = $2`, [accountId, role]);
@@ -87,11 +96,11 @@ export async function listAgents(accountId: string): Promise<AgentRow[]> {
 }
 
 /** Fila con los valores del catálogo, para poder tomar el turno o guardar su hilo aunque nunca se haya configurado. */
-async function ensureAgent(accountId: string, role: Role): Promise<void> {
+export async function ensureAgent(accountId: string, role: Role): Promise<void> {
   const def = CATALOG[role];
   await query(
     `INSERT INTO team_agents (account_id, role, schedule, monthly_budget_usd, autonomy) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-    [accountId, role, JSON.stringify(def.schedule), def.budgetUsd, def.autonomy],
+    [accountId, role, JSON.stringify(def.schedule), def.budgetUsd, startAutonomy(role)],
   );
 }
 
@@ -261,6 +270,26 @@ function ownerBody(kind: TaskKind, p: Record<string, unknown>): string {
   if (typeof p.sugerencia === 'string') lines.push(`Sugerencia: ${p.sugerencia}`);
   if (kind === 'campana_lista') lines.push('Revísala y apruébala en Anuncios: no se lanza ni gasta hasta que la apruebes.');
   return lines.join('\n\n').slice(0, 2000) || 'Revisa el equipo en el panel.';
+}
+
+/**
+ * Tarea que crea el sistema (no un agente): avisos y piezas terminadas. Se salta los permisos de quién manda qué, pero
+ * revisa su contrato igual que las demás y despierta al agente que la recibe.
+ */
+export async function sendSystemTask(accountId: string, to: Role, kind: TaskKind, title: string, payload: unknown): Promise<TaskRow | null> {
+  const contract = CONTRACTS[kind];
+  if (!contract.systemOnly) throw new TaskError('sin_permiso', `Las tareas de tipo «${kind}» las manda un agente.`);
+  const parsed = contract.payload.safeParse(payload ?? {});
+  if (!parsed.success) throw new TaskError('datos_invalidos', `Los datos no cumplen el contrato de «${kind}»: ${issues(parsed.error)}`);
+  const row = await queryOne<TaskRow>(
+    `INSERT INTO team_tasks (account_id, kind, from_agent, to_agent, title, payload, expires_at)
+     VALUES ($1, $2, 'sistema', $3, $4, $5, now() + make_interval(days => $6)) RETURNING *`,
+    [accountId, kind, to, title.trim().slice(0, 200) || kind, JSON.stringify(parsed.data), TASK_TTL_DAYS],
+  );
+  if (row && taskSentListener) {
+    try { taskSentListener(accountId, to); } catch { /* nunca tumba el envío */ }
+  }
+  return row;
 }
 
 /** Persona a la que se avisa: el dueño de la cuenta (la regla única de src/identity/ownership.ts). */

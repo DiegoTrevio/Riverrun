@@ -60,8 +60,9 @@ Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que tambié
 
 - `cambiar_unidad` es reversible: guarda cómo estaba la unidad y «Deshacer» la regresa si nadie la cambió después.
 - `pedir_contenido` gasta dinero del complemento de contenido: la tarjeta muestra el costo máximo y se confirma con el
-  código de dos pasos (la ruta de trabajos solo acepta al Copiloto con el permiso de un uso que da ese código). Sin
-  verificación en dos pasos (`MFA_REQUIRED=false`) no se puede pedir desde el Copiloto ni por MCP.
+  código de dos pasos (la ruta de trabajos solo acepta al Copiloto con el permiso de un uso que da esa aprobación). Sin
+  verificación en dos pasos (`MFA_REQUIRED=false`) la persona lo aprueba en la tarjeta viendo el costo, igual que al
+  pedirlo desde Contenido en el panel, y esa aprobación da el mismo permiso de un uso (`grantOnConfirm` en la herramienta).
 - `publicar` como borrador es reversible; «ahora» o «programar» se aprueba. Las fotos y videos salen de piezas del motor
   creativo (`POST /api/social-media/from-asset`), sin descargarlas y volver a subirlas.
 - `traer_inventario_a_contenido` es reversible y no gasta: copia a Contenido los conceptos del inventario con su precio

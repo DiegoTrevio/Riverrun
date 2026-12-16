@@ -10,6 +10,14 @@ import { MCP_READ_TOOLS, MCP_WRITE_TOOLS, GUIDE_TOOL, PENDING_TOOL } from '../sr
 import { CATALOG, COMMON_RULES, RETIRED_ROLES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, TRAINER_TOOL_NAMES, AUTONOMIES } from '../src/team/catalog.js';
 import { CONTRACTS, TASK_KINDS, URGENT, URGENT_KINDS } from '../src/team/contracts.js';
 import { digestText } from '../src/team/digest.js';
+import { startAutonomy } from '../src/team/store.js';
+
+test('nivel inicial: Campaña empieza pidiendo aprobación y gana «reversible»; los demás empiezan en su máximo', () => {
+  assert.equal(startAutonomy('campana'), 'approve');
+  for (const role of ROLES) {
+    if (CATALOG[role].autonomy !== 'reversible') assert.equal(startAutonomy(role), CATALOG[role].autonomy, role);
+  }
+});
 import { contractGuide, teamTools } from '../src/team/tools.js';
 import { ALWAYS_APPROVE, riskForAgent } from '../src/team/runner.js';
 import { accountOffsetMinutes, isRulesRole, lastSlot, pickFair, pickLanes, RULES_LANE_MAX, RULES_LANE_PER_ACCOUNT, scheduleDue, type Candidate } from '../src/team/scheduler.js';
@@ -80,9 +88,11 @@ test('catálogo: los roles de solo consulta no tienen herramientas que cambian c
     assert.ok(CATALOG.calidad_chats.tools.includes(t), `calidad_chats: ${t}`);
     assert.ok(!CATALOG.probador.tools.includes(t), `probador: ${t}`);
   }
-  // Solo el Entrenador lee el trabajo de todo el equipo; la calificación llega en la siguiente etapa.
+  // Solo el Entrenador lee el trabajo de todo el equipo y propone lecciones y niveles (etapa 3); no activa nada.
   for (const def of Object.values(CATALOG)) for (const t of TRAINER_TOOL_NAMES) assert.equal(def.tools.includes(t), def.role === 'entrenador', `${def.role}: ${t}`);
-  assert.match(CATALOG.entrenador.ficha, /siguiente etapa/);
+  assert.match(CATALOG.entrenador.ficha, /proponer_leccion/);
+  assert.match(CATALOG.entrenador.ficha, /el dueño la aprueba/);
+  assert.ok(!(TRAINER_TOOL_NAMES as readonly string[]).some((t) => /activar|aprobar|subir_nivel|retirar/.test(t)));
   assert.match(CATALOG.jefe.mondayRoutine ?? '', /reporte/);
   assert.ok(!CATALOG.revisor_marca.tools.some((t) => COPILOT.get(t) && !['ver_inventario', 'ver_contenido', 'ver_anuncios_whatsapp', 'ver_publicaciones', 'contexto_cuenta'].includes(t)));
   // Ningún agente tiene herramientas para mandar mensajes a clientes ni cobrar.
@@ -128,7 +138,7 @@ test('contratos: todo lo que se manda tiene quién lo reciba, y cada agente con 
   assert.ok(!CONTRACTS.interesado_sin_cierre.payload.safeParse({ conversacion_id: ACC, tarjeta_id: '1', etapa: 'Cotizado', dias_sin_movimiento: 3, telefono: '55' }).success, 'sin datos personales de más');
   assert.ok(!CONTRACTS.hallazgo.payload.safeParse({ hallazgo: 'x', urgencia: 'me_urge' }).success, 'solo urgencias de la lista');
   // La lista de lo urgente es explícita y cerrada.
-  assert.deepEqual([...URGENT_KINDS], ['campana_pausada', 'pago_o_precio', 'agente_sin_presupuesto']);
+  assert.deepEqual([...URGENT_KINDS], ['campana_pausada', 'pago_o_precio', 'agente_sin_presupuesto', 'agente_bajo_nivel']);
   assert.deepEqual(Object.keys(URGENT), [...URGENT_KINDS]);
   assert.ok(CONTRACTS.aviso.systemOnly);
   // Contratos válidos y con ejemplo que pasa.

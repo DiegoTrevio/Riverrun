@@ -11,7 +11,12 @@ import type { AiProvider } from '../ai/provider.js';
 import { CATALOG, RETIRED_ROLES, ROLES, isRole, type Role } from './catalog.js';
 import { CONTRACTS, TASK_KINDS, issues, type TaskKind } from './contracts.js';
 import { EVAL_CASES, EVAL_ROLES, evalSummary, runEvalNow } from './evals.js';
+import { localParts } from '../automation/time.js';
+import { LESSON_MAX_CHARS, LESSON_ROLES, LESSONS_PER_RUN, MAX_LESSON_CASES, MIN_LESSON_CASES } from './lesson-rules.js';
+import { LessonError, measuredBasis, proposeLesson } from './lessons.js';
+import { AUTONOMY_NAME, LEVEL_UP_RATE, LevelError, levelUpCheck, proposeLevel } from './levels.js';
 import { MIN_MEASURED, SCORE_DAYS, agentScores } from './measure.js';
+import { hasEvals } from './evals.js';
 import * as ts from './store.js';
 
 /** Lo que el turno sabe de sí mismo (lo cambian las herramientas: si entregó, qué partes pasó). */
@@ -29,6 +34,17 @@ export interface RunState {
   budgetLeft?: () => number;
   /** Pruebas que corrió a pedido en este turno. */
   evals?: number;
+  /** El reloj del turno (inyectable en pruebas) y la zona del negocio: las lecciones se proponen los lunes. */
+  now?: () => Date;
+  timezone?: string;
+  /**
+   * Si en este turno el agente leyó algo que puede traer texto de clientes, de otros agentes o de una tarea: entonces
+   * el Entrenador no propone lecciones (se aprende solo de resultados medidos, nunca de texto).
+   */
+  readUntrusted?: boolean;
+  /** Lecciones y niveles que propuso en este turno. */
+  lessons?: number;
+  levels?: number;
 }
 
 /** Pruebas que el Entrenador corre a pedido por turno, y cada cuánto puede repetir las de un mismo agente. */
@@ -258,7 +274,8 @@ function trainerTools(run: RunState): ToolDef[] {
     label: () => 'Revisando las calificaciones del equipo…',
     risk: () => 'read',
     async execute(a) {
-      const [scores, evals] = await Promise.all([agentScores(run.accountId), evalSummary(run.accountId)]);
+      const [scores, evals, agents] = await Promise.all([agentScores(run.accountId, run.now?.()), evalSummary(run.accountId), ts.listAgents(run.accountId)]);
+      const autonomy = new Map(agents.map((g) => [g.role, g.autonomy]));
       const roles = a.agente ? [a.agente as Role] : [...ROLES];
       return {
         title: 'Revisé las calificaciones del equipo',
@@ -267,9 +284,12 @@ function trainerTools(run: RunState): ToolDef[] {
           agentes: roles.map((r) => {
             const s = scores.get(r)!;
             const e = evals.get(r);
+            const nivel = autonomy.get(r) ?? CATALOG[r].autonomy;
+            const sube = levelUpCheck({ current: nivel, max: CATALOG[r].autonomy, score: s, lastEval: e?.last ?? null, evalPending: !!e?.pending, withEvals: hasEvals(r) });
             return {
               agente: r, nombre: CATALOG[r].title, aciertos: s.aciertos, errores: s.errores, neutrales: s.neutrales, sin_medir: s.pendientes,
               porcentaje: s.enough ? s.rate : 'sin datos suficientes',
+              nivel: AUTONOMY_NAME[nivel], ...(sube.ok ? { puede_proponer_subir_a: AUTONOMY_NAME[sube.to] } : {}),
               ...(e?.last ? { ultima_prueba: { estado: e.last.status, pasaron: e.last.passed, de: e.last.total, fecha: e.last.finished_at } } : {}),
               ...(e?.pending ? { prueba_pendiente: true } : {}),
             };
@@ -309,7 +329,82 @@ function trainerTools(run: RunState): ToolDef[] {
       };
     },
   });
-  return [turnos, tareas, memoria, calificaciones, correrPruebas] as ToolDef[];
+  const decisionesMedidas = defineTool({
+    name: 'ver_decisiones_medidas',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: `Las decisiones medidas (acierto o error) de un agente en ${SCORE_DAYS} días, por tipo: cuántos aciertos y errores y sus ids. Solo cifras e ids: es la única evidencia que acepta proponer_leccion.`,
+    schema: z.object({ agente: z.enum(LESSON_ROLES as [Role, ...Role[]]).describe('Clave del agente') }),
+    label: (a) => `Revisando las decisiones medidas de ${a.agente}…`,
+    risk: () => 'read',
+    async execute(a) {
+      const rows = await measuredBasis(run.accountId, a.agente as Role, run.now?.());
+      return {
+        title: `Revisé las decisiones medidas de ${CATALOG[a.agente as Role].title}`,
+        data: {
+          nota: `Para proponer una lección cita al menos ${MIN_LESSON_CASES} ids de un mismo tipo (hasta ${MAX_LESSON_CASES}). Las cifras las calcula Riverrun.`,
+          por_tipo: rows,
+        },
+      };
+    },
+  });
+
+  const proponerLeccion = defineTool({
+    name: 'proponer_leccion',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: `Solo los lunes: propone al dueño una lección de una línea con ${MIN_LESSON_CASES} o más decisiones medidas de un tipo (ids de ver_decisiones_medidas). Sin enlaces, teléfonos ni precios; nunca pide escribir a clientes, gastar o publicar.`,
+    schema: z.object({
+      agente: z.enum(LESSON_ROLES as [Role, ...Role[]]).describe('Clave del agente'),
+      leccion: z.string().trim().min(10).max(LESSON_MAX_CHARS).describe('La lección, con tus palabras'),
+      tipo: z.string().trim().regex(/^[a-z_]{2,40}$/).describe('El tipo de decisión en que se apoya (de ver_decisiones_medidas)'),
+      decisiones: z.array(z.string().trim().regex(/^\d{1,18}$/)).min(1).max(MAX_LESSON_CASES).describe('Ids de las decisiones medidas que la apoyan'),
+    }),
+    label: (a) => `Proponiendo una lección para ${a.agente}…`,
+    risk: () => 'read',
+    async execute(a) {
+      const now = run.now?.() ?? new Date();
+      if (run.task) throw new ToolError('sin_permiso', 'Las lecciones se proponen en tu revisión de horario de los lunes, no al trabajar una tarea.');
+      if (localParts(now, run.timezone ?? 'UTC').day !== 'mon') throw new ToolError('sin_permiso', 'Las lecciones se proponen solo los lunes.');
+      if (run.readUntrusted) {
+        throw new ToolError('sin_permiso', 'En este turno leíste texto de otros agentes o de clientes: las lecciones se proponen solo con decisiones medidas. Propónlas antes de revisar turnos, tareas o memoria.');
+      }
+      if ((run.lessons ?? 0) >= LESSONS_PER_RUN) throw new ToolError('limite', `Ya propusiste ${LESSONS_PER_RUN} lecciones en este turno.`);
+      try {
+        const l = await proposeLesson({ accountId: run.accountId, role: a.agente as Role, text: a.leccion, kind: a.tipo, decisionIds: a.decisiones, runId: run.runId ?? null, now });
+        run.lessons = (run.lessons ?? 0) + 1;
+        return {
+          title: `Propuse una lección para ${CATALOG[a.agente as Role].title}`,
+          data: { estado: 'propuesta', nota: 'No está activa: el dueño la aprueba o la rechaza en el Equipo.', evidencia: l.evidence },
+        };
+      } catch (e) {
+        if (e instanceof LessonError) throw new ToolError(e.code === 'limite' ? 'limite' : 'datos_invalidos', e.message);
+        throw e;
+      }
+    },
+  });
+
+  const proponerNivel = defineTool({
+    name: 'proponer_nivel',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: `Propone al dueño subir un escalón a un agente (nunca arriba de su ficha). Pide ${LEVEL_UP_RATE} % de aciertos en ${MIN_MEASURED} decisiones medidas o más y su última prueba aprobada. Solo el dueño lo aprueba.`,
+    schema: z.object({ agente: z.enum(ROLES).describe('Clave del agente') }),
+    label: (a) => `Proponiendo subir de nivel a ${a.agente}…`,
+    risk: () => 'read',
+    async execute(a) {
+      if ((run.levels ?? 0) >= 2) throw new ToolError('limite', 'Ya propusiste dos cambios de nivel en este turno.');
+      try {
+        const p = await proposeLevel(run.accountId, a.agente as Role, { runId: run.runId ?? null, now: run.now?.() });
+        run.levels = (run.levels ?? 0) + 1;
+        return {
+          title: `Propuse subir de nivel a ${CATALOG[a.agente as Role].title}`,
+          data: { estado: 'propuesta', de: AUTONOMY_NAME[p.from_autonomy], a: AUTONOMY_NAME[p.to_autonomy], evidencia: p.evidence, nota: 'No cambia nada hasta que el dueño lo apruebe.' },
+        };
+      } catch (e) {
+        if (e instanceof LevelError) throw new ToolError('datos_invalidos', e.message);
+        throw e;
+      }
+    },
+  });
+  return [turnos, tareas, memoria, calificaciones, correrPruebas, decisionesMedidas, proponerLeccion, proponerNivel] as ToolDef[];
 }
 
 /** Lo que el agente debe saber de cada contrato que puede mandar o recibir (va a su prompt). */

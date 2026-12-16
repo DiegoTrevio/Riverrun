@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, MS_STYLES, PHOTO_MODEL_OPTIONS, PREVIEW_QUALITIES as PANEL_PREVIEW, QUALITIES, SCENE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_STYLES, kindsOf } from '../public/js/creative-kinds.js';
-import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, PREVIEW_QUALITIES, SCENE_MODELS, VIDEO_PHOTO_MODELS, VIDEO_REF_MODELS, VIDEO_STYLES as SERVER_STYLES, sectionOf } from '../src/creative/jobs.js';
+import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, LOOKS, MS_STYLES, REAL_ONLY_QUALITIES as PANEL_REAL_ONLY, PHOTO_MODEL_OPTIONS, PREVIEW_QUALITIES as PANEL_PREVIEW, QUALITIES, SCENE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_STYLES, kindsOf } from '../public/js/creative-kinds.js';
+import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, PREVIEW_QUALITIES, REAL_ONLY_QUALITIES, SCENE_MODELS, VIDEO_PHOTO_MODELS, VIDEO_REF_MODELS, VIDEO_STYLES as SERVER_STYLES, VISUAL_STYLES, sectionOf } from '../src/creative/jobs.js';
 import { CREATIVE_KINDS } from '../src/creative/motor-client.js';
 
 const PRODUCT = '6f1c1a52-2b7e-4a7e-9d0c-6a3f8a1b2c3d';
@@ -158,4 +158,24 @@ test('cambiar estilo y mover: estilos del motor, versión económica y presentad
   assert.ok(JobInput.safeParse({ kind: 'video_mover', product_id: PRODUCT, options: trend }).success);
   const field = KINDS.video_mover.fields.find((f: any) => f.key === 'presentador');
   assert.ok(field.options({ characters: [['pj-1a2b3c4d', 'Luna']] }).some(([v]: [string]) => v === 'pj-1a2b3c4d'));
+});
+
+test('estilo visual: el panel, el servidor y el motor tienen los mismos estilos y no se mezclan con las calidades realistas', () => {
+  assert.deepEqual(LOOKS.map(([v]: [string]) => v), [...VISUAL_STYLES]);
+  assert.deepEqual(PANEL_REAL_ONLY, [...REAL_ONLY_QUALITIES]);
+  const block = section('looks:');
+  for (const look of VISUAL_STYLES) assert.match(block, new RegExp(`\\n  ${look}:\\n    nombre: `), look);
+  // Cada tipo que genera imágenes o video con el motor ofrece el estilo y lo manda tal cual.
+  for (const kind of ['imagenes', 'disenos', 'variaciones', 'clonar', 'comercial', 'video_guion', 'video_presentador', 'video_clonar', 'video_variaciones', 'anuncios', 'conceptos']) {
+    const options = build(kind, { estilo_visual: 'caricatura', calidad: 'final' }).options;
+    assert.equal(options.estilo_visual, 'caricatura', kind);
+    const r = JobInput.safeParse({ kind, product_id: PRODUCT, options });
+    assert.ok(r.success, `${kind}: ${r.success ? '' : r.error.issues.map((i) => i.message).join('; ')}`);
+  }
+  assert.equal(build('comercial').options.estilo_visual, undefined, 'sin elegir no viaja: lo decide el pedido o realista');
+  const mixed = JobInput.safeParse({ kind: 'comercial', product_id: PRODUCT, options: { calidad: 'realista_hd', estilo_visual: 'anime' } });
+  assert.ok(!mixed.success && mixed.error.issues.some((i) => i.message.includes('estilo animado o dibujado')));
+  assert.ok(JobInput.safeParse({ kind: 'comercial', product_id: PRODUCT, options: { calidad: 'realista', estilo_visual: 'realista' } }).success);
+  assert.ok(!JobInput.safeParse({ kind: 'comercial', product_id: PRODUCT, options: { calidad: 'economico', vista_previa: true, estilo_visual: 'anime' } }).success);
+  assert.ok(!JobInput.safeParse({ kind: 'imagenes', product_id: PRODUCT, options: { estilo_visual: 'acuarela' } }).success);
 });

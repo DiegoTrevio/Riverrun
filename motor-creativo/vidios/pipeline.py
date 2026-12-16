@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import prompts
+from . import prompts, looks
 from .anchors import anchors_on
 from .config import VIDEO_EXTS, Project
 from .higgsfield import GenerationFailed, HiggsfieldClient, HiggsfieldError, extract_output_urls, file_sha256
@@ -327,7 +327,8 @@ def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, descrip
         shot_text = (f"{prompts.pick(project, shot.get('action'))}. Camera: {prompts.pick(project, shot.get('camera'))}"
                      + qc_text(direction_of(project)))
         result = review_take(frames, ref_paths, description, shot_text, qc.get("model", "claude-sonnet-5-5"),
-                             float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project))
+                             float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project),
+                             style_rule=looks.qc_rule(project))
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {sid} take {n}: {exc}")
         return None
