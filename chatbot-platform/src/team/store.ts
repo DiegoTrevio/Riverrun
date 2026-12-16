@@ -66,14 +66,23 @@ function withDefaults(accountId: string, role: Role, row: Partial<AgentRow> | nu
     model: row?.model ?? null,
     schedule: schedule.success ? schedule.data : def.schedule,
     monthly_budget_usd: row?.monthly_budget_usd !== undefined ? Number(row.monthly_budget_usd) : def.budgetUsd,
-    // Nunca más que la del catálogo, aunque la fila diga otra cosa.
-    autonomy: row?.autonomy && rank(row.autonomy) <= rank(def.autonomy) ? row.autonomy : def.autonomy,
+    // Nunca más que la del catálogo, aunque la fila diga otra cosa. Sin fila, el nivel con que empieza.
+    autonomy: row?.autonomy && rank(row.autonomy) <= rank(def.autonomy) ? row.autonomy : startAutonomy(role),
     thread_id: row?.thread_id ?? null,
     running_until: row?.running_until ?? null,
     updated_at: row?.updated_at ?? null,
   };
 }
 const rank = (a: Autonomy) => ['read', 'approve', 'reversible'].indexOf(a);
+/**
+ * Nivel con que empieza un agente nuevo: el máximo del catálogo, salvo «reversible», que se gana. Quien puede llegar a
+ * hacer cambios sin preguntar (Campaña) empieza pidiendo aprobación y sube cuando el Entrenador lo propone con buena
+ * calificación (80 % en 20 decisiones medidas) y el dueño lo aprueba (src/team/levels.ts).
+ */
+export function startAutonomy(role: Role): Autonomy {
+  const max = CATALOG[role].autonomy;
+  return max === 'reversible' ? 'approve' : max;
+}
 
 export async function getAgent(accountId: string, role: Role): Promise<AgentRow> {
   const row = await queryOne<AgentRow>(`SELECT * FROM team_agents WHERE account_id = $1 AND role = $2`, [accountId, role]);
@@ -91,7 +100,7 @@ export async function ensureAgent(accountId: string, role: Role): Promise<void> 
   const def = CATALOG[role];
   await query(
     `INSERT INTO team_agents (account_id, role, schedule, monthly_budget_usd, autonomy) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-    [accountId, role, JSON.stringify(def.schedule), def.budgetUsd, def.autonomy],
+    [accountId, role, JSON.stringify(def.schedule), def.budgetUsd, startAutonomy(role)],
   );
 }
 

@@ -10,6 +10,14 @@ import { MCP_READ_TOOLS, MCP_WRITE_TOOLS, GUIDE_TOOL, PENDING_TOOL } from '../sr
 import { CATALOG, COMMON_RULES, RETIRED_ROLES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, TRAINER_TOOL_NAMES, AUTONOMIES } from '../src/team/catalog.js';
 import { CONTRACTS, TASK_KINDS, URGENT, URGENT_KINDS } from '../src/team/contracts.js';
 import { digestText } from '../src/team/digest.js';
+import { startAutonomy } from '../src/team/store.js';
+
+test('nivel inicial: Campaña empieza pidiendo aprobación y gana «reversible»; los demás empiezan en su máximo', () => {
+  assert.equal(startAutonomy('campana'), 'approve');
+  for (const role of ROLES) {
+    if (CATALOG[role].autonomy !== 'reversible') assert.equal(startAutonomy(role), CATALOG[role].autonomy, role);
+  }
+});
 import { contractGuide, teamTools } from '../src/team/tools.js';
 import { ALWAYS_APPROVE, riskForAgent } from '../src/team/runner.js';
 import { accountOffsetMinutes, isRulesRole, lastSlot, pickFair, pickLanes, RULES_LANE_MAX, RULES_LANE_PER_ACCOUNT, scheduleDue, type Candidate } from '../src/team/scheduler.js';

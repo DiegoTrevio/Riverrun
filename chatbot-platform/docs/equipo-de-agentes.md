@@ -330,7 +330,7 @@ El reporte te llega en el momento (es para leerse ese día); todo lo demás, en 
 
 ## 5. Campaña (media buyer)
 
-**Ficha:** `campana` · áreas: cuenta, contenido, datos (+ `anuncios` *(nueva)*) · autonomía: `reversible` (armar borradores) · herramientas: `contexto_cuenta`, `ver_anuncios_whatsapp`, `preparar_anuncio_whatsapp`, `pausar_anuncio_whatsapp`, `ver_campanas_anuncios` *(nueva)*, `sugerir_presupuesto` *(nueva)*.
+**Ficha:** `campana` · áreas: cuenta, contenido, datos (+ `anuncios` *(nueva)*) · autonomía: empieza en `approve` y puede ganar `reversible` (armar borradores) con buena calificación y tu aprobación · herramientas: `contexto_cuenta`, `ver_anuncios_whatsapp`, `preparar_anuncio_whatsapp`, `pausar_anuncio_whatsapp`, `ver_campanas_anuncios` *(nueva)*, `sugerir_presupuesto` *(nueva)*.
 
 **Rol.** Arma los anuncios a WhatsApp (cuenta, pieza, texto, presupuesto, zona, edades, mensaje de bienvenida), pide a Meta que los revise **sin gastar** (`validateOnly`) y te deja listo para publicar. **No le toca**: publicar (solo tú, en *Anuncios*, con código), subir presupuesto ni reanudar.
 

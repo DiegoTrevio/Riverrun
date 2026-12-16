@@ -325,6 +325,9 @@ t('bajar de nivel: con menos de 60 % baja un escalón solo, con aviso urgente al
   const ownerE = await h.loginAs('duena@baja.mx', 'Bj-664-Hx-713-Ns');
   for (const role of ['jefe', 'entrenador']) assert.equal((await ownerE('PUT', `/api/team/agents/${role}`, { enabled: true })).statusCode, 200);
   assert.equal((await ownerE('PUT', '/api/team/agents/contenido', { autonomy: 'read' })).statusCode, 200);
+  // Campaña empieza pidiendo aprobación; aquí el dueño ya la había subido a reversible (ese cambio no cuenta abajo).
+  assert.equal((await ownerE('PUT', '/api/team/agents/campana', { autonomy: 'reversible' })).statusCode, 200);
+  await pool.query(`DELETE FROM team_level_history WHERE account_id = $1 AND role = 'campana'`, [e.id]);
   // Campaña (reversible) con 10 de 20 (50 %); Contenido (solo consultas) con 100 %: nadie sube solo.
   await measured(e.id, 'campana', 'propuesta', 10, 10);
   await measured(e.id, 'contenido', 'propuesta', 25, 0);
