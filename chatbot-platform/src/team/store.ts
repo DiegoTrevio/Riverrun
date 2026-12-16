@@ -159,6 +159,15 @@ export interface NewTask {
 }
 
 /**
+ * Quién quiere enterarse de que llegó una tarea nueva a la bandeja de un agente. El planificador la usa para despertar al
+ * que la recibe en ese momento (src/team/scheduler.ts, `enableInstantWake`); sin nadie suscrito, la recoge la vuelta de
+ * cada minuto.
+ */
+export type TaskSentListener = (accountId: string, to: Role) => void;
+let taskSentListener: TaskSentListener | null = null;
+export function onTaskSent(fn: TaskSentListener | null): void { taskSentListener = fn; }
+
+/**
  * Manda una tarea revisando su contrato: el que la manda puede mandar ese tipo, el que la recibe lo acepta, los datos
  * cumplen el contrato y existen en la cuenta, la cadena no es demasiado larga y el que la manda no está en bucle. Una
  * tarea al dueño queda entregada al momento: el reporte y lo urgente le llegan en el momento; lo demás, en el resumen
@@ -236,6 +245,9 @@ export async function sendTask(t: NewTask): Promise<TaskRow> {
         title: urgency ? title : `${who}: ${title}`, body, urgency, dedupeKey: urgency ? `${urgency}:${t.from}:${title}` : null,
       });
     }
+  } else if (row.status === 'open' && taskSentListener) {
+    // Despierta al que la recibe al instante; si algo falla, la vuelta de cada minuto la recoge igual.
+    try { taskSentListener(t.accountId, t.to as Role); } catch { /* nunca tumba el envío */ }
   }
   return row;
 }
