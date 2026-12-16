@@ -135,6 +135,17 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   de cámara real en vez de adjetivos), `anti_ai_look` en las restricciones. Escenas: `default_scene_model: grok-image-2`
   (Grok Imagine Image 2.0, `xai/grok-imagine-image-2.0`, $0.04, esquema verificado dic 2026). Nivel `realista`:
   `seedance-2.5-i2v` (`bytedance/seedance-2.5/image-to-video`, `image_url` + `end_image_url`) desde el primer cuadro fiel.
+- **Fidelidad del video** (`vidios/anchors.py`, pruebas en `tests/test_realismo.py`; niveles `realista`, `realista_hd`
+  1080p y `realista_kling` = Kling O3 con `first_frame_url` + `last_frame_url` + fotos, por `tiers.<n>.first_frame`).
+  Claves de nivel: `anchors` (ancla doble: `images.end_keyframe` recorta el primer cuadro con `end_frame.zoom/shift` o la
+  regla `end_frame.by_camera`; se manda en `models.<m>.last_frame_field`; tomas que se alejan van sin último cuadro),
+  `safe_motion` (`Project.shots` → `anchors.safe_shot`: tope `max_seconds`, `unsafe` en cámara / `unsafe_action` en la
+  acción → `fallback_*`, salvo `can_orbit`: modelo con fotos y ≥ `min_photos_to_orbit`; y la restricción en el prompt) y
+  `fidelity` (`pipeline.review`: `anchors.check_take` compara inicio/mitad/final del video con el primer cuadro y la
+  ventana interpolada hacia `end_keyframe_window`, con `slack`; reprobada = `qc` con `source: fidelidad` → repetición
+  con `fix_hint`, aun sin Claude). El take guarda `keyframe_rect`, `end_keyframe_url/_file/_window`.
+  `generate(preview=True)` / servicio `comercial` con `vista_previa` = solo cuadros (`pipeline.preview_files`); la
+  corrida normal los reutiliza y el estimado no los vuelve a cobrar. Umbrales sin calibrar con video real.
 - **Publicidad aparte**: plantillas con `section: publicidad` (Meta, TikTok, Google, `ad-cuadrado`, `cierre-video`); el
   trabajo `disenos` del servicio las rechaza (`service_kinds.is_ad_template`), solo salen por `anuncios`/`video_anuncio`.
 - **Estudio de imagen** (`vidios/studio.py`, trabajos `ideas`, `variaciones`, `clonar`, `traducir`, `editar`; pruebas en

@@ -101,9 +101,11 @@ class RunContext:
 
 # ============================================================================ shared helpers
 def _qc_retries(project) -> int:
+    from .pipeline import fidelity_on
+
     qc = project.settings.get("qc") or {}
     on = bool(qc.get("enabled")) and bool(os.getenv("ANTHROPIC_API_KEY"))
-    return int(qc.get("max_retries", 0)) if on else 0
+    return int(qc.get("max_retries", 0)) if on or fidelity_on(project) else 0   # la revisión gratis también repite
 
 
 def with_brief(project, opts):
@@ -384,18 +386,27 @@ def _est_comercial(ws, project, opts, est: Estimate) -> None:
         retries = _qc_retries(p)
         kf = prompts.keyframe_cost(p) if prompts.first_frame_needed(p) else 0.0
         label = f"{p.variant} · " if p.variant else ""
+        if opts.vista_previa and not prompts.composite_first_frame(p):
+            raise ServiceError("invalid", "La vista previa de cuadros es para las calidades realista, realista_hd, "
+                                          "realista_kling y económico")
         for shot in shots:
             for n in range(1, p.takes + 1):
                 t = state.take(shot["id"], n) or {}
-                if not is_current(p, t):
+                current = is_current(p, t)
+                frame_ready = current and bool(t.get("keyframe_url"))   # ya hecho (p. ej. en la vista previa)
+                if opts.vista_previa:
+                    if not frame_ready:
+                        est.add(f"cuadros de inicio y fin {label}{shot['id']} ({p.tier})", kf)
+                    continue
+                if not current:
                     pass                                # made for another brief: it is redone (and paid)
                 elif t.get("status") == "completed" and t.get("file"):
                     continue
                 elif t.get("request_id") and t.get("status") not in ("completed", *BAD):
                     continue                            # already submitted and charged: it is re-polled, not paid
-                est.add(f"toma {label}{shot['id']} ({p.tier})", prompts.shot_cost(p, shot) + kf, retries)
-        composite_kf = (p.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
-        if prompts.first_frame_needed(p) and (composite_kf or p.model.get("input") == "image") and not est.blocked:
+                est.add(f"toma {label}{shot['id']} ({p.tier})", prompts.shot_cost(p, shot) + (0.0 if frame_ready else kf),
+                        retries)
+        if prompts.composite_first_frame(p) and not est.blocked:
             est.blocked = cutout_block(p)
 
 
@@ -653,13 +664,22 @@ def run_video_anuncio(ctx: RunContext) -> list[dict]:
 
 def run_comercial(ctx: RunContext) -> list[dict]:
     from .assemble import assemble
-    from .pipeline import generate, load_state, selected_clips
+    from .pipeline import generate, load_state, match_shots, preview_files, selected_clips
 
     base = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     outs = []
     for p in _comercial_projects(ctx.ws, base, ctx.opts.calidad, ctx.opts.cine):
         ctx.check_cancel()
         client = ctx.client()
+        if ctx.opts.vista_previa:               # cuadros de inicio y fin para aprobar antes de pagar el video
+            generate(p, client, only=ctx.opts.tomas or None, budget=load_state(p).spent + ctx.budget_left(),
+                     log=ctx.log, preview=True)
+            prefix = f"{p.variant}-" if p.variant else ""
+            frames = preview_files(p, match_shots(p, ctx.opts.tomas or None))
+            if not frames:
+                raise ServiceError("motor_error", "No se pudo preparar ningún cuadro; intenta de nuevo")
+            outs.extend(describe_file(p.dir, f, "image", fmt=f"{prefix}{name}") for name, f in frames)
+            continue
         generate(p, client, only=ctx.opts.tomas or None, budget=load_state(p).spent + ctx.budget_left(), log=ctx.log)
         ctx.check_cancel()
         clips = selected_clips(p, p.tier)

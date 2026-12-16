@@ -155,6 +155,10 @@ class Project:
             if "camera" not in extra or "action" not in extra:
                 raise ConfigError(f"La toma nueva '{sid}' necesita 'camera' y 'action'")
             result.append({"id": sid, **extra})
+        if self.tier_cfg.get("safe_motion"):      # realista*: sin giros inventados y tomas cortas (vidios/anchors.py)
+            from .anchors import safe_shot
+
+            result = [safe_shot(self, s) for s in result]
         return result
 
 

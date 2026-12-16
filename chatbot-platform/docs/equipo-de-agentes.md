@@ -4,7 +4,7 @@
 
 ## Cómo funciona en Riverrun
 
-*Lo que ya está construido (migración `146_agent_team.sql`, carpeta `src/team/`, página **Equipo** del panel). El resto de este documento es el diseño de cada oficio.*
+*Lo que ya está construido (migración `147_agent_team.sql`, carpeta `src/team/`, página **Equipo** del panel). El resto de este documento es el diseño de cada oficio.*
 
 **Trece agentes independientes.** Cada agente es una fila propia por cuenta (`team_agents`): se enciende y se apaga solo, tiene su horario, su tope de gasto al mes, su nivel de autonomía, su propia conversación en el Copiloto («Equipo: Contenido», «Equipo: Jefe»…) y su memoria privada (`team_memory`, hasta 50 notas que ningún otro agente lee). Su ficha de experto, sus reglas y la lista exacta de herramientas que puede usar están en `src/team/catalog.ts`: el Revisor de marca y el Reporte solo leen; nadie fuera de Contenido pide trabajos al motor creativo. Diez agentes piensan con IA; tres (Vendedor de WhatsApp, Seguimiento y Auditor de campañas) vigilan con reglas fijas y no gastan IA: el que atiende a los clientes sigue siendo el agente de WhatsApp de siempre.
 
@@ -16,7 +16,7 @@
 
 **En el panel** (Equipo): enciendes cada agente, eliges qué puede hacer, cuándo trabaja y su tope; le das una meta al Jefe (o un encargo directo a otro); ves las tareas que se pasaron, los turnos con su costo y la memoria de cada uno, y puedes cancelar una tarea con todo lo que se desprendió de ella. La API está en `/api/team` (solo administradores; el Copiloto y las conexiones MCP no pueden manejar el equipo).
 
-**Se vende por cliente** (migración `147_team_addon.sql`, `src/team/access.ts`). El Equipo es un complemento del plan:
+**Se vende por cliente** (migración `148_team_addon.sql`, `src/team/access.ts`). El Equipo es un complemento del plan:
 el dueño lo enciende o apaga en la tarjeta **Complemento Equipo de agentes** (con verificación reciente, como cambiar
 de plan) y ve el nuevo total mensual exacto antes de confirmar. Se cobra por el mismo camino que las redes extra
 (`src/billing/social-extras.ts › setTeamAddon`: concepto «Equipo de agentes» en Stripe o monto de la suscripción en
