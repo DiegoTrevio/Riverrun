@@ -10,6 +10,7 @@ import { queryOne } from '../db.js';
 import { ipLimitKey, limited } from '../identity/rate-limit.js';
 import { logEvent } from '../logs.js';
 import { stepUp } from '../identity/step-up.js';
+import { judgeOverview, runJudge, saveJudgeSettings } from '../ads/judge.js';
 import { checkDraft, createDraft, deleteDraft, launchDraft, setDraftRunning, updateDraft, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
@@ -124,6 +125,26 @@ export async function adsRoutes(api: FastifyInstance) {
     return setDraftRunning(accountId, idParam(req), false);
   });
 
+  /* ---------------- Revisor de campañas ---------------- */
+
+  /** Metas, cada anuncio publicado con su decisión actual y lo que ha decidido el revisor (las últimas 50). */
+  api.get('/api/ads/judge', admins, async (req: any) => judgeOverview(await accountOf(req)));
+
+  /** Metas del revisor. La pausa automática solo pausa (deja de gastar); nunca reanuda ni sube presupuestos. */
+  api.put('/api/ads/judge/settings', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const b = parse(judgeSettingsSchema, req.body ?? {});
+    return saveJudgeSettings(accountId, req.user.id, b);
+  });
+
+  /** «Revisar ahora»: la misma revisión de cada hora, como máximo unas veces por minuto. */
+  api.post('/api/ads/judge/run', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    if (await limited(`ads-judge-run:${accountId}`, 3, 60_000)) throw new HttpError(429, 'Espera un minuto antes de volver a revisar.');
+    const r = await runJudge(accountId);
+    return { ...r, overview: await judgeOverview(accountId) };
+  });
+
   /** Reanudar vuelve a gastar: lo mismo que lanzar (código reciente). */
   api.post('/api/ads/whatsapp/:id/resume', { ...admins, ...stepUp }, async (req: any) => {
     const accountId = await accountOf(req);
@@ -131,6 +152,18 @@ export async function adsRoutes(api: FastifyInstance) {
     return setDraftRunning(accountId, idParam(req), true);
   });
 }
+
+/** Metas del revisor: una meta vacía (null) es «sin meta»; lo que no se manda se queda como estaba. */
+const target = z.union([z.null(), z.coerce.number().positive('La meta debe ser mayor a cero').max(1_000_000_000)]).optional();
+const judgeSettingsSchema = z.object({
+  account_id: z.string().uuid().optional(),
+  enabled: z.boolean().optional(),
+  auto_pause: z.boolean().optional(),
+  target_cost_per_chat: target,
+  target_cost_per_sale: target,
+  min_days: z.coerce.number().int().min(1, 'Al menos 1 día').max(30, 'Como máximo 30 días').optional(),
+  min_impressions: z.coerce.number().int().min(0).max(1_000_000, 'Como máximo 1,000,000 impresiones').optional(),
+}).transform(({ account_id: _a, ...rest }) => rest);
 
 /** Lo que se escribe en un anuncio a WhatsApp (los límites de Meta para un anuncio sencillo). */
 const adDraftSchema = z.object({

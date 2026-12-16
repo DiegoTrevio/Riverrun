@@ -14,6 +14,7 @@ export const MCP_READ_TOOL_NAMES = [
   'horarios_libres', 'buscar_citas', 'ver_oportunidades', 'ver_cobros', 'ver_cotizaciones', 'estadisticas',
   'ver_agente', 'ver_canales', 'estado_del_indice', 'ver_fotos', 'ver_versiones', 'ver_pruebas', 'ver_resultado_pruebas',
   'ver_flujo', 'listar_automatizaciones', 'ver_inventario', 'ver_contenido', 'ver_publicaciones', 'ver_anuncios_whatsapp',
+  'ver_revisor_campanas',
 ] as const;
 
 const BY_NAME = new Map(COPILOT_TOOLS.map((t) => [t.name, t]));

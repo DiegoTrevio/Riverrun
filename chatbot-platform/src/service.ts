@@ -550,6 +550,8 @@ export class ChatService {
     if (channel.type === 'zernio' && (await store.findMessageByExternalId(conv.id, msg.messageId))) {
       return { conversationId: conv.id, messageId: null };
     }
+    // De qué anuncio vino el chat (para el revisor de campañas): nunca detiene la atención del mensaje.
+    if (msg.ad) await this.recordAdReferral(channel, conv.id, contact.id, msg.ad);
 
     let content = describeInbound(msg);
     const adapter = adapterFor(channel.type);
@@ -770,6 +772,24 @@ export class ChatService {
     }
     if(currentOperation()?.startsWith('receipt:')) await this.automator.settle(conversationId);
     return changed ?? await store.getConversation(conversationId);
+  }
+
+  /**
+   * Anota que la conversación llegó por un anuncio: el primer mensaje fija la fecha y cada mensaje más que traiga el mismo
+   * anuncio suma una vuelta. Cualquier error se registra y la atención sigue.
+   */
+  private async recordAdReferral(channel: Channel, conversationId: string, contactId: string, ad: NonNullable<InboundMessage['ad']>) {
+    try {
+      await query(
+        `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, source_url, headline)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (conversation_id, platform_ad_id) DO UPDATE SET hits = ad_referrals.hits + 1, last_at = now(),
+           source_url = CASE WHEN EXCLUDED.source_url <> '' THEN EXCLUDED.source_url ELSE ad_referrals.source_url END,
+           headline = CASE WHEN EXCLUDED.headline <> '' THEN EXCLUDED.headline ELSE ad_referrals.headline END`,
+        [channel.account_id, conversationId, contactId, String(ad.adId).slice(0, 120), String(ad.sourceUrl ?? '').slice(0, 500), [...String(ad.headline ?? '')].slice(0, 200).join('')]);
+    } catch (e: any) {
+      await logEvent({ level: 'warn', source: 'engine', message: `No se pudo anotar de qué anuncio vino el chat: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id, conversationId }).catch(() => undefined);
+    }
   }
 
   /** Mensaje enviado desde la cuenta del negocio: eco de un envío nuestro o respuesta manual de una persona. */

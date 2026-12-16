@@ -21,6 +21,7 @@ import { startZernioHealthWatch } from './social/health.js';
 import { startSocialStats } from './social/stats.js';
 import { startAdsSync } from './ads/ads.js';
 import { startAdLaunchWatch } from './ads/whatsapp.js';
+import { startAdJudge } from './ads/judge.js';
 
 async function main() {
   fs.mkdirSync(config.uploadsDir, { recursive: true });
@@ -78,6 +79,8 @@ async function main() {
   startSocialStats();
   startAdsSync();
   startAdLaunchWatch();
+  // Revisor de campañas: decide cada hora si cada anuncio a WhatsApp sigue (solo pausa si el negocio lo enciende).
+  startAdJudge();
   const resumed = await service.resumePending();
   if (resumed) console.log(`Retomando ${resumed} conversaciones pendientes`);
 

@@ -49,7 +49,7 @@ prueba). Cada llave las limita por área:
 | `cotizaciones` | Cotizaciones | `ver_cotizaciones` |
 | `datos` | Estadísticas | `estadisticas` |
 | `inventario` | Inventario | `ver_inventario`; con autonomía, `cambiar_unidad` (apartar, vendida, precio, ubicación) |
-| `contenido` | Contenido, Publicidad y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas) y `ver_anuncios_whatsapp`; con autonomía, `traer_inventario_a_contenido`, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp` y `pausar_anuncio_whatsapp` |
+| `contenido` | Contenido, Publicidad y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas), `ver_anuncios_whatsapp` y `ver_revisor_campanas`; con autonomía, `traer_inventario_a_contenido`, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp` y `pausar_anuncio_whatsapp` |
 | `publicaciones` | Publicaciones en redes | `ver_publicaciones` (redes y calendario); con autonomía, `publicar` |
 
 Lo que escriben los clientes (conversaciones, notas, nombres) se entrega marcado como dato, no como instrucción.

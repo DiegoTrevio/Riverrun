@@ -1,4 +1,4 @@
-import { ago, api, area, ask, confirmAction, field, fill, h, LOCALE, num, poll, run, state, text } from './core.js';
+import { ago, api, area, ask, check, confirmAction, field, fill, h, LOCALE, num, poll, run, state, text, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { withAcct } from './session.js';
@@ -76,7 +76,13 @@ export async function viewAds(root, params = new URLSearchParams()) {
     connectionsBox(d.connections),
     campaignsBox(d.campaigns, d.campaigns_total));
   const wa = await api('GET', withAcct('/api/ads/whatsapp'));
-  if (root.isConnected) root.append(whatsappBox(wa));
+  if (!root.isConnected) return;
+  root.append(whatsappBox(wa));
+  // El revisor de campañas: con anuncios de Meta conectados (para poner las metas antes de publicar) o con anuncios publicados.
+  if (wa.ad_accounts.length || wa.drafts.some((x) => x.status === 'launched' || x.status === 'paused')) {
+    const jd = await api('GET', withAcct('/api/ads/judge'));
+    if (root.isConnected) root.append(judgeBox(jd));
+  }
 }
 
 /** Una cifra; el gasto en varias monedas va una moneda por renglón. */
@@ -302,4 +308,95 @@ function draftForm(w, draft, reload) {
     h('div', { class: 'row', style: 'gap:8px' },
       h('button', { class: 'primary', onclick: save }, 'Guardar'),
       h('button', { onclick: (e) => e.target.closest('.card').remove() }, 'Cancelar')));
+}
+
+/* ---------------- Revisor de campañas ---------------- */
+
+const VERDICT = {
+  esperar: ['', 'Esperar'], seguir: ['green', 'Seguir'], vigilar: ['orange', 'Vigilar'], pausar: ['red', 'Pausar'],
+  escalar: ['green', 'Más presupuesto'], revisar: ['red', 'Revisar en Meta'],
+};
+const JUDGE_ACTION = { paused: 'El revisor la pausó', pause_failed: 'No se pudo pausar', suggested: 'Sugerencia: lo decides tú' };
+
+/**
+ * Revisor de campañas: con las metas del negocio (cuánto paga por un chat y por una venta) revisa cada hora los anuncios a
+ * WhatsApp publicados y dice si siguen, se vigilan, esperan, se pausan o merecen más presupuesto, con el porqué y las
+ * cifras. Pausar solo es automático si el negocio lo enciende; nunca reanuda ni sube presupuestos.
+ */
+function judgeBox(initial) {
+  const section = h('section', { class: 'card', 'aria-labelledby': 'ads-judge-title' });
+  const draw = (j) => {
+    const s = { ...j.settings };
+    const save = async () => {
+      const body = {
+        enabled: !!s.enabled, auto_pause: !!s.auto_pause, target_cost_per_chat: s.target_cost_per_chat || null,
+        target_cost_per_sale: s.target_cost_per_sale || null, min_days: s.min_days, min_impressions: s.min_impressions,
+      };
+      if (await run(() => api('PUT', withAcct('/api/ads/judge/settings'), body), 'Metas guardadas')) draw(await api('GET', withAcct('/api/ads/judge')));
+    };
+    const runNow = async () => {
+      const r = await run(() => api('POST', withAcct('/api/ads/judge/run')));
+      if (!r) return;
+      if (!r.ran) toast(s.enabled ? 'Ya se está revisando; intenta en un momento.' : 'El revisor está apagado: enciéndelo para que revise.');
+      else toast(`Revisados: ${count(r.judged)} · pausados: ${count(r.paused)} · decisiones nuevas: ${count(r.recorded)}`);
+      if (r.overview) draw(r.overview);
+    };
+    fill(section,
+      h('h2', { id: 'ads-judge-title' }, 'Revisor de campañas'),
+      h('p', { class: 'small muted' }, 'Cada hora revisa tus anuncios a WhatsApp publicados contra tus metas: cuánto pagas por cada chat que trae el anuncio y por cada venta que sale de esos chats. Te dice si cada uno sigue, se vigila, espera más datos, conviene pausarlo o darle más presupuesto, y por qué, con las cifras.'),
+      j.settings.target_cost_per_chat ? null : h('p', { class: 'banner warn' }, 'Escribe tu meta de costo por chat: sin ella el revisor solo espera.'),
+      h('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:flex-start' },
+        field('Meta de costo por chat', num(s, 'target_cost_per_chat', { min: 0, step: 0.01, nullable: true }), 'Lo más que quieres pagar por cada chat que trae un anuncio, en la moneda de tu cuenta publicitaria.'),
+        field('Meta de costo por venta (opcional)', num(s, 'target_cost_per_sale', { min: 0, step: 0.01, nullable: true }), 'Una venta es una oportunidad de esos chats que llega a la columna «ganado» de tu embudo.'),
+        field('Días mínimos antes de decidir', num(s, 'min_days', { min: 1, max: 30 }), 'Los primeros días Meta aprende a quién mostrarlo; mientras, solo se pausa uno que gastó 3 veces la meta sin traer chats.'),
+        field('Impresiones mínimas', num(s, 'min_impressions', { min: 0, max: 1000000 }), 'Con menos impresiones todavía no se juzga.')),
+      check(s, 'auto_pause', 'Pausar solo las campañas que no cumplen'),
+      h('p', { class: 'small muted' }, 'Apagado por omisión: el revisor solo te dice qué haría. Encendido, pausa la campaña en Meta cuando una regla lo manda (deja de gastar). Nunca reanuda una campaña ni sube un presupuesto: eso siempre lo decides tú.'),
+      check(s, 'enabled', 'Revisar cada hora'),
+      h('div', { class: 'row', style: 'gap:8px;margin:8px 0' },
+        h('button', { class: 'primary', onclick: save }, 'Guardar metas'),
+        h('button', { onclick: runNow }, 'Revisar ahora')),
+      judgeResults(j.results),
+      judgeHistory(j.judgments),
+      h('p', { class: 'small muted' }, `Reglas: con cifras de Meta de más de ${count(j.rules.stale_hours)} horas no se decide; se pausa si cada chat o cada venta cuesta más de ${nf.format(j.rules.tolerance)} veces tu meta (o si gastó 3 veces la meta sin chats); se sugiere ${Math.round(j.rules.scale_step * 100)} % más presupuesto si cada chat cuesta ${Math.round(j.rules.scale_at * 100)} % de la meta o menos con al menos ${count(j.rules.scale_min_chats)} chats.`));
+  };
+  draw(initial);
+  return section;
+}
+
+function judgeResults(results) {
+  if (!results.length) return h('p', { class: 'muted' }, 'Todavía no hay anuncios a WhatsApp publicados que revisar.');
+  return h('div', { class: 'table-scroll' }, h('table', {},
+    h('caption', { class: 'sr-only' }, 'Revisión de cada anuncio a WhatsApp'),
+    h('thead', {}, h('tr', {}, ['Anuncio', 'Gasto', 'Chats', 'Costo por chat', 'Ventas', 'Veredicto', '¿Por qué?']
+      .map((t, i) => h('th', { scope: 'col', class: i > 0 && i < 5 ? 'num' : '' }, t)))),
+    h('tbody', {}, results.map((r) => {
+      const [color, label] = VERDICT[r.verdict] || ['', r.verdict];
+      return h('tr', {},
+        h('td', {}, h('strong', {}, r.name), h('div', { class: 'small muted' }, r.status === 'paused' ? 'Pausado (el revisor no lo reanuda)' : `${count(r.days)} días publicado`)),
+        h('td', { class: 'num' }, money(r.spend, r.currency)),
+        h('td', { class: 'num' }, count(r.chats)),
+        h('td', { class: 'num' }, money(r.cost_per_chat, r.currency)),
+        h('td', { class: 'num' }, count(r.sales), r.sales_value ? h('div', { class: 'small muted' }, money(r.sales_value, r.currency)) : null),
+        h('td', {}, h('span', { class: `badge ${color}` }, label),
+          r.suggested_budget ? h('div', { class: 'small muted' }, `Sugerido: ${money(r.suggested_budget, r.currency)} al día`) : null),
+        h('td', { class: 'small' }, r.reason));
+    }))));
+}
+
+function judgeHistory(items) {
+  if (!items.length) return null;
+  const row = (x) => {
+    const [color, label] = VERDICT[x.verdict] || ['', x.verdict];
+    return h('li', { style: 'margin:8px 0' },
+      h('span', { class: `badge ${color}` }, label), ' ', h('strong', {}, x.name), h('span', { class: 'small muted' }, ` · ${ago(x.decided_at)}`),
+      JUDGE_ACTION[x.action] ? h('span', { class: x.action === 'pause_failed' ? 'small stats-warn' : 'small' }, ` · ${JUDGE_ACTION[x.action]}`) : null,
+      h('div', { class: 'small muted' }, x.reason),
+      x.action_error ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', x.action_error) : null);
+  };
+  const list = (xs) => h('ul', { style: 'list-style:none;padding:0;margin:0' }, xs.map(row));
+  return h('div', {},
+    h('h3', {}, 'Lo que ha decidido'),
+    list(items.slice(0, 8)),
+    items.length > 8 ? h('details', {}, h('summary', {}, `Ver ${count(items.length - 8)} más`), list(items.slice(8))) : null);
 }
