@@ -649,7 +649,8 @@
     "admin.js|input||change|6",
     "team.js|button|Encender los recomendados|click|0",
     "team.js|button||click|1",
-    "team.js|button|Abrir en el Copiloto|click|0"
+    "team.js|button|Abrir en el Copiloto|click|0",
+    "team.js|button|Ver decisiones|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1004,6 +1005,7 @@
     "admin.js|input||change|6": "Otra prueba: test/team-addon.test.ts cubre la ruta (excepción del superadmin para el Equipo sin complemento)",
     "team.js|button|Encender los recomendados|click|0": "Otra prueba: test/team-addon.test.ts cubre la API que usa (enciende los recomendados que ya tienen sus datos)",
     "team.js|button||click|1": "Otra prueba: test/team.test.ts y test/team-e2e.test.ts cubren la API del equipo que usa (encender y apagar un agente)",
-    "team.js|button|Abrir en el Copiloto|click|0": "Estado no alcanzado: solo aparece con propuestas de un agente esperando aprobación; abre su conversación en el Copiloto (test/team.test.ts cubre los datos de la tarjeta)"
+    "team.js|button|Abrir en el Copiloto|click|0": "Estado no alcanzado: solo aparece con propuestas de un agente esperando aprobación; abre su conversación en el Copiloto (test/team.test.ts cubre los datos de la tarjeta)",
+    "team.js|button|Ver decisiones|click|0": "Otra prueba: test/team-calificacion.test.ts cubre la API que usa (decisiones de un agente, por cuenta y solo dueño o administradores)"
   }
 }

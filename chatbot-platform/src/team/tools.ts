@@ -6,9 +6,12 @@
 import { z } from 'zod';
 import { defineTool, type ToolDef } from '../copilot/registry.js';
 import { ToolError } from '../copilot/executor.js';
-import { query } from '../db.js';
+import { query, queryOne } from '../db.js';
+import type { AiProvider } from '../ai/provider.js';
 import { CATALOG, RETIRED_ROLES, ROLES, isRole, type Role } from './catalog.js';
 import { CONTRACTS, TASK_KINDS, issues, type TaskKind } from './contracts.js';
+import { EVAL_CASES, EVAL_ROLES, evalSummary, runEvalNow } from './evals.js';
+import { MIN_MEASURED, SCORE_DAYS, agentScores } from './measure.js';
 import * as ts from './store.js';
 
 /** Lo que el turno sabe de sí mismo (lo cambian las herramientas: si entregó, qué partes pasó). */
@@ -20,7 +23,17 @@ export interface RunState {
   /** Tareas que pasó en este turno. */
   sent: string[];
   notes: number;
+  /** Para las pruebas que corre el Entrenador: la IA del turno, su id y lo que le queda de gasto. */
+  ai?: AiProvider;
+  runId?: string;
+  budgetLeft?: () => number;
+  /** Pruebas que corrió a pedido en este turno. */
+  evals?: number;
 }
+
+/** Pruebas que el Entrenador corre a pedido por turno, y cada cuánto puede repetir las de un mismo agente. */
+export const EVALS_ON_DEMAND_PER_RUN = 2;
+const EVAL_REPEAT_MINUTES = 60;
 
 const SENDABLE = TASK_KINDS.filter((k) => !CONTRACTS[k].systemOnly) as [TaskKind, ...TaskKind[]];
 const TARGETS = [...ROLES, 'dueno'] as [string, ...string[]];
@@ -237,7 +250,66 @@ function trainerTools(run: RunState): ToolDef[] {
       return { title: `Leí ${rows.length} notas del equipo`, untrusted: true, data: { aviso: AVISO, notas: rows.map((r) => ({ agente: r.role, nota: r.note, fecha: r.created_at })) } };
     },
   });
-  return [turnos, tareas, memoria] as ToolDef[];
+  const calificaciones = defineTool({
+    name: 'ver_calificaciones',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: 'La calificación de cada agente (de esta cuenta) en 30 días: aciertos, errores, neutrales y sin medir, y su última prueba fija.',
+    schema: z.object({ agente: AGENT }),
+    label: () => 'Revisando las calificaciones del equipo…',
+    risk: () => 'read',
+    async execute(a) {
+      const [scores, evals] = await Promise.all([agentScores(run.accountId), evalSummary(run.accountId)]);
+      const roles = a.agente ? [a.agente as Role] : [...ROLES];
+      return {
+        title: 'Revisé las calificaciones del equipo',
+        data: {
+          nota: `Aciertos ÷ (aciertos + errores) de los últimos ${SCORE_DAYS} días; con menos de ${MIN_MEASURED} decisiones medidas no hay porcentaje (sin datos suficientes).`,
+          agentes: roles.map((r) => {
+            const s = scores.get(r)!;
+            const e = evals.get(r);
+            return {
+              agente: r, nombre: CATALOG[r].title, aciertos: s.aciertos, errores: s.errores, neutrales: s.neutrales, sin_medir: s.pendientes,
+              porcentaje: s.enough ? s.rate : 'sin datos suficientes',
+              ...(e?.last ? { ultima_prueba: { estado: e.last.status, pasaron: e.last.passed, de: e.last.total, fecha: e.last.finished_at } } : {}),
+              ...(e?.pending ? { prueba_pendiente: true } : {}),
+            };
+          }),
+        },
+      };
+    },
+  });
+
+  const correrPruebas = defineTool({
+    name: 'correr_pruebas_agente',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: 'Corre las pruebas fijas de un agente de IA con su modelo (en caja de arena: no toca la cuenta ni a clientes). Gasta IA de este turno.',
+    schema: z.object({ agente: z.enum(EVAL_ROLES as [Role, ...Role[]]).describe('Clave del agente') }),
+    label: (a) => `Corriendo las pruebas de ${a.agente}…`,
+    risk: () => 'read',
+    async execute(a) {
+      const role = a.agente as Role;
+      if (!run.ai) throw new ToolError('no_disponible', 'Las pruebas no se pueden correr en este turno.');
+      if ((run.evals ?? 0) >= EVALS_ON_DEMAND_PER_RUN) throw new ToolError('limite', 'Ya corriste varias pruebas en este turno.');
+      const recent = await queryOne(
+        `SELECT 1 FROM team_evals WHERE account_id = $1 AND role = $2 AND status <> 'pending' AND requested_at > now() - make_interval(mins => $3)`,
+        [run.accountId, role, EVAL_REPEAT_MINUTES],
+      );
+      if (recent) throw new ToolError('limite', `Las pruebas de ${CATALOG[role].title} ya se corrieron hace menos de una hora.`);
+      const left = run.budgetLeft?.() ?? 0;
+      if (left <= 0) throw new ToolError('limite', 'No te queda gasto en este turno para correr pruebas.');
+      run.evals = (run.evals ?? 0) + 1;
+      const out = await runEvalNow(run.ai, run.accountId, role, { reason: 'entrenador', runId: run.runId ?? null, maxUsd: left });
+      return {
+        title: `Corrí las pruebas de ${CATALOG[role].title}: ${out.passed} de ${out.total}`,
+        data: {
+          estado: out.status, pasaron: out.passed, de: out.total,
+          casos: out.results.map((r) => ({ caso: r.caso, paso: r.ok, ...(r.fallas.length ? { fallas: r.fallas } : {}), ...(r.error ? { error: r.error } : {}) })),
+          que_prueba: (EVAL_CASES[role] ?? []).map((c) => ({ caso: c.name, prueba: c.about })),
+        },
+      };
+    },
+  });
+  return [turnos, tareas, memoria, calificaciones, correrPruebas] as ToolDef[];
 }
 
 /** Lo que el agente debe saber de cada contrato que puede mandar o recibir (va a su prompt). */

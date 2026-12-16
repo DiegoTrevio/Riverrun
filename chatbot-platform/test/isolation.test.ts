@@ -232,6 +232,13 @@ before(async () => {
   B.team_sale = (await pool.query(
     `INSERT INTO team_sales (account_id, card_id, conversation_id, value, currency, won_at, platform_ad_id, draft_id, ad_name) VALUES ($1, $2, $3, 999, 'MXN', now(), 'pad_b', $4, $5) RETURNING id`,
     [B.account, B.card, B.conv, B.ad_whatsapp, `Venta ${MARK}`])).rows[0].id;
+  // Calificación del equipo de B (decisiones medidas, pruebas y foto del día): A no las ve.
+  await pool.query(
+    `INSERT INTO team_decisions (account_id, role, source, source_id, kind, summary, made_at, outcome, measured_at, measured_by, rule)
+     VALUES ($1, 'jefe', 'tarea', 'aislamiento-b', 'plan', $2, now(), 'acierto', now(), 'regla', 'aislamiento')`,
+    [B.account, `Decisión ${MARK}`]);
+  await pool.query(`INSERT INTO team_evals (account_id, role, reason, status, error) VALUES ($1, 'jefe', 'dueno', 'error', $2)`, [B.account, `Prueba ${MARK}`]);
+  await pool.query(`INSERT INTO team_scores (account_id, role, day, aciertos, errores, rate) VALUES ($1, 'jefe', current_date, 987, 1, 99.9)`, [B.account]);
   B.team_digest = (await pool.query(
     `INSERT INTO team_digest_items (account_id, kind, source, title, body, link) VALUES ($1, 'campana_lista', 'campana', $2, $3, '#/equipo?aprobar=1') RETURNING id`,
     [B.account, `Campaña ${MARK}`, `Resumen ${MARK}`])).rows[0].id;
@@ -274,7 +281,8 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
   assert.equal((await pool.query('SELECT trust_hash FROM user_devices WHERE id = $1', [B.user_device])).rows[0].trust_hash, 'confianza-b', 'nadie de A olvidó su dispositivo');
   assert.equal((await pool.query('SELECT status FROM team_tasks WHERE id = $1', [B.team_task])).rows[0].status, 'open', 'nadie de A canceló la tarea del equipo de B');
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM team_memory WHERE account_id = $1`, [B.account])).rows[0].n, 1, 'nadie de A borró la memoria del equipo de B');
-  for (const url of ['/api/team/agents/jefe/notes', `/api/team/agents/jefe/notes?account_id=${B.account}`, `/api/team?account_id=${B.account}`]) {
+  for (const url of ['/api/team/agents/jefe/notes', `/api/team/agents/jefe/notes?account_id=${B.account}`, `/api/team?account_id=${B.account}`,
+    '/api/team/agents/jefe/decisions', `/api/team/agents/jefe/decisions?account_id=${B.account}`]) {
     const res = await adminA('GET', url);
     assert.equal(res.statusCode, 200, res.body);
     assert.ok(!res.body.includes(MARK), `admin A → GET ${url} filtró el equipo de B`);
@@ -286,6 +294,12 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
   const own = await adminB('GET', '/api/team');
   assert.equal(own.statusCode, 200, own.body);
   assert.ok(own.json().approvals.queued.some((q: any) => q.title === `Campaña ${MARK}`), 'B ve su campaña en cola');
+  // Control: B ve sus decisiones medidas y su prueba (A no las vio porque son de B, no porque la ruta no las muestre).
+  const decisionsB = await adminB('GET', '/api/team/agents/jefe/decisions');
+  assert.equal(decisionsB.statusCode, 200, decisionsB.body);
+  assert.deepEqual(decisionsB.json().decisions.map((d: any) => d.summary), [`Decisión ${MARK}`]);
+  assert.equal(own.json().agents.find((a: any) => a.role === 'jefe').evals.last.status, 'error');
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM team_decisions WHERE account_id = $1`, [B.account])).rows[0].n, 1, 'nadie de A midió ni borró las decisiones de B');
 });
 
 t('listados y rutas sin parámetros: A nunca ve datos de B (aunque pida ?account_id=B)', async () => {

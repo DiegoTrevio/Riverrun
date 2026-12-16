@@ -32,9 +32,11 @@ import { teamAccess } from './access.js';
 import { CATALOG, COMMON_RULES, type Role } from './catalog.js';
 import { CONTRACTS } from './contracts.js';
 import { flushDigest, tellOwner } from './digest.js';
+import { runPendingEvals } from './evals.js';
 import { ruleTurn } from './rules.js';
 import * as ts from './store.js';
 import { contractGuide, taskBrief, teamTools, type RunState } from './tools.js';
+import { trainerFindings, trainerPass } from './trainer.js';
 
 /** `now`: la hora para decidir si es lunes en la zona del negocio (las pruebas la fijan; en producción, la del reloj). */
 export interface TeamDeps { ai: AiProvider; inject: Inject; tools: ToolDef[]; now?: () => Date }
@@ -191,6 +193,19 @@ export async function runAgent(deps: TeamDeps, accountId: string, role: Role, tr
       await flushDigest(accountId).catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: no se pudo mandar el resumen del día: ${e?.message ?? e}`, accountId }).catch(() => undefined));
     }
 
+    // Calificación (etapa 2): el Entrenador anota y mide las decisiones del equipo, guarda la calificación del día y
+    // avisa de lo notable con reglas fijas, antes de revisar su IA (sin IA y sin escribirle a nadie).
+    let trainerNote = '';
+    if (role === 'entrenador' && trigger !== 'tarea') {
+      try {
+        const { timezone } = await accountInfo(accountId);
+        const now = deps.now?.() ?? new Date();
+        trainerNote = [await trainerPass(accountId, now, timezone), await trainerFindings(accountId, now, timezone)].filter(Boolean).join(' ');
+      } catch (e: any) {
+        await logEvent({ level: 'error', source: 'system', message: `Equipo: el Entrenador no pudo medir: ${e?.message ?? e}`, accountId }).catch(() => undefined);
+      }
+    }
+
     if (def.kind === 'reglas') return await runRules(accountId, role, trigger);
 
     try {
@@ -212,7 +227,7 @@ export async function runAgent(deps: TeamDeps, accountId: string, role: Role, tr
 
     const task = trigger === 'horario' ? null : await ts.claimTask(accountId, role, o.taskId);
     if (!task && trigger === 'tarea') return { status: 'idle' };
-    return await runModel(deps, { accountId, role, trigger, agent, user, task, maxUsd: Math.min(RUN_MAX_USD, agent.monthly_budget_usd - spent) });
+    return await runModel(deps, { accountId, role, trigger, agent, user, task, maxUsd: Math.min(RUN_MAX_USD, agent.monthly_budget_usd - spent), preface: trainerNote });
   } finally {
     clearInterval(heartbeat);
     await ts.releaseAgent(accountId, role).catch(() => undefined);
@@ -254,6 +269,8 @@ async function runRules(accountId: string, role: Role, trigger: Trigger): Promis
 
 async function runModel(deps: TeamDeps, o: {
   accountId: string; role: Role; trigger: Trigger; agent: ts.AgentRow; user: User & { password_hash: string }; task: ts.TaskRow | null; maxUsd: number;
+  /** Lo que el agente hizo con reglas antes de su IA (el Entrenador: medir y calificar); va al resumen del turno. */
+  preface?: string;
 }): Promise<RunOutcome> {
   const { accountId, role, agent, task } = o;
   const def = CATALOG[role];
@@ -262,7 +279,7 @@ async function runModel(deps: TeamDeps, o: {
   const run = await ts.startRun(accountId, role, o.trigger, task?.id ?? null);
   const taskBeat = task ? setInterval(() => { void ts.renewTaskLease(task.id).catch(() => undefined); }, 60_000) : null;
   taskBeat?.unref?.();
-  const state: RunState = { accountId, role, task, delivered: false, sent: [], notes: 0 };
+  const state: RunState = { accountId, role, task, delivered: false, sent: [], notes: 0, ai: deps.ai, runId: run.id, evals: 0 };
   let cost = 0, tokens = 0, steps = 0, toolCalls = 0, proposals = 0, changes = 0;
   let summary = '';
   try {
@@ -297,6 +314,19 @@ async function runModel(deps: TeamDeps, o: {
 
     const sub: SubSpend = { usd: 0, calls: 0 };
     let subCounted = 0;
+    state.budgetLeft = () => Math.max(0, o.maxUsd - cost - (sub.usd - subCounted));
+    let evalNote = '';
+    if (role === 'entrenador') {
+      // Pruebas pendientes (se pidieron al cambiarle el modelo a un agente o porque cambió su ficha): con su modelo, en
+      // caja de arena y contando para el gasto de este turno. Si alguna falla, el Jefe se entera en el mismo turno.
+      const ran = await trackSubSpend(sub, () => runPendingEvals(deps.ai, accountId, run.id, Math.max(0, o.maxUsd - cost)));
+      if (sub.usd > subCounted) { cost += sub.usd - subCounted; subCounted = sub.usd; }
+      if (ran.length) {
+        evalNote = `Corrí las pruebas de ${ran.map((r) => `${CATALOG[r.role].title} (${r.outcome.passed}/${r.outcome.total})`).join(', ')}.`;
+        const finding = await trainerFindings(accountId, deps.now?.() ?? new Date(), account.timezone);
+        if (finding) evalNote += ` ${finding}`;
+      }
+    }
     const runTool = async (call: ToolCall): Promise<string> => {
       try {
         return await trackSubSpend(sub, () => runToolInner(call));
@@ -431,7 +461,7 @@ async function runModel(deps: TeamDeps, o: {
     if (task && !state.delivered) taskStatus = await ts.releaseTask(task, 'El agente terminó su turno sin entregar la tarea.');
     await ts.finishRun(run.id, {
       status: 'ok', cost, tokens, steps, taskId: task?.id ?? null,
-      summary: [note, changes ? `${changes} cambio(s) aplicados.` : '', state.sent.length ? `Pasó ${state.sent.length} tarea(s).` : '', taskStatus ? `La tarea quedó: ${taskStatus}.` : ''].filter(Boolean).join(' '),
+      summary: [o.preface ?? '', evalNote, note, changes ? `${changes} cambio(s) aplicados.` : '', state.sent.length ? `Pasó ${state.sent.length} tarea(s).` : '', taskStatus ? `La tarea quedó: ${taskStatus}.` : ''].filter(Boolean).join(' '),
     });
     return { status: 'ok', runId: run.id, taskId: task?.id ?? null };
   } catch (e: any) {
