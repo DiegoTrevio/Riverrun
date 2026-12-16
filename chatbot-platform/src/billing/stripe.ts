@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { platformSecret } from '../platform-secrets.js';
 import { credentialAllowed } from '../outbound-guard.js';
-import { chargeCents, extraChargeCents } from './tax.js';
+import { chargeCents, extraChargeCents, teamChargeCents } from './tax.js';
 import { acceptedPriceOf, type AcceptedPrice } from './accepted-price.js';
 import { ProviderError, WebhookError, type BillingProvider, type DisputeInfo, type PaymentInfo, type Plan, type RefundInfo, type SubStatus, type SubscriptionState, type WebhookResult } from './types.js';
 
@@ -110,9 +110,12 @@ export async function exchangeRate(chargeRef: string): Promise<number | null> {
 export const productId = (planKey: string) => `riverrun_${planKey}`;
 /** Producto del concepto de redes extra (uno para todos los planes; el precio va en cada suscripción). */
 export const EXTRA_SOCIAL_PRODUCT = 'riverrun_red_extra';
+/** Producto del concepto del Equipo de agentes (complemento; el precio va en cada suscripción, como el de redes). */
+export const TEAM_PRODUCT = 'riverrun_equipo';
+const EXTRA_PRODUCTS = new Set([EXTRA_SOCIAL_PRODUCT, TEAM_PRODUCT]);
 const productOf = (item: any): string => (typeof item?.price?.product === 'string' ? item.price.product : item?.price?.product?.id ?? '');
-/** El concepto del plan dentro de la suscripción (no el de redes extra, que puede venir antes). */
-export const planItem = (items: any[] | undefined): any => (items ?? []).find((i) => productOf(i) !== EXTRA_SOCIAL_PRODUCT);
+/** El concepto del plan dentro de la suscripción (no el de redes extra ni el del Equipo, que pueden venir antes). */
+export const planItem = (items: any[] | undefined): any => (items ?? []).find((i) => !EXTRA_PRODUCTS.has(productOf(i)));
 
 async function ensureProduct(plan: Plan, id = productId(plan.key), name = plan.name): Promise<string> {
   const get = () => call('GET', `/v1/products/${encodeURIComponent(id)}`).catch((e) => {
@@ -409,19 +412,25 @@ export const stripe: BillingProvider = {
     return stateFromSubscription(updated, [plan]);
   },
 
-  async setSocialExtras(sub, plan, extras) {
+  async setExtras(sub, plan, want) {
     const path = `/v1/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`;
-    const found = ((await call('GET', path)).items?.data ?? []).filter((i: any) => productOf(i) === EXTRA_SOCIAL_PRODUCT);
-    const unit = unitAmount(extraChargeCents(plan), plan.currency);
+    const current = (await call('GET', path)).items?.data ?? [];
     const interval = plan.billing_interval === 'year' ? 'year' : 'month';
-    const fits = (i: any) => i.price?.unit_amount === unit && String(i.price?.currency ?? '').toUpperCase() === plan.currency.toUpperCase() && i.price?.recurring?.interval === interval;
-    const keep = extras > 0 ? found.find(fits) : undefined;
-    if (keep && found.length === 1 && keep.quantity === extras) return;
-    // Un solo cambio a la suscripción (todo o nada): conserva o crea un concepto de redes extra con su cantidad y quita
-    // cualquier otro (precio viejo o duplicado). Sin prorratear: se cobra completo desde el siguiente periodo.
-    const items: Record<string, unknown>[] = found.filter((i: any) => i !== keep).map((i: any) => ({ id: i.id, deleted: 'true' }));
-    if (keep) items.push({ id: keep.id, quantity: extras });
-    else if (extras > 0) items.push({ quantity: extras, price_data: { currency: plan.currency.toLowerCase(), unit_amount: unit, recurring: { interval }, product: await ensureProduct(plan, EXTRA_SOCIAL_PRODUCT, 'Red social extra') } });
+    // Un solo cambio a la suscripción (todo o nada): por cada concepto (redes extra, Equipo) conserva o crea uno con su
+    // cantidad y quita cualquier otro (precio viejo o duplicado). Sin prorratear: se cobra completo desde el siguiente periodo.
+    const items: Record<string, unknown>[] = [];
+    const concept = async (product: string, name: string, cents: number, quantity: number) => {
+      const found = current.filter((i: any) => productOf(i) === product);
+      const unit = unitAmount(cents, plan.currency);
+      const fits = (i: any) => i.price?.unit_amount === unit && String(i.price?.currency ?? '').toUpperCase() === plan.currency.toUpperCase() && i.price?.recurring?.interval === interval;
+      const keep = quantity > 0 ? found.find(fits) : undefined;
+      if (keep && found.length === 1 && keep.quantity === quantity) return;
+      items.push(...found.filter((i: any) => i !== keep).map((i: any) => ({ id: i.id, deleted: 'true' })));
+      if (keep) items.push({ id: keep.id, quantity });
+      else if (quantity > 0) items.push({ quantity, price_data: { currency: plan.currency.toLowerCase(), unit_amount: unit, recurring: { interval }, product: await ensureProduct(plan, product, name) } });
+    };
+    await concept(EXTRA_SOCIAL_PRODUCT, 'Red social extra', extraChargeCents(plan), Math.max(0, want.social));
+    await concept(TEAM_PRODUCT, 'Equipo de agentes', teamChargeCents(plan), want.team ? 1 : 0);
     if (items.length) await call('POST', path, { items, proration_behavior: 'none' });
   },
 

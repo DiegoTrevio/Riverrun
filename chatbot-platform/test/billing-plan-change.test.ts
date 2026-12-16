@@ -425,22 +425,22 @@ t('redes extra: Stripe las cobra en un concepto aparte y Mercado Pago sube el mo
   fake.stripe.subs.sub_redes = stripeSub({ id: 'sub_redes', metadata: { account_id: '', plan_key: 'riverrun' } });
   const items = () => fake.stripe.subs.sub_redes.items.data.filter((i: any) => i.price.product === 'riverrun_red_extra');
   const lastUpdate = () => fake.stripe.requests.filter((r) => r.path === '/v1/subscriptions/sub_redes' && r.method === 'POST').at(-1)!;
-  await stripe.setSocialExtras(sub, plan, 2);
+  await stripe.setExtras(sub, plan, { social: 2, team: false });
   assert.deepEqual(items().map((i: any) => [i.quantity, i.price.unit_amount, i.price.currency, i.price.recurring.interval]), [[2, 13_920, 'mxn', 'month']]);
   assert.equal(lastUpdate().body.get('proration_behavior'), 'none', 'se cobra desde el siguiente periodo');
   // Con el concepto de redes antes, el plan sigue saliendo del concepto del plan.
   fake.stripe.subs.sub_redes.items.data.reverse();
   assert.equal(stateFromSubscription(fake.stripe.subs.sub_redes, [plan as any]).planKey, 'riverrun');
-  await stripe.setSocialExtras(sub, plan, 3);
+  await stripe.setExtras(sub, plan, { social: 3, team: false });
   assert.deepEqual(items().map((i: any) => i.quantity), [3], 'cambia la cantidad del mismo concepto');
   const sent = fake.stripe.requests.length;
-  await stripe.setSocialExtras(sub, plan, 3);
+  await stripe.setExtras(sub, plan, { social: 3, team: false });
   assert.equal(fake.stripe.requests.filter((r) => r.method === 'POST').length, fake.stripe.requests.slice(0, sent).filter((r) => r.method === 'POST').length, 'sin cambio no se toca la suscripción');
   // Un concepto duplicado o con un precio viejo se quita en el mismo cambio.
   fake.stripe.subs.sub_redes.items.data.push({ id: 'si_viejo', quantity: 1, price: { product: 'riverrun_red_extra', unit_amount: 9_999, currency: 'mxn', recurring: { interval: 'month' } } });
-  await stripe.setSocialExtras(sub, plan, 3);
+  await stripe.setExtras(sub, plan, { social: 3, team: false });
   assert.deepEqual(items().map((i: any) => [i.quantity, i.price.unit_amount]), [[3, 13_920]]);
-  await stripe.setSocialExtras(sub, plan, 0);
+  await stripe.setExtras(sub, plan, { social: 0, team: false });
   assert.deepEqual(items(), [], 'sin redes extra se quita el concepto');
   assert.equal(fake.stripe.subs.sub_redes.items.data.length, 1, 'el concepto del plan sigue');
 
@@ -448,11 +448,45 @@ t('redes extra: Stripe las cobra en un concepto aparte y Mercado Pago sube el mo
   const mpPut = () => fake.mp.requests.filter((r) => r.method === 'PUT' && r.path === '/preapproval/pre_redes').at(-1)!.body;
   fake.mp.preapprovals.pre_redes = { id: 'pre_redes', status: 'authorized', external_reference: 'x:riverrun', auto_recurring: { transaction_amount: 2900, currency_id: 'MXN', frequency: 1, frequency_type: 'months' } };
   const mpSub = { ...sub, provider_subscription_id: 'pre_redes' };
-  await mercadopago.setSocialExtras(mpSub, plan, 2);
+  await mercadopago.setExtras(mpSub, plan, { social: 2, team: false });
   assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 3178.4, currency_id: 'MXN' } });
-  await mercadopago.setSocialExtras({ ...mpSub, social_extras: 2 }, plan, 0);
+  await mercadopago.setExtras({ ...mpSub, social_extras: 2 }, plan, { social: 0, team: false });
   assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 2900, currency_id: 'MXN' } });
   fake.mp.preapprovals.pre_redes.auto_recurring.transaction_amount = 5800;
-  await mercadopago.setSocialExtras(mpSub, plan, 1);
+  await mercadopago.setExtras(mpSub, plan, { social: 1, team: false });
   assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 5939.2, currency_id: 'MXN' } }, 'el precio aceptado de 5,800 se queda');
+});
+
+t('Equipo de agentes: Stripe lo cobra en su propio concepto y Mercado Pago lo suma al monto, junto a las redes extra', async () => {
+  const { stripe, stateFromSubscription } = await import('../src/billing/stripe.js');
+  const { mercadopago } = await import('../src/billing/mercadopago.js');
+  const plan = { key: 'riverrun', name: 'Riverrun', description: '', price_cents: 250_000, currency: 'MXN', stripe_price_id: '', active: true, sort_order: 0, limits: {}, billing_interval: 'month' as const,
+    social_accounts_included: 5, social_account_extra_cents: 12_000, team_addon_cents: 120_000, team_ai_usd_per_month: 15 };
+  const sub = { account_id: '00000000-0000-0000-0000-000000000000', provider_subscription_id: 'sub_equipo', social_extras: 0 } as any;
+  fake.stripe.subs.sub_equipo = stripeSub({ id: 'sub_equipo', metadata: { account_id: '', plan_key: 'riverrun' } });
+  const of = (product: string) => fake.stripe.subs.sub_equipo.items.data.filter((i: any) => i.price.product === product);
+  await stripe.setExtras(sub, plan, { social: 2, team: true });
+  assert.deepEqual(of('riverrun_equipo').map((i: any) => [i.quantity, i.price.unit_amount, i.price.currency]), [[1, 139_200, 'mxn']], '1,200 + IVA');
+  assert.deepEqual(of('riverrun_red_extra').map((i: any) => i.quantity), [2]);
+  const update = fake.stripe.requests.filter((r) => r.path === '/v1/subscriptions/sub_equipo' && r.method === 'POST').at(-1)!;
+  assert.equal(update.body.get('proration_behavior'), 'none', 'se cobra desde el siguiente periodo');
+  // El plan sigue saliendo de su propio concepto aunque el del Equipo venga primero.
+  fake.stripe.subs.sub_equipo.items.data.reverse();
+  assert.equal(stateFromSubscription(fake.stripe.subs.sub_equipo, [plan as any]).planKey, 'riverrun');
+  await stripe.setExtras(sub, plan, { social: 2, team: false });
+  assert.deepEqual(of('riverrun_equipo'), [], 'apagado: se quita el concepto');
+  assert.deepEqual(of('riverrun_red_extra').map((i: any) => i.quantity), [2], 'las redes extra no se tocan');
+
+  // Mercado Pago: lo que se cobra hoy, menos lo que ya se cobraba aparte, más lo nuevo.
+  const mpPut = () => fake.mp.requests.filter((r) => r.method === 'PUT' && r.path === '/preapproval/pre_equipo').at(-1)!.body;
+  fake.mp.preapprovals.pre_equipo = { id: 'pre_equipo', status: 'authorized', external_reference: 'x:riverrun', auto_recurring: { transaction_amount: 2900, currency_id: 'MXN', frequency: 1, frequency_type: 'months' } };
+  const mpSub = { ...sub, provider_subscription_id: 'pre_equipo' };
+  await mercadopago.setExtras(mpSub, plan, { social: 0, team: true });
+  assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 4292, currency_id: 'MXN' } }, '2,900 + 1,392');
+  fake.mp.preapprovals.pre_equipo.auto_recurring.transaction_amount = 4292;
+  await mercadopago.setExtras({ ...mpSub, team_addon_billed: true }, plan, { social: 1, team: true });
+  assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 4431.2, currency_id: 'MXN' } }, 'más una red extra');
+  fake.mp.preapprovals.pre_equipo.auto_recurring.transaction_amount = 4431.2;
+  await mercadopago.setExtras({ ...mpSub, social_extras: 1, team_addon_billed: true }, plan, { social: 1, team: false });
+  assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 3039.2, currency_id: 'MXN' } }, 'sin el Equipo');
 });

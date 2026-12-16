@@ -28,6 +28,7 @@ import * as store from '../store/index.js';
 import { insertAiRun } from '../store/index.js';
 import { localParts } from '../automation/time.js';
 import type { User } from '../types.js';
+import { teamAccess } from './access.js';
 import { CATALOG, COMMON_RULES, type Role } from './catalog.js';
 import { CONTRACTS } from './contracts.js';
 import { ruleFindings } from './rules.js';
@@ -176,6 +177,9 @@ export async function runAgent(deps: TeamDeps, accountId: string, role: Role, tr
     const account = await queryOne<{ active: boolean }>(`SELECT active FROM accounts WHERE id = $1`, [accountId]);
     if (!account?.active) return { status: 'skipped', reason: 'La cuenta no está activa.' };
     const skip = async (reason: string): Promise<RunOutcome> => ({ status: 'skipped', reason, runId: await ts.recordSkip(accountId, role, trigger, reason) });
+    // El Equipo es un complemento de pago: sin acceso, el agente no corre (ni los de reglas).
+    const access = await teamAccess(accountId);
+    if (!access.allowed) return skip(access.message);
 
     if (def.kind === 'reglas') return await runRules(accountId, role, trigger);
 

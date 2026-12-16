@@ -1,5 +1,6 @@
 import net from 'node:net';
 import { actor, listSecurityEvents, loginFingerprint, recordSecurity, recordSecurityOnce, unblockIp } from '../security-log.js';
+import { teamOverview } from '../team/overview.js';
 import { partialIp } from '../identity/notices.js';
 import { noteAccountEntry } from '../identity/master-entry.js';
 import { cleanAlertPrefs } from '../automation/alert-groups.js';
@@ -291,6 +292,8 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
 
   /* Correo saliente: proveedor, dominio del remitente (SPF/DKIM/DMARC, verificación en Resend) y un correo de prueba. */
   api.get('/api/system/mail', superadmin, async () => mailStatus());
+  /** Equipo de agentes por cuenta: complemento, agentes encendidos, gasto de IA del mes y margen (solo lectura). */
+  api.get('/api/system/team', superadmin, async () => teamOverview());
   api.post('/api/system/mail/test', superadmin, async (req: any, reply) => {
     if (await limited(`mail-test:${req.user.id}`, 5, 60 * 60_000)) return reply.code(429).send({ error: 'Ya mandaste varios correos de prueba: espera una hora' });
     if (!config.mail.smtpUrl) throw new HttpError(400, 'No hay correo configurado: define RESEND_API_KEY (o SMTP_URL) en el servidor y reinicia.');
@@ -439,6 +442,8 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     sales_enabled: z.boolean().optional(),
     /** Excepción del tope de IA al mes de esta cuenta, en USD (null = la del plan). */
     ai_usd_override: z.number().finite().min(0).max(100000).nullable().optional(),
+    /** Equipo de agentes sin el complemento (sin cobro; ver src/team/access.ts). */
+    team_override: z.boolean().optional(),
   });
 
   api.post('/api/accounts', { preHandler: requireRole('superadmin'), ...stepUp }, async (req) => {
@@ -475,6 +480,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     }
     const acc = (await store.updateAccount(before.id, { name: b.name, active: b.active, status, plan: b.plan, trial_ends_at: trialEnds, limits_override: b.limits_override ? (Object.fromEntries(Object.entries(b.limits_override).filter(([, v]) => v)) as Record<string, number>) : undefined, brand_id: b.brand_id, keep_data: b.keep_data, copilot_enabled: b.copilot_enabled, support_enabled: b.support_enabled, sales_enabled: b.sales_enabled }))!;
     if (b.ai_usd_override !== undefined) await query(`UPDATE accounts SET ai_usd_override = $2 WHERE id = $1`, [before.id, b.ai_usd_override]);
+    if (b.team_override !== undefined) await query(`UPDATE accounts SET team_override = $2 WHERE id = $1`, [before.id, b.team_override]);
     // Lo que decide el superadministrador a mano no lo deshace un pago (PAY-8): su pausa es «manual» y solo él la quita, y
     // el plan que asigna no lo pisa la suscripción.
     if (status === 'paused' && before.status !== 'paused') await query(`UPDATE accounts SET pause_reason = 'manual' WHERE id = $1`, [before.id]);
@@ -485,11 +491,12 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
       b.keep_data !== undefined && b.keep_data !== before.keep_data ? (b.keep_data ? 'se conservan sus datos' : 'retención normal') : '',
       b.copilot_enabled !== undefined && b.copilot_enabled !== before.copilot_enabled ? (b.copilot_enabled ? 'Copiloto encendido' : 'Copiloto apagado') : '',
       b.support_enabled !== undefined && b.support_enabled !== before.support_enabled ? (b.support_enabled ? 'Atención encendida' : 'Atención apagada') : '',
-      b.sales_enabled !== undefined && b.sales_enabled !== before.sales_enabled ? (b.sales_enabled ? 'Vendedor encendido' : 'Vendedor apagado') : '']
+      b.sales_enabled !== undefined && b.sales_enabled !== before.sales_enabled ? (b.sales_enabled ? 'Vendedor encendido' : 'Vendedor apagado') : '',
+      b.team_override !== undefined && b.team_override !== (before as { team_override?: boolean }).team_override ? (b.team_override ? 'Equipo de agentes habilitado sin complemento' : 'Equipo de agentes solo con complemento') : '']
       .filter(Boolean)
       .join(', ');
     await logEvent({ level: 'info', source: 'admin', message: `Cuenta actualizada: ${acc.name}${changes ? ` (${changes})` : ''}`, accountId: acc.id });
-    return store.publicAccount(acc);
+    return store.publicAccount(b.team_override !== undefined ? (await store.getAccount(acc.id))! : acc);
   });
 
   // «Activar sin tarjeta»: la cuenta que esperaba tarjeta empieza su prueba sin ella (ver `trialWithoutCard`).

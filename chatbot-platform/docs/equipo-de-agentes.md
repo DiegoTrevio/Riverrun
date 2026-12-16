@@ -10,11 +10,40 @@
 
 **Trabajan juntos por tareas con contrato.** Un agente no le habla a otro: le pasa una tarea (`team_tasks`) con la herramienta `pasar_tarea`, y el otro la toma en su siguiente turno. Cada tipo de tarea tiene un contrato (`src/team/contracts.ts`): qué datos lleva (validados), quién puede mandarla y quién puede recibirla. Por ejemplo, el Estratega manda un `brief_creativo` a Contenido con un producto real del catálogo; Contenido manda `revision_marca` al Revisor, que contesta `aprobado`, `cambios` o `bloquear`. Quien pasó partes de su tarea a otros espera sin gastar intentos y vuelve a ella cuando todas terminan, con sus resultados a la vista. Lo que va para ti (`hallazgo`, `reporte`, `campana_lista`) te llega como aviso. Hay frenos para que no se enreden: 8 niveles de tareas como máximo, 30 tareas por hora por agente, 50 pendientes por bandeja, 3 intentos por tarea y 7 días antes de que caduque. Si una tarea falla, quien la mandó recibe un aviso.
 
-**El planificador** (`src/team/scheduler.ts`, arranca con el servidor) revisa cada minuto: corre a cada agente encendido que tenga tareas en su bandeja o al que le toque por horario (en la zona horaria de la cuenta), cuatro a la vez como máximo y nunca dos turnos del mismo agente al mismo tiempo. Si un turno se cae, su tarea vuelve a la bandeja.
+**El planificador** (`src/team/scheduler.ts`, arranca con el servidor) revisa cada minuto: corre a cada agente encendido que tenga tareas en su bandeja o al que le toque por horario (en la zona horaria de la cuenta), nunca dos turnos del mismo agente al mismo tiempo. Si un turno se cae, su tarea vuelve a la bandeja. **Reparto justo entre clientes:** corren `TEAM_MAX_CONCURRENT` turnos a la vez en el servidor (4 por omisión) y `TEAM_MAX_PER_ACCOUNT` de una misma cuenta (2 por omisión); los lugares se dan por vueltas, empezando por la cuenta que lleva más tiempo sin turno, así una cuenta con sus 13 agentes pendientes no deja esperando al único pendiente de otra. «Trabajar ahora» respeta el tope por cuenta (si ya hay 2 trabajando, pide intentarlo después).
 
-**Un turno** (`src/team/runner.ts`) usa las mismas herramientas y permisos que el Copiloto, como el dueño de la cuenta, con 8 pasos y 16 herramientas como máximo. Lo que solo lee se hace al momento. Lo demás depende de la autonomía que elijas: *Solo mira y avisa*, *Propone y tú apruebas* (todo queda como propuesta en su conversación del Copiloto) o *Hace lo que se puede deshacer*. Mandar mensajes, cobrar, gastar en el motor creativo, lanzar campañas o cambiar precios **siempre** queda pendiente de tu aprobación, y los pedidos que gastan dinero piden tu código. Un agente nunca aprueba sus propias propuestas. Antes de cada turno se revisan el permiso de IA de la cuenta, el saldo del plan y el tope del agente; si no alcanza, el turno no corre y queda anotado por qué.
+**Un turno** (`src/team/runner.ts`) usa las mismas herramientas y permisos que el Copiloto, como el dueño de la cuenta, con 8 pasos y 16 herramientas como máximo. Lo que solo lee se hace al momento. Lo demás depende de la autonomía que elijas: *Solo mira y avisa*, *Propone y tú apruebas* (todo queda como propuesta en su conversación del Copiloto) o *Hace lo que se puede deshacer*. Mandar mensajes, cobrar, gastar en el motor creativo, lanzar campañas o cambiar precios **siempre** queda pendiente de tu aprobación, y los pedidos que gastan dinero piden tu código. Un agente nunca aprueba sus propias propuestas. Antes de cada turno se revisan que la cuenta tenga el Equipo (ver abajo), el permiso de IA de la cuenta, el saldo del plan y el tope del agente; si no alcanza, el turno no corre y queda anotado por qué.
 
 **En el panel** (Equipo): enciendes cada agente, eliges qué puede hacer, cuándo trabaja y su tope; le das una meta al Jefe (o un encargo directo a otro); ves las tareas que se pasaron, los turnos con su costo y la memoria de cada uno, y puedes cancelar una tarea con todo lo que se desprendió de ella. La API está en `/api/team` (solo administradores; el Copiloto y las conexiones MCP no pueden manejar el equipo).
+
+**Se vende por cliente** (migración `148_team_addon.sql`, `src/team/access.ts`). El Equipo es un complemento del plan:
+el dueño lo enciende o apaga en la tarjeta **Complemento Equipo de agentes** (con verificación reciente, como cambiar
+de plan) y ve el nuevo total mensual exacto antes de confirmar. Se cobra por el mismo camino que las redes extra
+(`src/billing/social-extras.ts › setTeamAddon`: concepto «Equipo de agentes» en Stripe o monto de la suscripción en
+Mercado Pago, sin prorratear) y suma la IA del complemento al tope de la cuenta (`plans.team_ai_usd_per_month`). Precio
+provisional del plan único: 1,200 MXN + IVA o 69 USD al mes, con 15 USD de IA (ver [plan único](plan-unico.md)). Un
+agente solo se enciende (y solo corre) si la cuenta:
+
+| Tiene | Cobro | Tope de IA |
+|---|---|---|
+| El complemento pagado (suscripción activa o con un cobro pendiente) | El del complemento | El del plan + el del complemento |
+| Prueba | Ninguno | El de la prueba (sin IA extra) |
+| Activación a mano, sin plan ni suscripción | Ninguno | El de siempre |
+| Excepción del superadmin (casilla **Equipo sin complemento** en Cuentas) | Ninguno | El del plan |
+
+Al apagar el complemento, si la cuenta ya no tiene el Equipo por otra razón, sus agentes se apagan; su memoria y sus
+tareas se conservan. Una suscripción nueva en el proveedor empieza sin el complemento (el dueño lo vuelve a encender).
+
+**Primeros pasos** (`GET /api/team/setup`, `src/team/setup.ts`): complemento o prueba, metas de anuncios (costo por chat
+o por venta), voz de marca confirmada, WhatsApp conectado, cuenta de anuncios conectada y, si la cuenta tiene Contenido,
+el motor de contenido. **Encender los recomendados** (`POST /api/team/recommended`) enciende en orden Auditor,
+Inventario y precios, Revisor de marca, Vendedor de WhatsApp y Reporte semanal, solo los que ya tienen lo que
+necesitan, y dice cuáles se saltó y por qué.
+
+**Gasto:** la página muestra lo que gastó el equipo en IA este mes contra la IA que suma el complemento, y por agente.
+El superadmin ve en **Cuentas** la tabla «Equipo de agentes» (`GET /api/system/team`, solo lectura): complemento o
+razón de acceso, agentes encendidos, gasto del mes, precio y margen (en pesos con el tipo de cambio del último cobro en
+dólares; sin él, las dos monedas sin convertir).
 
 ## Resumen
 

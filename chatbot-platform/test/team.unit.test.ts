@@ -8,7 +8,7 @@ import { CATALOG, COMMON_RULES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, AUTONOMI
 import { CONTRACTS, TASK_KINDS } from '../src/team/contracts.js';
 import { contractGuide, teamTools } from '../src/team/tools.js';
 import { ALWAYS_APPROVE, riskForAgent } from '../src/team/runner.js';
-import { lastSlot, scheduleDue } from '../src/team/scheduler.js';
+import { lastSlot, pickFair, scheduleDue, type Candidate } from '../src/team/scheduler.js';
 
 const COPILOT = new Map(COPILOT_TOOLS.map((t) => [t.name, t]));
 const ACC = '11111111-2222-4333-8444-555555555555';
@@ -128,4 +128,36 @@ test('horario: el último turno que le tocaba, en la zona del negocio', () => {
   assert.equal(scheduleDue(daily, tz, now, new Date('2026-12-15T14:01:00Z'), null), false);
   assert.equal(scheduleDue(daily, tz, now, null, new Date('2026-12-15T14:30:00Z')), false, 'encendido después de las 8: hasta mañana');
   assert.equal(scheduleDue({ kind: 'off' }, tz, now, null, null), false);
+});
+
+// --- Reparto justo entre clientes ------------------------------------------------------------------------------------
+const A = 'aaaaaaaa-0000-4000-8000-000000000001';
+const B = 'bbbbbbbb-0000-4000-8000-000000000002';
+const C = 'cccccccc-0000-4000-8000-000000000003';
+const due = (account: string, roles: readonly string[], trigger: Candidate['trigger'] = 'horario'): Candidate[] => roles.map((role) => ({ account_id: account, role, trigger }));
+const caps = { maxConcurrent: 4, maxPerAccount: 2 };
+
+test('reparto: una cuenta con sus 13 agentes pendientes no deja esperando al único de otra cuenta', () => {
+  // La cuenta A llega primero con los 13; B tiene uno solo.
+  const picks = pickFair([...due(A, ROLES), ...due(B, ['reporte'])], { ...caps, running: [], lastServed: new Map() });
+  assert.ok(picks.some((p) => p.account_id === B && p.role === 'reporte'), 'B entra en esta misma vuelta');
+  assert.equal(picks.filter((p) => p.account_id === A).length, 2, 'A no pasa de su tope por cuenta');
+  assert.equal(picks.length, 3);
+  // Aunque B haya tenido turno hace poco, A ya tiene sus 2 corriendo: B sigue entrando.
+  const busy = [`${A}:jefe`, `${A}:estratega`];
+  const next = pickFair([...due(A, ROLES.slice(2)), ...due(B, ['auditor'])], { ...caps, running: busy, lastServed: new Map([[A, 1], [B, 2]]) });
+  assert.deepEqual(next.map((p) => `${p.account_id === A ? 'A' : 'B'}:${p.role}`), ['B:auditor']);
+});
+
+test('reparto: primero la cuenta que lleva más sin turno, por vueltas, sin pasar del tope total', () => {
+  const lastServed = new Map([[A, 5], [B, 3]]); // C nunca tuvo turno
+  const picks = pickFair([...due(A, ['jefe', 'reporte', 'auditor']), ...due(B, ['jefe', 'reporte']), ...due(C, ['jefe', 'reporte'])], { ...caps, running: [], lastServed });
+  assert.deepEqual(picks.map((p) => `${p.account_id === A ? 'A' : p.account_id === B ? 'B' : 'C'}:${p.role}`), ['C:jefe', 'B:jefe', 'A:jefe', 'C:reporte']);
+  // Los turnos que ya corren cuentan para los dos topes.
+  assert.deepEqual(pickFair(due(B, ['reporte']), { ...caps, running: [`${A}:a`, `${A}:b`, `${C}:a`, `${C}:b`], lastServed }), []);
+  // Un agente que ya corre no se repite; dentro de una cuenta van primero los que tienen tareas.
+  const own = pickFair([...due(A, ['jefe', 'reporte']), ...due(A, ['auditor'], 'tarea')], { ...caps, running: [`${A}:jefe`], lastServed });
+  assert.deepEqual(own.map((p) => p.role), ['auditor']);
+  // Topes configurables: con 1 por cuenta y 10 en total, una vuelta da uno a cada cuenta.
+  assert.equal(pickFair([...due(A, ROLES), ...due(B, ROLES), ...due(C, ROLES)], { maxConcurrent: 10, maxPerAccount: 1, running: [], lastServed: new Map() }).length, 3);
 });
