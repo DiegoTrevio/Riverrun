@@ -190,7 +190,19 @@ Si cambias el pedido, lo que se hizo con el anterior se vuelve a generar (el est
 con fondo limpio no cambia. Sin llave de Anthropic el pedido llega a los modelos tal cual.
 
 Para el video más real y fiel usa `--calidad realista`: cada toma arranca de tu producto real pegado en la escena que
-pediste y Seedance 2.5 solo le da movimiento (mismo precio por segundo que `final` más ~$0.04 por toma).
+pediste y Seedance 2.5 solo le da movimiento (mismo precio por segundo que `final` más ~$0.04 por toma). Además:
+
+- **Ancla doble**: el último cuadro de la toma también es tu producto real (el primero con la cámara un poco más cerca),
+  así el modelo no puede deformarlo a medio camino. No cuesta extra. Se ajusta en `end_frame` (por toma: `end_frame:
+  none` o `{zoom: 1.2, shift: [0.05, 0]}`).
+- **Movimiento seguro**: tomas de máximo 6 s y sin giros alrededor del producto (la IA inventaría los lados que no
+  están en tus fotos); esas tomas cambian a un acercamiento lento (`safe_motion`).
+- **Revisión gratis de fidelidad**: compara el producto al inicio, a la mitad y al final del video con tu producto real
+  y repite la toma si cambió, aun sin llave de Anthropic (`fidelity_check`; con la llave, Claude revisa lo demás).
+- `--calidad realista_hd` hace lo mismo en 1080p (≈2.3× el precio por segundo) y `--calidad realista_kling` usa Kling
+  O3 con primer cuadro, último cuadro y tus fotos a la vez: el respaldo para tomas con manos o personas.
+- En el servicio, `comercial` con `"vista_previa": true` hace solo los cuadros de inicio y fin de cada toma (centavos)
+  para aprobarlos; el comercial después los reutiliza sin cobrarlos otra vez.
 
 ## 4. Imágenes y diseños
 

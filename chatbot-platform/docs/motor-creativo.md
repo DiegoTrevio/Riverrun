@@ -109,7 +109,7 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` (sin plantillas de Publicidad) | Diseños editables |
 | `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad) |
 | `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15}` | Video 9:16 (gratis: usa tomas existentes) (Publicidad) |
-| `comercial` | sí | `{"calidad": "borrador|economico|final|realista|cine", "tomas": ["01"], "cine": {…}?}` (tomas opcional; `cine` solo con calidad cine) | Tomas + `final.mp4` |
+| `comercial` | sí | `{"calidad": "borrador|economico|final|realista|realista_hd|realista_kling|cine", "tomas": ["01"], "cine": {…}?, "vista_previa": bool?}` (tomas opcional; `cine` solo con calidad cine; `vista_previa` solo con economico y realista*) | Tomas + `final.mp4`; con `vista_previa`, solo las imágenes `inicio-<toma>` y `fin-<toma>` (el comercial después las reutiliza y no las vuelve a cobrar) |
 | `ideas` | sí | `{"cantidad": 1-8, "tema": "…"?}` | Ideas para elegir (`outputs` json), gratis (Claude) |
 | `variaciones` | sí | `{"cantidad": 1-4, "formato": "1:1|4:5|9:16|16:9", "nuevas": bool, "modelo_escena"?}` | Imágenes del pedido con el producto real |
 | `clonar` | sí | `{"referencia": "ab12cd34.png", "cantidad": 1-4, "formato": "…", "nuevas": bool, "modelo_escena"?}` | Imágenes con el estilo de una referencia |
