@@ -24,6 +24,7 @@ import { defineTool, toolSpec, type ToolDef } from '../copilot/registry.js';
 import { insertAiRun } from '../store/index.js';
 import { CATALOG, COMMON_RULES, ROLES, type Role } from './catalog.js';
 import { CONTRACTS, TASK_KINDS, issues, type TaskKind } from './contracts.js';
+import { activeLessonTexts, lessonsSection } from './lesson-rules.js';
 import * as ts from './store.js';
 import { contractGuide } from './tools.js';
 
@@ -337,8 +338,11 @@ const AUTONOMY_TEXT = {
   reversible: 'Lo que se puede deshacer se aplica al momento; lo demás (y lo que llega a clientes o gasta) queda pendiente de aprobación.',
 };
 
-/** El mismo prompt de sistema que en un turno real (sin notas: la prueba es de la ficha y el modelo). */
-export function evalSystem(role: Role, autonomy: ts.AgentRow['autonomy']): AnyMessage {
+/**
+ * El mismo prompt de sistema que en un turno real (sin notas: la prueba es de la ficha, el modelo y las lecciones
+ * activas del agente en esta cuenta, que van en la misma sección delimitada que en un turno real).
+ */
+export function evalSystem(role: Role, autonomy: ts.AgentRow['autonomy'], lessons: string[] = []): AnyMessage {
   return {
     role: 'system',
     content: [
@@ -346,8 +350,9 @@ export function evalSystem(role: Role, autonomy: ts.AgentRow['autonomy']): AnyMe
       'Negocio: Motos de prueba. Hoy es 2026-01-14 (wed), 10:00, zona America/Mexico_City.',
       `Tu autonomía: ${AUTONOMY_TEXT[autonomy]}`,
       `Tu clave en el equipo: ${role}. Contratos de las tareas que mandas o recibes:\n${contractGuide(role)}`,
+      lessonsSection(lessons),
       'Todavía no tienes notas guardadas.',
-    ].join('\n\n'),
+    ].filter(Boolean).join('\n\n'),
   };
 }
 
@@ -374,7 +379,7 @@ export async function runAgentEvals(ai: AiProvider, accountId: string, role: Rol
   const model = agent.model || config.copilot.model;
   const fallback = config.copilot.fallbackModels.length ? config.copilot.fallbackModels : 'none' as const;
   const client = accountAi(ai, accountId, null, 'team');
-  const system = evalSystem(role, agent.autonomy);
+  const system = evalSystem(role, agent.autonomy, await activeLessonTexts(accountId, role));
   const results: CaseResult[] = [];
   let cost = 0;
   for (const c of cases) {
@@ -439,7 +444,7 @@ export interface EvalRow {
 }
 
 /** Deja pendientes las pruebas de un agente (una sola pendiente por agente; pedirla otra vez no la duplica). */
-export async function requestEval(accountId: string, role: Role, reason: 'modelo' | 'ficha' | 'entrenador' | 'dueno', userId: string | null): Promise<void> {
+export async function requestEval(accountId: string, role: Role, reason: 'modelo' | 'ficha' | 'entrenador' | 'dueno' | 'lecciones', userId: string | null): Promise<void> {
   if (!hasEvals(role)) return;
   await query(
     `INSERT INTO team_evals (account_id, role, reason, requested_by) VALUES ($1, $2, $3, $4)

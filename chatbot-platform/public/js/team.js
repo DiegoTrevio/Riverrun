@@ -108,17 +108,29 @@ function approvalsCard(d) {
   return h('div', { class: 'card', id: 'equipo-aprobar' },
     h('h2', { style: 'margin-top:0' }, 'Esperan tu aprobación'),
     h('p', { class: 'help' }, a.digest
-      ? 'Te llega un solo resumen al día, en el turno del Jefe. En el momento solo te avisamos lo urgente: una campaña pausada por gastar de más, un problema de pago o de precio, o un agente detenido por su presupuesto. Nada se aprueba solo.'
+      ? 'Te llega un solo resumen al día, en el turno del Jefe. En el momento solo te avisamos lo urgente: una campaña pausada por gastar de más, un problema de pago o de precio, un agente detenido por su presupuesto o un agente que bajó de nivel. Nada se aprueba solo.'
       : 'Con el Jefe encendido te llega un solo resumen al día; sin él, cada aviso te llega en el momento. Nada se aprueba solo.'),
     total
       ? h('ul', {}, a.proposals.map((p) => h('li', { class: 'row between' },
         h('span', {}, p.title, ': ', p.count === 1 ? '1 propuesta' : `${p.count} propuestas`),
         h('button', { class: 'small', onclick: () => open(p) }, 'Abrir en el Copiloto'))))
       : h('p', { class: 'muted' }, 'Ninguna propuesta espera tu aprobación.'),
+    learningLine(d),
     a.queued.length
       ? h('div', {}, h('h3', {}, 'Para tu próximo resumen'),
         h('ul', { translate: 'no' }, a.queued.map((q) => h('li', {}, h('strong', {}, KIND[q.kind] || q.kind), ' · ', who(d, q.source), ': ', q.title, ' ', h('span', { class: 'small muted' }, ago(q.created_at))))))
       : null);
+}
+
+/** Lecciones y subidas de nivel que propone el Entrenador: se deciden en la tarjeta de cada agente. */
+function learningLine(d) {
+  const lessons = d.agents.filter((a) => a.lessons?.proposed.length).map((a) => `${a.title} (${a.lessons.proposed.length})`);
+  const levels = d.agents.filter((a) => a.level?.pending).map((a) => a.title);
+  if (!lessons.length && !levels.length) return null;
+  return h('p', {},
+    lessons.length ? `Lecciones que propone el Entrenador: ${lessons.join(', ')}. ` : '',
+    levels.length ? `Subidas de nivel que propone: ${levels.join(', ')}. ` : '',
+    h('span', { class: 'muted' }, 'Las decides en la tarjeta de cada agente.'));
 }
 
 /** El complemento: encendido o no, su precio y el total mensual exacto antes de confirmar (como cambiar de plan). */
@@ -257,9 +269,11 @@ function agentCard(a) {
     h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, a.title),
       h('span', { class: a.running ? 'badge accent' : a.enabled ? 'badge ok' : 'badge' }, a.running ? 'Trabajando' : a.enabled ? 'Encendido' : 'Apagado')),
     h('p', { class: 'small' }, a.summary),
-    a.role === 'entrenador' ? h('p', { class: 'small muted' }, 'Mide cada día las decisiones de los agentes y calcula su calificación de 30 días. Las lecciones y los niveles llegan en la siguiente etapa: la calificación no cambia lo que un agente puede hacer.') : null,
+    a.role === 'entrenador' ? h('p', { class: 'small muted' }, 'Mide cada día las decisiones de los agentes, calcula su calificación de 30 días y te propone lecciones y subidas de nivel con evidencia. No activa nada: tú decides.') : null,
     scoreLine(a),
     evalLine(a),
+    levelBlock(a),
+    lessonsBlock(a),
     h('p', { class: 'small muted' },
       a.kind === 'reglas' ? 'Vigila con reglas fijas: no usa IA ni gasta.' : `Gastado este mes: ${usd(a.spent_month_usd)} de ${usd(a.monthly_budget_usd)}.`,
       ' ', `Tareas pendientes: ${a.open_tasks}.`, ' ', scheduleText(a.schedule), '.'),
@@ -276,6 +290,63 @@ function agentCard(a) {
       a.enabled ? h('button', { onclick: async () => { const r = await run(() => api('POST', withAcct(`/api/team/agents/${a.role}/run`), {})); if (r) { await dialog(a.title, h('p', {}, r.started ? 'Empezó a trabajar; actualiza en un momento para ver lo que hizo.' : r.account_busy ? 'Ya hay otros agentes de tu cuenta trabajando a la vez; inténtalo cuando termine alguno.' : 'Ya está trabajando; espera a que termine.'), 'Entendido'); render(); } } }, 'Trabajar ahora') : null,
       a.kind === 'ia' ? h('button', { onclick: () => showNotes(a) }, 'Memoria') : null,
       h('button', { onclick: () => showDecisions(a, 1) }, 'Ver decisiones')));
+}
+
+// Lecciones y niveles (src/team/lessons.ts y src/team/levels.ts): el Entrenador propone, tú decides.
+const LEVEL_BY = { dueno: 'Tú', sistema: 'Riverrun' };
+const lessonEvidence = (l) => {
+  const e = l.evidence || {};
+  return `Se apoya en ${(e.decisiones || []).length} decisiones medidas de tipo «${l.basis_kind}»: ${e.aciertos ?? 0} aciertos y ${e.errores ?? 0} errores${e.porcentaje != null ? ` (${pct(e.porcentaje)})` : ''}.`;
+};
+const levelEvidence = (e) => (e && e.porcentaje != null ? `${pct(e.porcentaje)} de aciertos en ${e.medidas} decisiones medidas (${e.dias} días)${e.ultima_prueba ? `; última prueba: ${e.ultima_prueba.pasaron} de ${e.ultima_prueba.de}` : ''}.` : '');
+
+/** Su nivel: la propuesta del Entrenador para subirlo (la apruebas o la rechazas) y los últimos cambios con quién y por qué. */
+function levelBlock(a) {
+  const l = a.level;
+  if (!l || (!l.pending && !l.history.length)) return null;
+  const decide = async (approve) => {
+    if (approve && !await confirmAction(`¿Subir a ${a.title} a «${AUTONOMY[l.pending.to]}»? Gastar, publicar, escribir a tus clientes y cambiar precios siguen esperando tu aprobación en cualquier nivel.`)) return;
+    const r = await run(() => api('POST', withAcct(`/api/team/levels/${l.pending.id}/${approve ? 'approve' : 'reject'}`), {}), approve ? 'Nivel aprobado' : 'Propuesta rechazada');
+    if (r) render();
+  };
+  return h('div', { class: 'small' },
+    l.pending ? h('div', { class: 'card' },
+      h('p', { style: 'margin-top:0' }, h('strong', {}, 'El Entrenador propone subirlo de nivel: '), `de «${AUTONOMY[l.pending.from]}» a «${AUTONOMY[l.pending.to]}».`),
+      h('p', { class: 'muted' }, levelEvidence(l.pending.evidence), ' No cambia nada hasta que lo apruebes.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'small primary', onclick: () => decide(true) }, 'Aprobar subida de nivel'),
+        h('button', { class: 'small', onclick: () => decide(false) }, 'Rechazar subida de nivel'))) : null,
+    l.history.length ? h('details', {}, h('summary', {}, 'Cambios de nivel'),
+      h('ul', {}, l.history.map((x) => h('li', {}, `${ago(x.changed_at)}: de «${AUTONOMY[x.from]}» a «${AUTONOMY[x.to]}» (${LEVEL_BY[x.by] || x.by}). `, h('span', { class: 'muted' }, x.reason))))) : null);
+}
+
+/** Sus lecciones: las activas (las puedes retirar) y las que propone el Entrenador con su evidencia (las apruebas o rechazas). */
+function lessonsBlock(a) {
+  const ls = a.lessons;
+  if (!ls || (!ls.active.length && !ls.proposed.length && !ls.retired.length)) return null;
+  const act = async (l, action) => {
+    if (action === 'retire' && !await confirmAction(`¿Retirar esta lección de ${a.title}? Deja de usarla desde su siguiente turno.`)) return;
+    const done = { approve: 'Lección aprobada', reject: 'Lección rechazada', retire: 'Lección retirada' }[action];
+    const r = await run(() => api('POST', withAcct(`/api/team/lessons/${l.id}/${action}`), {}), done);
+    if (r) render();
+  };
+  return h('div', { class: 'small' },
+    h('p', { style: 'margin-bottom:0' }, h('strong', {}, `Lecciones activas: ${ls.active.length} de ${ls.max_active}.`),
+      ' ', h('span', { class: 'muted' }, 'Solo de tu negocio. Nunca cambian sus reglas ni lo que apruebas tú.')),
+    ls.active.length ? h('ul', {}, ls.active.map((l) => h('li', { class: 'row between' },
+      h('span', { translate: 'no' }, l.text),
+      h('button', { class: 'small', onclick: () => act(l, 'retire') }, 'Retirar lección')))) : null,
+    ls.proposed.length ? h('div', {}, h('p', { style: 'margin-bottom:0' }, h('strong', {}, 'Lecciones que propone el Entrenador')),
+      ls.proposed.map((l) => h('div', { class: 'card' },
+        h('p', { style: 'margin-top:0', translate: 'no' }, l.text),
+        h('p', { class: 'muted' }, lessonEvidence(l)),
+        ls.active.length >= ls.max_active ? h('p', { class: 'muted' }, `Ya tiene ${ls.max_active} activas: retira una para aprobar esta.`) : null,
+        h('div', { class: 'row' },
+          h('button', { class: 'small primary', onclick: () => act(l, 'approve') }, 'Aprobar lección'),
+          h('button', { class: 'small', onclick: () => act(l, 'reject') }, 'Rechazar lección'))))) : null,
+    ls.retired.length ? h('details', {}, h('summary', {}, 'Lecciones retiradas'),
+      h('ul', {}, ls.retired.map((l) => h('li', {}, h('span', { translate: 'no' }, l.text), ' ',
+        h('span', { class: 'muted' }, l.retired_by_system ? `Se retiró sola: ${l.retire_reason}` : 'La retiraste tú.'))))) : null);
 }
 
 /** Su calificación de 30 días: porcentaje de aciertos con sus cuentas, o «sin datos suficientes» (nunca un número inventado). */

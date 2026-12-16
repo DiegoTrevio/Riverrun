@@ -87,7 +87,7 @@ export async function listAgents(accountId: string): Promise<AgentRow[]> {
 }
 
 /** Fila con los valores del catálogo, para poder tomar el turno o guardar su hilo aunque nunca se haya configurado. */
-async function ensureAgent(accountId: string, role: Role): Promise<void> {
+export async function ensureAgent(accountId: string, role: Role): Promise<void> {
   const def = CATALOG[role];
   await query(
     `INSERT INTO team_agents (account_id, role, schedule, monthly_budget_usd, autonomy) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,

@@ -73,6 +73,9 @@ function fillParams(url: string): string | null {
     // cuenta de quien pregunta (no hay un id de otra cuenta que probar): un nombre que no es de un agente da 400.
     [/^\/api\/team\/tasks\/:id/, 'team_task'],
     [/^\/api\/team\/agents\/:role/, 'team_role'],
+    // Lecciones y propuestas de nivel de B (etapa 3): nadie de A las aprueba, rechaza ni retira.
+    [/^\/api\/team\/lessons\/:id/, 'team_lesson'],
+    [/^\/api\/team\/levels\/:id/, 'team_level'],
     [/^\/api\/social-accounts\/:id/, 'social'],
     [/^\/api\/ads\/connections\/:id/, 'ad_connection'],
     [/^\/api\/ads\/whatsapp\/:id/, 'ad_whatsapp'],
@@ -239,6 +242,18 @@ before(async () => {
     [B.account, `Decisión ${MARK}`]);
   await pool.query(`INSERT INTO team_evals (account_id, role, reason, status, error) VALUES ($1, 'jefe', 'dueno', 'error', $2)`, [B.account, `Prueba ${MARK}`]);
   await pool.query(`INSERT INTO team_scores (account_id, role, day, aciertos, errores, rate) VALUES ($1, 'jefe', current_date, 987, 1, 99.9)`, [B.account]);
+  // Lecciones y niveles del equipo de B: una activa, una propuesta y una propuesta de nivel con su historial.
+  B.team_lesson = (await pool.query(
+    `INSERT INTO team_lessons (account_id, role, text, basis_kind, evidence, status, decided_at, activated_at) VALUES ($1, 'jefe', $2, 'propuesta', '{"decisiones": []}', 'activa', now(), now()) RETURNING id`,
+    [B.account, `Lección activa ${MARK}`])).rows[0].id;
+  B.team_lesson_pending = (await pool.query(
+    `INSERT INTO team_lessons (account_id, role, text, basis_kind, evidence) VALUES ($1, 'jefe', $2, 'propuesta', '{"decisiones": []}') RETURNING id`,
+    [B.account, `Lección propuesta ${MARK}`])).rows[0].id;
+  await pool.query(`INSERT INTO team_agents (account_id, role, autonomy) VALUES ($1, 'jefe', 'read') ON CONFLICT (account_id, role) DO UPDATE SET autonomy = 'read'`, [B.account]);
+  B.team_level = (await pool.query(
+    `INSERT INTO team_level_proposals (account_id, role, from_autonomy, to_autonomy, evidence) VALUES ($1, 'jefe', 'read', 'approve', '{"porcentaje": 99.9}') RETURNING id`,
+    [B.account])).rows[0].id;
+  await pool.query(`INSERT INTO team_level_history (account_id, role, from_autonomy, to_autonomy, changed_by, reason) VALUES ($1, 'jefe', 'approve', 'read', 'sistema', $2)`, [B.account, `Bajó ${MARK}`]);
   B.team_digest = (await pool.query(
     `INSERT INTO team_digest_items (account_id, kind, source, title, body, link) VALUES ($1, 'campana_lista', 'campana', $2, $3, '#/equipo?aprobar=1') RETURNING id`,
     [B.account, `Campaña ${MARK}`, `Resumen ${MARK}`])).rows[0].id;
@@ -300,6 +315,21 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
   assert.deepEqual(decisionsB.json().decisions.map((d: any) => d.summary), [`Decisión ${MARK}`]);
   assert.equal(own.json().agents.find((a: any) => a.role === 'jefe').evals.last.status, 'error');
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM team_decisions WHERE account_id = $1`, [B.account])).rows[0].n, 1, 'nadie de A midió ni borró las decisiones de B');
+  // Lecciones y niveles de B: siguen igual (nadie de A aprobó, rechazó ni retiró) y solo B los ve en su panel.
+  const lessonStatus = async (id: string) => (await pool.query(`SELECT status FROM team_lessons WHERE id = $1`, [id])).rows[0].status;
+  assert.equal(await lessonStatus(B.team_lesson), 'activa', 'nadie de A retiró la lección de B');
+  assert.equal(await lessonStatus(B.team_lesson_pending), 'propuesta', 'nadie de A aprobó ni rechazó la lección de B');
+  assert.equal((await pool.query(`SELECT status FROM team_level_proposals WHERE id = $1`, [B.team_level])).rows[0].status, 'propuesta', 'nadie de A decidió el nivel de B');
+  assert.equal((await pool.query(`SELECT autonomy FROM team_agents WHERE account_id = $1 AND role = 'jefe'`, [B.account])).rows[0].autonomy, 'read', 'nadie de A subió al Jefe de B');
+  for (const action of ['approve', 'reject', 'retire']) {
+    const res = await adminA('POST', `/api/team/lessons/${B.team_lesson_pending}/${action}`, { account_id: B.account });
+    assert.ok([403, 404].includes(res.statusCode), `admin A → ${action} lección de B con ?account_id: ${res.statusCode}`);
+  }
+  const jefeB = own.json().agents.find((a: any) => a.role === 'jefe');
+  assert.deepEqual(jefeB.lessons.active.map((l: any) => l.text), [`Lección activa ${MARK}`]);
+  assert.deepEqual(jefeB.lessons.proposed.map((l: any) => l.text), [`Lección propuesta ${MARK}`]);
+  assert.equal(jefeB.level.pending.id, B.team_level);
+  assert.equal(jefeB.level.history[0].reason, `Bajó ${MARK}`);
 });
 
 t('listados y rutas sin parámetros: A nunca ve datos de B (aunque pida ?account_id=B)', async () => {

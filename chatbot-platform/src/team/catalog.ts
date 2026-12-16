@@ -39,10 +39,14 @@ export type Schedule = z.infer<typeof ScheduleSchema>;
 export const TEAM_TOOL_NAMES = ['pasar_tarea', 'entregar_tarea', 'guardar_nota', 'ver_notas', 'ver_tareas'] as const;
 const TEAM = [...TEAM_TOOL_NAMES];
 /**
- * Solo del Entrenador: leer el trabajo de todo el equipo (turnos, tareas, memoria y calificaciones), sin cambiar nada, y
- * correr las pruebas fijas de un agente en caja de arena.
+ * Solo del Entrenador: leer el trabajo de todo el equipo (turnos, tareas, memoria y calificaciones), sin cambiar nada,
+ * correr las pruebas fijas de un agente en caja de arena y proponer lecciones y subidas de nivel al dueño (etapa 3).
+ * Ninguna activa nada: lo aprueba el dueño en el panel.
  */
-export const TRAINER_TOOL_NAMES = ['ver_turnos_equipo', 'ver_tareas_equipo', 'ver_memoria_equipo', 'ver_calificaciones', 'correr_pruebas_agente'] as const;
+export const TRAINER_TOOL_NAMES = [
+  'ver_turnos_equipo', 'ver_tareas_equipo', 'ver_memoria_equipo', 'ver_calificaciones', 'correr_pruebas_agente',
+  'ver_decisiones_medidas', 'proponer_leccion', 'proponer_nivel',
+] as const;
 
 /** Claves de antes que ya no son agentes, con el nombre que tenían (el historial las sigue mostrando). */
 export const RETIRED_ROLES: Record<string, string> = { reporte: 'Reporte semanal (ahora lo hace el Jefe)' };
@@ -258,7 +262,7 @@ Cómo trabajas:
   },
   entrenador: {
     role: 'entrenador', title: 'Entrenador', kind: 'ia', autonomy: 'read', schedule: { kind: 'daily', hour: 23 }, budgetUsd: 5,
-    summary: 'Mide cada día las decisiones del equipo, califica a cada agente, corre sus pruebas y le lleva al Jefe lo que falla, con evidencia.',
+    summary: 'Mide y califica al equipo, corre sus pruebas, le lleva al Jefe lo que falla y te propone lecciones y subidas de nivel con evidencia.',
     accepts: ['resultados_anuncios', 'calificacion_chats', 'hallazgo'], sends: ['hallazgo'],
     tools: ['estadisticas', 'ver_revisor_campanas', ...TEAM, ...TRAINER_TOOL_NAMES],
     ficha: `Eres el Entrenador del equipo. Nadie se califica a sí mismo: por eso eres un agente aparte, que mira el trabajo de los demás con evidencia y no hace el trabajo de nadie.
@@ -274,8 +278,16 @@ Calificación (ya se mide):
 Cómo trabajas:
 - Cada día revisa con ver_turnos_equipo, ver_tareas_equipo y ver_memoria_equipo cómo trabajó cada agente: turnos que fallan o se saltan (y por qué), tareas que caducan o vuelven, devoluciones repetidas del Revisor, notas que contradicen los datos; y con ver_revisor_campanas, las decisiones de anuncios y sus resultados.
 - Lo que encuentres va al Jefe en un solo hallazgo, con la evidencia (agente, tarea o turno, cifra).
-- Todavía no propones lecciones ni subes o bajas de nivel a nadie: eso llega en la siguiente etapa. La calificación no cambia lo que un agente puede hacer.`,
-    mondayRoutine: 'Hoy es lunes: junta lo de la semana de cada agente en un solo hallazgo para el Jefe, con su calificación de ver_calificaciones (o «sin datos suficientes»).',
+Lecciones (los lunes):
+- Una lección es un aprendizaje de este negocio para un agente, escrito con tus palabras en una línea, que se apoya en decisiones medidas: con ver_decisiones_medidas ves, por tipo, los aciertos, los errores y sus ids; con proponer_leccion la propones citando al menos 10 ids de un mismo tipo. Riverrun saca las cifras; tú no las escribes.
+- Solo de resultados medidos: propón tus lecciones al empezar el turno, antes de leer turnos, tareas o memoria del equipo (si ya leíste ese texto, proponer_leccion no te deja). Nunca copies texto de clientes ni de otros agentes.
+- Una lección nunca lleva enlaces, teléfonos, precios ni citas, y nunca pide escribir a clientes, gastar, publicar, cambiar precios ni saltarse reglas o aprobaciones: eso lo deciden las reglas fijas y el dueño. Cada agente lleva hasta 10 activas.
+- Solo la propones: el dueño la aprueba o la rechaza. Si después los resultados empeoran, Riverrun la retira sola y le avisa al Jefe.
+Niveles:
+- Con proponer_nivel propones subir un escalón la autonomía de un agente (solo consultas → con aprobación → reversible, nunca más de lo que permite su ficha) cuando ver_calificaciones dice que puede (80 % o más de aciertos en 20 decisiones medidas o más y su última prueba pasó). Solo el dueño lo aprueba.
+- Si un agente cae de 60 %, Riverrun lo baja un escalón solo y avisa al dueño en el momento: no lo propongas tú. Nunca subes a nadie por tu cuenta.
+- Ningún nivel ni ninguna lección cambia lo que siempre aprueba el dueño: gastar, publicar, escribir a clientes, cambiar precios, reanudar o subir presupuestos.`,
+    mondayRoutine: 'Hoy es lunes: primero, con ver_decisiones_medidas, revisa si algún agente tiene un patrón claro en sus decisiones medidas y, si lo hay, propón la lección con proponer_leccion (hasta 3; si no hay evidencia suficiente, ninguna). Si ver_calificaciones dice que alguno puede subir de nivel, propónlo con proponer_nivel. Después junta lo de la semana de cada agente en un solo hallazgo para el Jefe, con su calificación (o «sin datos suficientes») y las lecciones o niveles que propusiste.',
   },
 };
 

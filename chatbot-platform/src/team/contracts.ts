@@ -22,9 +22,12 @@ export const URGENT = {
   campana_pausada: 'Una campaña se pausó (o no se pudo pausar) por gastar de más.',
   pago_o_precio: 'Un problema de pago o de precio: un precio anunciado distinto al real, un cobro rechazado o en disputa.',
   agente_sin_presupuesto: 'Un agente se detuvo porque llegó a su tope del mes o al presupuesto de IA de la cuenta.',
+  agente_bajo_nivel: 'Un agente bajó un escalón de autonomía solo porque su calificación cayó de 60 %.',
 } as const;
 export type UrgentKind = keyof typeof URGENT;
 export const URGENT_KINDS = Object.keys(URGENT) as [UrgentKind, ...UrgentKind[]];
+/** Los urgentes que un agente puede marcar en un hallazgo (bajar de nivel solo lo avisa el sistema). */
+export const AGENT_URGENT_KINDS = URGENT_KINDS.filter((k) => k !== 'agente_bajo_nivel') as [UrgentKind, ...UrgentKind[]];
 
 export const TASK_KINDS = [
   'objetivo', 'plan', 'brief_creativo', 'revision_marca', 'pieza_lista', 'variantes', 'ganadora', 'campana_lista', 'resultados_anuncios',
@@ -192,7 +195,7 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
     payload: z.object({
       hallazgo: text(600), evidencia: list(8, 300).default([]), sugerencia: text(400).optional(),
       /** Solo si es uno de los casos urgentes (URGENT): al dueño le llega en el momento. */
-      urgencia: z.enum(URGENT_KINDS).optional(),
+      urgencia: z.enum(AGENT_URGENT_KINDS).optional(),
     }),
     result: z.object({ resumen: text(1000) }),
     toOwner: true,
