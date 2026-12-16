@@ -74,7 +74,7 @@ export async function render() {
   fill($app, shell(parts[0] || 'home', content));
   try {
     // El maestro con «Todos los perfiles»: lo que es de un perfil pide elegirlo (en vez de un error del servidor).
-    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'anuncios', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia'].includes(parts[0])) await view('admin', 'needAccount', content);
+    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'anuncios', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia', 'equipo'].includes(parts[0])) await view('admin', 'needAccount', content);
     else if (parts[0] === 'agentes' && parts[1] === 'conexion') await view('channels', 'viewChannel', content, parts[2]);
     else if (parts[0] === 'agentes' && parts[1] === 'nuevo') await view('agentwizard', 'viewNewAgent', content, params);
     else if (!parts.length || ['agentes', 'asistentes'].includes(parts[0])) await view('dashboard', 'viewDashboard', content, params, !parts.length);
@@ -102,6 +102,7 @@ export async function render() {
     else if (parts[0] === 'planes') await view('billing', 'viewPlans', content);
     else if (parts[0] === 'cobros') await view('receivables', 'viewReceivables', content, params);
     else if (parts[0] === 'negocio') await view('business', 'viewBusiness', content);
+    else if (parts[0] === 'equipo') await view('team', 'viewTeam', content);
     else if (parts[0] === 'estadisticas' && parts[1] === 'redes') await view('analytics', 'viewSocialStats', content, params);
     else if (parts[0] === 'estadisticas') await view('analytics', 'viewAnalytics', content, params);
     else if (parts[0] === 'consumo') await view('usage', 'viewUsage', content, params);

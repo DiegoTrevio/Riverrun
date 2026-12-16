@@ -68,9 +68,12 @@ import { registerHttpTiming } from './observability/http-timing.js';
 import { ChatService, type TransportFactory } from './service.js';
 import { copilotRoutes } from './copilot/routes.js';
 import { mcpRoutes } from './mcp/server.js';
+import { teamRoutes } from './routes/team.js';
+import type { TeamDeps } from './team/runner.js';
 import { mcpKeyRoutes } from './mcp/routes.js';
 import { mcpOAuthPanelRoutes, mcpOAuthRoutes } from './mcp/oauth.js';
 import { settleTurns } from './copilot/runner.js';
+import { settleTeam } from './team/scheduler.js';
 import { COPILOT_TOOLS } from './copilot/tools/index.js';
 import { loadPlatformSecrets, startPlatformSecretsRefresh, stopPlatformSecretsRefresh } from './platform-secrets.js';
 import { staticOptions } from './static-cache.js';
@@ -121,6 +124,8 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     stopPlatformSecretsRefresh();
     // Los pedidos al Copiloto en curso terminan su paso (con tope); los que no, quedan como interrumpidos.
     await settleTurns();
+    // Los turnos del equipo en curso terminan (con tope); el planificador deja de arrancar otros.
+    await settleTeam();
     // Primero se deja de tomar conversaciones nuevas; lo que ya corre termina (docker-compose da 5 min para ello).
     service.queue.drain();
     service.stopSweeper();
@@ -205,6 +210,8 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
   // Conexión MCP para asistentes externos (Grok Bot…): su propia llave; llama a las rutas de abajo con la sesión de la llave.
   await mcpOAuthRoutes(app);
   await mcpRoutes(app, { inject: (o) => app.inject(o).then((r) => ({ statusCode: r.statusCode, body: r.body })) });
+  // Equipo de agentes (lo arranca server.ts con `startTeam`; las pruebas llaman a `tickTeam` con esto mismo).
+  const team: TeamDeps = { ai: opts.ai, tools: COPILOT_TOOLS, inject: (o) => app.inject(o).then((r) => ({ statusCode: r.statusCode, body: r.body })) };
 
   // Todo lo demás requiere sesión; cada ruta verifica además la cuenta y el rol.
   await app.register(async (api) => {
@@ -254,7 +261,9 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await brandAdminRoutes(api);
     // Copiloto: sus herramientas llaman a estas mismas rutas dentro del proceso, con la sesión de quien lo usa.
     await copilotRoutes(api, { ai: opts.ai, tools: COPILOT_TOOLS, inject: (o) => app.inject(o).then((r) => ({ statusCode: r.statusCode, body: r.body })) });
+    // Equipo de agentes: cada agente usa sus herramientas del Copiloto por estas mismas rutas (src/team/).
+    await teamRoutes(api, team);
   });
 
-  return { app, service };
+  return { app, service, team };
 }

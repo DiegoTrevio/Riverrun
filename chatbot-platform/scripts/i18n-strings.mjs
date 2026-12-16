@@ -92,7 +92,7 @@ export function extractStrings(files) {
 const PANEL_PROPS = new Set(['title', 'body', 'label', 'description', 'detail', 'hint', 'fix', 'help', 'summary_text']);
 const PANEL_FILES = ['config-check.ts', 'monitor.ts', 'observability/health.ts', 'observability/status.ts', 'automation/alert-groups.ts', 'onboarding-checklist.ts', 'integrations/webhooks.ts'].map((f) => f.split('/').join(path.sep));
 
-const MODEL_PATHS = ['copilot/', 'engine/', 'routes/openapi.ts', 'templates/agent-builder.ts', 'quotes/from-text.ts', 'cli/'].map((f) => f.split('/').join(path.sep));
+const MODEL_PATHS = ['copilot/', 'team/tools.ts', 'engine/', 'routes/openapi.ts', 'templates/agent-builder.ts', 'quotes/from-text.ts', 'cli/'].map((f) => f.split('/').join(path.sep));
 
 export function serverStrings(srcDir = path.resolve(here, '..', 'src')) {
   const out = new Map();

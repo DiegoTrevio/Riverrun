@@ -22,6 +22,7 @@ import { startSocialStats } from './social/stats.js';
 import { startAdsSync } from './ads/ads.js';
 import { startAdLaunchWatch } from './ads/whatsapp.js';
 import { startAdJudge } from './ads/judge.js';
+import { startTeam } from './team/scheduler.js';
 
 async function main() {
   fs.mkdirSync(config.uploadsDir, { recursive: true });
@@ -31,7 +32,7 @@ async function main() {
   await bootstrapSuperadmin();
 
   const ai = new OpenAiProvider();
-  const { app, service } = await buildApp({ ai, logger: process.env.HTTP_LOG === 'true' });
+  const { app, service, team } = await buildApp({ ai, logger: process.env.HTTP_LOG === 'true' });
   const knowledgeMonitor = new KnowledgeMonitor();
   app.addHook('onClose', async () => knowledgeMonitor.stop());
   const knowledgeWorker = new KnowledgeWorker(ai);
@@ -81,6 +82,8 @@ async function main() {
   startAdLaunchWatch();
   // Revisor de campañas: decide cada hora si cada anuncio a WhatsApp sigue (solo pausa si el negocio lo enciende).
   startAdJudge();
+  // Equipo de agentes: cada minuto despierta a los agentes encendidos que tienen tareas o a los que les tocó por horario.
+  startTeam(team);
   const resumed = await service.resumePending();
   if (resumed) console.log(`Retomando ${resumed} conversaciones pendientes`);
 

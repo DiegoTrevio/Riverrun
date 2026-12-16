@@ -292,7 +292,7 @@ export async function viewAccounts(root) {
 
 /* ------------------------------ Contraseña ------------------------------ */
 
-const VIA = { password: 'con contraseña', google: 'con Google', invite: 'al aceptar una invitación', signup: 'al registrarse', password_change: 'al cambiar la contraseña' };
+const VIA = { password: 'con contraseña', google: 'con Google', invite: 'al aceptar una invitación', signup: 'al registrarse', password_change: 'al cambiar la contraseña', mcp: 'por una conexión de IA (MCP)', team: 'por el equipo de agentes' };
 
 /** Mi perfil → dónde está abierta tu cuenta: cerrar una sesión o todas las demás (p. ej. si perdiste un teléfono). */
 function sessionsCard() {

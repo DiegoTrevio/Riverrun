@@ -1,0 +1,160 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { HttpError, requireRole, targetAccount } from '../access.js';
+import { query } from '../db.js';
+import { limited } from '../identity/rate-limit.js';
+import { AUTONOMIES, CATALOG, ROLES, ScheduleSchema, autonomyRank, type Role } from '../team/catalog.js';
+import { CONTRACTS, TASK_KINDS } from '../team/contracts.js';
+import type { TeamDeps } from '../team/runner.js';
+import { runNow } from '../team/scheduler.js';
+import * as ts from '../team/store.js';
+import { parse } from './util.js';
+
+/**
+ * Equipo de agentes (src/team/): ver a los 13 agentes, encenderlos, cambiar su horario, autonomía y tope del mes,
+ * correrlos a mano, mandarles tareas, cancelar tareas y ver o borrar la memoria de cada uno. Solo dueño y
+ * administradores. El Copiloto, MCP y los propios agentes no usan estas rutas (no pueden cambiar al equipo).
+ */
+
+const accountQuery = z.object({ account_id: z.string().uuid().optional() });
+const accountOf = (req: any) => targetAccount(req.user, parse(accountQuery, { account_id: req.body?.account_id ?? req.query?.account_id }).account_id);
+const roleParam = (req: any) => parse(z.object({ role: z.enum(ROLES) }), req.params).role as Role;
+
+/** Un agente (o el Copiloto) nunca cambia la configuración del equipo ni se manda tareas por el panel. */
+function humansOnly(req: any) {
+  if (req.headers['x-copilot']) throw new HttpError(403, 'El equipo de agentes solo lo maneja una persona desde el panel.');
+}
+
+const AgentPatch = z.object({
+  account_id: z.string().uuid().optional(),
+  enabled: z.boolean().optional(),
+  schedule: ScheduleSchema.optional(),
+  autonomy: z.enum(AUTONOMIES).optional(),
+  monthly_budget_usd: z.number().min(0).max(10000).optional(),
+  model: z.string().trim().min(2).max(120).regex(/^[\w./:-]+$/).nullable().optional(),
+}).strict();
+
+const NewTaskBody = z.object({
+  account_id: z.string().uuid().optional(),
+  to: z.enum(ROLES),
+  kind: z.enum(TASK_KINDS),
+  title: z.string().trim().min(1).max(200),
+  payload: z.record(z.string(), z.unknown()).default({}),
+}).strict();
+
+function asHttp(e: unknown): never {
+  if (e instanceof ts.TaskError) throw new HttpError(e.code === 'limite' ? 429 : e.code === 'no_encontrado' ? 404 : 400, e.message);
+  throw e;
+}
+
+const taskOut = (t: ts.TaskRow) => ({
+  id: t.id, kind: t.kind, from: t.from_agent, to: t.to_agent, title: t.title, payload: t.payload, status: t.status, attempts: t.attempts,
+  max_attempts: t.max_attempts, parent_id: t.parent_id, result: t.result, error: t.error, created_at: t.created_at, updated_at: t.updated_at,
+  finished_at: t.finished_at, expires_at: t.expires_at,
+});
+
+export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
+  const admins = { preHandler: requireRole('admin') };
+
+  api.get('/api/team', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const [agents, tasks, runs, spend, open] = await Promise.all([
+      ts.listAgents(accountId),
+      ts.listTasks(accountId, { limit: 60 }),
+      ts.listRuns(accountId, { limit: 40 }),
+      query<{ role: string; usd: number }>(
+        `SELECT role, coalesce(sum(cost_usd), 0)::float8 AS usd FROM team_runs WHERE account_id = $1 AND started_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' GROUP BY role`,
+        [accountId],
+      ),
+      query<{ to_agent: string; n: number }>(`SELECT to_agent, count(*)::int AS n FROM team_tasks WHERE account_id = $1 AND status IN ('open', 'claimed', 'waiting') GROUP BY to_agent`, [accountId]),
+    ]);
+    const spent = new Map(spend.map((s) => [s.role, Number(s.usd)]));
+    const pending = new Map(open.map((o) => [o.to_agent, o.n]));
+    const lastRun = new Map<string, ts.RunRow>();
+    for (const r of runs) if (!lastRun.has(r.role)) lastRun.set(r.role, r);
+    return {
+      agents: agents.map((a) => {
+        const def = CATALOG[a.role];
+        const last = lastRun.get(a.role);
+        return {
+          role: a.role, title: def.title, summary: def.summary, kind: def.kind, tools: def.tools, accepts: def.accepts, sends: def.sends,
+          enabled: a.enabled, schedule: a.schedule, autonomy: a.autonomy, max_autonomy: def.autonomy, monthly_budget_usd: a.monthly_budget_usd,
+          spent_month_usd: Math.round((spent.get(a.role) ?? 0) * 10000) / 10000, model: a.model,
+          running: !!a.running_until && new Date(a.running_until).getTime() > Date.now(), thread_id: a.thread_id, open_tasks: pending.get(a.role) ?? 0,
+          last_run: last ? { status: last.status, trigger: last.trigger, summary: last.summary, error: last.error, started_at: last.started_at } : null,
+        };
+      }),
+      tasks: tasks.map(taskOut),
+      runs: runs.map((r) => ({ id: r.id, role: r.role, trigger: r.trigger, status: r.status, cost_usd: Number(r.cost_usd), steps: r.steps, summary: r.summary, error: r.error, task_id: r.task_id, started_at: r.started_at, finished_at: r.finished_at })),
+      // Lo que el dueño puede mandar y a quién.
+      owner_kinds: TASK_KINDS.filter((k) => CONTRACTS[k].fromOwner).map((k) => ({ kind: k, about: CONTRACTS[k].about, to: ROLES.filter((r) => CATALOG[r].kind === 'ia' && CATALOG[r].accepts.includes(k)) })),
+    };
+  });
+
+  api.put('/api/team/agents/:role', admins, async (req: any) => {
+    humansOnly(req);
+    const role = roleParam(req);
+    const body = parse(AgentPatch, req.body ?? {});
+    const accountId = await accountOf(req);
+    if (body.autonomy && autonomyRank(body.autonomy) > autonomyRank(CATALOG[role].autonomy)) {
+      throw new HttpError(400, `${CATALOG[role].title} puede tener como máximo la autonomía «${CATALOG[role].autonomy}».`);
+    }
+    const { account_id: _a, ...patch } = body;
+    void _a;
+    try {
+      const a = await ts.updateAgent(accountId, role, patch, req.user.id);
+      return { role, enabled: a.enabled, schedule: a.schedule, autonomy: a.autonomy, monthly_budget_usd: a.monthly_budget_usd, model: a.model };
+    } catch (e) { asHttp(e); }
+  });
+
+  /** «Correr ahora»: el turno arranca en el servidor y el panel va viendo el historial. */
+  api.post('/api/team/agents/:role/run', admins, async (req: any, reply) => {
+    humansOnly(req);
+    const role = roleParam(req);
+    const accountId = await accountOf(req);
+    if (await limited(`team-run:${accountId}:${role}`, 5, 10 * 60_000)) throw new HttpError(429, 'Ya lo corriste varias veces; espera unos minutos.');
+    const agent = await ts.getAgent(accountId, role);
+    if (!agent.enabled) throw new HttpError(409, `Enciende a ${CATALOG[role].title} antes de correrlo.`);
+    const started = runNow(deps, accountId, role);
+    return reply.code(202).send({ started, running: !started });
+  });
+
+  api.post('/api/team/tasks', admins, async (req: any) => {
+    humansOnly(req);
+    const body = parse(NewTaskBody, req.body ?? {});
+    const accountId = await accountOf(req);
+    if (await limited(`team-task:${accountId}`, 30, 60 * 60_000)) throw new HttpError(429, 'Mandaste muchas tareas en la última hora.');
+    try {
+      const task = await ts.sendTask({ accountId, from: 'owner', to: body.to, kind: body.kind, title: body.title, payload: body.payload, createdBy: req.user.id });
+      const agent = await ts.getAgent(accountId, body.to);
+      return { task: taskOut(task), agent_enabled: agent.enabled };
+    } catch (e) { asHttp(e); }
+  });
+
+  api.post('/api/team/tasks/:id/cancel', admins, async (req: any) => {
+    humansOnly(req);
+    const id = parse(z.object({ id: z.string().uuid() }), req.params).id;
+    const accountId = await accountOf(req);
+    const task = await ts.cancelTask(accountId, id);
+    if (!task) {
+      const exists = await ts.getTask(accountId, id);
+      if (!exists) throw new HttpError(404, 'No existe esa tarea');
+      throw new HttpError(409, 'Esa tarea ya terminó');
+    }
+    return { task: taskOut(task) };
+  });
+
+  api.get('/api/team/agents/:role/notes', admins, async (req: any) => {
+    const role = roleParam(req);
+    const accountId = await accountOf(req);
+    const notes = await ts.listNotes(accountId, role);
+    return { notes: notes.map((n) => ({ id: n.id, note: n.note, created_at: n.created_at })) };
+  });
+
+  api.delete('/api/team/agents/:role/notes', admins, async (req: any) => {
+    humansOnly(req);
+    const role = roleParam(req);
+    const accountId = await accountOf(req);
+    return { deleted: await ts.clearNotes(accountId, role) };
+  });
+}
