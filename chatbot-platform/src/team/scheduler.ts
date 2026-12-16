@@ -14,7 +14,7 @@
  * todas las cuentas a la misma hora en punto.
  */
 import { config } from '../config.js';
-import { query } from '../db.js';
+import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { localParts, zonedToUtc, addDays } from '../automation/time.js';
 import { CATALOG, DAY_KEYS, isRole, type Role, type Schedule } from './catalog.js';
@@ -50,6 +50,7 @@ const lastServed = new Map<string, number>();
 let served = 0;
 const markServed = (accountId: string) => { lastServed.set(accountId, ++served); };
 const runningIn = (accountId: string) => [...running].filter((k) => k.startsWith(`${accountId}:`)).length;
+const runningRulesIn = (accountId: string) => [...runningRules].filter((k) => k.startsWith(`${accountId}:`)).length;
 
 export interface Candidate { account_id: string; role: string; trigger: 'tarea' | 'horario' }
 
@@ -210,9 +211,76 @@ export function runNow(deps: TeamDeps, accountId: string, role: Role): 'started'
   return 'started';
 }
 
+/** Despertares al instante de cada cuenta en el día (UTC). Vive en memoria: al reiniciar el proceso vuelve a cero. */
+const wakes = new Map<string, { day: string; n: number; warned: boolean }>();
+let wakeDeps: TeamDeps | null = null;
+
+export type WakeResult = 'started' | 'running' | 'busy' | 'limit' | 'off';
+
+/**
+ * Despierta al instante al agente que acaba de recibir una tarea, sin esperar la vuelta de cada minuto. Respeta los mismos
+ * topes que el planificador (por cuenta y en total; los de reglas, los de su carril). Si no hay lugar, el agente ya está
+ * trabajando, está apagado o la cuenta llegó a su tope de despertares del día (`TEAM_WAKES_PER_DAY`, frena ciclos entre
+ * agentes que gastan IA sin parar), no hace nada: la tarea queda en su bandeja y la recoge la vuelta de cada minuto.
+ */
+export async function wakeAgent(accountId: string, role: Role, now = new Date()): Promise<WakeResult> {
+  const deps = wakeDeps;
+  if (!deps || closing || config.team.wakesPerDay <= 0) return 'off';
+  const key = `${accountId}:${role}`;
+  if (running.has(key) || runningRules.has(key)) return 'running';
+  const agent = await queryOne<{ enabled: boolean }>(`SELECT enabled FROM team_agents WHERE account_id = $1 AND role = $2`, [accountId, role]);
+  if (!agent?.enabled || closing) return 'off';
+  // Pudo arrancar mientras se leía la base.
+  if (running.has(key) || runningRules.has(key)) return 'running';
+  if (isRulesRole(role)) {
+    if (runningRules.size >= RULES_LANE_MAX || runningRulesIn(accountId) >= RULES_LANE_PER_ACCOUNT) return 'busy';
+  } else if (running.size >= config.team.maxConcurrent || runningIn(accountId) >= config.team.maxPerAccount) {
+    return 'busy';
+  }
+  const day = now.toISOString().slice(0, 10);
+  let w = wakes.get(accountId);
+  if (!w || w.day !== day) { w = { day, n: 0, warned: false }; wakes.set(accountId, w); }
+  if (w.n >= config.team.wakesPerDay) {
+    if (!w.warned) {
+      w.warned = true;
+      await logEvent({
+        level: 'warn', source: 'system', accountId,
+        message: `Equipo: la cuenta llegó a ${config.team.wakesPerDay} despertares al instante entre agentes hoy; el resto del día los agentes toman su trabajo en la vuelta de cada minuto.`,
+      }).catch(() => undefined);
+    }
+    return 'limit';
+  }
+  w.n++;
+  markServed(accountId);
+  void launch(deps, accountId, role, 'tarea');
+  return 'started';
+}
+
+/** Enciende el despertar al instante (lo hace `startTeam`; las pruebas lo encienden solas). Devuelve con qué apagarlo. */
+export function enableInstantWake(deps: TeamDeps): () => void {
+  wakeDeps = deps;
+  ts.onTaskSent((accountId, role) => {
+    void wakeAgent(accountId, role).catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: no se pudo despertar a ${role}: ${e?.message ?? e}`, accountId }).catch(() => undefined));
+  });
+  return () => {
+    if (wakeDeps !== deps) return;
+    wakeDeps = null;
+    ts.onTaskSent(null);
+  };
+}
+
+/** Para pruebas: espera a que terminen todos los turnos en curso (también los que arrancan mientras espera). */
+export async function teamIdle(): Promise<void> {
+  while (inflight.size) await Promise.allSettled([...inflight]);
+}
+
+/** Para pruebas: borra la cuenta de despertares del día. */
+export function resetWakes(): void { wakes.clear(); }
+
 /** Arranca el planificador (cada minuto). Devuelve con qué detenerlo. */
 export function startTeam(deps: TeamDeps, everyMs = 60_000): () => void {
   let stopped = false;
+  const stopWake = enableInstantWake(deps);
   const tick = () => {
     if (stopped || closing) return;
     void tickTeam(deps).catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: falló el planificador: ${e?.message ?? e}` }));
@@ -221,7 +289,7 @@ export function startTeam(deps: TeamDeps, everyMs = 60_000): () => void {
   const timer = setInterval(tick, everyMs);
   first.unref?.();
   timer.unref?.();
-  return () => { stopped = true; clearTimeout(first); clearInterval(timer); };
+  return () => { stopped = true; stopWake(); clearTimeout(first); clearInterval(timer); };
 }
 
 /** Al apagar el proceso: espera (con tope) a que terminen los turnos en curso; los demás vuelven a la bandeja solos. */

@@ -265,6 +265,7 @@ services:
       # Equipo de agentes: turnos con IA a la vez (total 8 y 3 por cuenta si se dejan vacíos); los de reglas no cuentan.
       TEAM_MAX_CONCURRENT: ${TEAM_MAX_CONCURRENT:-}
       TEAM_MAX_PER_ACCOUNT: ${TEAM_MAX_PER_ACCOUNT:-}
+      TEAM_WAKES_PER_DAY: ${TEAM_WAKES_PER_DAY:-}
       COPILOT_ACCOUNT_TURNS_PER_DAY: ${COPILOT_ACCOUNT_TURNS_PER_DAY:-}
       COPILOT_ACCOUNT_USD_PER_DAY: ${COPILOT_ACCOUNT_USD_PER_DAY:-}
       COPILOT_PROPOSAL_MINUTES: ${COPILOT_PROPOSAL_MINUTES:-}
