@@ -7,6 +7,7 @@ import { cleanAlertPrefs } from '../automation/alert-groups.js';
 import type { AlertPrefs } from '../types.js';
 import { aiBudgetRoutes } from './ai-budget.js';
 import { NETWORKS, ZERNIO_SECRET, zernioEnabled, zernioKey, zernioKeySource } from '../channels/zernio.js';
+import { adsLaunchSettings, launchOwnedByEnv, PANEL_MAX_BUDGET, saveAdsLaunchSettings } from '../ads/launch-settings.js';
 import { knowledgeMonitorReport } from '../engine/knowledge-monitor.js';
 import { operationalStatus } from '../engine/operations.js';
 import type { FastifyInstance } from 'fastify';
@@ -266,6 +267,27 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     await removePlatformSecret(ZERNIO_SECRET);
     await logEvent({ level: 'warn', source: 'admin', message: `Llave de Zernio quitada desde el panel por ${req.user.email}: las redes sociales dejan de funcionar` });
     return zernioSystemStatus(false);
+  });
+
+  /*
+   * Publicar anuncios a WhatsApp (gasta dinero de verdad): el superadministrador lo enciende aquí, con su código, si el
+   * .env no lo define. Encenderlo no gasta nada por sí solo: cada anuncio se revisa en Meta y se lanza a mano, con
+   * código y escribiendo su presupuesto.
+   */
+  api.get('/api/system/ads-launch', superadmin, async () => adsLaunchSettings());
+  api.put('/api/system/ads-launch', { ...superadmin, ...stepUp }, async (req: any) => {
+    const b = parse(z.object({
+      enabled: z.boolean(),
+      max_daily_budget: z.number().int('Escribe un número entero').min(1, 'El tope debe ser de al menos 1').max(PANEL_MAX_BUDGET, `El tope no puede pasar de ${PANEL_MAX_BUDGET}`),
+    }), req.body);
+    if (launchOwnedByEnv()) throw new HttpError(409, 'Publicar anuncios está definido en el servidor (ADS_LAUNCH_ENABLED en el .env). Para administrarlo desde aquí, quítalo de allí y reinicia.');
+    const before = await adsLaunchSettings();
+    const after = await saveAdsLaunchSettings(b, req.user.id);
+    if (before.enabled !== after.enabled || before.max_daily_budget !== after.max_daily_budget) {
+      await logEvent({ level: after.enabled ? 'warn' : 'info', source: 'admin',
+        message: `Publicar anuncios ${after.enabled ? 'encendido' : 'apagado'} desde el panel por ${req.user.email} (tope diario por anuncio: ${after.max_daily_budget})` });
+    }
+    return after;
   });
 
   /* Etapa 7: bitácora de seguridad. El superadmin, toda (con filtros); cada administrador, la de su cuenta. */
