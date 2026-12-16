@@ -10,9 +10,11 @@ import { query, queryOne, withTransaction } from '../db.js';
 import { logEvent } from '../logs.js';
 import { attachmentAbsolutePath } from '../attachments.js';
 import fs from 'node:fs/promises';
-import { PHOTOS_PER_PRODUCT, photoTypeOrThrow, productDir, productPhotoPath, removeRel, writeNew, jobDir } from './files.js';
+import { identifyPhoto, PHOTO_MAX_BYTES, PHOTOS_PER_PRODUCT, photoTypeOrThrow, productDir, productPhotoPath, removeRel, writeNew, jobDir } from './files.js';
 import * as motor from './motor-client.js';
 import { MotorError } from './motor-client.js';
+import { getQuoteSettings, listPriceItems, type PriceItem } from '../store/quotes.js';
+import { formatUnitPrice } from '../quotes/format.js';
 
 export const PRODUCTS_PER_ACCOUNT = 500;
 /** Tope del pedido del negocio (el mismo del motor: BRIEF_MAX en vidios/service_models.py). */
@@ -22,7 +24,7 @@ export interface Photo { id: string; name: string; file_path: string; sha256: st
 export interface ProductRow {
   id: string; account_id: string; title: string; description: string; price: string; price_before: string; currency: string;
   subject_type: string; copy: Record<string, string>; specs: { label: string; value: string }[]; photos: Photo[]; brief: string;
-  source: 'manual' | 'shopify' | 'motor'; source_ref: string; cutout_status: string; cutout_approved: boolean; motor_synced: boolean;
+  source: 'manual' | 'shopify' | 'motor' | 'inventario'; source_ref: string; cutout_status: string; cutout_approved: boolean; motor_synced: boolean;
   created_at: Date; updated_at: Date;
 }
 
@@ -174,6 +176,95 @@ export async function addPhoto(accountId: string, id: string, buffer: Buffer) {
     throw notFound('Producto no encontrado');
   }
   return trySync(row);
+}
+
+/* ------------------------------ Del inventario ------------------------------ */
+
+/** Por qué un concepto del inventario no pasó a Contenido (en palabras del negocio). */
+export interface InventorySkip { item_id: string; name: string; reason: string }
+export interface InventoryImport { created: number; updated: number; photos_added: number; product_ids: string[]; created_ids: string[]; skipped: InventorySkip[]; sync_errors: number }
+
+/** El precio como lo ve el cliente en el chat («$1,200.00», «desde …», «… a …»). Sin precio fijo queda vacío: nunca se inventa. */
+export const inventoryPrice = (i: Pick<PriceItem, 'price_mode' | 'price_min' | 'price_max'>, currency: string) =>
+  (i.price_mode === 'tbd' ? '' : formatUnitPrice(i, currency || 'MXN')).slice(0, 60);
+
+/**
+ * Trae conceptos del inventario a Contenido con sus fotos, para que el motor haga fotos y videos de anuncio con ellos.
+ * Sin `itemIds` trae los activos y disponibles. Cada concepto es un producto (`source = 'inventario'`): traerlo otra vez
+ * actualiza el nombre y el precio (los manda el inventario, que es lo que contesta el bot) y agrega las fotos nuevas; la
+ * descripción, el texto del anuncio y el pedido que el negocio editó en Contenido se quedan. No habla con Higgsfield ni gasta.
+ */
+export async function importInventory(accountId: string, itemIds?: string[], opts: { beforePhoto?: (bytes: number) => Promise<void> } = {}): Promise<InventoryImport> {
+  const settings = await getQuoteSettings(accountId);
+  const all = await listPriceItems(accountId);
+  const wanted = itemIds?.length ? new Set(itemIds) : null;
+  const out: InventoryImport = { created: 0, updated: 0, photos_added: 0, product_ids: [], created_ids: [], skipped: [], sync_errors: 0 };
+  if (wanted) for (const id of wanted) if (!all.some((i) => i.id === id)) out.skipped.push({ item_id: id, name: '', reason: 'No está en el inventario' });
+  const items = all.filter((i) => (wanted ? wanted.has(i.id) : i.active && i.status === 'available'));
+  for (const item of items) {
+    if (!item.active) { out.skipped.push({ item_id: item.id, name: item.name, reason: 'Está desactivado en el inventario' }); continue; }
+    if (item.status === 'sold') { out.skipped.push({ item_id: item.id, name: item.name, reason: 'Ya está vendido' }); continue; }
+    const price = inventoryPrice(item, settings.currency);
+    const currency = /^[A-Z]{3}$/.test(settings.currency) ? settings.currency : '';
+    let p = await queryOne<ProductRow>(`SELECT * FROM creative_products WHERE account_id = $1 AND source = 'inventario' AND source_ref = $2`, [accountId, item.id]);
+    if (p) {
+      if (p.title !== item.name || p.price !== price || p.currency !== currency) {
+        p = (await queryOne<ProductRow>(
+          `UPDATE creative_products SET title = $3, price = $4, currency = $5, motor_synced = false, updated_at = now() WHERE id = $1 AND account_id = $2 RETURNING *`,
+          [p.id, accountId, item.name, price, currency]))!;
+        out.updated++;
+      }
+    } else {
+      const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM creative_products WHERE account_id = $1`, [accountId]))?.n ?? 0;
+      if (n >= PRODUCTS_PER_ACCOUNT) { out.skipped.push({ item_id: item.id, name: item.name, reason: `Contenido ya tiene ${PRODUCTS_PER_ACCOUNT} productos` }); continue; }
+      p = await queryOne<ProductRow>(
+        `INSERT INTO creative_products (account_id, title, description, price, currency, source, source_ref) VALUES ($1, $2, $3, $4, $5, 'inventario', $6)
+         ON CONFLICT (account_id, source, source_ref) WHERE source_ref <> '' DO NOTHING RETURNING *`,
+        [accountId, item.name, item.description.slice(0, 5000), price, currency, item.id]);
+      if (!p) continue; // Otro pedido lo trajo al mismo tiempo.
+      out.created++;
+      out.created_ids.push(p.id);
+    }
+    out.product_ids.push(p.id);
+    p = await copyItemPhotos(accountId, p, item, out, opts.beforePhoto);
+    if (!p.motor_synced || p.photos.some((ph) => !ph.name)) {
+      const r = await trySync(p);
+      if (r.sync_error) out.sync_errors++;
+    }
+  }
+  if (out.created || out.updated || out.photos_added) {
+    await logEvent({ level: 'info', source: 'admin', message: `Contenido: inventario traído (${out.created} nuevos, ${out.updated} actualizados, ${out.photos_added} fotos)`, accountId });
+  }
+  return out;
+}
+
+/** Copia a Contenido las fotos del concepto que le falten (mismo archivo = misma foto), hasta el tope por producto. */
+async function copyItemPhotos(accountId: string, p: ProductRow, item: PriceItem, out: InventoryImport, beforePhoto?: (bytes: number) => Promise<void>): Promise<ProductRow> {
+  if (!item.photos.length) return p;
+  const files = await query<{ id: string; file_path: string; kind: string; size_bytes: number }>(
+    `SELECT a.id::text, a.file_path, a.kind, a.size_bytes FROM attachments a JOIN price_item_photos ph ON ph.attachment_id = a.id
+      WHERE ph.item_id = $1 AND a.account_id = $2 ORDER BY ph.sort, a.id`, [item.id, accountId]);
+  let skippedSome = false;
+  for (const f of files) {
+    if (p.photos.length >= PHOTOS_PER_PRODUCT) { skippedSome = true; break; }
+    if (f.kind !== 'image' || f.size_bytes > PHOTO_MAX_BYTES) { skippedSome = true; continue; }
+    const buffer = await fs.readFile(attachmentAbsolutePath(f.file_path)).catch(() => null);
+    if (!buffer) { skippedSome = true; continue; }
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    if (p.photos.some((ph) => ph.sha256 === sha256)) continue;
+    const type = identifyPhoto(buffer, true);
+    if (!type) { skippedSome = true; continue; }
+    await beforePhoto?.(buffer.length);
+    const relPath = productPhotoPath(accountId, p.id, type.ext);
+    await writeNew(relPath, buffer);
+    const photo: Photo = { id: crypto.randomUUID(), name: '', file_path: relPath, sha256, mime: type.mime, size: buffer.length };
+    const row = await queryOne<ProductRow>(`UPDATE creative_products SET photos = photos || $3::jsonb, updated_at = now() WHERE id = $1 AND account_id = $2 RETURNING *`, [p.id, accountId, JSON.stringify([photo])]);
+    if (!row) { await removeRel(relPath); break; }
+    p = row;
+    out.photos_added++;
+  }
+  if (skippedSome) out.skipped.push({ item_id: item.id, name: item.name, reason: `Algunas fotos no se copiaron (solo fotos JPG, PNG, WEBP o HEIC de hasta 15 MB, ${PHOTOS_PER_PRODUCT} por producto)` });
+  return p;
 }
 
 export async function removePhoto(accountId: string, id: string, photoId: string) {

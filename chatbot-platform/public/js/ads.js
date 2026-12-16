@@ -275,8 +275,8 @@ function draftForm(w, draft, reload) {
     w.ad_accounts.map((a) => h('option', { value: `${a.connection_id}|${a.platform_id}`, selected: d.account === `${a.connection_id}|${a.platform_id}` },
       `${a.name || a.platform_id} (${a.currency || '—'}) · ${a.display_name || a.username || 'Meta'}`)));
   const assetPick = h('select', { onchange: (e) => (d.asset_id = e.target.value) },
-    h('option', { value: '' }, 'Sin foto'),
-    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, `Pieza ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`.trim())));
+    h('option', { value: '' }, 'Sin foto ni video'),
+    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, (a.kind === 'video' ? `Video ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}` : `Foto ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`).trim())));
   const save = async () => {
     const [connection_id, ad_account_id] = d.account.split('|');
     const body = {
@@ -290,7 +290,7 @@ function draftForm(w, draft, reload) {
   return h('div', { class: 'card', style: 'margin:12px 0' },
     h('h3', {}, draft ? 'Editar anuncio' : 'Nuevo anuncio a WhatsApp'),
     field('Cuenta publicitaria de Meta', accountPick),
-    field('Foto', assetPick, 'Las fotos salen de Publicidad. Por ahora el anuncio lleva una foto; los videos vienen después.'),
+    field('Foto o video', assetPick, 'Salen de Contenido y Publicidad (lo que hace el motor con tus productos). Un video de anuncio puede pesar hasta 100 MB.'),
     field('Nombre interno', text(d, 'name', { maxlength: 120 }), 'Solo lo ves tú.'),
     field('Título', text(d, 'headline', { maxlength: 60 })),
     field('Texto del anuncio', area(d, 'body', { maxlength: 1000 })),

@@ -15,7 +15,7 @@ import { COPILOT_BLOCKED, fromCopilot, stepUp } from '../identity/step-up.js';
 import { limited } from '../identity/rate-limit.js';
 import { copilotGranted } from '../identity/copilot-grant.js';
 import { logEvent } from '../logs.js';
-import { assertUploadAllowed } from '../billing/limits.js';
+import { assertUploadAllowed, assertWithinLimit } from '../billing/limits.js';
 import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
 import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, REFERENCE_VIDEO_MAX_BYTES, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
@@ -31,6 +31,7 @@ const HOUR = 3600_000;
 export const CREATIVE_LIMITS = { jobsPerHour: 30, estimatesPerHour: 120 };
 
 const Id = z.object({ id: z.string().uuid() });
+const PRODUCTS_FROM_INVENTORY_MAX = 500;
 const Field = z.enum(BRAND_FIELDS);
 
 /** El módulo necesita el motor configurado (MOTOR_TOKEN). */
@@ -276,6 +277,15 @@ export async function creativeRoutes(api: FastifyInstance) {
     const r = await products.createProduct(accountId, parse(products.ProductBody, req.body));
     await logEvent({ level: 'info', source: 'admin', message: `Contenido: producto creado (${r.product.title.slice(0, 80)})`, accountId });
     return { ...products.publicProduct(r.product), ...(r.sync_error ? { sync_error: r.sync_error } : {}) };
+  });
+
+  // Traer el inventario del bot (lista de precios con sus fotos) a Contenido. No gasta: solo copia datos y fotos. Las
+  // fotos cuentan para el almacenamiento del plan; no cuentan como «subidas» (no las sube la persona, ya estaban).
+  api.post('/api/creative/products/from-inventory', { preHandler: [admin, ready] }, async (req: any) => {
+    const accountId = await enabledAccount(req);
+    if (await limited(`creative-inventory:${accountId}`, 20, HOUR)) throw new HttpError(429, 'Ya trajiste el inventario muchas veces en la última hora; espera un rato.');
+    const b = parse(z.object({ item_ids: z.array(z.string().uuid()).max(PRODUCTS_FROM_INVENTORY_MAX).optional() }), req.body ?? {});
+    return products.importInventory(accountId, b.item_ids, { beforePhoto: async (bytes) => { await assertWithinLimit(accountId, 'storage_mb', Math.ceil(bytes / (1024 * 1024))); } });
   });
 
   api.put('/api/creative/products/:id', { preHandler: admin }, async (req: any) => {

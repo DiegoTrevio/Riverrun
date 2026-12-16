@@ -45,9 +45,30 @@ async function productList(root, sectionKey) {
     p.photos[0] ? h('img', { src: withAcct(p.photos[0].url), alt: '', loading: 'lazy' }) : h('span', { class: 'cr-noimg', 'aria-hidden': 'true' }, icon('image', 28)),
     h('strong', {}, p.title), p.price ? h('span', { class: 'muted' }, p.price) : null,
     h('span', { class: 'muted small' }, `${p.photos.length} ${p.photos.length === 1 ? 'foto' : 'fotos'}`))));
-  root.append(h('h2', {}, 'Tus productos'),
+  root.append(h('h2', {}, 'Tus productos'), inventoryCard(),
     list.length ? grid : h('div', { class: 'card empty' }, h('p', {}, 'Agrega tu primer producto con sus fotos para empezar.')),
     productForm(null, (p) => { location.hash = `#/${sectionKey}/${p.id}`; }));
+}
+
+/**
+ * Trae a Contenido lo que el bot ya vende (el inventario con sus fotos), para hacer con eso fotos, videos y anuncios.
+ * Traerlo otra vez actualiza nombre, precio y fotos nuevas; no gasta.
+ */
+function inventoryCard() {
+  const bring = () => run(async () => {
+    const r = await api('POST', withAcct('/api/creative/products/from-inventory'), {});
+    const parts = [];
+    if (r.created) parts.push(`${r.created} ${r.created === 1 ? 'producto nuevo' : 'productos nuevos'}`);
+    if (r.updated) parts.push(`${r.updated} ${r.updated === 1 ? 'actualizado' : 'actualizados'}`);
+    if (r.photos_added) parts.push(`${r.photos_added} ${r.photos_added === 1 ? 'foto' : 'fotos'}`);
+    toast(parts.length ? `Del inventario: ${parts.join(', ')}.` : 'Tu inventario ya estaba al día en Contenido.');
+    if (r.skipped?.length) toast(r.skipped.slice(0, 3).map((x) => `${x.name || 'Un concepto'}: ${x.reason}`).join(' · '), true);
+    if (r.sync_errors) toast('Algunos productos se copiarán al motor en el siguiente trabajo.', true);
+    render();
+  });
+  return h('div', { class: 'card' },
+    h('p', {}, 'Usa lo que tu bot ya vende: trae los conceptos disponibles de tu inventario, con su precio y sus fotos. Si ya los trajiste, se actualizan el nombre, el precio y las fotos nuevas.'),
+    h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: bring }, 'Traer del inventario')));
 }
 
 /** Alta o edición de un producto. El precio se escribe tal cual se muestra: el motor nunca lo inventa. */

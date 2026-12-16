@@ -11,7 +11,7 @@ import { queueAdSync } from './ads.js';
 
 /**
  * Anuncios que abren WhatsApp (Click-to-WhatsApp de Meta) por Zernio Ads: `POST /v1/ads/messaging` con el preset
- * `click_to_whatsapp`. El negocio arma un borrador con una foto de Publicidad, «Revisar» lo manda a Meta en modo de solo
+ * `click_to_whatsapp`. El negocio arma un borrador con una foto o un video del motor creativo, «Revisar» lo manda a Meta en modo de solo
  * revisión (`validateOnly`: no crea nada ni gasta) y «Lanzar» lo crea de verdad. Lanzar gasta dinero del negocio, así que
  * exige, en este orden: la instalación con `ADS_LAUNCH_ENABLED=true`, un administrador con su código reciente (la ruta),
  * la versión revisada sin cambios, el presupuesto escrito de nuevo y no más que `ADS_MAX_DAILY_BUDGET`. La creación lleva
@@ -65,7 +65,7 @@ const PROBLEM_BY_CODE: Record<string, string> = {
   whatsapp_number_not_linked: 'El número de WhatsApp no está ligado a la página de Facebook. Lígalo en la configuración de la página.',
   invalid_targeting: 'Meta no acepta esa segmentación (países o edades).',
   budget_too_low: 'El presupuesto diario es menor al mínimo que pide Meta para esta cuenta.',
-  invalid_field_value: 'Meta no acepta uno de los datos del anuncio; revisa el texto, la foto y el presupuesto.',
+  invalid_field_value: 'Meta no acepta uno de los datos del anuncio; revisa el texto, la foto o el video y el presupuesto.',
   meta_object_not_accessible: 'Meta no deja usar la página o la cuenta publicitaria con esta conexión.',
   ads_connection_required: 'Hay que volver a conectar los anuncios de Meta.',
   account_parked: 'La conexión de Meta está en pausa en Zernio; vuelve a conectarla.',
@@ -104,7 +104,7 @@ const publicDraft = (d: AdDraftRow) => ({
   ready_to_launch: d.status === 'checked' && d.checked_version === d.version,
 });
 
-/** La pantalla: los borradores y lo que se puede elegir (cuentas publicitarias de Meta y fotos de Publicidad). */
+/** La pantalla: los borradores y lo que se puede elegir (cuentas publicitarias de Meta y fotos y videos del motor creativo). */
 export async function whatsappAdsOverview(accountId: string) {
   const [drafts, adAccounts, assets] = await Promise.all([
     query<AdDraftRow>(`SELECT ${COLUMNS} FROM ad_whatsapp_drafts WHERE account_id = $1 ORDER BY created_at DESC LIMIT 100`, [accountId]),
@@ -113,8 +113,8 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; format: string; platform: string; created_at: string }>(
-      `SELECT id, format, platform, created_at FROM creative_assets WHERE account_id = $1 AND kind = 'image' ORDER BY created_at DESC LIMIT 60`, [accountId]),
+    query<{ id: string; kind: string; format: string; platform: string; created_at: string }>(
+      `SELECT id, kind, format, platform, created_at FROM creative_assets WHERE account_id = $1 AND kind IN ('image', 'video') ORDER BY created_at DESC LIMIT 60`, [accountId]),
   ]);
   return {
     launch_enabled: config.ads.launchEnabled,
@@ -127,7 +127,7 @@ export async function whatsappAdsOverview(accountId: string) {
 
 /* ------------------------------ Armar ------------------------------ */
 
-/** La conexión es de Meta y de este negocio, la cuenta publicitaria es de esa conexión y la foto es de este negocio. */
+/** La conexión es de Meta y de este negocio, la cuenta publicitaria es de esa conexión y la pieza (foto o video) es de este negocio. */
 async function resolveInput(accountId: string, input: AdDraftInput): Promise<{ currency: string }> {
   const acct = await queryOne<{ currency: string }>(
     `SELECT a.currency FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
@@ -137,7 +137,7 @@ async function resolveInput(accountId: string, input: AdDraftInput): Promise<{ c
   if (input.asset_id) {
     const asset = await queryOne<{ kind: string }>(`SELECT kind FROM creative_assets WHERE id = $1 AND account_id = $2`, [input.asset_id, accountId]);
     if (!asset) throw new HttpError(400, 'Esa pieza de Publicidad no existe.');
-    if (asset.kind !== 'image') throw new HttpError(400, 'Por ahora el anuncio a WhatsApp lleva una foto (los videos vienen después).');
+    if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
   }
   if (input.age_max < input.age_min) throw new HttpError(400, 'La edad máxima no puede ser menor que la mínima.');
   if (input.welcome_text && !input.prefill_text) throw new HttpError(400, 'Con mensaje de bienvenida, escribe también el texto que el cliente ya trae escrito.');
@@ -179,32 +179,39 @@ export async function deleteDraft(accountId: string, id: string) {
 
 /* ------------------------------ Meta ------------------------------ */
 
-/** Sube la foto a Zernio una vez por pieza (Meta la toma de una dirección pública) y la recuerda en el borrador. */
-async function ensureMedia(d: AdDraftRow): Promise<string> {
-  if (!d.asset_id) throw new HttpError(400, 'Elige una foto de Publicidad para el anuncio.');
-  if (d.media_url && d.media_asset_id === d.asset_id) return d.media_url;
+/** Un video de anuncio se sube entero (Meta lo baja de una dirección pública); más que esto tarda demasiado en subir. */
+export const AD_VIDEO_MAX_BYTES = 100 * 1024 * 1024;
+export interface AdMedia { url: string; type: 'image' | 'video' }
+
+/** Sube la foto o el video a Zernio una vez por pieza (Meta lo toma de una dirección pública) y lo recuerda en el borrador. */
+async function ensureMedia(d: AdDraftRow): Promise<AdMedia> {
+  if (!d.asset_id) throw new HttpError(400, 'Elige una foto o un video para el anuncio.');
   const asset = await queryOne<{ file_path: string; kind: string; format: string }>(
     `SELECT file_path, kind, format FROM creative_assets WHERE id = $1 AND account_id = $2`, [d.asset_id, d.account_id]);
-  if (!asset) throw new HttpError(400, 'La foto de este anuncio ya no existe; elige otra.');
-  if (asset.kind !== 'image') throw new HttpError(400, 'Por ahora el anuncio a WhatsApp lleva una foto.');
+  if (!asset) throw new HttpError(400, 'La pieza de este anuncio ya no existe; elige otra.');
+  if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
+  const kind = asset.kind as AdMedia['type'];
+  if (d.media_url && d.media_asset_id === d.asset_id) return { url: d.media_url, type: kind };
+  const max = kind === 'video' ? AD_VIDEO_MAX_BYTES : ATTACHMENT_MAX_BYTES;
   const abs = attachmentAbsolutePath(asset.file_path);
   const size = await fs.promises.stat(abs).then((st) => st.size).catch(() => -1);
-  if (size < 0) throw new HttpError(400, 'El archivo de esa foto ya no está guardado; elige otra.');
-  if (size > ATTACHMENT_MAX_BYTES) throw new HttpError(400, `La foto supera ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB`);
+  if (size < 0) throw new HttpError(400, kind === 'video' ? 'El archivo de ese video ya no está guardado; elige otro.' : 'El archivo de esa foto ya no está guardado; elige otra.');
+  const mb = Math.round(max / 1024 / 1024);
+  if (size > max) throw new HttpError(400, kind === 'video' ? `El video supera ${mb} MB` : `La foto supera ${mb} MB`);
   let media: { url: string; type: string };
   try {
-    media = await uploadMedia(d.account_id, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || 'jpg'}`);
+    media = await uploadMedia(d.account_id, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || (kind === 'video' ? 'mp4' : 'jpg')}`);
   } catch (e) {
     if (e instanceof HttpError) throw e;
     viaZernioErr(e);
   }
-  if (media.type !== 'image') throw new HttpError(400, 'Por ahora el anuncio a WhatsApp lleva una foto.');
+  if (media.type !== kind) throw new HttpError(400, kind === 'video' ? 'Ese video no está en MP4; elige otro.' : 'Esa foto no es JPG, PNG ni WEBP; elige otra.');
   await query(`UPDATE ad_whatsapp_drafts SET media_url = $2, media_asset_id = $3 WHERE id = $1`, [d.id, media.url, d.asset_id]);
-  return media.url;
+  return { url: media.url, type: kind };
 }
 
-/** El cuerpo de `POST /v1/ads/messaging` (un solo anuncio, presupuesto diario, destino WhatsApp). */
-export async function messagingBody(d: AdDraftRow, imageUrl: string) {
+/** El cuerpo de `POST /v1/ads/messaging` (un solo anuncio, presupuesto diario, destino WhatsApp): foto o video, nunca los dos. */
+export async function messagingBody(d: AdDraftRow, media: AdMedia) {
   const conn = await queryOne<{ zernio_account_id: string; status: string }>(
     `SELECT zernio_account_id, status FROM ad_connections WHERE id = $1 AND account_id = $2 AND network = 'meta'`, [d.connection_id, d.account_id]);
   if (!conn) throw new HttpError(400, 'La conexión de anuncios de Meta ya no está; vuelve a conectarla en Anuncios.');
@@ -219,7 +226,8 @@ export async function messagingBody(d: AdDraftRow, imageUrl: string) {
     ...(d.currency ? { currency: d.currency } : {}),
     headline: d.headline,
     body: d.body,
-    imageUrl,
+    // Sin portada, Meta toma un cuadro del video.
+    ...(media.type === 'video' ? { video: { url: media.url } } : { imageUrl: media.url }),
     countries: d.countries,
     ageMin: d.age_min,
     ageMax: d.age_max,
@@ -234,8 +242,7 @@ export async function messagingBody(d: AdDraftRow, imageUrl: string) {
 export async function checkDraft(accountId: string, id: string) {
   const d = await getDraft(accountId, id);
   if (!EDITABLE.includes(d.status)) throw new HttpError(409, 'Este anuncio ya se publicó.');
-  const imageUrl = await ensureMedia(d);
-  const body = await messagingBody(d, imageUrl);
+  const body = await messagingBody(d, await ensureMedia(d));
   let res: any;
   try {
     res = await clientForAccount(accountId).call<any>('POST', '/ads/messaging', { ...body, validateOnly: true });
