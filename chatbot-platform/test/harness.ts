@@ -57,6 +57,10 @@ export const zer = {
   rateLimited: 0,
   /** Plantillas de WhatsApp por cuenta conectada (las aprueba la prueba cambiando su estado). */
   templates: [] as any[],
+  /** Ventas a Meta (POST /whatsapp/conversions) y conjuntos de datos pedidos (POST /whatsapp/dataset). `conversionReply`: la siguiente respuesta (por defecto, aceptada). */
+  conversions: [] as Array<{ body: any; key: string }>,
+  datasets: [] as string[],
+  conversionReply: null as null | { status: number; body: any },
   /** Comentarios y reseñas (Inbox): publicaciones con comentarios por cuenta, comentarios por publicación y reseñas. */
   posts: [] as any[],
   comments: new Map<string, any[]>(),
@@ -186,6 +190,13 @@ const extServer = http.createServer((req, res) => {
         if (!w) return json(404, { error: 'not found' });
         Object.assign(w, body);
         return json(200, { success: true, webhook: w });
+      }
+      if (p === '/whatsapp/dataset' && m === 'POST') { zer.datasets.push(String(body.accountId)); return json(200, { success: true, datasetId: `ds_${body.accountId}` }); }
+      if (p === '/whatsapp/conversions' && m === 'POST') {
+        zer.conversions.push({ body, key: String(req.headers['idempotency-key'] ?? '') });
+        const r = zer.conversionReply ?? { status: 200, body: { success: true, eventsReceived: 1, eventsFailed: 0, traceId: `tr_${ext.n++}` } };
+        zer.conversionReply = null;
+        return json(r.status, r.body);
       }
       if (p === '/whatsapp/templates' && m === 'GET') return json(200, { success: true, templates: zer.templates.filter((t) => t.accountId === url.searchParams.get('accountId')) });
       if (p === '/whatsapp/templates' && m === 'POST') {

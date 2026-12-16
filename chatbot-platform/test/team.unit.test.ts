@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { COPILOT_TOOLS } from '../src/copilot/tools/index.js';
 import { toolSpec } from '../src/copilot/registry.js';
 import { MCP_READ_TOOLS, MCP_WRITE_TOOLS, GUIDE_TOOL, PENDING_TOOL } from '../src/mcp/tools.js';
-import { CATALOG, COMMON_RULES, RETIRED_ROLES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, TRAINER_TOOL_NAMES, AUTONOMIES } from '../src/team/catalog.js';
+import { CATALOG, COMMON_RULES, RETIRED_ROLES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, TRAINER_TOOL_NAMES, NOTICE_TOOL_NAMES, NOTICE_ROLES, AUTONOMIES } from '../src/team/catalog.js';
 import { CONTRACTS, TASK_KINDS, URGENT, URGENT_KINDS } from '../src/team/contracts.js';
 import { digestText } from '../src/team/digest.js';
 import { startAutonomy } from '../src/team/store.js';
@@ -60,7 +60,8 @@ test('catálogo: cada agente es completo y coherente', () => {
       // Herramientas reales del Copiloto (no las del propio Copiloto) o del equipo; al menos para entregar y pasar tareas.
       for (const name of def.tools) {
         const copilot = COPILOT.get(name);
-        const team = (TEAM_TOOL_NAMES as readonly string[]).includes(name) || (def.role === 'entrenador' && (TRAINER_TOOL_NAMES as readonly string[]).includes(name));
+        const team = (TEAM_TOOL_NAMES as readonly string[]).includes(name) || (def.role === 'entrenador' && (TRAINER_TOOL_NAMES as readonly string[]).includes(name))
+          || ((NOTICE_ROLES as readonly string[]).includes(def.role) && (NOTICE_TOOL_NAMES as readonly string[]).includes(name));
         assert.ok(copilot || team, `${where}: «${name}» no existe`);
         assert.ok(!copilot?.meta, `${where}: «${name}» es del Copiloto`);
         assert.ok(!copilot || copilot.roles.includes('admin'), `${where}: «${name}» no la puede usar un administrador`);
@@ -93,6 +94,11 @@ test('catálogo: los roles de solo consulta no tienen herramientas que cambian c
   assert.match(CATALOG.entrenador.ficha, /proponer_leccion/);
   assert.match(CATALOG.entrenador.ficha, /el dueño la aprueba/);
   assert.ok(!(TRAINER_TOOL_NAMES as readonly string[]).some((t) => /activar|aprobar|subir_nivel|retirar/.test(t)));
+  // Solo Calidad de chats e Inventario y precios avisan al Vendedor (lo aprueba el dueño); nadie más.
+  for (const def of Object.values(CATALOG)) for (const t of NOTICE_TOOL_NAMES) assert.equal(def.tools.includes(t), (NOTICE_ROLES as readonly string[]).includes(def.role), `${def.role}: ${t}`);
+  assert.match(CATALOG.calidad_chats.ficha, /avisar_al_vendedor/);
+  assert.match(CATALOG.inventario_precios.ficha, /avisar_al_vendedor/);
+  assert.doesNotMatch(CATALOG.inventario_precios.ficha, /no hace falta avisarle/);
   assert.match(CATALOG.jefe.mondayRoutine ?? '', /reporte/);
   assert.ok(!CATALOG.revisor_marca.tools.some((t) => COPILOT.get(t) && !['ver_inventario', 'ver_contenido', 'ver_anuncios_whatsapp', 'ver_publicaciones', 'contexto_cuenta'].includes(t)));
   // Ningún agente tiene herramientas para mandar mensajes a clientes ni cobrar.
@@ -155,6 +161,12 @@ test('herramientas del equipo: cortas, con esquema limpio y fuera del Copiloto y
   const trainer = teamTools({ ...run, role: 'entrenador' as const });
   assert.deepEqual(trainer.map((t) => t.name).sort(), [...TEAM_TOOL_NAMES, ...TRAINER_TOOL_NAMES].sort());
   tools.push(...trainer.filter((t) => (TRAINER_TOOL_NAMES as readonly string[]).includes(t.name)));
+  // Calidad de chats e Inventario y precios además proponen avisos al Vendedor.
+  for (const role of NOTICE_ROLES) {
+    const own = teamTools({ ...run, role });
+    assert.deepEqual(own.map((t) => t.name).sort(), [...TEAM_TOOL_NAMES, ...NOTICE_TOOL_NAMES].sort(), role);
+    if (role === 'calidad_chats') tools.push(...own.filter((t) => (NOTICE_TOOL_NAMES as readonly string[]).includes(t.name)));
+  }
   const mcpNames = new Set([...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS].map((t) => t.name).concat([GUIDE_TOOL, PENDING_TOOL]));
   for (const t of tools) {
     assert.ok(t.description.length <= 220, `${t.name}: ${t.description.length} caracteres`);

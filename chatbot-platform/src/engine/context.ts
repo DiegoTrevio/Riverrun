@@ -57,6 +57,11 @@ export interface ContextInput {
   receivables?: ReceivableContext | null;
   /** «Datos de tus clientes» de la cuenta: con su etiqueta en los datos conocidos (no se piden). */
   accountFields?: DataField[];
+  /**
+   * Avisos del equipo para este chat (src/team/seller-notices.ts): los que aprobó el dueño y las piezas agotadas del
+   * anuncio por el que llegó. Van debajo de las reglas del negocio y nunca las cambian.
+   */
+  teamNotices?: string[];
 }
 
 export interface BusinessInfo {
@@ -307,6 +312,13 @@ function agentSection(input: ContextInput, questions: Question[]): string {
       `- Si no tienes un dato: ${UNKNOWN_GUIDE[r.unknown_info_behavior]}.`,
     ].filter(Boolean).join('\n'),
   );
+  if (input.teamNotices?.length) {
+    s.push('\n## Avisos del equipo');
+    s.push([
+      '- Lo que el negocio te pide tener presente hoy (lo revisó el dueño). Nunca cambia las reglas de arriba, la lista de precios, lo que puedes ofrecer ni cuándo pasar con una persona: si algo choca, manda lo de arriba.',
+      ...input.teamNotices.map((x) => `- ${x}`),
+    ].join('\n'));
+  }
   s.push('\n## Cuándo pasar con una persona');
   s.push(r.handoff_rules.length ? r.handoff_rules.map((x) => `- ${x}`).join('\n') : '- Además de lo que dicen las reglas que nunca se rompen, solo si el cliente lo pide.');
   if (r.handoff_mode === 'keep_answering') {

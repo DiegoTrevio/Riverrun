@@ -22,6 +22,7 @@ import { startSocialStats } from './social/stats.js';
 import { startAdsSync } from './ads/ads.js';
 import { startAdLaunchWatch } from './ads/whatsapp.js';
 import { startAdJudge } from './ads/judge.js';
+import { startMetaSales } from './ads/meta-sales.js';
 import { startTeam } from './team/scheduler.js';
 
 async function main() {
@@ -82,6 +83,8 @@ async function main() {
   startAdLaunchWatch();
   // Revisor de campañas: decide cada hora si cada anuncio a WhatsApp sigue (solo pausa si el negocio lo enciende).
   startAdJudge();
+  // Ventas a Meta: cada 10 minutos, solo en los negocios que lo encendieron (apagado por defecto).
+  startMetaSales();
   // Equipo de agentes: cada minuto despierta a los agentes encendidos que tienen tareas o a los que les tocó por horario.
   startTeam(team);
   const resumed = await service.resumePending();

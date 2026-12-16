@@ -655,7 +655,13 @@
     "team.js|button|Rechazar subida de nivel|click|0",
     "team.js|button|Retirar lección|click|0",
     "team.js|button|Aprobar lección|click|0",
-    "team.js|button|Rechazar lección|click|0"
+    "team.js|button|Rechazar lección|click|0",
+    "ads.js|button|Guardar|click|1",
+    "ads.js|button|Preparar Meta|click|0",
+    "ads.js|button|Mandar ahora|click|0",
+    "team.js|button|Retirar aviso|click|0",
+    "team.js|button|Aprobar aviso|click|0",
+    "team.js|button|Rechazar aviso|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1016,6 +1022,12 @@
     "team.js|button|Rechazar subida de nivel|click|0": "Estado no alcanzado: solo aparece con una propuesta de nivel del Entrenador esperando; test/team-lecciones.test.ts cubre la API que usa",
     "team.js|button|Retirar lección|click|0": "Estado no alcanzado: solo aparece con lecciones activas de un agente; test/team-lecciones.test.ts cubre la API que usa (retirar deja pendientes sus pruebas)",
     "team.js|button|Aprobar lección|click|0": "Estado no alcanzado: solo aparece con lecciones que propuso el Entrenador; test/team-lecciones.test.ts cubre la API que usa (tope de 10 activas, por cuenta y solo dueño o administradores)",
-    "team.js|button|Rechazar lección|click|0": "Estado no alcanzado: solo aparece con lecciones que propuso el Entrenador; test/team-lecciones.test.ts cubre la API que usa"
+    "team.js|button|Rechazar lección|click|0": "Estado no alcanzado: solo aparece con lecciones que propuso el Entrenador; test/team-lecciones.test.ts cubre la API que usa",
+    "ads.js|button|Guardar|click|1": "Estado no alcanzado: la tarjeta «Ventas a Meta» solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/meta-sales.test.ts prueba cada acción en el servidor (solo administradores, apagado por defecto)",
+    "ads.js|button|Preparar Meta|click|0": "Estado no alcanzado: la tarjeta «Ventas a Meta» solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/meta-sales.test.ts prueba cada acción en el servidor (solo administradores, apagado por defecto)",
+    "ads.js|button|Mandar ahora|click|0": "Estado no alcanzado: la tarjeta «Ventas a Meta» solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/meta-sales.test.ts prueba cada acción en el servidor (solo administradores, apagado por defecto)",
+    "team.js|button|Retirar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)",
+    "team.js|button|Aprobar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)",
+    "team.js|button|Rechazar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)"
   }
 }
