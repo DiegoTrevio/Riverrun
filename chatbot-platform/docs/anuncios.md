@@ -78,7 +78,7 @@ Gana la primera regla que aplica, en ese orden. La decisión es una función pur
 - «Escalar» queda como **sugerencia** (`suggested`) con el presupuesto propuesto: lo aprueba una persona.
 - **Nunca reanuda una campaña ni sube un presupuesto.** Las dos cosas gastan dinero y las decide una persona en esta pantalla.
 
-Rutas (administradores): `GET /api/ads/judge` (metas, cada anuncio con su veredicto y las últimas 50 decisiones), `PUT /api/ads/judge/settings` y `POST /api/ads/judge/run`. Migración `145_ad_judge.sql`. Pruebas: `test/ad-judge.unit.test.ts` (cada regla y sus bordes), `test/ad-referral.unit.test.ts` (lectura del anuncio en Evolution y Zernio) y `test/ad-judge.test.ts` (de punta a punta).
+Rutas (administradores): `GET /api/ads/judge` (metas, cada anuncio con su veredicto y las últimas 50 decisiones), `PUT /api/ads/judge/settings` y `POST /api/ads/judge/run`. Migración `146_ad_judge.sql`. Pruebas: `test/ad-judge.unit.test.ts` (cada regla y sus bordes), `test/ad-referral.unit.test.ts` (lectura del anuncio en Evolution y Zernio) y `test/ad-judge.test.ts` (de punta a punta).
 
 ## Costo
 
@@ -86,6 +86,26 @@ Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Ze
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142, 143 y 145 (revisor de campañas). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además `ADS_LAUNCH_ENABLED=true` (y, si se quiere, `ADS_MAX_DAILY_BUDGET`).
+`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido) y 146 (revisor de campañas). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además `ADS_LAUNCH_ENABLED=true` (y, si se quiere, `ADS_MAX_DAILY_BUDGET`).
 
 Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts` y `npm run test:ads:ux`.
+
+## Actividad
+
+La pantalla **Actividad** (`#/actividad`, solo administradores) junta en una línea de tiempo lo que pasó y lo que está en curso en el negocio, con quién lo hizo (una persona, la IA, la red o «Automático»):
+
+| Tipo | De dónde sale |
+|---|---|
+| Anuncios | `ad_events`: conectar y desconectar (con la persona), campañas nuevas, cambios de estado (rechazada, pausada…) y de presupuesto, y las que ya no están; además el gasto de cada día por moneda (`ad_daily`) |
+| Publicaciones | `social_publications`: borrador, programada, publicada, en parte o fallida, con sus redes |
+| Contenido y publicidad | `creative_jobs`: en fila, haciéndose (con avance), listo o con falla |
+| Campañas | `campaigns` de mensajes o correo: programada, enviándose, enviada o cancelada |
+| La IA | `copilot_actions` del Copiloto o de un asistente de IA conectado: hecho, no pudo, deshecho o rechazado |
+
+Arriba, **En curso ahora**: trabajos de contenido en fila o haciéndose, publicaciones enviándose o programadas para los próximos 7 días, campañas enviándose o programadas, anuncios trayendo cifras y propuestas de la IA esperando aprobación. Mientras haya algo en curso, la pantalla se pone al día sola cada 15 segundos.
+
+Filtros por tipo, red y persona (quedan en la dirección: `#/actividad?tipo=anuncios&red=meta&persona=<id>`). Se ven los últimos 90 días, 50 a la vez con «Ver más».
+
+`ad_events` lo llena la sincronización de anuncios (migración `144_ad_events.sql`): compara la foto nueva con la guardada; la primera sincronización de una conexión no anota «campañas nuevas» (serían todas) y las que ya no están solo se anotan si la lista llegó completa. Esos cambios los trae la sincronización, así que se muestran hechos «en la red».
+
+API: `GET /api/activity?type=&network=&user=&before=&limit=` devuelve `items` (lo más nuevo primero) y `next_before`; la primera página trae además `now`, `people` y `networks`. Código: `src/activity/activity.ts`, `src/routes/activity.ts`, `public/js/activity.js`. Pruebas: `test/activity.test.ts` y `npm run test:ads:ux`.

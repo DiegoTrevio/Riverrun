@@ -1054,3 +1054,16 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 .cr-jobs progress { width: 100%; }
 .cr-scene { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border, #e5e5e5); }
 .cr-jobs li > button { justify-self: start; }
+
+/* Actividad: línea de tiempo del negocio */
+.activity-filters { gap: 8px; flex-wrap: wrap; margin: 12px 0 16px; }
+.activity-list { list-style: none; padding: 0; margin: 0; }
+.activity-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.activity-list > .activity-item:first-child { border-top: 0; }
+.activity-icon { color: var(--muted); padding-top: 2px; }
+.activity-body { min-width: 0; overflow-wrap: anywhere; }
+.activity-ok .activity-icon { color: var(--positive); }
+.activity-bad .activity-icon { color: var(--danger); }
+.activity-day { font-size: 0.95rem; margin: 20px 0 4px; }
+.activity-day::first-letter { text-transform: uppercase; }
+.activity-open { white-space: nowrap; }
