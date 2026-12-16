@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, MS_STYLES, PHOTO_MODEL_OPTIONS, QUALITIES, SCENE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_STYLES, kindsOf } from '../public/js/creative-kinds.js';
-import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, SCENE_MODELS, VIDEO_PHOTO_MODELS, VIDEO_REF_MODELS, VIDEO_STYLES as SERVER_STYLES, sectionOf } from '../src/creative/jobs.js';
+import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, MS_STYLES, PHOTO_MODEL_OPTIONS, PREVIEW_QUALITIES as PANEL_PREVIEW, QUALITIES, SCENE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_STYLES, kindsOf } from '../public/js/creative-kinds.js';
+import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, PREVIEW_QUALITIES, SCENE_MODELS, VIDEO_PHOTO_MODELS, VIDEO_REF_MODELS, VIDEO_STYLES as SERVER_STYLES, sectionOf } from '../src/creative/jobs.js';
 import { CREATIVE_KINDS } from '../src/creative/motor-client.js';
 
 const PRODUCT = '6f1c1a52-2b7e-4a7e-9d0c-6a3f8a1b2c3d';
@@ -56,6 +56,25 @@ test('el guion pierde las escenas vacías, el cine se manda solo cuando se pide 
 
 test('las calidades del panel son las que acepta el servidor', () => {
   for (const [calidad] of QUALITIES) assert.ok(JobInput.safeParse({ kind: 'comercial', product_id: PRODUCT, options: { calidad } }).success, calidad);
+  const motor = fs.readFileSync(new URL('../../motor-creativo/config/settings.yaml', import.meta.url), 'utf8');
+  const allowed = /allowed_tiers: \[([^\]]*)\]/.exec(motor)![1].split(',').map((v) => v.trim());
+  for (const [calidad] of QUALITIES) assert.ok(allowed.includes(calidad), `el motor acepta ${calidad}`);
+});
+
+test('la vista previa de cuadros solo viaja con las calidades que arrancan del producto real', () => {
+  const comercial = (values: Record<string, unknown>) => build('comercial', values).options;
+  assert.deepEqual(comercial({ calidad: 'realista_hd', vista_previa: true }), { calidad: 'realista_hd', vista_previa: true });
+  // con otra calidad viaja igual y el servidor la rechaza con un mensaje claro (nunca se cobra el video sin avisar)
+  assert.deepEqual(comercial({ calidad: 'final', vista_previa: true }), { calidad: 'final', vista_previa: true });
+  assert.deepEqual([...PANEL_PREVIEW], [...PREVIEW_QUALITIES]);
+  const motor = fs.readFileSync(new URL('../../motor-creativo/config/settings.yaml', import.meta.url), 'utf8');
+  for (const q of PREVIEW_QUALITIES.filter((x) => x !== 'economico')) {
+    assert.match(motor, new RegExp(`\\n  ${q}: \\{[^}]*anchors: true`), `${q} arranca de tu producto real en el motor`);
+  }
+  const ok = JobInput.safeParse({ kind: 'comercial', product_id: PRODUCT, options: { calidad: 'realista_kling', vista_previa: true } });
+  assert.ok(ok.success);
+  const bad = JobInput.safeParse({ kind: 'comercial', product_id: PRODUCT, options: { calidad: 'final', vista_previa: true } });
+  assert.ok(!bad.success && bad.error.issues.some((i) => i.path.includes('vista_previa')));
 });
 
 test('cada valor de cine que ofrece el panel existe en motor-creativo/config/settings.yaml', () => {
