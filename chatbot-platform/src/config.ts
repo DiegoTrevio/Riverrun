@@ -204,9 +204,9 @@ export const config = {
    */
   team: {
     /** Turnos con IA a la vez, sumando todas las cuentas. */
-    maxConcurrent: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_CONCURRENT', '8')), 8))),
+    maxConcurrent: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_CONCURRENT', '12')), 12))),
     /** Turnos con IA a la vez de una misma cuenta: una cuenta con muchos agentes no acapara los lugares. */
-    maxPerAccount: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_PER_ACCOUNT', '3')), 3))),
+    maxPerAccount: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_PER_ACCOUNT', '5')), 5))),
   },
   copilot: {
     enabled: env('COPILOT_ENABLED', 'true') === 'true',
