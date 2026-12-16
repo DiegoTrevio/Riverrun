@@ -107,7 +107,7 @@ async function adEvents(accountId: string, f: LoadFilter, before: Date): Promise
     [accountId, before, WINDOW_DAYS, f.network ?? null, f.user ?? null, f.limit, idBound('a', f)]);
   return r.map((e) => ({
     key: `a:${String(e.id).padStart(15, '0')}`, at: iso(e.created_at), type: 'anuncios', kind: e.kind,
-    // Conectar y desconectar los hace una persona; los cambios de campañas se hicieron en la red (Riverrun aún no los cambia).
+    // Conectar y desconectar los hace una persona; los cambios de campañas los trae la sincronización desde la red.
     actor: e.user_id ? byPerson(e.user_id, e.user_name) : e.kind === 'connected' || e.kind === 'disconnected' ? SYSTEM : { kind: 'red', name: networkLabel(e.network) },
     user_id: e.user_id, name: e.name, networks: [e.network], data: { before: e.before, after: e.after, currency: e.currency }, link: '#/anuncios',
   }));

@@ -1,4 +1,4 @@
-import { ago, api, confirmAction, fill, h, LOCALE, poll, run, state } from './core.js';
+import { ago, api, area, ask, confirmAction, field, fill, h, LOCALE, num, poll, run, state, text } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { withAcct } from './session.js';
@@ -75,6 +75,8 @@ export async function viewAds(root, params = new URLSearchParams()) {
     alertsBox(d.alerts),
     connectionsBox(d.connections),
     campaignsBox(d.campaigns, d.campaigns_total));
+  const wa = await api('GET', withAcct('/api/ads/whatsapp'));
+  if (root.isConnected) root.append(whatsappBox(wa));
 }
 
 /** Una cifra; el gasto en varias monedas va una moneda por renglón. */
@@ -182,4 +184,122 @@ function campaignsBox(campaigns, total) {
     body,
     total > campaigns.length ? h('p', { class: 'small muted' }, `Se muestran las ${count(campaigns.length)} campañas con más gasto de ${count(total)}.`) : null,
     h('p', { class: 'small muted' }, 'Cifras de cada red tal como las reporta. Cada red mide los resultados a su manera: compárala consigo misma.'));
+}
+
+/* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
+
+const DRAFT = {
+  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], launched: ['green', 'Publicado'],
+  paused: ['', 'Pausado'], failed: ['red', 'No se publicó'],
+};
+const EDITABLE = new Set(['draft', 'checked', 'failed']);
+
+/**
+ * Anuncio en Facebook e Instagram que abre WhatsApp con el negocio. Se arma aquí, Meta lo revisa sin publicarlo
+ * («Revisar») y solo se publica con «Publicar», escribiendo el presupuesto diario. Publicar está apagado hasta que el
+ * administrador de la instalación lo encienda (ADS_LAUNCH_ENABLED).
+ */
+function whatsappBox(w) {
+  const section = h('section', { class: 'card', 'aria-labelledby': 'ads-wa-title' });
+  const list = h('div', {});
+  const formBox = h('div', {});
+  const reload = async () => {
+    const n = await api('GET', withAcct('/api/ads/whatsapp'));
+    w = n; drawList(); fill(formBox);
+  };
+  const drawList = () => fill(list, w.drafts.length
+    ? h('ul', { class: 'social-accounts' }, w.drafts.map((d) => draftRow(d, w, reload, (draft) => fill(formBox, draftForm(w, draft, reload)))))
+    : h('p', { class: 'muted' }, 'Todavía no armas anuncios a WhatsApp.'));
+  drawList();
+  const canBuild = w.ad_accounts.length > 0;
+  section.append(
+    h('h2', { id: 'ads-wa-title' }, 'Anuncio a WhatsApp'),
+    h('p', { class: 'small muted' }, 'Un anuncio en Facebook e Instagram con el botón «Enviar mensaje»: quien lo toca te escribe por WhatsApp y tu bot le contesta. Primero «Revisar» le pregunta a Meta si lo aceptaría, sin publicar ni gastar nada.'),
+    w.launch_enabled
+      ? h('p', { class: 'small muted' }, `Al publicar, Meta cobra a la tarjeta de tu cuenta publicitaria. Tope por anuncio en esta instalación: ${count(w.max_daily_budget)} al día.`)
+      : h('p', { class: 'banner warn' }, 'Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende con ADS_LAUNCH_ENABLED.'),
+    canBuild
+      ? h('div', { class: 'row', style: 'gap:8px' }, h('button', { class: 'primary', onclick: () => fill(formBox, draftForm(w, null, reload)) }, 'Armar anuncio'))
+      : h('p', { class: 'small muted' }, 'Para armar uno, conecta arriba los anuncios de Meta con la cuenta que paga tus anuncios.'),
+    formBox,
+    list);
+  return section;
+}
+
+function draftRow(d, w, reload, edit) {
+  const [color, label] = DRAFT[d.status] || ['', d.status];
+  const act = async (path, msg, body) => { if (await run(() => api('POST', withAcct(`/api/ads/whatsapp/${d.id}/${path}`), body), msg)) await reload(); };
+  const publish = async () => {
+    const typed = await ask(`Para publicar «${d.name}», escribe el presupuesto diario (${money(d.daily_budget, d.currency)}). Meta lo cobra cada día a la tarjeta de tu cuenta publicitaria mientras el anuncio esté activo.`, '', { title: 'Publicar anuncio', accept: 'Publicar', type: 'number', required: true });
+    if (typed === null) return;
+    await act('launch', 'Publicado: Meta lo revisa y empieza a mostrarlo', { confirm_budget: Number(typed) });
+  };
+  const remove = async () => {
+    if (!(await confirmAction(`¿Borrar el borrador «${d.name}»?`, 'Borrar'))) return;
+    if (await run(() => api('DELETE', withAcct(`/api/ads/whatsapp/${d.id}`)), 'Borrado')) await reload();
+  };
+  const pause = async () => {
+    if (!(await confirmAction(`¿Pausar «${d.name}»? Deja de mostrarse y de gastar hasta que lo reanudes.`, 'Pausar'))) return;
+    await act('pause', 'Pausado');
+  };
+  const editable = EDITABLE.has(d.status);
+  const audience = `${(d.countries || []).join(', ')} · ${d.age_min}–${d.age_max} años`;
+  return h('li', { class: 'social-account' },
+    h('div', { class: 'social-account-head' },
+      h('span', { class: 'net-icon' }, networkIcon('whatsapp', 26)),
+      h('div', { class: 'social-account-name' },
+        h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${color}` }, label)),
+        h('div', { class: 'small muted' }, `${money(d.daily_budget, d.currency)} al día · ${audience}`),
+        h('div', { class: 'small muted' }, d.headline ? `${d.headline} · ` : '', d.body.length > 90 ? `${d.body.slice(0, 90)}…` : d.body),
+        (d.problems || []).map((p) => h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', p)),
+        (d.warnings || []).map((p) => h('div', { class: 'small muted' }, icon('alert', 14), ' ', p)),
+        d.error ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', d.error) : null,
+        d.launched_at ? h('div', { class: 'small muted' }, `Publicado ${ago(d.launched_at)}`) : null),
+      h('div', { class: 'social-account-actions' },
+        editable ? h('button', { class: 'small', onclick: () => act('check', 'Meta lo revisó') }, 'Revisar') : null,
+        d.ready_to_launch && w.launch_enabled ? h('button', { class: 'small primary', onclick: publish }, 'Publicar') : null,
+        d.status === 'launched' ? h('button', { class: 'small', onclick: pause }, 'Pausar') : null,
+        d.status === 'paused' && w.launch_enabled ? h('button', { class: 'small', onclick: () => act('resume', 'Reanudado') }, 'Reanudar') : null,
+        editable ? h('button', { class: 'small', onclick: () => edit(d) }, 'Editar') : null,
+        editable ? h('button', { class: 'small', onclick: remove }, 'Borrar') : null)));
+}
+
+function draftForm(w, draft, reload) {
+  const first = w.ad_accounts[0];
+  const d = draft ? { ...draft, countries: (draft.countries || []).join(', ') } : {
+    account: `${first.connection_id}|${first.platform_id}`, asset_id: w.assets[0]?.id || '', name: '', headline: '', body: '',
+    daily_budget: 100, countries: 'MX', age_min: 18, age_max: 65, welcome_text: '', prefill_text: '',
+  };
+  if (draft) d.account = `${draft.connection_id}|${draft.ad_account_id}`;
+  const accountPick = h('select', { onchange: (e) => (d.account = e.target.value) },
+    w.ad_accounts.map((a) => h('option', { value: `${a.connection_id}|${a.platform_id}`, selected: d.account === `${a.connection_id}|${a.platform_id}` },
+      `${a.name || a.platform_id} (${a.currency || '—'}) · ${a.display_name || a.username || 'Meta'}`)));
+  const assetPick = h('select', { onchange: (e) => (d.asset_id = e.target.value) },
+    h('option', { value: '' }, 'Sin foto'),
+    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, `Pieza ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`.trim())));
+  const save = async () => {
+    const [connection_id, ad_account_id] = d.account.split('|');
+    const body = {
+      connection_id, ad_account_id, asset_id: d.asset_id || null, name: d.name, headline: d.headline, body: d.body, daily_budget: d.daily_budget,
+      countries: String(d.countries || '').split(/[\s,]+/).filter(Boolean).map((c) => c.toUpperCase()),
+      age_min: d.age_min, age_max: d.age_max, welcome_text: d.welcome_text, prefill_text: d.prefill_text,
+    };
+    const r = await run(() => api(draft ? 'PUT' : 'POST', withAcct(draft ? `/api/ads/whatsapp/${draft.id}` : '/api/ads/whatsapp'), body), 'Guardado. Ahora pulsa «Revisar».');
+    if (r) await reload();
+  };
+  return h('div', { class: 'card', style: 'margin:12px 0' },
+    h('h3', {}, draft ? 'Editar anuncio' : 'Nuevo anuncio a WhatsApp'),
+    field('Cuenta publicitaria de Meta', accountPick),
+    field('Foto', assetPick, 'Las fotos salen de Publicidad. Por ahora el anuncio lleva una foto; los videos vienen después.'),
+    field('Nombre interno', text(d, 'name', { maxlength: 120 }), 'Solo lo ves tú.'),
+    field('Título', text(d, 'headline', { maxlength: 60 })),
+    field('Texto del anuncio', area(d, 'body', { maxlength: 1000 })),
+    field('Presupuesto diario', num(d, 'daily_budget', { min: 1, step: 1 }), `En la moneda de la cuenta publicitaria. Tope por anuncio: ${count(w.max_daily_budget)}.`),
+    field('Países', text(d, 'countries', { placeholder: 'MX, US' }), 'Código de dos letras, separados por coma.'),
+    field('Edades', h('div', { class: 'row', style: 'gap:8px' }, num(d, 'age_min', { min: 13, max: 65 }), num(d, 'age_max', { min: 13, max: 65 }))),
+    field('Mensaje de bienvenida (opcional)', area(d, 'welcome_text', { maxlength: 300 }), 'Lo que el cliente ve al abrir WhatsApp.'),
+    field('Texto que el cliente ya trae escrito', text(d, 'prefill_text', { maxlength: 160 }), 'Va con el mensaje de bienvenida; por ejemplo «Hola, quiero informes».'),
+    h('div', { class: 'row', style: 'gap:8px' },
+      h('button', { class: 'primary', onclick: save }, 'Guardar'),
+      h('button', { onclick: (e) => e.target.closest('.card').remove() }, 'Cancelar')));
 }
