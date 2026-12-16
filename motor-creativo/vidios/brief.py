@@ -34,9 +34,16 @@ CACHE_FILE = "direccion.json"
 
 SYSTEM = (
     "You are the art director of a commercial photo and video studio. You turn a client's brief, written in Spanish "
-    "by a small business, into precise English art direction for AI image and video models. You describe places, "
-    "light and props in concrete terms (materials, time of day, light source and direction, color temperature), "
-    "never vague adjectives like 'stunning' or '8k'."
+    "by a small business, into precise English art direction for photorealistic AI image and video models. You "
+    "describe real, photographable places, light and props, in concrete physical terms (materials, time of day, "
+    "light source and direction, color temperature), never vague adjectives like 'stunning' or '8k'."
+)
+# Con un estilo animado o dibujado (vidios/looks.py) el mismo director, sin «fotorrealista»; el realista no cambia.
+SYSTEM_DRAWN = (
+    "You are the art director of a commercial animation and illustration studio. You turn a client's brief, written "
+    "in Spanish by a small business, into precise English art direction for AI image and video models in one fixed "
+    "visual style. You describe places, light and props in concrete terms (materials, time of day, light source and "
+    "direction, color temperature), never vague adjectives like 'stunning' or '8k'."
 )
 REAL_RULE = "- Real-world, photographable and coherent with the product type; nothing fantastical unless the brief asks for it."
 DRAWN_RULE = ("- Everything is drawn in that visual style ({style}): places, light and props that fit the style and the "
@@ -46,8 +53,7 @@ INSTRUCTION = """Product: {noun} — {description}
 Product type: {subject_type}
 Brand: {brand}
 Audience: {audience}
-Brand colors: {colors}
-Visual style of every photo and video: {style}
+Brand colors: {colors}{style_line}
 
 Client brief (Spanish, written by the business):
 <<<
@@ -169,16 +175,16 @@ def ask_claude(project: Project, model: str, client: Any = None) -> dict:
 
     name, audience, colors = _brand_bits(project)
     real = looks.is_real(project)
-    style = "photorealistic (real footage and real photographs)" if real else f"{looks.label(project)} — {looks.text(project, 'photo')}"
+    style_line = "" if real else f"\nVisual style of every image and video: {looks.label(project)} — {looks.text(project, 'photo')}"
     product = project.data.get("product") or {}
     description = _clean(product.get("description") or project.vehicle.get("description") or product.get("title"))
     msg = client.messages.create(
         model=model,
         max_tokens=700,
-        system=SYSTEM,
+        system=SYSTEM if real else SYSTEM_DRAWN,
         messages=[{"role": "user", "content": INSTRUCTION.format(
             noun=noun_of(project), description=description[:600] or "—", subject_type=project.subject_type or "—",
-            brand=name, audience=audience[:400], colors=colors, brief=brief_of(project), style=style,
+            brand=name, audience=audience[:400], colors=colors, brief=brief_of(project), style_line=style_line,
             world_rule=REAL_RULE if real else DRAWN_RULE.format(style=looks.label(project)))}],
     )
     text = "".join(getattr(b, "text", "") for b in msg.content)

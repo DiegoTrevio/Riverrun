@@ -88,6 +88,8 @@ def user_background(project: Project, template: dict) -> Path | None:
 def job_mode(project: Project, job: dict) -> str:
     """composite (real product, pixel-exact) needs a product_box; otherwise the model redraws the product."""
     mode = job.get("mode") or (project.settings.get("fidelity") or {}).get("default_mode", "composite")
+    if not looks.is_real(project):
+        return "generate"            # animado o dibujado: pegar la foto real en una escena dibujada no combina
     return "composite" if mode == "composite" and job.get("product_box") else "generate"
 
 
@@ -581,8 +583,10 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
         noun = prompts.noun_of(project)
         prompt = (f"Edit the FIRST image: {instruction}. Keep everything else in the first image unchanged. The {noun} "
                   f"must stay exactly identical to the reference photos (the other images): same shape, proportions, "
-                  f"colors, materials, labels, logos and printed text. {looks.adjective(project)}, in the same visual style "
-                  "as the first image, no added text or watermarks.")
+                  "colors, materials, labels, logos and printed text. "
+                  + ("Photorealistic, no added text or watermarks." if looks.is_real(project) else
+                     f"{looks.adjective(project)}, in the same visual style as the first image, no added text or "
+                     "watermarks."))
         payload = prompts.build_image_payload(project, model_cfg, prompt, [cur_url, *ref_urls], aspect)
         edits = [*((current or {}).get("edits") or []), instruction]
 

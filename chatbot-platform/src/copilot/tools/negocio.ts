@@ -209,7 +209,7 @@ export const pedirContenido = defineTool({
   name: 'pedir_contenido',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Pide al motor creativo imágenes, diseños, videos o anuncios de un producto, en el estilo visual que se pida (realista, animación 3D, caricatura…). Gasta dinero del complemento de contenido: se calcula el costo antes y una persona lo confirma en la tarjeta (con su código si la cuenta usa verificación en dos pasos).',
+  description: 'Pide al motor creativo imágenes, diseños, videos o anuncios de un producto, en el estilo visual pedido (realista, animación 3D, caricatura…). Gasta dinero: una persona aprueba el costo en la tarjeta.',
   schema: ContentRequest,
   label: (a) => `Preparando el pedido de ${a.tipo}…`,
   // Con verificación en dos pasos se confirma con el código. Sin ella, la persona lo aprueba en la tarjeta viendo el costo,
@@ -219,6 +219,7 @@ export const pedirContenido = defineTool({
     ? { level: 'code', reasons: ['Gasta dinero del complemento de contenido.'] }
     : { level: 'confirm', reasons: ['Gasta dinero del complemento de contenido: revisa el costo antes de aprobar.'] }),
   grants: ['POST /api/creative/jobs', 'POST /api/advertising/jobs'],
+  grantOnConfirm: true,
   async preview(a, ctx) {
     const est = await ctx.call.send<any>('POST', `${BASE[a.apartado]}/estimate`, jobBody(a));
     const worst = Number(est?.worst_usd ?? est?.estimate_usd ?? 0);

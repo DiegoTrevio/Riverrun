@@ -306,7 +306,8 @@ function sameRequest(j: JobRow, input: JobInputT): JobRow {
 const motorStatus = (code: string) => new MotorError((motor.MOTOR_CODES as readonly string[]).includes(code) ? (code as motor.MotorCode) : 'motor_error').statusCode;
 
 /** Envía el trabajo al motor (o lo reenvía con la misma llave). Devuelve el trabajo actualizado. */
-async function submit(job: JobRow): Promise<JobRow> {
+/** `later`: lo reenvía el sondeo (nadie espera la respuesta), así que un rechazo se avisa como cierre. */
+async function submit(job: JobRow, later = false): Promise<JobRow> {
   try {
     const r = await motor.createJob({ ...request(job.account_id, { kind: job.kind, product_id: job.product_id, options: job.options } as JobInputT), budget_usd: Number(job.reserved_usd), idempotency_key: job.id });
     // Se guarda aunque el trabajo se haya cancelado mientras tanto: así el sondeo sabe a quién preguntar lo gastado.
@@ -323,10 +324,15 @@ async function submit(job: JobRow): Promise<JobRow> {
     if (e.transient || e.code === 'motor_bad_response') return (await queryOne<JobRow>(`UPDATE creative_jobs SET poll_failures = poll_failures + 1 WHERE id = $1 RETURNING *`, [job.id]))!;
     // El motor lo rechazó sin empezar (402 presupuesto, 409 recorte u ocupado, 400): no gastó nada.
     await rejectCreative(job.ai_spend_id);
-    return (await queryOne<JobRow>(
-      `UPDATE creative_jobs SET status = 'error', error = $2, spent_usd = 0, charged_usd = 0, finished_at = now(), settled_at = now() WHERE id = $1 RETURNING *`,
-      [job.id, JSON.stringify({ code: e.code, message: e.message })],
-    ))!;
+    const error = { code: e.code, message: e.message };
+    const rejected = await queryOne<JobRow>(
+      `UPDATE creative_jobs SET status = 'error', error = $2, spent_usd = 0, charged_usd = 0, finished_at = now(), settled_at = now()
+        WHERE id = $1 AND settled_at IS NULL AND status IN ('queued', 'running') RETURNING *`,
+      [job.id, JSON.stringify(error)],
+    );
+    if (!rejected) return getJob(job.account_id, job.id); // se canceló mientras tanto: ese cierre ya avisó
+    if (later) await announce(job, 'error', error);       // en línea, quien lo pidió ya recibe el error en la respuesta
+    return rejected;
   }
 }
 
@@ -344,7 +350,7 @@ export async function pollJob(jobId: string): Promise<void> {
   if (!job || job.settled_at) return;
   if (!job.motor_job_id) {
     if (job.status !== 'queued') return;
-    const s = await submit(job);
+    const s = await submit(job, true);
     if (s.status === 'error') return;
     if (!s.motor_job_id) return giveUpOr(s, backoff(s.poll_failures));
     return schedulePoll(job.id, config.motor.pollSeconds, job.account_id);
@@ -398,8 +404,20 @@ async function giveUpOr(job: JobRow, retrySeconds: number): Promise<void> {
  */
 async function finishUnknown(job: JobRow, message: string): Promise<void> {
   if (job.ai_spend_id) await query(`UPDATE ai_spend SET state = 'uncertain', finished_at = now() WHERE id = $1 AND state = 'reserved'`, [job.ai_spend_id]);
-  await query(`UPDATE creative_jobs SET status = 'error', error = $2, finished_at = now() WHERE id = $1 AND settled_at IS NULL`, [job.id, JSON.stringify({ code: 'motor_unreachable', message })]);
+  const error = { code: 'motor_unreachable', message };
+  const closed = await queryOne<{ was: string }>(
+    `UPDATE creative_jobs j SET status = 'error', error = $2, finished_at = now() FROM creative_jobs o WHERE j.id = $1 AND o.id = j.id AND j.settled_at IS NULL RETURNING o.status AS was`,
+    [job.id, JSON.stringify(error)],
+  );
   await logEvent({ level: 'error', source: 'system', message: 'Contenido: trabajo sin respuesta del motor; reserva en revisión', accountId: job.account_id, details: { creative_job_id: job.id, reserved_usd: Number(job.reserved_usd) } });
+  if (closed && closed.was !== 'error') await announce(job, 'error', error); // un solo aviso por trabajo
+}
+
+/** Avisa que el trabajo terminó (Grok Bot por webhook y, si lo pidió un agente del Equipo, a ese agente). Todo cierre
+ * pasa por aquí, también los que no llegan a liquidarse (rechazo al empezar, motor sin respuesta, cancelado sin id). */
+async function announce(job: JobRow, status: 'done' | 'error' | 'canceled', error: { code: string; message: string } | null): Promise<void> {
+  await contentFinished(job, status, error);
+  await teamContentFinished(job, status, error);
 }
 
 /** Cierra el trabajo y liquida: se cobra lo que gastó el motor (nunca más de lo apartado) y lo demás vuelve. */
@@ -415,8 +433,7 @@ async function finish(job: JobRow, status: 'done' | 'error' | 'canceled', spent:
     await logEvent({ level: 'warn', source: 'system', message: 'Contenido: el motor informó más gasto que lo apartado; se cobró solo lo apartado', accountId: job.account_id, details: { creative_job_id: job.id, spent_usd: spent, reserved_usd: Number(job.reserved_usd) } });
   }
   await logEvent({ level: 'info', source: 'admin', message: `Contenido: trabajo «${job.kind}» ${status === 'done' ? 'terminado' : status === 'canceled' ? 'cancelado' : 'con error'}; se cobraron USD ${charged.toFixed(4)} de USD ${Number(job.reserved_usd).toFixed(4)} apartados`, accountId: job.account_id, details: { creative_job_id: job.id, spent_usd: spent, charged_usd: charged } });
-  await contentFinished(job, status, error);
-  await teamContentFinished(job, status, error);
+  await announce(job, status, error);
 }
 
 /**
@@ -492,6 +509,7 @@ export async function cancelJob(accountId: string, id: string): Promise<JobRow> 
   );
   if (local) {
     if (job.ai_spend_id) await query(`UPDATE ai_spend SET state = 'uncertain', finished_at = now() WHERE id = $1 AND state = 'reserved'`, [job.ai_spend_id]);
+    await announce(local, 'canceled', local.error);
   } else {
     const motorJobId = job.motor_job_id ?? (await getJob(accountId, id)).motor_job_id; // el envío pudo terminar mientras tanto
     if (!motorJobId) throw new HttpError(409, 'Este trabajo ya terminó.', undefined, { code: 'finished' });

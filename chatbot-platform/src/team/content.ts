@@ -22,6 +22,9 @@ export async function teamContentFinished(job: FinishedJob, status: 'done' | 'er
       [job.account_id, job.id],
     );
     if (!action?.role || !isRole(action.role)) return;
+    // Un solo aviso por trabajo y estado (un trabajo «sin respuesta» que después sí termina avisa las dos cosas).
+    const told = await queryOne(`SELECT 1 FROM team_tasks WHERE account_id = $1 AND kind = 'pieza_terminada' AND payload->>'trabajo_id' = $2 AND payload->>'estado' = $3 LIMIT 1`, [job.account_id, job.id, status]);
+    if (told) return;
     const brief = action.task_id
       ? await queryOne<{ id: string; payload: Record<string, unknown> }>(`SELECT id, payload FROM team_tasks WHERE id = $1 AND account_id = $2`, [action.task_id, job.account_id])
       : null;
@@ -33,8 +36,8 @@ export async function teamContentFinished(job: FinishedJob, status: 'done' | 'er
     await sendSystemTask(job.account_id, action.role, 'pieza_terminada', `Contenido: ${job.kind} ${label}`, {
       trabajo_id: job.id, tipo: job.kind, estado: status,
       piezas: pieces.map((p) => ({ id: p.id, tipo: p.kind, formato: p.format.slice(0, 80), red: p.platform.slice(0, 40) })),
-      ...(error?.message ? { error: error.message.slice(0, 500) } : {}),
-      ...(brief ? { encargo: { tarea_id: brief.id, ...brief.payload } } : {}),
+      ...(error?.message?.trim() ? { error: error.message.trim().slice(0, 500) } : {}),
+      ...(brief ? { encargo: { ...brief.payload, tarea_id: brief.id } } : {}),
     });
   } catch (e: unknown) {
     // Nunca tumba el cierre del trabajo: el dueño ve la pieza en Contenido igual.

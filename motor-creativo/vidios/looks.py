@@ -30,11 +30,13 @@ REAL_ONLY_TIERS = ("realista", "realista_hd", "realista_kling")
 _PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
     ("plastilina", re.compile(r"\b(plastilina|stop ?motion|claymation)\b")),
     ("anime", re.compile(r"\b(anime|estilo manga|tipo manga)\b")),
-    ("caricatura", re.compile(r"\b(caricatura\w*|cartoon\w*|dibujos? animados?|monitos|2d)\b")),
+    ("caricatura", re.compile(r"\b(caricatura\w*|cartoon\w*|dibujos? animados?|monitos|(en|estilo|tipo|animacion) 2d)\b")),
     ("ilustracion", re.compile(r"\b(ilustracion\w*|ilustrad[oa]s?|acuarela|dibujad[oa]s? a mano|estilo dibujo|tipo dibujo"
                                r"|historieta|comic|vectorial)\b")),
-    ("animacion_3d", re.compile(r"\b(animacion|3d|(video|comercial|anuncio|clip|estilo|tipo|version|personaje)s? "
-                                r"animad[oa]s?)\b")),
+    # Solo «3d» o «animación» sueltos no bastan («una animación del logo», «medidas 3d»): tiene que decir el estilo.
+    ("animacion_3d", re.compile(r"\b((en|estilo|tipo|animacion|render|personajes?) 3d|3d animad[oa]s?|estilo pixar"
+                                r"|(en|de|con|tipo|estilo|puro) animacion|animacion (digital|por computadora)"
+                                r"|(video|comercial|anuncio|clip|estilo|tipo|version|personaje)s? animad[oa]s?)\b")),
 )
 # «que no sea realista», «nada realista», «sin realismo»: no dice cuál, así que va a animación 3D.
 _NOT_REAL = re.compile(r"\b(no (sea |se vea |tan )?realista|nada realista|sin realismo|irreal)\b")
@@ -128,15 +130,14 @@ def apply(project, opts: Any = None) -> str:
     """Resuelve el estilo de la corrida y lo deja en project.data['look'], que leen todos los prompts y la revisión.
 
     Orden: el elegido en el pedido > lo que dice el brief del trabajo > el que ya trae el proyecto (una variante o un
-    reintento conserva el estilo con que se hizo) > lo que dice el brief del producto > realista."""
+    reintento conserva el estilo con que se hizo) > realista. El brief del producto no decide el estilo: describe el
+    producto («empaque con monitos») y no cómo se quiere cada pieza."""
     looks = catalog(project.settings)
     chosen = getattr(opts, "estilo_visual", None) if opts is not None else None
     if chosen and chosen not in looks:
         raise ValueError(f"estilo_visual: usa {', '.join(looks)}")
     stored = project.data.get("look") if project.data.get("look") in looks else None
     from_job = infer(getattr(opts, "brief", None) if opts is not None else None)
-    from_product = infer(project.data.get("brief"))
-    look = next((x for x in (chosen, from_job if from_job in looks else None, stored,
-                             from_product if from_product in looks else None) if x), DEFAULT)
+    look = next((x for x in (chosen, from_job if from_job in looks else None, stored) if x), DEFAULT)
     project.data["look"] = look if look in looks else next(iter(looks))
     return project.data["look"]

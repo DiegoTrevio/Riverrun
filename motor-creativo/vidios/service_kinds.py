@@ -514,6 +514,17 @@ def _est_traducir(ws, project, opts, est: Estimate) -> None:
     _claude_block(est, "Traducir")
 
 
+def _keep_look(project, job: dict) -> str:
+    """Editar una pieza conserva el estilo visual con que se hizo (lo guarda _run_studio_images); si no lo trae, el del
+    proyecto o realista."""
+    from . import looks
+
+    if job.get("look") in looks.catalog(project.settings):
+        project.data["look"] = job["look"]
+        return job["look"]
+    return with_look(project)
+
+
 def _edit_target(project, pieza: str) -> tuple[str | None, dict]:
     """(design name or None, image job) of the piece to edit; ServiceError if it doesn't exist."""
     from . import studio
@@ -730,7 +741,8 @@ def _run_studio_images(ctx: RunContext, project, jobs: list[dict], label: str) -
     from .images import generate_images, images_state, selected_image
 
     brief = str(project.data.get("brief") or "")
-    jobs = [{**j, "brief": brief} for j in jobs]      # editing one later keeps the look it was made with
+    look = project.data.get("look")
+    jobs = [{**j, "brief": brief, "look": look} for j in jobs]   # editing one later keeps the brief and style it was made with
     studio.save_jobs(project, jobs, ctx.log)
     if _image_todo(project, jobs):
         client = ctx.client()
@@ -756,6 +768,7 @@ def run_variaciones(ctx: RunContext) -> list[dict]:
 
 def run_clonar(ctx: RunContext) -> list[dict]:
     project = with_models(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
+    with_look(project, ctx.opts)                     # copia el estilo de la referencia, pero en el estilo visual pedido
     _, jobs, _ = _clone_setup(ctx.ws, project, ctx.opts, ctx.job["job_id"], log=ctx.log)
     return _run_studio_images(ctx, project, jobs, "imágenes con ese estilo")
 
@@ -782,6 +795,7 @@ def run_editar(ctx: RunContext) -> list[dict]:
 
     project = ctx.ws.load(ctx.account_id, ctx.product_id)
     design, job = _edit_target(project, ctx.opts.pieza)
+    _keep_look(project, job)
     current = {**resolve_copy(project, images_state(project)), **(design_overrides(project, design).get("copy") or {})} \
         if design else {}
     plan = _studio(studio.plan_edit, project, bool(design), current, ctx.opts.instruccion)

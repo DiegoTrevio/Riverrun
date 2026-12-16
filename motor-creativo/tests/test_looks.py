@@ -24,6 +24,9 @@ QUIET = {"log": lambda s: None, "sleep": lambda s: None}
     ("que no sea realista, mejor estilo ilustración con acuarela", "ilustracion"),
     ("estilo plastilina, como stop motion", "plastilina"),
     ("tipo anime", "anime"),
+    ("estilo 2D, colores planos", "caricatura"),
+    ("personajes 3D estilo Pixar", "animacion_3d"),
+    ("todo en animación", "animacion_3d"),
     ("que se vea real, como de película", "realista"),
     ("Video REALISTA en una terraza", "realista"),
 ])
@@ -31,7 +34,9 @@ def test_infer_reads_the_style_from_plain_spanish(text, expected):
     assert looks.infer(text) == expected
 
 
-@pytest.mark.parametrize("text", ["en una terraza al atardecer", "ambiente animado de fiesta", "para Día de las Madres", ""])
+@pytest.mark.parametrize("text", ["en una terraza al atardecer", "ambiente animado de fiesta",
+                                  "para Día de las Madres", "con una animación del logo al final",
+                                  "caja de 30x20 cm, medidas 3d en la ficha", ""])
 def test_infer_ignores_briefs_that_say_nothing_about_style(text):
     assert looks.infer(text) is None
 
@@ -174,3 +179,56 @@ def test_service_takes_the_style_from_options_or_brief(env):  # noqa: F811
     r = env.post("/estimar", json={"account_id": env.acc, "product_id": env.pid, "kind": "comercial",
                                    "options": {"calidad": "final", "estilo_visual": "acuarela"}})
     assert r.status_code == 400 and "estilo_visual" in r.json()["error"]["message"]
+
+
+def test_product_brief_does_not_decide_the_style(project_dir):
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba", "final")
+    p.data["brief"] = "Perfume para niñas, caja con monitos y dibujos animados"
+    assert looks.apply(p, None) == "realista"                       # describe el producto, no cómo se quiere la pieza
+
+
+def test_editing_a_piece_keeps_the_style_it_was_made_with(project_dir):
+    from vidios.service_kinds import _keep_look
+
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba", "final")
+    assert _keep_look(p, {"id": "var-1", "look": "plastilina"}) == "plastilina"
+    assert p.data["look"] == "plastilina"
+    q = cfg.load_project("prueba", "final")
+    assert _keep_look(q, {"id": "var-2"}) == "realista"            # pieza vieja sin estilo guardado: realista
+    assert _keep_look(q, {"id": "var-3", "look": "inventado"}) == "realista"
+
+
+def test_art_direction_prompt_stays_the_same_for_realistic_and_names_the_style_otherwise(project_dir):
+    from types import SimpleNamespace
+
+    from vidios import brief
+
+    seen = []
+
+    class Client:
+        class messages:  # noqa: N801
+            @staticmethod
+            def create(**kw):
+                seen.append(kw)
+                return SimpleNamespace(content=[SimpleNamespace(text='{"scene": "x"}')])
+
+    _product_project(project_dir, "perfume")
+    p = cfg.load_project("prueba", "final")
+    p.data["brief"] = "En una terraza al atardecer"
+    looks.apply(p, None)
+    brief.ask_claude(p, "modelo", Client())
+    assert seen[-1]["system"] == brief.SYSTEM and "photorealistic" in seen[-1]["system"]
+    assert "Visual style" not in seen[-1]["messages"][0]["content"]
+    assert "Real-world, photographable" in seen[-1]["messages"][0]["content"]
+
+    class Opts:
+        estilo_visual = "plastilina"
+        brief = None
+
+    looks.apply(p, Opts())
+    brief.ask_claude(p, "modelo", Client())
+    assert seen[-1]["system"] == brief.SYSTEM_DRAWN
+    assert "Visual style of every image and video" in seen[-1]["messages"][0]["content"]
+    assert "photographable" not in seen[-1]["messages"][0]["content"]

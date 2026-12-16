@@ -113,3 +113,13 @@ t('un trabajo del Equipo que falla también vuelve, con el motivo', async () => 
   assert.deepEqual(failed.payload.piezas, []);
   assert.match(failed.title, /falló/);
 });
+
+t('el mismo cierre no avisa dos veces al agente', async () => {
+  const { job } = await approvedJob({ team_role: 'contenido' }, false);
+  const n = async () => (await pool.query(`SELECT count(*)::int AS n FROM team_tasks WHERE account_id = $1 AND payload->>'trabajo_id' = $2`, [h.accountId, job])).rows[0].n;
+  await teamContentFinished({ id: job, account_id: h.accountId, kind: 'comercial', product_id: productId }, 'error', { code: 'motor_unreachable', message: 'Sin respuesta' });
+  await teamContentFinished({ id: job, account_id: h.accountId, kind: 'comercial', product_id: productId }, 'error', { code: 'motor_unreachable', message: 'Sin respuesta' });
+  assert.equal(await n(), 1);
+  await teamContentFinished({ id: job, account_id: h.accountId, kind: 'comercial', product_id: productId }, 'done', null);
+  assert.equal(await n(), 2, 'si después sí termina, también se avisa');
+});
