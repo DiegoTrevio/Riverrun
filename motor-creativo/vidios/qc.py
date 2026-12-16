@@ -21,6 +21,18 @@ SYSTEM = (
     "looks like CGI."
 )
 
+# Pieza con un estilo dibujado (vidios/looks.py): se califica que el estilo sea uno y el mismo en todo, no el realismo.
+STYLED_SYSTEM = (
+    "You are a strict quality-control reviewer for AI-generated commercials of real products drawn in a chosen "
+    "visual style (animation, cartoon, illustration, clay). You compare the generated frames against reference "
+    "photos of the real item. Be critical: a client will reject any clip where the item is no longer recognizable "
+    "(shape, proportions, colors, label layout) or where the visual style changes or mixes with live action."
+)
+STYLED_MATCH = ("the same {noun} as the references, recognizable even though it is drawn in the chosen style (silhouette, "
+                "proportions, colors, label layout and logo position; materials may be stylized)")
+DEFAULT_MATCH = ("the same {noun} as the references in every image (shape, proportions, colors/finish, materials, "
+                 "labels/logos, wheels or parts, details)")
+
 MEDIA = {
     "video": {
         "intro": "The next {n} image(s) are FRAMES sampled in order from one generated video clip.",
@@ -52,7 +64,7 @@ INSTRUCTION = """The first {n_refs} image(s) are REFERENCE photos of the real {n
 It was supposed to show: {shot}
 
 Score each from 0 to 10 (10 = perfect):
-- vehicle_match: the same {noun} as the references in every image (shape, proportions, colors/finish, materials, labels/logos, wheels or parts, details)
+- vehicle_match: {match}
 - artifacts: absence of AI artifacts (10 = none; penalize morphing, extra/missing/warped parts or wheels, melted or bent geometry, garbled, invented or changed text and logos, duplicated objects, broken human anatomy)
 - realism: {realism}
 - follows_shot: {follows}
@@ -104,7 +116,9 @@ def review_take(
     noun: str = "product",
     media: str = "video",
     floors: dict | None = None,
+    style_rule: str = "",
 ) -> dict:
+    """`style_rule` (pieza con un estilo dibujado, looks.qc_rule): reemplaza el criterio de realismo por el del estilo."""
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
             raise RuntimeError("ANTHROPIC_API_KEY no está definida")
@@ -118,13 +132,13 @@ def review_take(
     m = MEDIA.get(media, MEDIA["video"])
     text = INSTRUCTION.format(
         n_refs=len(refs), description=description or "(see photos)", shot=shot_text, noun=noun,
-        intro=m["intro"].format(n=len(frame_blocks)), realism=m["realism"], follows=m["follows"],
-        prompt_kind=m["prompt"],
+        intro=m["intro"].format(n=len(frame_blocks)), realism=style_rule or m["realism"], follows=m["follows"],
+        prompt_kind=m["prompt"], match=(STYLED_MATCH if style_rule else DEFAULT_MATCH).format(noun=noun),
     )
     msg = client.messages.create(
         model=model,
         max_tokens=500,
-        system=SYSTEM,
+        system=STYLED_SYSTEM if style_rule else SYSTEM,
         messages=[{"role": "user", "content": [*refs, *frame_blocks, {"type": "text", "text": text}]}],
     )
     raw = "".join(getattr(b, "text", "") for b in msg.content)

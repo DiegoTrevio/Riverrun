@@ -14,11 +14,14 @@ import { config } from '../config.js';
 import { query, queryOne, withTransaction } from '../db.js';
 import { logEvent } from '../logs.js';
 import { contentFinished } from '../mcp/events.js';
+import { teamContentFinished } from '../team/content.js';
 import { applyImportedBrand, importStoreProducts, pushBrand } from './brand.js';
 import { assertAddonEnabled, noticeBlocked, rejectCreative, reserveCreative, settleCreative } from './budget.js';
 import { ASSET_MAX_BYTES, assetExt, assetPath, prepareDest } from './files.js';
 import * as motor from './motor-client.js';
 import { MotorError, type CreativeKind, type MotorJob, type MotorOutput } from './motor-client.js';
+import { REAL_ONLY_QUALITIES, VISUAL_STYLES } from './looks.js';
+export { REAL_ONLY_QUALITIES, VISUAL_STYLES } from './looks.js';
 import { BRIEF_MAX, getProduct, syncProduct } from './service.js';
 import { applyIdeaOutputs, ideaBrief } from './studio.js';
 import fs from 'node:fs/promises';
@@ -103,9 +106,10 @@ const notWithCine = (o: { cine?: unknown; modelo_video?: string }) => !(o.cine &
 const cineMessage = { message: 'El modo cine ya usa su propio modelo: quita el modelo de video o el modo cine', path: ['modelo_video'] };
 /** Estilos de Genjutsu Restyle (settings.yaml → video_tools.estilo.estilos). */
 export const VIDEO_STYLES = ['anime', 'caricatura', 'animacion_3d', 'juguete', 'comic', 'stop_motion', 'tejido', 'low_poly', 'pixel_art', 'neon', 'videojuego_retro', 'gouache'] as const;
-const fromScript = { modelo_video: VideoModel, cine: CineOptions.optional(), guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief };
 const pid = { product_id: z.string().uuid() };
+const VisualStyle = z.enum(VISUAL_STYLES).optional();
 const Quality = z.enum(['borrador', 'economico', 'final', 'realista', 'realista_hd', 'realista_kling', 'cine']);
+const fromScript = { modelo_video: VideoModel, cine: CineOptions.optional(), guion: VideoScript, formato: VideoFormat.default('vertical'), duracion: VideoSeconds.default(15), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), idioma: VideoLanguage.default('es'), brief: Brief, estilo_visual: VisualStyle };
 /** Calidades que arrancan de tu producto real pegado en la escena: aceptan la vista previa de cuadros. */
 export const PREVIEW_QUALITIES = ['economico', 'realista', 'realista_hd', 'realista_kling'] as const;
 /** El video sobre el que se trabaja: exactamente uno (del estudio, subido o el comercial de esa calidad). */
@@ -125,7 +129,7 @@ export const VIDEO_STUDIO_INPUTS = [
   z.object({ kind: z.literal('video_guion'), ...pid, options: z.object({ ...fromScript, voz: z.enum(['narrador', 'sin_voz']).default('narrador'), foto: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).optional() }).strict().refine(notWithCine, cineMessage) }),
   z.object({ kind: z.literal('video_presentador'), ...pid, options: z.object({ ...fromScript, presentador: Presenter }).strict().refine(notWithCine, cineMessage) }),
   z.object({ kind: z.literal('video_clonar'), ...pid, options: z.object({ ...fromScript, referencia: ReferenceVideo, voz: z.enum(['narrador', 'presentador', 'sin_voz']).default('narrador'), presentador: Presenter.optional() }).strict().refine(notWithCine, cineMessage) }),
-  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, modelo_video: VideoModel, cine: CineOptions.optional(), formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief }).strict().refine(notWithCine, cineMessage) }),
+  z.object({ kind: z.literal('video_variaciones'), ...pid, options: z.object({ video: StudioVideoId, guion: VideoScript, modelo_video: VideoModel, cine: CineOptions.optional(), formato: VideoFormat.optional(), duracion: VideoSeconds.optional(), cantidad: VideoCount.default(1), resolucion: VideoResolution.optional(), brief: Brief, estilo_visual: VisualStyle }).strict().refine(notWithCine, cineMessage) }),
   z.object({ kind: z.literal('video_traducir'), ...pid, options: z.object({ video: StudioVideoId, idioma: VideoLanguage, resolucion: VideoResolution.optional() }).strict() }),
   // Herramientas sobre un video ya hecho (vidios/video_tools.py): uno del estudio, uno subido o el comercial del producto.
   ...(['video_corregir', 'video_alargar', 'video_cambiar_producto', 'video_mover', 'video_estilo'] as const).map((kind) =>
@@ -156,15 +160,17 @@ const marketingOptions = {
 export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('marca'), options: z.object({ url: PublicUrl }).strict() }),
   z.object({ kind: z.literal('recorte'), product_id: z.string().uuid(), options: z.object({ forzar: z.boolean().default(false) }).strict().default({ forzar: false }) }),
-  z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief, ...withModels }).strict().default({}) }),
-  z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief }).strict().default({ sin_generar: false }) }),
-  z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief }).strict() }),
+  z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief, estilo_visual: VisualStyle, ...withModels }).strict().default({}) }),
+  z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle }).strict().default({ sin_generar: false }) }),
+  z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
-  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), vista_previa: z.boolean().optional(), brief: Brief }).strict()
+  z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), vista_previa: z.boolean().optional(), brief: Brief, estilo_visual: VisualStyle }).strict()
     .refine((o) => !o.cine || o.calidad === 'cine', { message: 'Los controles de cine son solo para la calidad cine', path: ['cine'] })
-    .refine((o) => !o.vista_previa || (PREVIEW_QUALITIES as readonly string[]).includes(o.calidad), { message: 'La vista previa de cuadros es para las calidades realista y económica', path: ['vista_previa'] }) }),
+    .refine((o) => !o.vista_previa || (PREVIEW_QUALITIES as readonly string[]).includes(o.calidad), { message: 'La vista previa de cuadros es para las calidades realista y económica', path: ['vista_previa'] })
+    .refine((o) => !o.estilo_visual || o.estilo_visual === 'realista' || !(REAL_ONLY_QUALITIES as readonly string[]).includes(o.calidad), { message: 'Las calidades realistas pegan la foto real de tu producto: con un estilo animado o dibujado usa borrador, económico, final o cine', path: ['calidad'] })
+    .refine((o) => !o.vista_previa || !o.estilo_visual || o.estilo_visual === 'realista', { message: 'La vista previa de cuadros es solo para el estilo realista', path: ['vista_previa'] }) }),
   // Publicidad: conceptos de anuncio dibujados por Higgsfield Ads Studio (vidios/ads_studio.py).
-  z.object({ kind: z.literal('conceptos'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(4), formato: z.enum(['1:1', '4:5', '9:16', '16:9']).default('1:1'), con_texto: z.boolean().default(false), idioma: VideoLanguage.default('es'), brief: Brief }).strict().default({ cantidad: 4, formato: '1:1', con_texto: false, idioma: 'es' }) }),
+  z.object({ kind: z.literal('conceptos'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(4), formato: z.enum(['1:1', '4:5', '9:16', '16:9']).default('1:1'), con_texto: z.boolean().default(false), idioma: VideoLanguage.default('es'), brief: Brief, estilo_visual: VisualStyle }).strict().default({ cantidad: 4, formato: '1:1', con_texto: false, idioma: 'es' }) }),
   // Estudios de Marketing Studio (vidios/marketing_studio.py): fotos de estudio y fichas (Contenido), anuncios gráficos
   // (Publicidad). Los estilos son los de motor-creativo/config/settings.yaml → marketing_studio (el motor los revisa).
   ...(['fotos_estudio', 'marketplace', 'anuncios_graficos'] as const).map((kind) => z.object({ kind: z.literal(kind), ...pid, options: z.object({
@@ -174,8 +180,8 @@ export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('personaje'), ...pid, options: z.object({ nombre: z.string().trim().min(1).max(40), descripcion: z.string().trim().min(3).max(600), tipo: z.enum(CHARACTER_TYPES).default('persona'), voz: z.enum(CHARACTER_VOICES).default('femenina'), con_producto: z.boolean().default(false) }).strict() }),
   // Estudio de imagen (vidios/studio.py). `idea_id`: una idea guardada; Riverrun pone su pedido como `brief` antes de mandarlo.
   z.object({ kind: z.literal('ideas'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(8).default(6), tema: z.string().trim().max(300).optional(), brief: Brief }).strict().default({ cantidad: 6 }) }),
-  z.object({ kind: z.literal('variaciones'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, idea_id: z.string().uuid().optional(), ...sceneModel }).strict().default({ cantidad: 4, formato: '4:5', nuevas: false }) }),
-  z.object({ kind: z.literal('clonar'), product_id: z.string().uuid(), options: z.object({ referencia: StyleRef, cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, ...sceneModel }).strict() }),
+  z.object({ kind: z.literal('variaciones'), product_id: z.string().uuid(), options: z.object({ cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle, idea_id: z.string().uuid().optional(), ...sceneModel }).strict().default({ cantidad: 4, formato: '4:5', nuevas: false }) }),
+  z.object({ kind: z.literal('clonar'), product_id: z.string().uuid(), options: z.object({ referencia: StyleRef, cantidad: z.number().int().min(1).max(4).default(4), formato: StudioFormat, nuevas: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle, ...sceneModel }).strict() }),
   z.object({ kind: z.literal('traducir'), product_id: z.string().uuid(), options: z.object({ idioma: z.enum(STUDIO_LANGUAGES), plantillas: z.array(Slug).min(1).max(20).optional() }).strict() }),
   z.object({ kind: z.literal('editar'), product_id: z.string().uuid(), options: z.object({ pieza: Slug, instruccion: z.string().trim().min(3).max(300) }).strict() }),
   ...VIDEO_STUDIO_INPUTS,
@@ -410,6 +416,7 @@ async function finish(job: JobRow, status: 'done' | 'error' | 'canceled', spent:
   }
   await logEvent({ level: 'info', source: 'admin', message: `Contenido: trabajo «${job.kind}» ${status === 'done' ? 'terminado' : status === 'canceled' ? 'cancelado' : 'con error'}; se cobraron USD ${charged.toFixed(4)} de USD ${Number(job.reserved_usd).toFixed(4)} apartados`, accountId: job.account_id, details: { creative_job_id: job.id, spent_usd: spent, charged_usd: charged } });
   await contentFinished(job, status, error);
+  await teamContentFinished(job, status, error);
 }
 
 /**

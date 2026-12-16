@@ -114,7 +114,18 @@ def with_brief(project, opts):
     brief = getattr(opts, "brief", None)
     if brief:
         project.data["brief"] = brief
+    with_look(project, opts)
     return with_models(project, opts)
+
+
+def with_look(project, opts=None) -> str:
+    """El estilo visual de la corrida (elegido o dicho en el brief; vidios/looks.py) en project.data['look']."""
+    from . import looks
+
+    try:
+        return looks.apply(project, opts)
+    except ValueError as exc:
+        raise ServiceError("invalid", str(exc)) from exc
 
 
 MODEL_ROLES = (("modelo_foto", "image_model", "foto"), ("modelo_escena", "scene_model", "escena"))
@@ -351,14 +362,23 @@ def _comercial_projects(ws: Workspace, project, calidad: str, cine=None) -> list
         raise ServiceError("invalid", f"calidad: usa {', '.join(allowed)}")
     acc = project.data["motor"]["account_id"]
     names = cfg.variant_names(project.data) or [None]
+    from . import looks
+
     brief = project.data.get("brief")
+    look = project.data.get("look")
+    try:                                            # las calidades realista* pegan tu foto real: solo con estilo realista
+        looks.check_tier(project.settings, look or looks.DEFAULT, calidad)
+    except ValueError as exc:
+        raise ServiceError("invalid", str(exc)) from exc
     out = [ws.load(acc, project.dir.name, calidad, v) for v in names]
     chosen = cine.model_dump() if cine is not None else {}
     if any(chosen.values()) and not out[0].model.get("controls"):
         raise ServiceError("invalid", "Los controles de cine (cámara, lente, luz…) son solo para la calidad cine")
-    for p in out:                                   # the job's brief (if any) reaches every variant
+    for p in out:                                   # the job's brief and style reach every variant (all the same)
         if brief:
             p.data["brief"] = brief
+        if look:
+            p.data["look"] = look
         try:                                        # camera, lens, light… chosen by the business (Cinema Studio)
             controls = prompts.cine_controls(p.model, chosen)
         except cfg.ConfigError as exc:

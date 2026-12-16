@@ -946,6 +946,120 @@ anti_ai_look: >-
   No plastic or waxy surfaces, no over-smoothed or airbrushed textures, no oversaturated HDR glow, no
   impossible or mismatched reflections, no floating objects, no warped background lines, props at true scale.
 
+# Estilo visual de cada pieza (vidios/looks.py). El negocio lo elige con `estilo_visual` en el pedido o lo dice en el
+# brief («video animado», «tipo caricatura», «que no sea realista»); sin nada, realista. El mismo estilo manda en todas
+# las tomas, primeros cuadros, escenas, fotos, dirección de arte y revisión de una corrida (nada de mezclar).
+# realista usa los textos de arriba (realism, realism_photo, realism_scene, anti_ai_look); los demás los reemplazan:
+#   adjective: abre los prompts cortos · video / photo / scene: el bloque de estilo · avoid: lo que delata un mal render
+#   constraints: cómo se respeta el producto dibujado · qc_video / qc_image: qué califica la revisión en vez de realismo
+# real: false = no se pega la foto real del producto (las calidades realista* no aplican; el primer cuadro lo dibuja la IA).
+looks:
+  realista:
+    nombre: "Realista (como filmado)"
+    real: true
+  animacion_3d:
+    nombre: "Animación 3D"
+    real: false
+    adjective: "Stylized 3D animated"
+    video: >-
+      High-end stylized 3D animated commercial, feature-film animation quality: clean stylized shapes, soft global
+      illumination, subsurface scattering, gentle rim light, smooth expressive animation with squash-and-stretch
+      only on people and props, cinematic virtual camera. Every shot in the same 3D animated style.
+    photo: >-
+      High-end stylized 3D render in the style of a modern animated feature film: clean stylized shapes, soft global
+      illumination, gentle rim light, rich but harmonious colors.
+    scene: >-
+      Stylized 3D animated set in the style of a modern animated feature film, soft global illumination, clean
+      shapes and believable perspective.
+    avoid: >-
+      Never mix live-action footage or real photographs with the animation; no uncanny realistic human skin, no
+      cheap low-poly look, no flickering textures, no warped geometry.
+    constraints: >-
+      The {noun} is drawn in the same 3D animated style but stays clearly recognizable as the reference product:
+      same silhouette, proportions, colors, label layout and logo position in every frame. No duplicated objects,
+      no added logos, no new text, no watermarks, no people unless described.
+    qc_video: "consistent stylized 3D animation in every frame (no live-action or photo elements mixed in), smooth motion, clean render"
+    qc_image: "a clean stylized 3D render in one consistent animated style, no photo elements pasted in"
+  caricatura:
+    nombre: "Caricatura 2D"
+    real: false
+    adjective: "Hand-drawn 2D cartoon"
+    video: >-
+      2D cartoon animation: bold clean outlines, flat cel shading with simple shadows, bright friendly colors,
+      expressive cartoon motion with smooth in-betweens, painted backgrounds. Every shot in the same 2D cartoon style.
+    photo: >-
+      2D cartoon illustration: bold clean outlines, flat cel shading, bright friendly colors, simple painted background.
+    scene: >-
+      2D cartoon background painting with clean outlines, flat colors and simple, readable perspective.
+    avoid: >-
+      Never mix photographs or 3D renders with the cartoon; no messy sketch lines, no off-model drawings between
+      frames, no flickering outlines.
+    constraints: >-
+      The {noun} is drawn as a 2D cartoon but stays clearly recognizable as the reference product: same silhouette,
+      proportions, colors, label layout and logo position in every frame. No duplicated objects, no added logos, no new
+      text, no watermarks, no people unless described.
+    qc_video: "one consistent 2D cartoon style in every frame (clean outlines, flat colors, no photo or 3D elements), smooth animation"
+    qc_image: "one consistent 2D cartoon style (clean outlines, flat colors), no photo elements pasted in"
+  ilustracion:
+    nombre: "Ilustración"
+    real: false
+    adjective: "Illustrated"
+    video: >-
+      Animated illustration: painterly editorial illustration style with visible brush and paper texture, limited
+      harmonious palette, gentle parallax camera moves and subtle animated details. Every shot in the same illustrated style.
+    photo: >-
+      Editorial illustration with visible brush and paper texture, limited harmonious palette and elegant composition.
+    scene: >-
+      Painterly illustrated background with brush and paper texture, limited palette and clear perspective.
+    avoid: >-
+      Never mix photographs or 3D renders with the illustration; no muddy colors, no style changes between frames.
+    constraints: >-
+      The {noun} is illustrated in the same style but stays clearly recognizable as the reference product: same
+      silhouette, proportions, colors, label layout and logo position. No duplicated objects, no added logos, no new
+      text, no watermarks, no people unless described.
+    qc_video: "one consistent illustrated style in every frame (same brushwork and palette), no photo elements mixed in"
+    qc_image: "one consistent illustrated style (brushwork, palette), no photo elements pasted in"
+  plastilina:
+    nombre: "Plastilina (stop motion)"
+    real: false
+    adjective: "Claymation stop-motion"
+    video: >-
+      Claymation stop-motion animation: handmade plasticine characters and sets with visible fingerprints and soft
+      clay texture, miniature practical lighting, slightly stepped stop-motion movement at 12 frames per second.
+      Every shot in the same clay stop-motion style.
+    photo: >-
+      Claymation still: handmade plasticine miniature set with visible clay texture and fingerprints, soft miniature
+      practical lighting, shallow depth of field like a tabletop photo.
+    scene: >-
+      Handmade plasticine miniature set with clay texture, soft practical lighting and tabletop scale.
+    avoid: >-
+      Never mix live-action people or photographs with the clay; no glossy CGI plastic, no smooth computer motion.
+    constraints: >-
+      The {noun} is modeled in clay but stays clearly recognizable as the reference product: same silhouette,
+      proportions, colors, label layout and logo position. No duplicated objects, no added logos, no new text, no
+      watermarks, no people unless described.
+    qc_video: "one consistent clay stop-motion look in every frame (handmade texture, miniature light), no live-action mixed in"
+    qc_image: "one consistent claymation look (handmade texture, miniature set), no photo elements pasted in"
+  anime:
+    nombre: "Anime"
+    real: false
+    adjective: "Anime-style"
+    video: >-
+      Japanese anime-style animation: clean line art, cel shading with crisp shadows, luminous painted skies and
+      backgrounds, dynamic but readable camera moves. Every shot in the same anime style.
+    photo: >-
+      Anime-style illustration: clean line art, cel shading, luminous painted background.
+    scene: >-
+      Anime-style painted background with luminous light, clean perspective and rich detail.
+    avoid: >-
+      Never mix photographs or 3D renders with the anime look; no off-model drawings between frames, no flicker.
+    constraints: >-
+      The {noun} is drawn in anime style but stays clearly recognizable as the reference product: same silhouette,
+      proportions, colors, label layout and logo position. No duplicated objects, no added logos, no new text, no
+      watermarks, no people unless described.
+    qc_video: "one consistent anime style in every frame (line art, cel shading), no photo or 3D elements mixed in"
+    qc_image: "one consistent anime style (line art, cel shading), no photo elements pasted in"
+
 # Dirección creativa: lo que pide el cliente (brief, en sus palabras) se vuelve dirección de arte para todos los
 # prompts (lugar, luz, ambiente, utilería, paleta y qué evitar). Necesita ANTHROPIC_API_KEY; sin ella el pedido
 # llega a los prompts tal cual. Se guarda en output/direccion.json y cambiar el pedido rehace solo lo afectado.

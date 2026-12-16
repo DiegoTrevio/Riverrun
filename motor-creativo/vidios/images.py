@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import prompts
+from . import prompts, looks
 from .config import Project, load_named
 from .higgsfield import GenerationFailed, HiggsfieldClient, HiggsfieldError, extract_output_urls
 from .pipeline import (
@@ -197,7 +197,8 @@ def _review(project: Project, state: State, job: dict, n: int, description: str,
         result = review_take([project.dir / t["file"]], ref_paths, description, text,
                              qc.get("model", "claude-sonnet-5-5"), float(qc.get("min_score", 7)),
                              client=qc_client, noun=prompts.noun_of(project),
-                             media="composite" if composite else "image", floors=floors)
+                             media="composite" if composite else "image", floors=floors,
+                             style_rule=looks.qc_rule(project, "image"))
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {job['id']} take {n}: {exc}")
         return None
@@ -580,7 +581,8 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
         noun = prompts.noun_of(project)
         prompt = (f"Edit the FIRST image: {instruction}. Keep everything else in the first image unchanged. The {noun} "
                   f"must stay exactly identical to the reference photos (the other images): same shape, proportions, "
-                  "colors, materials, labels, logos and printed text. Photorealistic, no added text or watermarks.")
+                  f"colors, materials, labels, logos and printed text. {looks.adjective(project)}, in the same visual style "
+                  "as the first image, no added text or watermarks.")
         payload = prompts.build_image_payload(project, model_cfg, prompt, [cur_url, *ref_urls], aspect)
         edits = [*((current or {}).get("edits") or []), instruction]
 

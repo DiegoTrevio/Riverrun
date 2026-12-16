@@ -34,16 +34,20 @@ CACHE_FILE = "direccion.json"
 
 SYSTEM = (
     "You are the art director of a commercial photo and video studio. You turn a client's brief, written in Spanish "
-    "by a small business, into precise English art direction for photorealistic AI image and video models. You "
-    "describe real, photographable places, light and props, in concrete physical terms (materials, time of day, "
-    "light source and direction, color temperature), never vague adjectives like 'stunning' or '8k'."
+    "by a small business, into precise English art direction for AI image and video models. You describe places, "
+    "light and props in concrete terms (materials, time of day, light source and direction, color temperature), "
+    "never vague adjectives like 'stunning' or '8k'."
 )
+REAL_RULE = "- Real-world, photographable and coherent with the product type; nothing fantastical unless the brief asks for it."
+DRAWN_RULE = ("- Everything is drawn in that visual style ({style}): places, light and props that fit the style and the "
+              "product type; never describe live-action footage or real photographs.")
 
 INSTRUCTION = """Product: {noun} — {description}
 Product type: {subject_type}
 Brand: {brand}
 Audience: {audience}
 Brand colors: {colors}
+Visual style of every photo and video: {style}
 
 Client brief (Spanish, written by the business):
 <<<
@@ -55,7 +59,7 @@ Write art direction that makes every photo and video of this product match the b
 - The product itself is fixed: never describe changes to its shape, color, label or packaging.
 - No text, letters, prices, discounts, logos or signs in the scene (text is added later by a designer).
 - People: only if the brief asks for them; describe them without faces in close-up (hands, silhouettes, back view).
-- Real-world, photographable and coherent with the product type; nothing fantastical unless the brief asks for it.
+{world_rule}
 - Use the brand colors only as subtle accents (props, fabrics, light gels) when they fit the brief.
 - Each field: one or two short English sentences, at most 50 words.
 
@@ -79,12 +83,22 @@ def brief_of(project: Project) -> str:
     return _clean(project.data.get("brief"))[:MAX_BRIEF_CHARS]
 
 
+def _look_key(project: Project) -> str:
+    """'' con el estilo realista (así no cambian los hashes de lo que ya se hizo); si no, la clave del estilo."""
+    from . import looks
+
+    return "" if looks.is_real(project) else looks.key_of(project)
+
+
 def brief_hash(project: Project) -> str:
-    """Hash of the brief in effect ('' = no brief). Only the brief matters: the direction is derived from it."""
+    """Hash of the brief and the visual style in effect ('' = no brief, realistic style). A piece made with another
+    brief or another style counts as pending again (an animated video never reuses a realistic take)."""
     brief = brief_of(project)
-    if not brief:
+    look = _look_key(project)
+    if not brief and not look:
         return ""
-    return hashlib.sha256(f"{DIRECTION_VERSION}|{brief}".encode()).hexdigest()[:12]
+    key = f"{DIRECTION_VERSION}|{brief}" + (f"|look:{look}" if look else "")
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
 def _cache_path(project: Project) -> Path:
@@ -151,7 +165,11 @@ def ask_claude(project: Project, model: str, client: Any = None) -> dict:
         client = anthropic.Anthropic()
     from .prompts import noun_of
 
+    from . import looks
+
     name, audience, colors = _brand_bits(project)
+    real = looks.is_real(project)
+    style = "photorealistic (real footage and real photographs)" if real else f"{looks.label(project)} — {looks.text(project, 'photo')}"
     product = project.data.get("product") or {}
     description = _clean(product.get("description") or project.vehicle.get("description") or product.get("title"))
     msg = client.messages.create(
@@ -160,7 +178,8 @@ def ask_claude(project: Project, model: str, client: Any = None) -> dict:
         system=SYSTEM,
         messages=[{"role": "user", "content": INSTRUCTION.format(
             noun=noun_of(project), description=description[:600] or "—", subject_type=project.subject_type or "—",
-            brand=name, audience=audience[:400], colors=colors, brief=brief_of(project))}],
+            brand=name, audience=audience[:400], colors=colors, brief=brief_of(project), style=style,
+            world_rule=REAL_RULE if real else DRAWN_RULE.format(style=looks.label(project)))}],
     )
     text = "".join(getattr(b, "text", "") for b in msg.content)
     match = re.search(r"\{.*\}", text, re.S)
@@ -172,7 +191,7 @@ def ask_claude(project: Project, model: str, client: Any = None) -> dict:
 def ensure_direction(project: Project, log: Log = print, client: Any = None) -> dict:
     """Compute (once per brief) and cache the direction; returns it ({} without a brief). Never stops a run."""
     h = brief_hash(project)
-    if not h:
+    if not h or not brief_of(project):                    # solo un estilo, sin pedido: no hay dirección que preparar
         return {}
     cfg = project.settings.get("direction") or {}
     can_ask = bool(cfg.get("enabled", True) and (client is not None or os.getenv("ANTHROPIC_API_KEY")))
@@ -223,7 +242,7 @@ def direction_of(project: Project, job: dict | None = None) -> dict:
     if (job or {}).get("style_override") or project.data.get("_no_direction"):
         return {}
     h = brief_hash(project)
-    if not h:
+    if not h or not brief_of(project):
         return {}
     cached = _read_cache(project)
     if cached.get("hash") == h and isinstance(cached.get("direction"), dict):

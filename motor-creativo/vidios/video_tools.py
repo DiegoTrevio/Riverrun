@@ -37,7 +37,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from . import prompts
+from . import prompts, looks
 from .service_work import ServiceError, describe_file
 
 TOOL_OF = {"video_corregir": "corregir", "video_alargar": "alargar", "video_cambiar_producto": "cambiar_producto",
@@ -459,7 +459,8 @@ def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tup
         qc_cfg = project.settings.get("qc") or {}
         review = review_take(frames, list(project.references), vs.product_facts(project)["description"],
                              visuals or "product video ad", director_model(project),
-                             min_score=float(qc_cfg.get("min_score", 7)), noun=prompts.noun_of(project))
+                             min_score=float(qc_cfg.get("min_score", 7)), noun=prompts.noun_of(project),
+                             style_rule=looks.qc_rule(project))
     except Exception as exc:  # noqa: BLE001 - the review never stops a delivery
         log(f"  ⚠ no se pudo revisar con IA ({type(exc).__name__}); se entrega sin esa revisión")
         return [], ""

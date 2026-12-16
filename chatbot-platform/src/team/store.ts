@@ -272,6 +272,26 @@ function ownerBody(kind: TaskKind, p: Record<string, unknown>): string {
   return lines.join('\n\n').slice(0, 2000) || 'Revisa el equipo en el panel.';
 }
 
+/**
+ * Tarea que crea el sistema (no un agente): avisos y piezas terminadas. Se salta los permisos de quién manda qué, pero
+ * revisa su contrato igual que las demás y despierta al agente que la recibe.
+ */
+export async function sendSystemTask(accountId: string, to: Role, kind: TaskKind, title: string, payload: unknown): Promise<TaskRow | null> {
+  const contract = CONTRACTS[kind];
+  if (!contract.systemOnly) throw new TaskError('sin_permiso', `Las tareas de tipo «${kind}» las manda un agente.`);
+  const parsed = contract.payload.safeParse(payload ?? {});
+  if (!parsed.success) throw new TaskError('datos_invalidos', `Los datos no cumplen el contrato de «${kind}»: ${issues(parsed.error)}`);
+  const row = await queryOne<TaskRow>(
+    `INSERT INTO team_tasks (account_id, kind, from_agent, to_agent, title, payload, expires_at)
+     VALUES ($1, $2, 'sistema', $3, $4, $5, now() + make_interval(days => $6)) RETURNING *`,
+    [accountId, kind, to, title.trim().slice(0, 200) || kind, JSON.stringify(parsed.data), TASK_TTL_DAYS],
+  );
+  if (row && taskSentListener) {
+    try { taskSentListener(accountId, to); } catch { /* nunca tumba el envío */ }
+  }
+  return row;
+}
+
 /** Persona a la que se avisa: el dueño de la cuenta (la regla única de src/identity/ownership.ts). */
 export async function ownerIds(accountId: string): Promise<string[]> {
   const owner = await accountOwner(accountId);

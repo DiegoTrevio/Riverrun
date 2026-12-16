@@ -15,6 +15,8 @@
  */
 import { createHash } from 'node:crypto';
 import { zernioEnabled } from '../../channels/zernio.js';
+import { config } from '../../config.js';
+import { CREATIVE_KINDS } from '../../creative/motor-client.js';
 import { z } from 'zod';
 import { path, ToolError } from '../executor.js';
 import { defineTool, type Ctx, type ToolDef } from '../registry.js';
@@ -180,11 +182,25 @@ export const verContenido = defineTool({
   },
 });
 
+/** Tipos que se piden de un producto (la marca y el recorte se hacen desde el panel). */
+const CONTENT_KINDS = CREATIVE_KINDS.filter((k) => k !== 'marca' && k !== 'recorte') as unknown as [string, ...string[]];
+/**
+ * Guía corta de opciones para quien pide (Copiloto, agentes del Equipo y Grok Bot): lo que más cambia el resultado.
+ * Las opciones completas por tipo están en src/creative/jobs.ts (`JobInput`); el servidor revisa todo antes de cobrar.
+ */
+export const CONTENT_OPTIONS_GUIDE = [
+  'brief: lo que pidió el cliente o el dueño, en sus palabras (lugar, ambiente, temporada, público); nunca precios.',
+  'estilo_visual: realista | animacion_3d | caricatura | ilustracion | plastilina | anime. Uno para todo el trabajo; si el pedido dice «animado», «caricatura» o «que no sea realista», pásalo así. Sin él: lo que diga el brief, o realista.',
+  'comercial → calidad: borrador (probar, barato) | economico | final (redes) | realista | realista_hd | realista_kling (tu producto real en cada toma; solo con estilo realista) | cine. Para probar una idea, borrador; para entregar, final o realista.',
+  'video_guion / video_presentador → guion {titulo, escenas: [{visual, voz}] (máx. 6), cierre}, formato vertical|cuadrado|retrato|horizontal, duracion 4-30 s, idioma es|en|pt|fr; video_presentador además presentador (sofia, mateo, valeria o un personaje).',
+  'imagenes, variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio), conceptos (cantidad 1-8), video_anuncio (objetivo, duracion 6-60).',
+].join(' ');
+
 const ContentRequest = z.object({
   apartado: Section,
-  tipo: z.string().trim().min(2).max(40).describe('Tipo de trabajo, p. ej. imagenes, disenos, fotos_estudio, marketplace, variaciones, comercial, video_guion (Contenido) o anuncios, anuncios_graficos, conceptos, video_anuncio (Publicidad)'),
+  tipo: z.enum(CONTENT_KINDS).describe('Tipo de trabajo: imagenes, disenos, fotos_estudio, marketplace, variaciones, comercial, video_guion, video_presentador (Contenido) o anuncios, anuncios_graficos, conceptos, video_anuncio (Publicidad)'),
   producto_id: Id.optional(),
-  opciones: z.record(z.string(), z.unknown()).default({}).describe('Opciones del tipo de trabajo, como en el panel (p. ej. {"cantidad": 2, "formato": "4:5", "brief": "…"})'),
+  opciones: z.record(z.string(), z.unknown()).default({}).describe(`Opciones del tipo de trabajo. ${CONTENT_OPTIONS_GUIDE}`),
 });
 type ContentRequestT = z.infer<typeof ContentRequest>;
 const jobBody = (a: ContentRequestT) => ({ kind: a.tipo, ...(a.producto_id ? { product_id: a.producto_id } : {}), options: a.opciones });
@@ -193,10 +209,15 @@ export const pedirContenido = defineTool({
   name: 'pedir_contenido',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Pide al motor creativo imágenes, diseños, videos o anuncios de un producto. Gasta dinero del complemento de contenido: se calcula el costo antes y la persona lo confirma con su código de verificación.',
+  description: 'Pide al motor creativo imágenes, diseños, videos o anuncios de un producto, en el estilo visual que se pida (realista, animación 3D, caricatura…). Gasta dinero del complemento de contenido: se calcula el costo antes y una persona lo confirma en la tarjeta (con su código si la cuenta usa verificación en dos pasos).',
   schema: ContentRequest,
   label: (a) => `Preparando el pedido de ${a.tipo}…`,
-  risk: () => ({ level: 'code', reasons: ['Gasta dinero del complemento de contenido.'] }),
+  // Con verificación en dos pasos se confirma con el código. Sin ella, la persona lo aprueba en la tarjeta viendo el costo,
+  // igual que al pedirlo desde Contenido en el panel (que no pide código): si no, ni el Copiloto ni el Equipo podrían
+  // pedir contenido nunca en una cuenta sin verificación en dos pasos.
+  risk: () => (config.copilot.codeActions
+    ? { level: 'code', reasons: ['Gasta dinero del complemento de contenido.'] }
+    : { level: 'confirm', reasons: ['Gasta dinero del complemento de contenido: revisa el costo antes de aprobar.'] }),
   grants: ['POST /api/creative/jobs', 'POST /api/advertising/jobs'],
   async preview(a, ctx) {
     const est = await ctx.call.send<any>('POST', `${BASE[a.apartado]}/estimate`, jobBody(a));
