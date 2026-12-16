@@ -1,6 +1,7 @@
 import { api, dialog, field, fmtDate, h, run, text, toast, confirmAction, ask } from './core.js';
 import { render } from './main.js';
 import { withAcct } from './session.js';
+import { aiConnectionsSection } from './ai-connections.js';
 
 /* ------------------------------ Integraciones ------------------------------ */
 
@@ -217,4 +218,5 @@ export async function viewIntegrations(root, params) {
         const r = await run(() => api('POST', '/api/api-keys', acctBody({ name: kd.name, scope: kd.scope })));
         if (r) { await ask('Copia tu llave ahora. Por seguridad no se vuelve a mostrar:', r.key, { title: 'Tu llave nueva', accept: 'Ya la copié' }); render(); }
       } }, 'Crear llave')));
+  root.append(await aiConnectionsSection());
 }

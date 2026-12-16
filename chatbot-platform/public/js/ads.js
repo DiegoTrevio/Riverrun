@@ -1,0 +1,305 @@
+import { ago, api, area, ask, confirmAction, field, fill, h, LOCALE, num, poll, run, state, text } from './core.js';
+import { icon, networkIcon } from './icons.js';
+import { render } from './main.js';
+import { withAcct } from './session.js';
+
+/**
+ * Anuncios: las campañas de todas las redes en un solo lugar (Meta, Google, TikTok, LinkedIn…), por Zernio Ads. El
+ * negocio conecta el administrador de anuncios de cada red y ve gasto, resultados y problemas. Cada red tiene su moneda:
+ * los totales se muestran por moneda, nunca convertidos.
+ */
+
+const RETURN = {
+  ok: 'Listo: los anuncios de esa red quedaron conectados. Las primeras cifras llegan en unos minutos.',
+  not_yours: 'Esa cuenta de anuncios no pertenece a este negocio. Vuelve a pulsar «Conectar» e inicia sesión con la cuenta correcta.',
+  in_use: 'Esa cuenta de anuncios ya está conectada en otro negocio.',
+  cancelled: 'No se terminó la autorización. Puedes intentarlo de nuevo cuando quieras.',
+  expired: 'La conexión tardó demasiado. Vuelve a pulsar «Conectar».',
+  error: 'No se pudo completar la conexión. Inténtalo de nuevo; si sigue fallando, avísanos.',
+};
+const STATUS = {
+  active: ['green', 'Activa'], paused: ['', 'Pausada'], pending_review: ['orange', 'En revisión'], rejected: ['red', 'Rechazada'],
+  completed: ['', 'Terminada'], cancelled: ['', 'Cancelada'], error: ['red', 'Con error'],
+};
+const CONNECTION = { active: ['green', 'Conectada'], needs_reconnect: ['red', 'Hay que reconectarla'], error: ['orange', 'Con problemas'] };
+/** Ícono de la red social que corresponde a cada red de anuncios. */
+const ICON_OF = { meta: 'facebook', tiktok: 'tiktok', linkedin: 'linkedin', pinterest: 'pinterest', x: 'twitter', reddit: 'reddit' };
+
+const nf = new Intl.NumberFormat(LOCALE);
+const count = (n) => (n === null || n === undefined ? '—' : nf.format(Math.round(Number(n))));
+const money = (amount, currency) => {
+  if (amount === null || amount === undefined) return '—';
+  try {
+    return new Intl.NumberFormat(LOCALE, { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount);
+  } catch {
+    return `${nf.format(amount)} ${currency || ''}`.trim();
+  }
+};
+/** Gasto por moneda en una línea («$1,200.50 · US$40.00»): cada moneda por separado, nunca convertida. */
+const moneyByCurrency = (m) => {
+  const entries = Object.entries(m || {});
+  return entries.length ? entries.map(([c, v]) => money(v, c)).join(' · ') : '—';
+};
+
+export async function viewAds(root, params = new URLSearchParams()) {
+  root.append(h('h1', {}, 'Anuncios'));
+  if (!state.meta.zernio_enabled) {
+    root.append(h('p', { class: 'banner warn' }, 'Los anuncios no están activados en esta instalación. Pide al administrador que configure Zernio.'));
+    return;
+  }
+  const d = await api('GET', withAcct('/api/ads'));
+  if (!root.isConnected) return;
+  const code = params.get('anuncios');
+  root.append(
+    h('p', { class: 'muted' }, `Las campañas de todas tus redes en un solo lugar. Las cifras son de los últimos ${d.window_days} días y se actualizan cada hora.`),
+    RETURN[code] ? h('p', { class: `banner ${code === 'ok' ? '' : 'warn'}`, role: code === 'ok' ? 'status' : 'alert' }, RETURN[code]) : null);
+
+  // Mientras alguna red trae sus cifras, la página se vuelve a pedir sola.
+  if (d.connections.some((c) => c.syncing)) poll(async () => { const n = await api('GET', withAcct('/api/ads')); if (!n.connections.some((c) => c.syncing)) render(); }, 5000, root);
+
+  root.append(connectBox(d));
+  if (!d.connections.length) {
+    root.append(h('div', { class: 'card empty' },
+      h('p', {}, 'Todavía no conectas tus anuncios. Elige una red arriba y autoriza con la cuenta con la que pagas tus anuncios.'),
+      h('p', { class: 'small muted' }, 'Meta, LinkedIn y Pinterest usan la autorización de la red que ya conectaste en Redes sociales; si falta algún permiso, te lo pedirá.')));
+    return;
+  }
+  const active = d.campaigns.filter((c) => c.status === 'active').length;
+  root.append(
+    h('div', { class: 'stats-kpis' },
+      tile('Gasto de hoy', spendLines(d.spend.today), 'día en horario UTC'),
+      tile('Últimos 7 días', spendLines(d.spend.week)),
+      tile(`Últimos ${d.window_days} días`, spendLines(d.spend.month)),
+      tile('Campañas activas', count(active), `de ${count(d.campaigns_total)} en total`),
+      tile('Por revisar', count(d.alerts.length), d.alerts.length ? 'mira la lista de abajo' : 'todo en orden')),
+    alertsBox(d.alerts),
+    connectionsBox(d.connections),
+    campaignsBox(d.campaigns, d.campaigns_total));
+  const wa = await api('GET', withAcct('/api/ads/whatsapp'));
+  if (root.isConnected) root.append(whatsappBox(wa));
+}
+
+/** Una cifra; el gasto en varias monedas va una moneda por renglón. */
+function tile(label, value, sub) {
+  const lines = Array.isArray(value) ? value : [value];
+  return h('div', { class: 'card stats-tile' }, h('div', { class: 'small muted' }, label),
+    lines.map((v) => h('div', { class: 'stats-value', style: lines.length > 1 ? 'font-size:1.35em' : null }, v)),
+    sub ? h('div', { class: 'small muted' }, sub) : null);
+}
+/** Gasto por moneda, un renglón por moneda (para las cifras de arriba). */
+const spendLines = (m) => {
+  const entries = Object.entries(m || {});
+  return entries.length ? entries.map(([c, v]) => money(v, c)) : ['—'];
+};
+
+/** Elegir una red y conectar su administrador de anuncios. */
+function connectBox(d) {
+  const connected = new Set(d.connections.map((c) => c.network));
+  const pick = h('select', { 'aria-label': 'Red de anuncios para conectar' },
+    d.networks.map((n) => h('option', { value: n.id }, `${n.label}${connected.has(n.id) ? ' (ya conectada: agregar otra cuenta)' : ''}`)));
+  const go = async () => {
+    const r = await run(() => api('POST', withAcct('/api/ads/connect'), { network: pick.value }));
+    if (!r) return;
+    if (r.kind === 'connected') { location.hash = '#/anuncios?anuncios=ok'; render(); return; }
+    if (r.authUrl) location.href = r.authUrl;
+  };
+  return h('section', { class: 'card', 'aria-labelledby': 'ads-connect-title' },
+    h('h2', { id: 'ads-connect-title' }, 'Conectar anuncios'),
+    h('p', { class: 'small muted' }, 'Inicia sesión en la red con la cuenta que administra tus anuncios. Por ahora solo leemos tus campañas y cifras: nada cambia en tus anuncios.'),
+    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, pick, h('button', { class: 'primary', onclick: go }, 'Conectar')),
+    d.networks.some((n) => n.needs_social) ? h('p', { class: 'small muted' }, 'Para X primero conecta tu cuenta de X en ', h('a', { href: '#/redes' }, 'Redes sociales'), '.') : null);
+}
+
+function alertsBox(alerts) {
+  if (!alerts.length) return null;
+  return h('section', { class: 'card', 'aria-labelledby': 'ads-alerts-title' },
+    h('h2', { id: 'ads-alerts-title' }, 'Por revisar'),
+    h('ul', { style: 'list-style:none;padding:0;margin:0' }, alerts.map((a) => h('li', { style: 'margin:8px 0' },
+      h('span', { class: a.severity === 'error' ? 'stats-warn' : 'muted' }, icon('alert', 14)), ' ',
+      h('strong', {}, a.title), a.name ? ` · ${a.name}` : '', h('span', { class: 'small muted' }, ` · ${a.network_label}`),
+      a.fix_url ? [' · ', h('a', { href: a.fix_url, target: '_blank', rel: 'noopener noreferrer' }, 'Resolverlo en la red')] : null))));
+}
+
+function connectionsBox(connections) {
+  const row = (c) => {
+    const [color, label] = CONNECTION[c.status] || ['', c.status];
+    const sync = async () => { if (await run(() => api('POST', withAcct(`/api/ads/connections/${c.id}/sync`)), 'Actualizando: las cifras llegan en unos segundos')) render(); };
+    const off = async () => {
+      if (!(await confirmAction(`¿Desconectar los anuncios de ${c.label}? Tus campañas siguen funcionando en la red; aquí dejarás de verlas.`, 'Desconectar'))) return;
+      if (await run(() => api('POST', withAcct(`/api/ads/connections/${c.id}/disconnect`)), 'Desconectado')) render();
+    };
+    return h('li', { class: 'social-account' },
+      h('div', { class: 'social-account-head' },
+        h('span', { class: 'net-icon' }, ICON_OF[c.network] ? networkIcon(ICON_OF[c.network], 26) : icon('megaphone', 26)),
+        h('div', { class: 'social-account-name' },
+          h('div', { class: 'social-account-title' }, h('strong', {}, c.name), h('span', { class: `badge ${color}` }, label)),
+          h('div', { class: 'small muted' }, c.label, ' · ', moneyByCurrency(c.totals.spend), ` · ${count(c.totals.clicks)} clics · ${count(c.totals.conversions)} resultados`),
+          h('div', { class: 'small muted' }, c.syncing ? 'Actualizando…' : c.synced_at ? `Actualizado ${ago(c.synced_at)}` : 'Esperando las primeras cifras'),
+          c.error ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', c.error) : null),
+        h('div', { class: 'social-account-actions' },
+          h('button', { class: 'small', onclick: sync, disabled: c.syncing }, 'Actualizar'),
+          h('button', { class: 'small', onclick: off }, 'Desconectar'))));
+  };
+  return h('section', { 'aria-labelledby': 'ads-conn-title' },
+    h('h2', { id: 'ads-conn-title' }, 'Redes conectadas'),
+    h('ul', { class: 'social-accounts' }, connections.map(row)));
+}
+
+/** Campañas de todas las redes, de mayor a menor gasto; se filtran por red y por estado. */
+function campaignsBox(campaigns, total) {
+  const filter = { network: '', status: 'active' };
+  const body = h('div', {});
+  const networks = [...new Map(campaigns.map((c) => [c.network, c.network_label])).entries()];
+  const draw = () => {
+    const list = campaigns.filter((c) => (!filter.network || c.network === filter.network) && (!filter.status || c.status === filter.status));
+    if (!list.length) { fill(body, h('p', { class: 'muted' }, 'No hay campañas con ese filtro.')); return; }
+    const budget = (c) => (c.budget ? `${money(c.budget.amount, c.currency)} ${c.budget.type === 'daily' ? 'al día' : 'en total'}` : '—');
+    fill(body, h('div', { class: 'table-scroll' }, h('table', {},
+      h('caption', { class: 'sr-only' }, 'Campañas de todas tus redes'),
+      h('thead', {}, h('tr', {}, ['Campaña', 'Red', 'Estado', 'Presupuesto', 'Gasto', 'Impresiones', 'Clics', 'Resultados', 'Costo por resultado']
+        .map((t, i) => h('th', { scope: 'col', class: i > 3 ? 'num' : '' }, t)))),
+      h('tbody', {}, list.map((c) => {
+        const [color, label] = STATUS[c.status] || ['', c.status || '—'];
+        const m = c.metrics || {};
+        return h('tr', {},
+          h('td', {}, h('strong', {}, c.name || 'Sin nombre'), c.ad_account ? h('div', { class: 'small muted' }, c.ad_account) : null),
+          h('td', {}, c.network_label),
+          h('td', {}, h('span', { class: `badge ${color}` }, label), c.review_status === 'rejected' && c.status !== 'rejected' ? h('div', { class: 'small stats-warn' }, 'Tiene anuncios rechazados') : null),
+          h('td', {}, budget(c)),
+          h('td', { class: 'num' }, money(m.spend ?? null, c.currency)),
+          h('td', { class: 'num' }, count(m.impressions)),
+          h('td', { class: 'num' }, count(m.clicks)),
+          h('td', { class: 'num' }, m.conversions === undefined ? '—' : nf.format(m.conversions)),
+          h('td', { class: 'num' }, money(m.costPerConversion ?? null, c.currency)));
+      })))));
+  };
+  const select = (key, label, options) => h('select', { 'aria-label': label, onchange: (e) => { filter[key] = e.target.value; draw(); } },
+    options.map(([v, t]) => h('option', { value: v, selected: filter[key] === v }, t)));
+  draw();
+  return h('section', { 'aria-labelledby': 'ads-camp-title' },
+    h('h2', { id: 'ads-camp-title' }, 'Campañas'),
+    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px' },
+      select('network', 'Red', [['', 'Todas las redes'], ...networks]),
+      select('status', 'Estado', [['active', 'Activas'], ['paused', 'Pausadas'], ['', 'Todas']])),
+    body,
+    total > campaigns.length ? h('p', { class: 'small muted' }, `Se muestran las ${count(campaigns.length)} campañas con más gasto de ${count(total)}.`) : null,
+    h('p', { class: 'small muted' }, 'Cifras de cada red tal como las reporta. Cada red mide los resultados a su manera: compárala consigo misma.'));
+}
+
+/* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
+
+const DRAFT = {
+  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], launched: ['green', 'Publicado'],
+  paused: ['', 'Pausado'], failed: ['red', 'No se publicó'],
+};
+const EDITABLE = new Set(['draft', 'checked', 'failed']);
+
+/**
+ * Anuncio en Facebook e Instagram que abre WhatsApp con el negocio. Se arma aquí, Meta lo revisa sin publicarlo
+ * («Revisar») y solo se publica con «Publicar», escribiendo el presupuesto diario. Publicar está apagado hasta que el
+ * administrador de la instalación lo encienda (ADS_LAUNCH_ENABLED).
+ */
+function whatsappBox(w) {
+  const section = h('section', { class: 'card', 'aria-labelledby': 'ads-wa-title' });
+  const list = h('div', {});
+  const formBox = h('div', {});
+  const reload = async () => {
+    const n = await api('GET', withAcct('/api/ads/whatsapp'));
+    w = n; drawList(); fill(formBox);
+  };
+  const drawList = () => fill(list, w.drafts.length
+    ? h('ul', { class: 'social-accounts' }, w.drafts.map((d) => draftRow(d, w, reload, (draft) => fill(formBox, draftForm(w, draft, reload)))))
+    : h('p', { class: 'muted' }, 'Todavía no armas anuncios a WhatsApp.'));
+  drawList();
+  const canBuild = w.ad_accounts.length > 0;
+  section.append(
+    h('h2', { id: 'ads-wa-title' }, 'Anuncio a WhatsApp'),
+    h('p', { class: 'small muted' }, 'Un anuncio en Facebook e Instagram con el botón «Enviar mensaje»: quien lo toca te escribe por WhatsApp y tu bot le contesta. Primero «Revisar» le pregunta a Meta si lo aceptaría, sin publicar ni gastar nada.'),
+    w.launch_enabled
+      ? h('p', { class: 'small muted' }, `Al publicar, Meta cobra a la tarjeta de tu cuenta publicitaria. Tope por anuncio en esta instalación: ${count(w.max_daily_budget)} al día.`)
+      : h('p', { class: 'banner warn' }, 'Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende con ADS_LAUNCH_ENABLED.'),
+    canBuild
+      ? h('div', { class: 'row', style: 'gap:8px' }, h('button', { class: 'primary', onclick: () => fill(formBox, draftForm(w, null, reload)) }, 'Armar anuncio'))
+      : h('p', { class: 'small muted' }, 'Para armar uno, conecta arriba los anuncios de Meta con la cuenta que paga tus anuncios.'),
+    formBox,
+    list);
+  return section;
+}
+
+function draftRow(d, w, reload, edit) {
+  const [color, label] = DRAFT[d.status] || ['', d.status];
+  const act = async (path, msg, body) => { if (await run(() => api('POST', withAcct(`/api/ads/whatsapp/${d.id}/${path}`), body), msg)) await reload(); };
+  const publish = async () => {
+    const typed = await ask(`Para publicar «${d.name}», escribe el presupuesto diario (${money(d.daily_budget, d.currency)}). Meta lo cobra cada día a la tarjeta de tu cuenta publicitaria mientras el anuncio esté activo.`, '', { title: 'Publicar anuncio', accept: 'Publicar', type: 'number', required: true });
+    if (typed === null) return;
+    await act('launch', 'Publicado: Meta lo revisa y empieza a mostrarlo', { confirm_budget: Number(typed) });
+  };
+  const remove = async () => {
+    if (!(await confirmAction(`¿Borrar el borrador «${d.name}»?`, 'Borrar'))) return;
+    if (await run(() => api('DELETE', withAcct(`/api/ads/whatsapp/${d.id}`)), 'Borrado')) await reload();
+  };
+  const pause = async () => {
+    if (!(await confirmAction(`¿Pausar «${d.name}»? Deja de mostrarse y de gastar hasta que lo reanudes.`, 'Pausar'))) return;
+    await act('pause', 'Pausado');
+  };
+  const editable = EDITABLE.has(d.status);
+  const audience = `${(d.countries || []).join(', ')} · ${d.age_min}–${d.age_max} años`;
+  return h('li', { class: 'social-account' },
+    h('div', { class: 'social-account-head' },
+      h('span', { class: 'net-icon' }, networkIcon('whatsapp', 26)),
+      h('div', { class: 'social-account-name' },
+        h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${color}` }, label)),
+        h('div', { class: 'small muted' }, `${money(d.daily_budget, d.currency)} al día · ${audience}`),
+        h('div', { class: 'small muted' }, d.headline ? `${d.headline} · ` : '', d.body.length > 90 ? `${d.body.slice(0, 90)}…` : d.body),
+        (d.problems || []).map((p) => h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', p)),
+        (d.warnings || []).map((p) => h('div', { class: 'small muted' }, icon('alert', 14), ' ', p)),
+        d.error ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', d.error) : null,
+        d.launched_at ? h('div', { class: 'small muted' }, `Publicado ${ago(d.launched_at)}`) : null),
+      h('div', { class: 'social-account-actions' },
+        editable ? h('button', { class: 'small', onclick: () => act('check', 'Meta lo revisó') }, 'Revisar') : null,
+        d.ready_to_launch && w.launch_enabled ? h('button', { class: 'small primary', onclick: publish }, 'Publicar') : null,
+        d.status === 'launched' ? h('button', { class: 'small', onclick: pause }, 'Pausar') : null,
+        d.status === 'paused' && w.launch_enabled ? h('button', { class: 'small', onclick: () => act('resume', 'Reanudado') }, 'Reanudar') : null,
+        editable ? h('button', { class: 'small', onclick: () => edit(d) }, 'Editar') : null,
+        editable ? h('button', { class: 'small', onclick: remove }, 'Borrar') : null)));
+}
+
+function draftForm(w, draft, reload) {
+  const first = w.ad_accounts[0];
+  const d = draft ? { ...draft, countries: (draft.countries || []).join(', ') } : {
+    account: `${first.connection_id}|${first.platform_id}`, asset_id: w.assets[0]?.id || '', name: '', headline: '', body: '',
+    daily_budget: 100, countries: 'MX', age_min: 18, age_max: 65, welcome_text: '', prefill_text: '',
+  };
+  if (draft) d.account = `${draft.connection_id}|${draft.ad_account_id}`;
+  const accountPick = h('select', { onchange: (e) => (d.account = e.target.value) },
+    w.ad_accounts.map((a) => h('option', { value: `${a.connection_id}|${a.platform_id}`, selected: d.account === `${a.connection_id}|${a.platform_id}` },
+      `${a.name || a.platform_id} (${a.currency || '—'}) · ${a.display_name || a.username || 'Meta'}`)));
+  const assetPick = h('select', { onchange: (e) => (d.asset_id = e.target.value) },
+    h('option', { value: '' }, 'Sin foto'),
+    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, `Pieza ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`.trim())));
+  const save = async () => {
+    const [connection_id, ad_account_id] = d.account.split('|');
+    const body = {
+      connection_id, ad_account_id, asset_id: d.asset_id || null, name: d.name, headline: d.headline, body: d.body, daily_budget: d.daily_budget,
+      countries: String(d.countries || '').split(/[\s,]+/).filter(Boolean).map((c) => c.toUpperCase()),
+      age_min: d.age_min, age_max: d.age_max, welcome_text: d.welcome_text, prefill_text: d.prefill_text,
+    };
+    const r = await run(() => api(draft ? 'PUT' : 'POST', withAcct(draft ? `/api/ads/whatsapp/${draft.id}` : '/api/ads/whatsapp'), body), 'Guardado. Ahora pulsa «Revisar».');
+    if (r) await reload();
+  };
+  return h('div', { class: 'card', style: 'margin:12px 0' },
+    h('h3', {}, draft ? 'Editar anuncio' : 'Nuevo anuncio a WhatsApp'),
+    field('Cuenta publicitaria de Meta', accountPick),
+    field('Foto', assetPick, 'Las fotos salen de Publicidad. Por ahora el anuncio lleva una foto; los videos vienen después.'),
+    field('Nombre interno', text(d, 'name', { maxlength: 120 }), 'Solo lo ves tú.'),
+    field('Título', text(d, 'headline', { maxlength: 60 })),
+    field('Texto del anuncio', area(d, 'body', { maxlength: 1000 })),
+    field('Presupuesto diario', num(d, 'daily_budget', { min: 1, step: 1 }), `En la moneda de la cuenta publicitaria. Tope por anuncio: ${count(w.max_daily_budget)}.`),
+    field('Países', text(d, 'countries', { placeholder: 'MX, US' }), 'Código de dos letras, separados por coma.'),
+    field('Edades', h('div', { class: 'row', style: 'gap:8px' }, num(d, 'age_min', { min: 13, max: 65 }), num(d, 'age_max', { min: 13, max: 65 }))),
+    field('Mensaje de bienvenida (opcional)', area(d, 'welcome_text', { maxlength: 300 }), 'Lo que el cliente ve al abrir WhatsApp.'),
+    field('Texto que el cliente ya trae escrito', text(d, 'prefill_text', { maxlength: 160 }), 'Va con el mensaje de bienvenida; por ejemplo «Hola, quiero informes».'),
+    h('div', { class: 'row', style: 'gap:8px' },
+      h('button', { class: 'primary', onclick: save }, 'Guardar'),
+      h('button', { onclick: (e) => e.target.closest('.card').remove() }, 'Cancelar')));
+}

@@ -76,6 +76,9 @@ export const links = {
   agenda: (label = 'Ver agenda'): Link => ({ label, href: '#/agenda/citas' }),
   receivables: (contactId?: string, label = 'Ver cobros'): Link => ({ label, href: contactId ? `#/cobros?contact=${contactId}` : '#/cobros' }),
   stats: (label = 'Ver estadísticas'): Link => ({ label, href: '#/estadisticas' }),
+  content: (section: 'contenido' | 'publicidad' = 'contenido', label = section === 'publicidad' ? 'Ver Publicidad' : 'Ver Contenido'): Link => ({ label, href: `#/${section}` }),
+  publications: (label = 'Ver publicaciones'): Link => ({ label, href: '#/publicaciones' }),
+  ads: (label = 'Ver Anuncios'): Link => ({ label, href: '#/anuncios' }),
 };
 
 /** ¿Es un enlace que el panel puede abrir sin riesgo? (el panel vuelve a revisarlo antes de pintarlo) */
@@ -83,7 +86,7 @@ export function safeLink(href: string): boolean {
   if (!href.startsWith('#/') || href.length > 200) return false;
   const [path, query = ''] = href.slice(2).split('?');
   const parts = path.split('/');
-  const known = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes']);
+  const known = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones', 'anuncios']);
   if (!known.has(parts[0])) return false;
   if (!parts.every((p) => /^[a-z0-9-]{0,60}$/i.test(p) || UUID.test(p))) return false;
   return /^([a-z_]+=[0-9a-z-]{1,60}(&[a-z_]+=[0-9a-z-]{1,60})*)?$/i.test(query);

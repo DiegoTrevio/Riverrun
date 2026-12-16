@@ -616,7 +616,22 @@
     "admin.js|button||click|2",
     "auth.js|a||click|0",
     "channels.js|select||change|1",
-    "channels.js|button||click|2"
+    "channels.js|button||click|2",
+    "ads.js|button|Conectar|click|0",
+    "ads.js|button|Actualizar|click|0",
+    "ads.js|button|Desconectar|click|0",
+    "ads.js|select||change|0",
+    "ads.js|button|Armar anuncio|click|0",
+    "ads.js|button|Revisar|click|0",
+    "ads.js|button|Publicar|click|0",
+    "ads.js|button|Pausar|click|0",
+    "ads.js|button|Reanudar|click|0",
+    "ads.js|button|Editar|click|0",
+    "ads.js|button|Borrar|click|0",
+    "ads.js|select||change|1",
+    "ads.js|select||change|2",
+    "ads.js|button|Guardar|click|0",
+    "ads.js|button|Cancelar|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -937,6 +952,21 @@
     "creative.js|select||change|5": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
     "creative.js|input||change|4": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
     "creative.js|button|Cancelar …|click|0": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
-    "creative.js|button||click|2": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado"
+    "creative.js|button||click|2": "Estado no alcanzado: Contenido y Publicidad solo aparecen con el motor creativo configurado y el recorrido no lo configura; test:creative:ux recorre la pantalla con el motor simulado",
+    "ads.js|button|Conectar|click|0": "Otra prueba: test:ads:ux lo presiona",
+    "ads.js|button|Actualizar|click|0": "Otra prueba: test:ads:ux lo presiona",
+    "ads.js|button|Desconectar|click|0": "Otra prueba: test:ads:ux lo presiona",
+    "ads.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
+    "ads.js|button|Armar anuncio|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Revisar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Publicar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Pausar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Reanudar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Editar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Borrar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|select||change|1": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|select||change|2": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Guardar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Cancelar|click|0": "Estado no alcanzado: el anuncio a WhatsApp solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/ads-whatsapp.test.ts prueba cada acción en el servidor"
   }
 }

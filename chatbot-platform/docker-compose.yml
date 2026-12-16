@@ -249,6 +249,8 @@ services:
       OPENROUTER_MEDIA_MODEL: ${OPENROUTER_MEDIA_MODEL:-}
       # Copiloto del panel (cada cuenta se enciende en Cuentas)
       COPILOT_ENABLED: ${COPILOT_ENABLED:-true}
+      MCP_ENABLED: ${MCP_ENABLED:-true}
+      MCP_CALLS_PER_MINUTE: ${MCP_CALLS_PER_MINUTE:-60}
       OPENROUTER_COPILOT_MODEL: ${OPENROUTER_COPILOT_MODEL:-}
       OPENROUTER_QUOTE_BUILDER_MODEL: ${OPENROUTER_QUOTE_BUILDER_MODEL:-}
       OPENROUTER_COPILOT_FALLBACK_MODELS: ${OPENROUTER_COPILOT_FALLBACK_MODELS:-}
@@ -300,6 +302,9 @@ services:
       # Redes sociales (Zernio)
       ZERNIO_API_KEY: ${ZERNIO_API_KEY:-}
       ZERNIO_RATE_PER_MIN: ${ZERNIO_RATE_PER_MIN:-}
+      # Anuncio a WhatsApp: publicar (gasta) apagado salvo ADS_LAUNCH_ENABLED=true; tope diario por anuncio
+      ADS_LAUNCH_ENABLED: ${ADS_LAUNCH_ENABLED:-}
+      ADS_MAX_DAILY_BUDGET: ${ADS_MAX_DAILY_BUDGET:-}
       # PDF de las cotizaciones
       # IN-6: los PDF de cotizaciones los hace el contenedor `pdf` (LibreOffice aparte, sin estos secretos ni internet).
       # QUOTE_PDF_BACKEND=soffice vuelve a LibreOffice dentro del backend.

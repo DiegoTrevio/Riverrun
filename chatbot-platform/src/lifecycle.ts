@@ -3,6 +3,8 @@
  * Se ejecuta periódicamente; cada paso es idempotente (se puede correr las veces que sea).
  */
 import { pruneUserSessions } from './store/index.js';
+import { pruneMcpActivity } from './mcp/keys.js';
+import { pruneMcpOAuth } from './mcp/oauth.js';
 import { pruneHits } from './identity/rate-limit.js';
 import { pruneCardChecks } from './billing/card-check.js';
 import { getSettings, notifyUsers } from './automation/store.js';
@@ -166,6 +168,8 @@ export async function lifecycleTick(deadlineMs = TICK_DEADLINE_MS): Promise<'ran
         checkOnboardingNudges().catch((e) => logEvent({ level: 'error', source: 'system', message: `Correos de seguimiento: ${e?.message ?? e}` })),
         sendSuperadminDigest().catch((e) => logEvent({ level: 'error', source: 'system', message: `Resumen diario al superadmin: ${e?.message ?? e}` })),
         pruneUserSessions().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de sesiones: ${e?.message ?? e}` })),
+        pruneMcpActivity().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de la bitácora de asistentes de IA: ${e?.message ?? e}` })),
+        pruneMcpOAuth().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de conexiones OAuth de asistentes de IA: ${e?.message ?? e}` })),
         pruneHits().catch((e) => logEvent({ level: 'error', source: 'system', message: `Limpieza de límites: ${e?.message ?? e}` })),
         // Contenido: un trabajo del motor abierto sin su sondeo pendiente se vuelve a programar.
         ensureCreativePolls().catch((e) => logEvent({ level: 'error', source: 'system', message: `Sondeo de trabajos de contenido: ${e?.message ?? e}` })),

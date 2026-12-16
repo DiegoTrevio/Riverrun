@@ -5,6 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, notFound } from '../access.js';
+import { fromCopilot } from '../identity/step-up.js';
 import { cookieName } from '../auth.js';
 import { config } from '../config.js';
 import { query, withTransaction } from '../db.js';
@@ -20,6 +21,7 @@ import fs from 'node:fs/promises';
 import * as store from '../store/index.js';
 import { parse } from '../routes/util.js';
 import { confirmAction, declineAction, undoAction, undoTurn } from './actions.js';
+import { approvalResolved } from '../mcp/events.js';
 import { parsePage } from './page.js';
 import { startTurnInBackground, type RunnerDeps } from './runner.js';
 import { safeLink } from './summarize.js';
@@ -85,13 +87,20 @@ function fileOut(f: { id: string; name: string; kind: string; size_bytes: number
 const maxRev = (...lists: { rev: string }[][]) => lists.flat().reduce((n, x) => Math.max(n, Number(x.rev)), 0);
 
 export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
+  // Las conversaciones, propuestas y pedidos del Copiloto solo los maneja una persona en el panel: ni el Copiloto ni un
+  // asistente externo (MCP) llegan aquí, así nadie confirma ni deshace sus propias propuestas.
+  const personOnly = (req: any) => {
+    if (fromCopilot(req)) throw new HttpError(403, 'Esto solo lo puede hacer una persona desde el panel');
+  };
   const ownThread = async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const thread = await cs.ownThread(parse(Id, req.params.id), req.user.id, accountId);
     if (!thread) throw notFound('Conversación no encontrada');
     return thread;
   };
   const ownAction = async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const action = await cs.ownAction(parse(Id, req.params.id), req.user.id, accountId);
     if (!action) throw notFound('Acción no encontrada');
@@ -195,6 +204,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.post('/api/copilot/turns/:id/stop', async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const turn = await cs.getTurn(parse(Id, req.params.id));
     if (!turn || turn.user_id !== req.user.id || turn.account_id !== accountId) throw notFound('Pedido no encontrado');
@@ -203,6 +213,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.post('/api/copilot/turns/:id/undo-all', async (req: any) => {
+    personOnly(req);
     const accountId = await copilotAccount(req);
     const turn = await cs.getTurn(parse(Id, req.params.id));
     if (!turn || turn.user_id !== req.user.id || turn.account_id !== accountId) throw notFound('Pedido no encontrado');
@@ -219,6 +230,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
     }), req.body);
     const cookie = sessionCookie(req);
     const done = await confirmAction(deps, { action, user: req.user, cookie, ip: req.ip, seenHash: b.seen_hash, code: b.code, sessionId: req.sessionId });
+    if (['done', 'failed'].includes(done.status)) await approvalResolved(done);
     // «Confirmar y seguir»: si el pedido anotó lo que faltaba, el Copiloto sigue solo (con los mismos límites).
     const continued = b.seguir && done.status === 'done' ? await maybeContinue(deps, { action: done, user: req.user, cookie, ip: req.ip }) : null;
     return { ...actionOut(done), continued_turn: turnOut(continued) };
@@ -226,7 +238,9 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
 
   api.post('/api/copilot/actions/:id/decline', async (req: any) => {
     const action = await ownAction(req);
-    return actionOut(await declineAction({ action, user: req.user }));
+    const declined = await declineAction({ action, user: req.user });
+    await approvalResolved(declined);
+    return actionOut(declined);
   });
 
   api.post('/api/copilot/actions/:id/undo', async (req: any) => {

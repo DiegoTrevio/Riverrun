@@ -13,6 +13,7 @@ import { scheduleJob } from '../automation/store.js';
 import { config } from '../config.js';
 import { query, queryOne, withTransaction } from '../db.js';
 import { logEvent } from '../logs.js';
+import { contentFinished } from '../mcp/events.js';
 import { applyImportedBrand, importStoreProducts, pushBrand } from './brand.js';
 import { assertAddonEnabled, noticeBlocked, rejectCreative, reserveCreative, settleCreative } from './budget.js';
 import { ASSET_MAX_BYTES, assetExt, assetPath, prepareDest } from './files.js';
@@ -408,6 +409,7 @@ async function finish(job: JobRow, status: 'done' | 'error' | 'canceled', spent:
     await logEvent({ level: 'warn', source: 'system', message: 'Contenido: el motor informó más gasto que lo apartado; se cobró solo lo apartado', accountId: job.account_id, details: { creative_job_id: job.id, spent_usd: spent, reserved_usd: Number(job.reserved_usd) } });
   }
   await logEvent({ level: 'info', source: 'admin', message: `Contenido: trabajo «${job.kind}» ${status === 'done' ? 'terminado' : status === 'canceled' ? 'cancelado' : 'con error'}; se cobraron USD ${charged.toFixed(4)} de USD ${Number(job.reserved_usd).toFixed(4)} apartados`, accountId: job.account_id, details: { creative_job_id: job.id, spent_usd: spent, charged_usd: charged } });
+  await contentFinished(job, status, error);
 }
 
 /**

@@ -20,6 +20,11 @@ function monitorLimit(name: string, fallback: number, max: number) {
   return value;
 }
 
+/** Un número mayor que cero; si la variable trae otra cosa, el valor por omisión (un NaN apagaría el límite). */
+function positiveOr(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 function list(value: string): string[] {
   return value.split(',').map((s) => s.trim()).filter(Boolean);
 }
@@ -174,6 +179,24 @@ export const config = {
    */
   quoteBuilder: {
     model: env('OPENROUTER_QUOTE_BUILDER_MODEL', useOpenRouter ? 'google/gemini-3.8-flash' : 'gpt-4.1'),
+  },
+  /**
+   * Anuncios que abren WhatsApp (docs/anuncios.md): «Lanzar» gasta dinero de verdad en la cuenta publicitaria del negocio,
+   * así que viene apagado. Con `ADS_LAUNCH_ENABLED=true` un administrador puede lanzar (con su código) un anuncio ya
+   * revisado cuyo presupuesto diario no pase de `ADS_MAX_DAILY_BUDGET` (en la moneda de la cuenta publicitaria).
+   */
+  ads: {
+    launchEnabled: env('ADS_LAUNCH_ENABLED', 'false') === 'true',
+    maxDailyBudget: positiveOr(Number(env('ADS_MAX_DAILY_BUDGET', '1000')), 1000),
+  },
+  /**
+   * Conexión MCP (`/mcp`): asistentes de IA externos como Grok Bot usan las herramientas de lectura del Copiloto con una
+   * llave por persona (docs/mcp.md). `MCP_ENABLED=false` la apaga para todas las cuentas.
+   */
+  mcp: {
+    enabled: env('MCP_ENABLED', 'true') === 'true',
+    /** Llamadas a herramientas por llave y por minuto. */
+    perMinute: positiveOr(Number(env('MCP_CALLS_PER_MINUTE', '60')), 60),
   },
   copilot: {
     enabled: env('COPILOT_ENABLED', 'true') === 'true',
