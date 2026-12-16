@@ -127,6 +127,34 @@ try {
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ad_connections WHERE id = $1`, [m])).rows[0].n, 0);
   checks.push('Actualizar una conexión y desconectarla (con confirmación) desde la pantalla');
 
+  // Actividad: lo que pasó con los anuncios (conectar Google, desconectar Meta), lo que está en curso, filtros y «Ver más».
+  await pool.query(`INSERT INTO ad_events (account_id, network, kind, campaign_id, name, before, after, created_at)
+    SELECT $1, 'google', 'status', 'g' || n, 'Campaña vieja ' || n, 'active', 'paused', now() - make_interval(days => 2, mins => n) FROM generate_series(1, 55) n`, [h.accountId]);
+  await pool.query(`INSERT INTO ad_events (account_id, network, kind, campaign_id, name, before, after, created_at) VALUES ($1, 'google', 'status', 'gx', 'Búsqueda hotel en Cancún', 'active', 'rejected', now() - interval '5 minutes')`, [h.accountId]);
+  await page.goto(`${base}/#/agentes`);
+  await page.getByRole('link', { name: 'Actividad', exact: true }).click();
+  await page.getByRole('heading', { name: 'Actividad', exact: true }).waitFor();
+  await page.getByText('Se conectaron los anuncios de Google Ads').waitFor();
+  await page.getByText('Se desconectaron los anuncios de Meta (Facebook e Instagram)').waitFor();
+  await page.getByText('Búsqueda hotel en Cancún: pasó de Activa a Rechazada').waitFor();
+  await page.getByText(/Gasto en anuncios del día: .*\$100\.00/).first().waitFor();
+  await axeClean(page, 'actividad');
+  await page.getByLabel('Tipo', { exact: true }).selectOption('publicaciones');
+  await page.getByText('Todavía no hay actividad con estos filtros.').waitFor();
+  assert.match(page.url(), /#\/actividad\?tipo=publicaciones$/);
+  await page.getByLabel('Tipo', { exact: true }).selectOption('anuncios');
+  await page.getByText('Búsqueda hotel en Cancún: pasó de Activa a Rechazada').waitFor();
+  const before = await page.locator('.activity-item').count();
+  await page.getByRole('button', { name: 'Ver más', exact: true }).click();
+  await page.waitForFunction((n) => document.querySelectorAll('.activity-item').length > n, before);
+  if (shots) await page.screenshot({ path: path.join(shots, 'actividad-escritorio.png'), fullPage: false });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`${base}/#/actividad`);
+  await page.getByRole('heading', { name: 'En curso ahora', exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Actividad sin desbordamiento a 390 px');
+  if (shots) await page.screenshot({ path: path.join(shots, 'actividad-celular.png'), fullPage: false });
+  checks.push('Actividad: conectar y desconectar con quién lo hizo, campaña rechazada, gasto del día, filtro por tipo, «Ver más» y celular');
+
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
 } finally {
