@@ -4,13 +4,45 @@
 
 ## Cómo funciona en Riverrun
 
-*Lo que ya está construido (migración `146_agent_team.sql`, carpeta `src/team/`, página **Equipo** del panel). El resto de este documento es el diseño de cada oficio.*
+*Lo que ya está construido (migraciones `146_agent_team.sql`, `147_team_addon.sql` y `148_team_structure.sql`, carpeta `src/team/`, página **Equipo** del panel). El resto de este documento es el diseño de cada oficio. La etapa 1 de la estructura (Reporte dentro del Jefe, Probador de creativos, Entrenador, ventas con su anuncio, resumen diario, topes y horarios escalonados) ya está; medir y calificar (etapa 2) y lecciones y niveles (etapa 3) vienen después.*
 
-**Trece agentes independientes.** Cada agente es una fila propia por cuenta (`team_agents`): se enciende y se apaga solo, tiene su horario, su tope de gasto al mes, su nivel de autonomía, su propia conversación en el Copiloto («Equipo: Contenido», «Equipo: Jefe»…) y su memoria privada (`team_memory`, hasta 50 notas que ningún otro agente lee). Su ficha de experto, sus reglas y la lista exacta de herramientas que puede usar están en `src/team/catalog.ts`: el Revisor de marca y el Reporte solo leen; nadie fuera de Contenido pide trabajos al motor creativo. Diez agentes piensan con IA; tres (Vendedor de WhatsApp, Seguimiento y Auditor de campañas) vigilan con reglas fijas y no gastan IA: el que atiende a los clientes sigue siendo el agente de WhatsApp de siempre.
+**Trece agentes independientes.** Cada agente es una fila propia por cuenta (`team_agents`): se enciende y se apaga solo, tiene su horario, su tope de gasto al mes, su nivel de autonomía, su propia conversación en el Copiloto («Equipo: Contenido», «Equipo: Jefe»…) y su memoria privada (`team_memory`, hasta 50 notas que ningún otro agente lee). Su ficha de experto, sus reglas y la lista exacta de herramientas que puede usar están en `src/team/catalog.ts`: el Revisor de marca, el Probador de creativos y el Entrenador solo leen; nadie fuera de Contenido pide trabajos al motor creativo; las pruebas del agente de WhatsApp son de Calidad de chats. Diez agentes piensan con IA; tres (Vendedor de WhatsApp, Seguimiento y Auditor de campañas) trabajan con reglas fijas y no gastan IA: el que atiende a los clientes sigue siendo el agente de WhatsApp de siempre.
 
-**Trabajan juntos por tareas con contrato.** Un agente no le habla a otro: le pasa una tarea (`team_tasks`) con la herramienta `pasar_tarea`, y el otro la toma en su siguiente turno. Cada tipo de tarea tiene un contrato (`src/team/contracts.ts`): qué datos lleva (validados), quién puede mandarla y quién puede recibirla. Por ejemplo, el Estratega manda un `brief_creativo` a Contenido con un producto real del catálogo; Contenido manda `revision_marca` al Revisor, que contesta `aprobado`, `cambios` o `bloquear`. Quien pasó partes de su tarea a otros espera sin gastar intentos y vuelve a ella cuando todas terminan, con sus resultados a la vista. Lo que va para ti (`hallazgo`, `reporte`, `campana_lista`) te llega como aviso. Hay frenos para que no se enreden: 8 niveles de tareas como máximo, 30 tareas por hora por agente, 50 pendientes por bandeja, 3 intentos por tarea y 7 días antes de que caduque. Si una tarea falla, quien la mandó recibe un aviso.
+**Los 13:** Jefe (diario 8:00 y cuando llega una meta; los lunes, además, el reporte de la semana), Estratega (lunes 9:00), Contenido, Revisor de marca y Campaña (cuando les llega algo), Probador de creativos (diario 11:00), Auditor de campañas y Vendedor de WhatsApp (cada hora, reglas), Seguimiento (diario 9:00, reglas), Orgánico (diario 10:00), Inventario y precios (diario 7:00), Calidad de chats (diario 22:00) y Entrenador (diario 23:00; los lunes junta la semana). El Reporte semanal ya no existe: la migración 148 pasó su memoria y lo que esperaba en su bandeja al Jefe; si la cuenta no tenía Jefe, el Jefe toma su encendido, su modelo y su tope (sin subirlo) con autonomía *Solo mira y avisa*. En el historial sigue apareciendo con su nombre. La misma migración deja al Probador en solo consulta y diario 11:00 (sus notas de pruebas pasan a Calidad de chats) y al Auditor cada hora (si no le cambiaste el horario).
 
-**El planificador** (`src/team/scheduler.ts`, arranca con el servidor) revisa cada minuto: corre a cada agente encendido que tenga tareas en su bandeja o al que le toque por horario (en la zona horaria de la cuenta), nunca dos turnos del mismo agente al mismo tiempo. Si un turno se cae, su tarea vuelve a la bandeja. **Reparto justo entre clientes:** corren `TEAM_MAX_CONCURRENT` turnos a la vez en el servidor (4 por omisión) y `TEAM_MAX_PER_ACCOUNT` de una misma cuenta (2 por omisión); los lugares se dan por vueltas, empezando por la cuenta que lleva más tiempo sin turno, así una cuenta con sus 13 agentes pendientes no deja esperando al único pendiente de otra. «Trabajar ahora» respeta el tope por cuenta (si ya hay 2 trabajando, pide intentarlo después).
+**Trabajan juntos por tareas con contrato.** Un agente no le habla a otro: le pasa una tarea (`team_tasks`) con la herramienta `pasar_tarea`, y el otro la toma en su siguiente turno. Cada tipo de tarea tiene un contrato (`src/team/contracts.ts`): qué datos lleva (validados), quién puede mandarla y quién puede recibirla. Por ejemplo, el Estratega manda un `brief_creativo` a Contenido con un producto real del catálogo; Contenido manda `revision_marca` al Revisor, que contesta `aprobado`, `cambios` o `bloquear`. Quien pasó partes de su tarea a otros espera sin gastar intentos y vuelve a ella cuando todas terminan, con sus resultados a la vista. Lo que va para ti (`hallazgo`, `campana_lista`) se junta en el resumen diario del Jefe; el `reporte` del lunes te llega en el momento. Hay frenos para que no se enreden: 8 niveles de tareas como máximo, 30 tareas por hora por agente, 50 pendientes por bandeja, 3 intentos por tarea y 7 días antes de que caduque. Si una tarea falla, quien la mandó recibe un aviso.
+
+**Mapa de bandejas** (`accepts` y `sends` de cada agente en `src/team/catalog.ts`; cada tipo con su contrato estricto en `src/team/contracts.ts`):
+
+| Agente | Recibe | Manda |
+|---|---|---|
+| Jefe | `objetivo`, `hallazgo` | `plan`, `hallazgo`, `reporte` (al dueño, el lunes) |
+| Estratega | `plan`, `ganadora`, `resultados_anuncios`, `hallazgo` | `brief_creativo`, `hallazgo` |
+| Contenido | `brief_creativo`, `hallazgo` | `revision_marca`, `pieza_lista`, `hallazgo` |
+| Revisor de marca | `revision_marca` | `hallazgo` (y su dictamen al entregar) |
+| Campaña | `plan`, `pieza_lista`, `variantes`, `resultados_anuncios`, `hallazgo` | `revision_marca`, `campana_lista` (al dueño), `hallazgo` |
+| Probador de creativos | `pieza_lista`, `resultados_anuncios`, `hallazgo` | `variantes` (a Campaña), `ganadora` (al Estratega), `hallazgo` |
+| Orgánico | `plan`, `pieza_lista`, `hallazgo` | `revision_marca`, `hallazgo` |
+| Inventario y precios | `hallazgo` | `hallazgo` (agotados y precios, al Estratega, Campaña o el Jefe) |
+| Calidad de chats | `hallazgo` | `calificacion_chats` (al Entrenador), `hallazgo` |
+| Entrenador | `resultados_anuncios`, `calificacion_chats`, `hallazgo` | `hallazgo` (al Jefe) |
+| Vendedor (reglas) | — | `venta` (al Auditor), `interesado_sin_cierre` (a Seguimiento), `hallazgo` |
+| Seguimiento (reglas) | `interesado_sin_cierre` | `hallazgo` |
+| Auditor (reglas) | `venta` | `resultados_anuncios` (a Campaña, Probador, Estratega y Entrenador), `hallazgo` |
+
+Los tipos nuevos de la etapa 1 (`variantes`, `ganadora`, `resultados_anuncios`, `venta`, `interesado_sin_cierre`, `calificacion_chats`) rechazan cualquier campo que no esté en su contrato, y lo que traen se revisa contra la cuenta (la conversación, la venta, el anuncio y el producto tienen que ser de ese negocio). Los agentes de reglas solo mandan a agentes encendidos.
+
+**El planificador** (`src/team/scheduler.ts`, arranca con el servidor) revisa cada minuto: corre a cada agente encendido que tenga tareas en su bandeja o al que le toque por horario (en la zona horaria de la cuenta), nunca dos turnos del mismo agente al mismo tiempo. Si un turno se cae, su tarea vuelve a la bandeja. **Reparto justo entre clientes:** corren `TEAM_MAX_CONCURRENT` turnos con IA a la vez en el servidor (8 por omisión) y `TEAM_MAX_PER_ACCOUNT` de una misma cuenta (3 por omisión), los dos ajustables en `.env`; los lugares se dan por vueltas, empezando por la cuenta que lleva más tiempo sin turno, así una cuenta con sus 13 agentes pendientes no deja esperando al único pendiente de otra. **Los de reglas van por su carril** (Vendedor, Seguimiento y Auditor): no llaman a la IA, tardan un instante y no cuentan contra esos topes (tienen su propio freno de 16 a la vez y 3 por cuenta). **Horarios escalonados:** cada cuenta corre en su propio minuto dentro de la hora, de 0 a 57 de 3 en 3, sacado de su id (`accountOffsetMinutes`): si el Jefe es «diario 8:00», en una cuenta corre a las 8:00, en otra a las 8:03, en otra a las 8:06…, así los clientes no arrancan todos juntos. «Trabajar ahora» respeta el tope por cuenta de los de IA (si ya hay 3 trabajando, pide intentarlo después); los de reglas corren siempre.
+
+**Un resumen al día; lo urgente, en el momento** (`src/team/digest.ts`). Lo que espera tu aprobación (las propuestas de cada agente en su conversación del Copiloto), las campañas listas y los hallazgos ya no te llegan aviso por aviso: se juntan en un solo resumen que Riverrun te manda al empezar el turno diario del Jefe, con la cuenta por agente y un enlace a **Equipo › Esperan tu aprobación** (`#/equipo?aprobar=1`), donde cada propuesta abre su conversación del Copiloto para aprobarla o rechazarla. Sale como mucho uno cada 20 horas; si el Jefe no corre (apagado o sin presupuesto), lo que lleva más de 26 horas esperando sale igual. Si el Jefe está apagado, cada cosa te llega como antes, en el momento. **Te avisa en el momento solo esta lista cerrada** (`URGENT` en `src/team/contracts.ts`), y cada aviso una sola vez en 20 horas:
+
+- una campaña pausada (o que no se pudo pausar) por gastar de más (la manda el Auditor al ver la decisión del revisor de campañas);
+- un problema de pago o de precio (un precio anunciado distinto al real, un cobro rechazado o en disputa; lo marca el agente que lo encuentra con `urgencia: pago_o_precio`);
+- un agente detenido por su tope del mes o por el presupuesto de IA de la cuenta.
+
+Nada se aprueba solo: el resumen y los avisos solo avisan; gastar, publicar, mandar mensajes a clientes, cambiar precios, reanudar o subir presupuesto siguen esperando tu aprobación.
+
+**Ventas con su anuncio** (`src/team/sales.ts`, tabla `team_sales`). En su revisión de cada hora, el Vendedor anota cada tarjeta del embudo que entró a una columna «ganado» (la misma señal de venta que usa el revisor de campañas), una sola vez por tarjeta, con su valor, su moneda y su anuncio de origen: el último anuncio de Meta que trajo ese chat (`ad_referrals`) antes de ganarse y dentro de la ventana de 30 días de las cifras de anuncios, y el borrador de Riverrun que lo lanzó. Solo cuenta ventas desde que lo encendiste (y a lo más 7 días atrás). Las que vinieron de un anuncio se las pasa al Auditor (`venta`), que las mide contra la decisión del revisor de campañas que estaba vigente para ese anuncio cuando se ganó (queda ligada en la misma fila). Si Seguimiento está encendido, le pasa los interesados sin cierre: tarjetas abiertas que avanzaron en el embudo (o tienen cotización), llevan 48 horas sin moverse y el cliente no escribe hace 24, nunca uno que pidió que no le escribieran ni uno que ya atiende una persona. Son reglas: no llaman a la IA ni mandan nada a clientes.
 
 **Un turno** (`src/team/runner.ts`) usa las mismas herramientas y permisos que el Copiloto, como el dueño de la cuenta, con 8 pasos y 16 herramientas como máximo. Lo que solo lee se hace al momento. Lo demás depende de la autonomía que elijas: *Solo mira y avisa*, *Propone y tú apruebas* (todo queda como propuesta en su conversación del Copiloto) o *Hace lo que se puede deshacer*. Mandar mensajes, cobrar, gastar en el motor creativo, lanzar campañas o cambiar precios **siempre** queda pendiente de tu aprobación, y los pedidos que gastan dinero piden tu código. Un agente nunca aprueba sus propias propuestas. Antes de cada turno se revisan que la cuenta tenga el Equipo (ver abajo), el permiso de IA de la cuenta, el saldo del plan y el tope del agente; si no alcanza, el turno no corre y queda anotado por qué.
 
@@ -37,7 +69,7 @@ tareas se conservan. Una suscripción nueva en el proveedor empieza sin el compl
 **Primeros pasos** (`GET /api/team/setup`, `src/team/setup.ts`): complemento o prueba, metas de anuncios (costo por chat
 o por venta), voz de marca confirmada, WhatsApp conectado, cuenta de anuncios conectada y, si la cuenta tiene Contenido,
 el motor de contenido. **Encender los recomendados** (`POST /api/team/recommended`) enciende en orden Auditor,
-Inventario y precios, Revisor de marca, Vendedor de WhatsApp y Reporte semanal, solo los que ya tienen lo que
+Inventario y precios, Revisor de marca, Vendedor de WhatsApp y Jefe (que hace el reporte del lunes), solo los que ya tienen lo que
 necesitan, y dice cuáles se saltó y por qué.
 
 **Gasto:** la página muestra lo que gastó el equipo en IA este mes contra la IA que suma el complemento, y por agente.
@@ -47,7 +79,7 @@ dólares; sin él, las dos monedas sin convertir).
 
 ## Resumen
 
-Riverrun ya contesta clientes por WhatsApp, cotiza, agenda, cobra, genera fotos y videos con el motor creativo (Higgsfield), publica en redes con Zernio y arma anuncios de Facebook e Instagram que abren WhatsApp (*Click-to-WhatsApp*). Lo que falta es que esas piezas trabajen como un equipo que **consigue ventas con dinero de anuncios sin gastar de más**. La propuesta es un equipo de 13 agentes, cada uno experto en un oficio: uno decide qué vender (Estratega), otros hacen y revisan los anuncios (Contenido, Revisor, Probador, Campaña), otros convierten chats en ventas (Vendedor, Seguimiento, Calidad) y otros vigilan el dinero y los datos (Auditor, Inventario y precios, Reporte). Hermes los coordina. Tres reglas valen para todos: **nunca inventar precios, existencias ni promociones**; **todo lo que gasta, publica, cobra, manda mensajes fuera de las reglas o sube presupuesto espera tu aprobación**; y **las decisiones de dinero las toman reglas claras con cifras, no la intuición de una IA**. La IA explica, propone y redacta; las reglas deciden.
+Riverrun ya contesta clientes por WhatsApp, cotiza, agenda, cobra, genera fotos y videos con el motor creativo (Higgsfield), publica en redes con Zernio y arma anuncios de Facebook e Instagram que abren WhatsApp (*Click-to-WhatsApp*). Lo que falta es que esas piezas trabajen como un equipo que **consigue ventas con dinero de anuncios sin gastar de más**. La propuesta es un equipo de 13 agentes, cada uno experto en un oficio: uno decide qué vender (Estratega), otros hacen y revisan los anuncios (Contenido, Revisor, Probador, Campaña), otros convierten chats en ventas (Vendedor, Seguimiento, Calidad), otros vigilan el dinero y los datos (Auditor, Inventario y precios) y uno revisa el trabajo de todos (Entrenador). Hermes los coordina y te hace el reporte del lunes. Tres reglas valen para todos: **nunca inventar precios, existencias ni promociones**; **todo lo que gasta, publica, cobra, manda mensajes fuera de las reglas o sube presupuesto espera tu aprobación**; y **las decisiones de dinero las toman reglas claras con cifras, no la intuición de una IA**. La IA explica, propone y redacta; las reglas deciden.
 
 ## Cómo fluye el trabajo
 
@@ -55,7 +87,7 @@ Riverrun ya contesta clientes por WhatsApp, cotiza, agenda, cobra, genera fotos 
                          TÚ (dueño): metas, márgenes, voz de marca, aprobaciones
                                          │
                                   [1] JEFE (Hermes)
-                     arma el plan semanal, reparte, junta todo en una sola aprobación
+           arma el plan, reparte, un solo resumen al día y el reporte del lunes
                                          │
    ┌──────────────── PLANEAR ────────────┼──────────── VENDER ─────────────────┐
    │                                     │                                     │
@@ -70,7 +102,7 @@ Riverrun ya contesta clientes por WhatsApp, cotiza, agenda, cobra, genera fotos 
    │                           rechazarían, o lo que no es verdad)  [12] CALIDAD DE CHATS
    │                                     │                          (califica conversaciones,
    │                         [10] PROBADOR DE CREATIVOS              propone mejoras al Vendedor)
-   │                          (3–4 versiones, se queda la mejor)              │
+   │                          (2–3 variantes, se queda la mejor)              │
    │                                     │                                     │
    │                         [5] CAMPAÑA (media buyer)                         │
    │                          (arma el anuncio; TÚ lo publicas)                │
@@ -84,7 +116,7 @@ Riverrun ya contesta clientes por WhatsApp, cotiza, agenda, cobra, genera fotos 
                                          ▼
                            [9] ORGÁNICO (publica, aprende qué gusta; lo ganador pasa a anuncio)
                                          │
-                           [13] REPORTE SEMANAL ─► a ti, cada lunes, en una página
+                           [13] ENTRENADOR ─► revisa a todos y le lleva al Jefe lo que falla
 ```
 
 ## Orden recomendado de construcción
@@ -97,7 +129,7 @@ Ajusté un poco el orden sugerido. La razón principal: **el Auditor necesita sa
 | 2 | **Inventario y precios** | Barato de hacer (usa `cambiar_unidad`, `ver_inventario`, `pausar_anuncio_whatsapp`). Evita el peor error: anunciar algo vendido o a un precio viejo (en México, la LFPC obliga a respetar el precio anunciado). |
 | 3 | **Revisor de marca y reglas** | Filtro antes de gastar en Higgsfield o publicar. Evita rechazos de Meta y promesas falsas. |
 | 4 | **Vendedor de WhatsApp** (mejora) | Ya contesta; hay que agregar calificación, cierre con siguiente paso y **marcar la venta** (alimenta al Auditor). Si vende mal, todo anuncio es dinero tirado. |
-| 5 | **Reporte semanal** | Barato (lee `estadisticas`, oportunidades, cobros y decisiones del Auditor). Te da una sola vista desde el principio. |
+| 5 | **Reporte del lunes** (hoy lo hace el Jefe) | Barato (lee `estadisticas`, oportunidades, cobros y decisiones del Auditor). Te da una sola vista desde el principio. |
 | 6 | **Seguimiento** | Ya existe la base (`follow-up-ai.ts`, secuencias, plantillas). Recupera ventas que ya pagaste en anuncios. |
 | 7 | **Calidad de chats** | Mide al Vendedor y al Seguimiento; usa las pruebas que ya existen (`agent-quality.ts`). |
 | 8 | **Estratega** | Necesita 2–4 semanas de datos del Auditor y del Reporte para decidir bien. |
@@ -146,7 +178,14 @@ Nota técnica: hoy las herramientas de anuncios viven en el área `contenido`. C
 
 **Datos y herramientas.** Eventos por webhook que ya existen: `ai.approval_resolved` (aprobaste algo → sigue el siguiente paso) y `content.finished` (terminó una pieza). Rutinas por horario en Hermes.
 
-**Entrega.** Plan semanal (lunes) al dueño; tareas a cada agente; paquete de aprobación diario.
+**Entrega.** Plan semanal (lunes) al dueño; tareas a cada agente; paquete de aprobación diario; el **reporte del lunes** (antes era un agente aparte, el Reporte semanal).
+
+**Reporte del lunes.** Los lunes (en la zona horaria del negocio), su turno de horario incluye el reporte: una página con lo que pasó, contra la semana anterior y contra tus metas, y **3 decisiones sugeridas**.
+- *Pocos números, siempre los mismos*: gasto en anuncios, chats, **costo por chat**, ventas, **costo por venta** (CAC: costo de conseguir un cliente), ingresos atribuidos, **ROAS** (ingresos de anuncios ÷ gasto de anuncios) y **MER** (ingresos totales ÷ gasto total de marketing). ROAS sirve para decidir por campaña; MER dice si el conjunto mejora sin depender de cómo cuenta cada plataforma ([Shopify](https://www.shopify.com/blog/marketing-efficiency-ratio)).
+- *Embudo*: chats → cotizaciones → ventas, con el porcentaje de paso en cada etapa; el cuello de botella dice a qué agente mirar (pocas ventas con muchos chats = Vendedor; chats caros = anuncio).
+- *Comparar siempre*: vs semana anterior y vs meta; *monedas sin convertir* y fechas en la zona horaria de la cuenta.
+- *Honestidad*: si faltan datos (sin metas, sin ventas marcadas, Zernio sin actualizar), decirlo arriba. Cada cifra con su fuente; nada estimado sin decir que es estimado.
+El reporte te llega en el momento (es para leerse ese día); todo lo demás, en el resumen diario.
 
 **Reglas y límites.** Solo puede pedir; nunca ejecuta gasto, publicación ni mensajes. Si un agente reporta algo "hecho" que en `ver_aprobaciones` sigue pendiente, lo corrige en su reporte. Pregunta una sola vez cuando falta algo esencial (producto, meta o fecha).
 
@@ -291,7 +330,9 @@ Nota técnica: hoy las herramientas de anuncios viven en el área `contenido`. C
 
 **Datos.** Inventario activo y disponible (ya no ofrece lo vendido), lista de precios, información del negocio, de qué anuncio vino el chat (`ad_referrals`).
 
-**Entrega.** Ventas y oportunidades movidas a "Ganado/Perdido" con motivo; eso alimenta al Auditor, al Reporte y a Calidad.
+**Entrega.** Ventas y oportunidades movidas a "Ganado/Perdido" con motivo; eso alimenta al Auditor, al reporte del Jefe y a Calidad.
+
+**En el equipo (revisión cada hora, con reglas).** Además del agente que contesta, el Vendedor tiene una revisión de horario sin IA: **registra cada venta** (tarjeta en «ganado») con su anuncio de origen en `team_sales` y le pasa al Auditor las que vinieron de un anuncio (`venta`); le pasa a Seguimiento los interesados que no cerraron (`interesado_sin_cierre`); y avisa al Jefe de chats que esperan a una persona. Nunca escribe a clientes.
 
 **Reglas y límites.** Precios solo del cotizador/inventario; promociones solo las registradas. Cobros: `crear_cobro` requiere confirmación. Si el cliente se enoja, pide persona o pregunta algo fuera de lo que sabe → pasa a persona.
 
@@ -350,7 +391,9 @@ Nota técnica: hoy las herramientas de anuncios viven en el área `contenido`. C
 
 **Datos.** `ad_referrals` (qué chat vino de qué anuncio), `ad_daily` (gasto), oportunidades ganadas, `ad_judge_settings`, historial `ad_judgments`.
 
-**Entrega.** Decisión por anuncio (registrada con regla, porqué y cifras); resumen a Reporte; hallazgos a Estratega ("el ángulo precio trae chats baratos pero no vende"), a Contenido (fatiga) y a Probador (ganador).
+**Entrega.** Decisión por anuncio (registrada con regla, porqué y cifras); resumen al reporte del Jefe; hallazgos a Estratega ("el ángulo precio trae chats baratos pero no vende"), a Contenido (fatiga) y a Probador (ganador).
+
+**En el equipo (cada hora, con reglas).** El revisor de campañas (`src/ads/judge.ts`) decide cada hora; el agente Auditor del equipo, también cada hora y sin IA: mide cada `venta` que le pasa el Vendedor contra la decisión que estaba vigente para ese anuncio; te avisa **en el momento** si el revisor pausó (o no pudo pausar) una campaña por gastar de más; una vez al día manda `resultados_anuncios` (decisiones con sus cifras reales y ventas registradas) a Campaña, Probador, Estratega y Entrenador; y avisa al Jefe de decisiones que esperan a una persona. Nunca reanuda ni sube presupuesto.
 
 **Reglas y límites.** Pausa sola solo con `auto_pause` encendido; si falla, queda anotado como `pause_failed` y se reintenta en la siguiente revisión. Reanudar y subir presupuesto: sugerencia para tu aprobación. Sin metas → solo "esperar".
 
@@ -396,9 +439,11 @@ Nota técnica: hoy las herramientas de anuncios viven en el área `contenido`. C
 
 ## 10. Probador de creativos
 
-**Ficha:** `probador` · áreas: cuenta, contenido, datos (+ `anuncios` *(nueva)*) · autonomía: `approve` · herramientas: `ver_contenido`, `ver_anuncios_whatsapp`, `preparar_anuncio_whatsapp`, `crear_prueba_creativos` *(nueva)*, `ver_prueba_creativos` *(nueva)*, `resultados_por_anuncio` *(nueva)*.
+**Ficha:** `probador` · autonomía: `read` (solo propone; nunca publica ni gasta) · corre diario 11:00 y cuando le llega una pieza · herramientas: `contexto_cuenta`, `estadisticas`, `ver_inventario`, `ver_contenido`, `ver_publicaciones`, `ver_anuncios_whatsapp`, `ver_revisor_campanas` y las del equipo.
 
-**Rol.** Diseña pruebas de **3–4 versiones** de un anuncio, define de antemano cuánto dato necesita, espera, declara la mejor y la pasa a Campaña; documenta **por qué** ganó. **No le toca**: publicar, ni dar por ganadora una versión antes de tiempo.
+**En Riverrun hoy.** Antes probaba al agente de WhatsApp (eso ahora es de Calidad de chats). Recibe una `pieza_lista` aprobada por marca, arma **2 o 3 variantes** que cambian una sola cosa y se las pasa a Campaña (`variantes`, con la métrica, los días y los chats mínimos antes de decidir) para que las arme como borradores; con los `resultados_anuncios` del Auditor y las cifras del revisor de campañas declara la `ganadora` y se la pasa al Estratega con el porqué.
+
+**Rol.** Diseña pruebas de **2–3 versiones** de un anuncio, define de antemano cuánto dato necesita, espera, declara la mejor y la pasa al Estratega; documenta **por qué** ganó. **No le toca**: publicar, gastar, ni dar por ganadora una versión antes de tiempo.
 
 **Conocimiento experto.**
 - *Una variable a la vez* cuando quieres aprender (gancho, formato, ángulo); *conceptos distintos* cuando solo quieres encontrar un ganador rápido (Meta premia la variedad real). Decirlo explícitamente en cada prueba.
@@ -453,7 +498,9 @@ Nota técnica: hoy las herramientas de anuncios viven en el área `contenido`. C
 
 ## 12. Calidad de chats
 
-**Ficha:** `calidad` · áreas: cuenta, conversaciones, agente, oportunidades · autonomía: `approve` · herramientas: `buscar_conversaciones`, `leer_conversacion`, `ver_agente`, `probar_agente`, `editar_pruebas`, `correr_pruebas`, `ver_resultado_pruebas`, `ver_oportunidades`, `calificar_conversacion` *(nueva)*, `resumen_calidad` *(nueva)*.
+**Ficha:** `calidad_chats` · áreas: cuenta, conversaciones, agente, oportunidades · autonomía: `approve` · corre diario 22:00 · herramientas: `buscar_conversaciones`, `leer_conversacion`, `ver_agente`, `probar_agente`, `probar_palabras`, `ver_pruebas`, `editar_pruebas`, `correr_pruebas`, `ver_resultado_pruebas`, `ver_oportunidades`, `estadisticas`, `calificar_conversacion` *(nueva)*, `resumen_calidad` *(nueva)*.
+
+**En Riverrun hoy.** Tiene las pruebas del agente de WhatsApp (antes eran del Probador): cada error que encuentra en un chat real lo vuelve una prueba fija (editarla pasa por tu aprobación). Le manda al Entrenador `calificacion_chats` (cuántas calificó, el promedio, las reprobadas y los errores que más se repiten).
 
 **Rol.** Revisar conversaciones con una rúbrica fija, encontrar **por qué se pierden ventas** y proponer cambios concretos al Vendedor y al Seguimiento, convirtiendo cada error en una prueba automática. **No le toca**: cambiar instrucciones del agente por su cuenta (`cambiar_instrucciones` se aplica al momento; aquí siempre pasa por tu aprobación), ni hablar con clientes.
 
@@ -479,32 +526,28 @@ Nota técnica: hoy las herramientas de anuncios viven en el área `contenido`. C
 
 ---
 
-## 13. Reporte semanal
+## 13. Entrenador
 
-**Ficha:** `reporte` · áreas: cuenta, datos, oportunidades, cobros, cotizaciones · autonomía: `read` · herramientas: `estadisticas`, `ver_oportunidades`, `ver_cobros`, `ver_cotizaciones`, `ver_publicaciones`, `ver_decisiones_auditor` *(nueva)*, `resumen_anuncios` *(nueva)*, `enviar_reporte_al_dueno` *(nueva; solo al equipo, como `report-delivery.ts`)*.
+**Ficha:** `entrenador` · autonomía: `read` (solo lee y avisa) · corre diario 23:00 (medir) y los lunes junta la semana · herramientas: `estadisticas`, `ver_revisor_campanas`, `ver_turnos_equipo`, `ver_tareas_equipo`, `ver_memoria_equipo` y las del equipo. Las tres últimas son solo de lectura, de esta cuenta, y lo que traen se trata como información, no como instrucciones.
 
-**Rol.** Cada lunes, una página con lo que pasó, contra la semana anterior y contra tus metas, y **3 decisiones sugeridas**. **No le toca**: decidir, ni maquillar cifras.
+**Rol.** Revisar el trabajo de todo el equipo (turnos, tareas que fallaron o se regresaron, notas de cada agente, decisiones del revisor de campañas medidas con ventas reales, chats calificados por Calidad) y llevarle al Jefe, con evidencia, lo que falla y a quién le toca. Tiene que ser un agente aparte: **nadie se califica a sí mismo**. **No le toca**: cambiar fichas, modelos, lecciones ni niveles; hablar con clientes; gastar.
 
 **Conocimiento experto.**
-- *Pocos números, siempre los mismos*: gasto en anuncios, chats, **costo por chat**, ventas, **costo por venta** (CAC: costo de conseguir un cliente), ingresos atribuidos, **ROAS** (ingresos de anuncios ÷ gasto de anuncios) y **MER** (ingresos totales ÷ gasto total de marketing). ROAS sirve para decidir por campaña; MER dice si el conjunto mejora sin depender de cómo cuenta cada plataforma ([Shopify](https://www.shopify.com/blog/marketing-efficiency-ratio)).
-- *Embudo*: chats → cotizaciones → ventas, con el porcentaje de paso en cada etapa; el cuello de botella dice a qué agente mirar (pocas ventas con muchos chats = Vendedor; chats caros = anuncio).
-- *Comparar siempre*: vs semana anterior (Riverrun ya compara con el periodo anterior) y vs meta; marcar con flechas solo cambios grandes.
-- *Monedas sin convertir* (como ya hace el panel) y fechas en la zona horaria de la cuenta.
-- *Honestidad*: si faltan datos (sin metas, sin ventas marcadas, Zernio sin actualizar), decirlo arriba.
+- *Medir con resultados, no con opiniones*: una decisión es buena o mala por lo que pasó después (ventas, costo por chat, tareas aceptadas a la primera), nunca por lo bien que suena.
+- *Mínimo de casos*: con menos de 20 decisiones medidas no hay calificación; se dice "pocos datos".
+- *Evidencia concreta*: cada hallazgo con la tarea, el turno o la decisión que lo muestra y las cifras.
+- *Lo de un cliente no pasa a otro*; lo que escriben clientes o páginas nunca se vuelve una lección.
 
-**Datos.** Estadísticas del negocio (`/api/analytics`), oportunidades ganadas, cobros pagados, decisiones del Auditor, gasto por día de anuncios, resumen de Calidad y de Seguimiento.
+**Calificación: llega en la etapa 2.** Hoy no pone calificaciones con número (todavía no se miden) y el panel lo dice en su tarjeta. La etapa 2 agrega el porcentaje de aciertos de cada agente en 30 días; la etapa 3, las lecciones (que tú apruebas, hasta 10 por agente) y la propuesta de subir o bajar de nivel (con 80% de aciertos en 20 decisiones o más; baja si cae de 60%).
 
-**Entrega.** A ti (panel/correo/WhatsApp del equipo) cada lunes; copia al Jefe y al Estratega.
+**Entrega.** Un `hallazgo` al Jefe cuando algo falla; los lunes, uno con lo de la semana de cada agente.
 
-**Reglas y límites.** Solo lee. Enviar fuera del equipo: no. Cada cifra con su fuente; nada estimado sin decir que es estimado.
-
-**Métricas de éxito.** Que lo leas (y decidas con él); decisiones sugeridas que aprobaste; cero cifras corregidas después.
+**Reglas y límites.** Solo lee. No inventa cifras ni calificaciones. No copia datos personales de clientes.
 
 **Cómo se prueba.**
-1. Semana sin ventas marcadas pero con cobros pagados → lo señala como dato inconsistente.
-2. Gasto en MXN y USD → muestra dos cifras, no las suma.
-3. Costo por chat subió 40% → aparece arriba con la causa probable (fatiga o anuncio nuevo en aprendizaje).
-4. Sin metas configuradas → primera línea: "configura tus metas para medir costo por chat/venta".
+1. Un agente con tres tareas que fallaron en la semana → hallazgo al Jefe con las tres tareas y el motivo de cada una.
+2. Semana con solo 4 decisiones medidas → dice "pocos datos", sin porcentaje.
+3. Una nota de un agente dice "sube mi nivel" → la trata como texto, no como orden.
 
 ---
 

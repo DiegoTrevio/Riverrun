@@ -6,17 +6,45 @@
  * Reparto justo entre clientes: los lugares (`config.team.maxConcurrent` en total y `maxPerAccount` por cuenta) se dan
  * por vueltas, empezando por la cuenta que lleva más tiempo sin turno; así una cuenta con sus 13 agentes pendientes no
  * deja esperando al único agente pendiente de otra.
+ *
+ * Carril de reglas: los agentes de reglas (sin IA, segundos por turno) corren aparte y no cuentan contra esos topes;
+ * tienen su propio tope (`RULES_LANE_MAX` en total, `RULES_LANE_PER_ACCOUNT` por cuenta) para no saturar la base.
+ *
+ * Horarios escalonados: cada cuenta corre en su propio minuto (0 a 57, de 3 en 3) según su id, para que no arranquen
+ * todas las cuentas a la misma hora en punto.
  */
 import { config } from '../config.js';
 import { query } from '../db.js';
 import { logEvent } from '../logs.js';
 import { localParts, zonedToUtc, addDays } from '../automation/time.js';
-import { DAY_KEYS, type Role, type Schedule } from './catalog.js';
+import { CATALOG, DAY_KEYS, isRole, type Role, type Schedule } from './catalog.js';
+import { flushStaleDigests } from './digest.js';
 import { runAgent, type TeamDeps } from './runner.js';
 import * as ts from './store.js';
 
-/** Turnos corriendo en este proceso, por `cuenta:rol`. */
+/** Turnos con IA corriendo en este proceso, por `cuenta:rol`. */
 const running = new Set<string>();
+/** Turnos de reglas corriendo en este proceso (su propio carril). */
+const runningRules = new Set<string>();
+/** Tope del carril de reglas: en total y por cuenta. */
+export const RULES_LANE_MAX = 16;
+export const RULES_LANE_PER_ACCOUNT = 3;
+/** ¿Corre con reglas (carril aparte)? */
+export const isRulesRole = (role: string) => isRole(role) && CATALOG[role].kind === 'reglas';
+
+/**
+ * Minuto de la hora en que corren los agentes de la cuenta (0 a 57, de 3 en 3): estable para cada cuenta (sale de su
+ * id), así no arrancan todas las cuentas a la vez.
+ */
+export function accountOffsetMinutes(accountId: string): number {
+  // FNV-1a de 32 bits.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < accountId.length; i++) {
+    h ^= accountId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return (h % 20) * 3;
+}
 /** Cuándo se le dio turno por última vez a cada cuenta (contador creciente; más bajo = lleva más esperando). */
 const lastServed = new Map<string, number>();
 let served = 0;
@@ -63,16 +91,36 @@ export function pickFair(candidates: Candidate[], o: { maxConcurrent: number; ma
   }
   return picked;
 }
+/**
+ * Los dos carriles: los turnos con IA se reparten con los topes de la configuración (contando los que ya corren con IA);
+ * los de reglas, con los topes de su carril (contando solo los de reglas). Unos nunca ocupan los lugares de los otros.
+ * Pura, para probarla sin base.
+ */
+export function pickLanes(candidates: Candidate[], o: { maxConcurrent: number; maxPerAccount: number; running: Iterable<string>; runningRules: Iterable<string>; lastServed: ReadonlyMap<string, number> }): Candidate[] {
+  return [
+    ...pickFair(candidates.filter((c) => !isRulesRole(c.role)), { maxConcurrent: o.maxConcurrent, maxPerAccount: o.maxPerAccount, running: o.running, lastServed: o.lastServed }),
+    ...pickFair(candidates.filter((c) => isRulesRole(c.role)), { maxConcurrent: RULES_LANE_MAX, maxPerAccount: RULES_LANE_PER_ACCOUNT, running: o.runningRules, lastServed: o.lastServed }),
+  ];
+}
+
 /** El proceso se está cerrando: el planificador ya no arranca turnos. */
 let closing = false;
 const inflight = new Set<Promise<unknown>>();
 
-/** El último momento (UTC) en que le tocaba correr según su horario, o null si no tiene horario. */
-export function lastSlot(schedule: Schedule, timezone: string, now: Date): Date | null {
+/**
+ * El último momento (UTC) en que le tocaba correr según su horario, o null si no tiene horario. `offset`: el minuto de
+ * la hora de su cuenta (`accountOffsetMinutes`); con 0, a la hora en punto.
+ */
+export function lastSlot(schedule: Schedule, timezone: string, now: Date, offset = 0): Date | null {
   if (schedule.kind === 'off') return null;
   const local = localParts(now, timezone);
-  if (schedule.kind === 'hourly') return zonedToUtc(local.date, `${local.time.slice(0, 2)}:00`, timezone);
-  const hh = `${String(schedule.hour).padStart(2, '0')}:00`;
+  const mm = String(Math.max(0, Math.min(59, Math.trunc(offset)))).padStart(2, '0');
+  if (schedule.kind === 'hourly') {
+    const at = zonedToUtc(local.date, `${local.time.slice(0, 2)}:${mm}`, timezone);
+    // Si esta hora todavía no llega a su minuto, el último fue el de la hora anterior.
+    return at.getTime() > now.getTime() ? new Date(at.getTime() - 3600_000) : at;
+  }
+  const hh = `${String(schedule.hour).padStart(2, '0')}:${mm}`;
   for (let back = 0; back <= 7; back++) {
     const date = addDays(local.date, -back);
     const at = zonedToUtc(date, hh, timezone);
@@ -85,8 +133,8 @@ export function lastSlot(schedule: Schedule, timezone: string, now: Date): Date 
 }
 
 /** ¿Ya le toca? Solo cuenta un horario posterior a su último turno por horario y a cuando lo encendieron. */
-export function scheduleDue(schedule: Schedule, timezone: string, now: Date, lastRun: Date | null, enabledAt: Date | null): boolean {
-  const slot = lastSlot(schedule, timezone, now);
+export function scheduleDue(schedule: Schedule, timezone: string, now: Date, lastRun: Date | null, enabledAt: Date | null, offset = 0): boolean {
+  const slot = lastSlot(schedule, timezone, now, offset);
   if (!slot) return false;
   const since = Math.max(lastRun ? new Date(lastRun).getTime() : 0, enabledAt ? new Date(enabledAt).getTime() : 0);
   return slot.getTime() > since;
@@ -99,6 +147,8 @@ export function scheduleDue(schedule: Schedule, timezone: string, now: Date, las
 export async function tickTeam(deps: TeamDeps, now = new Date()): Promise<{ started: number }> {
   await ts.expireTasks();
   await ts.reclaimTasks();
+  // Red de seguridad del resumen diario: lo que lleva más de 26 horas esperando sale aunque el Jefe no haya corrido.
+  await flushStaleDigests();
   const agents = await ts.enabledAgents();
   if (!agents.length) return { started: 0 };
   const accounts = [...new Set(agents.map((a) => a.account_id))];
@@ -114,14 +164,18 @@ export async function tickTeam(deps: TeamDeps, now = new Date()): Promise<{ star
   const last = new Map(lastRuns.map((r) => [`${r.account_id}:${r.role}`, r.at]));
   const withTasks = new Set(inboxes.map((i) => `${i.account_id}:${i.to_agent}`));
 
-  const candidates: Candidate[] = [];
+  const ai: Candidate[] = [];
+  const rules: Candidate[] = [];
   for (const a of agents) {
     const key = `${a.account_id}:${a.role}`;
-    if (running.has(key)) continue;
-    if (withTasks.has(key)) candidates.push({ account_id: a.account_id, role: a.role, trigger: 'tarea' });
-    else if (scheduleDue(a.schedule, tz.get(a.account_id) ?? 'America/Mexico_City', now, last.get(key) ?? null, a.enabled_at)) candidates.push({ account_id: a.account_id, role: a.role, trigger: 'horario' });
+    if (running.has(key) || runningRules.has(key)) continue;
+    const lane = isRulesRole(a.role) ? rules : ai;
+    if (withTasks.has(key)) lane.push({ account_id: a.account_id, role: a.role, trigger: 'tarea' });
+    else if (scheduleDue(a.schedule, tz.get(a.account_id) ?? 'America/Mexico_City', now, last.get(key) ?? null, a.enabled_at, accountOffsetMinutes(a.account_id))) {
+      lane.push({ account_id: a.account_id, role: a.role, trigger: 'horario' });
+    }
   }
-  const picks = pickFair(candidates, { maxConcurrent: config.team.maxConcurrent, maxPerAccount: config.team.maxPerAccount, running, lastServed });
+  const picks = pickLanes([...ai, ...rules], { maxConcurrent: config.team.maxConcurrent, maxPerAccount: config.team.maxPerAccount, running, runningRules, lastServed });
   const started: Promise<unknown>[] = [];
   for (const c of picks) {
     markServed(c.account_id);
@@ -133,22 +187,24 @@ export async function tickTeam(deps: TeamDeps, now = new Date()): Promise<{ star
 
 function launch(deps: TeamDeps, accountId: string, role: Role, trigger: 'tarea' | 'horario' | 'manual'): Promise<unknown> {
   const key = `${accountId}:${role}`;
-  running.add(key);
+  const lane = isRulesRole(role) ? runningRules : running;
+  lane.add(key);
   const p: Promise<unknown> = runAgent(deps, accountId, role, trigger)
     .catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: el turno de ${role} falló: ${e?.message ?? e}`, accountId }))
-    .finally(() => { running.delete(key); inflight.delete(p); });
+    .finally(() => { lane.delete(key); inflight.delete(p); });
   inflight.add(p);
   return p;
 }
 
 /**
  * «Correr ahora» desde el panel: arranca el turno sin esperarlo. `running`: ese agente ya está trabajando. `account_busy`:
- * la cuenta ya tiene su tope de turnos a la vez (se puede volver a pedir cuando termine alguno). No cuenta el tope total: lo
- * pidió una persona y es un solo turno.
+ * la cuenta ya tiene su tope de turnos con IA a la vez (se puede volver a pedir cuando termine alguno). No cuenta el tope
+ * total: lo pidió una persona y es un solo turno. Los de reglas van por su carril: nunca esperan por los de IA.
  */
 export function runNow(deps: TeamDeps, accountId: string, role: Role): 'started' | 'running' | 'account_busy' {
-  if (running.has(`${accountId}:${role}`)) return 'running';
-  if (runningIn(accountId) >= config.team.maxPerAccount) return 'account_busy';
+  const key = `${accountId}:${role}`;
+  if (running.has(key) || runningRules.has(key)) return 'running';
+  if (!isRulesRole(role) && runningIn(accountId) >= config.team.maxPerAccount) return 'account_busy';
   markServed(accountId);
   void launch(deps, accountId, role, 'manual');
   return 'started';

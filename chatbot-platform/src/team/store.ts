@@ -7,7 +7,8 @@ import { logEvent } from '../logs.js';
 import { accountOwner } from '../identity/ownership.js';
 import { notifyUsers } from '../automation/store.js';
 import { CATALOG, isRole, type Autonomy, type Role, type RoleDef, type Schedule, ScheduleSchema } from './catalog.js';
-import { CONTRACTS, checkPayload, isTaskKind, issues, type TaskKind } from './contracts.js';
+import { CONTRACTS, checkPayload, isTaskKind, issues, type TaskKind, type UrgentKind } from './contracts.js';
+import { tellOwner } from './digest.js';
 
 /** Lo que dura tomada una tarea sin señales de vida antes de volver a la bandeja. */
 export const TASK_LEASE_MS = 10 * 60_000;
@@ -158,9 +159,10 @@ export interface NewTask {
 }
 
 /**
- * Manda una tarea revisando su contrato: el que la manda puede mandar ese tipo, el que la recibe lo acepta (y es un
- * agente con IA), los datos cumplen el contrato y existen en la cuenta, la cadena no es demasiado larga y el que la
- * manda no está en bucle. Una tarea al dueño queda entregada al momento y le llega un aviso.
+ * Manda una tarea revisando su contrato: el que la manda puede mandar ese tipo, el que la recibe lo acepta, los datos
+ * cumplen el contrato y existen en la cuenta, la cadena no es demasiado larga y el que la manda no está en bucle. Una
+ * tarea al dueño queda entregada al momento: el reporte y lo urgente le llegan en el momento; lo demás, en el resumen
+ * diario del Jefe (src/team/digest.ts).
  */
 export async function sendTask(t: NewTask): Promise<TaskRow> {
   if (!isTaskKind(t.kind)) throw new TaskError('datos_invalidos', `No existe el tipo de tarea «${t.kind}».`);
@@ -176,8 +178,13 @@ export async function sendTask(t: NewTask): Promise<TaskRow> {
     if (!contract.toOwner) throw new TaskError('sin_permiso', `Las tareas de tipo «${kind}» no van al dueño.`);
   } else {
     const target = CATALOG[t.to];
-    if (target.kind !== 'ia') throw new TaskError('sin_permiso', `${target.title} trabaja con reglas fijas y no recibe tareas.`);
-    if (!target.accepts.includes(kind)) throw new TaskError('sin_permiso', `${target.title} no recibe tareas de tipo «${kind}». Recibe: ${target.accepts.join(', ')}.`);
+    // Los de reglas también tienen bandeja, pero solo para los tipos de su contrato (el Auditor recibe ventas; Seguimiento,
+    // interesados sin cierre) y los procesan con reglas fijas, sin IA.
+    if (!target.accepts.includes(kind)) {
+      throw new TaskError('sin_permiso', target.accepts.length
+        ? `${target.title} no recibe tareas de tipo «${kind}». Recibe: ${target.accepts.join(', ')}.`
+        : `${target.title} trabaja con reglas fijas y no recibe tareas.`);
+    }
     if (t.to === t.from) throw new TaskError('sin_permiso', 'Un agente no se manda tareas a sí mismo.');
   }
   const title = String(t.title ?? '').trim().slice(0, 200);
@@ -217,7 +224,18 @@ export async function sendTask(t: NewTask): Promise<TaskRow> {
   ))!;
   if (toOwner) {
     const who = t.from === 'owner' ? 'Tu equipo' : CATALOG[t.from].title;
-    await notifyOwner(t.accountId, `${who}: ${title}`, ownerBody(kind, payload));
+    const body = ownerBody(kind, payload);
+    if (kind === 'reporte') {
+      // El reporte del lunes es para leerse ese día: le llega en el momento.
+      await notifyOwner(t.accountId, `${who}: ${title}`, body);
+    } else {
+      // Campañas listas y hallazgos: al resumen diario del Jefe, salvo los urgentes (lista cerrada URGENT).
+      const urgency = kind === 'hallazgo' && typeof payload.urgencia === 'string' ? payload.urgencia as UrgentKind : null;
+      await tellOwner(t.accountId, {
+        source: t.from === 'owner' ? 'sistema' : t.from, kind: kind === 'campana_lista' ? 'campana_lista' : 'hallazgo',
+        title: urgency ? title : `${who}: ${title}`, body, urgency, dedupeKey: urgency ? `${urgency}:${t.from}:${title}` : null,
+      });
+    }
   }
   return row;
 }
@@ -229,7 +247,7 @@ function ownerBody(kind: TaskKind, p: Record<string, unknown>): string {
     if (Array.isArray(p[key]) && (p[key] as unknown[]).length) lines.push((p[key] as string[]).map((x) => `• ${x}`).join('\n'));
   }
   if (typeof p.sugerencia === 'string') lines.push(`Sugerencia: ${p.sugerencia}`);
-  if (kind === 'campana_lista') lines.push('Revísala y apruébala en Anuncios.');
+  if (kind === 'campana_lista') lines.push('Revísala y apruébala en Anuncios: no se lanza ni gasta hasta que la apruebes.');
   return lines.join('\n\n').slice(0, 2000) || 'Revisa el equipo en el panel.';
 }
 
@@ -453,8 +471,11 @@ export async function monthSpend(accountId: string, role: Role): Promise<number>
 }
 
 /** El último turno por horario (para saber si ya le tocó). */
-export async function lastScheduledRun(accountId: string, role: Role): Promise<Date | null> {
-  const row = await queryOne<{ at: Date | null }>(`SELECT max(started_at) AS at FROM team_runs WHERE account_id = $1 AND role = $2 AND trigger = 'horario' AND status <> 'skipped'`, [accountId, role]);
+export async function lastScheduledRun(accountId: string, role: Role, exceptRunId: string | null = null): Promise<Date | null> {
+  const row = await queryOne<{ at: Date | null }>(
+    `SELECT max(started_at) AS at FROM team_runs WHERE account_id = $1 AND role = $2 AND trigger = 'horario' AND status <> 'skipped' AND ($3::uuid IS NULL OR id <> $3)`,
+    [accountId, role, exceptRunId],
+  );
   return row?.at ?? null;
 }
 

@@ -141,6 +141,15 @@ async function openCopilot(focus = true) {
   if (focus) el.input.focus();
 }
 
+/** Abre el Copiloto en una conversación (p. ej. la de un agente del Equipo, con sus propuestas para aprobar). */
+export async function openCopilotThread(id) {
+  if (!s.mounted || !id) return false;
+  s.view = 'chat';
+  s.threadId = id;
+  await openCopilot(false);
+  return true;
+}
+
 function closeCopilot(returnFocus = true) {
   if (!s.mounted) return;
   s.open = false;

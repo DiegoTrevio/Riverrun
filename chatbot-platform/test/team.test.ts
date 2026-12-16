@@ -10,6 +10,7 @@ const { COPILOT_TOOLS } = await import('../src/copilot/tools/index.js');
 const { runAgent } = await import('../src/team/runner.js');
 const { tickTeam } = await import('../src/team/scheduler.js');
 const ts = await import('../src/team/store.js');
+const { flushDigest } = await import('../src/team/digest.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -79,9 +80,13 @@ t('el panel lista los 13 agentes apagados; encenderlos respeta la autonomía má
   assert.equal(body.agents.length, 13);
   assert.ok(body.agents.every((a: any) => a.enabled === false));
   assert.ok(body.owner_kinds.some((k: any) => k.kind === 'objetivo' && k.to.includes('jefe')));
-  const raise = await owner('PUT', '/api/team/agents/reporte', { autonomy: 'reversible' });
+  assert.ok(body.agents.some((a: any) => a.role === 'entrenador') && !body.agents.some((a: any) => a.role === 'reporte'));
+  assert.equal(body.retired_roles.reporte, 'Reporte semanal (ahora lo hace el Jefe)');
+  assert.deepEqual(body.approvals.urgent.map((u: any) => u.key), ['campana_pausada', 'pago_o_precio', 'agente_sin_presupuesto']);
+  const raise = await owner('PUT', '/api/team/agents/entrenador', { autonomy: 'reversible' });
   assert.equal(raise.statusCode, 400, raise.body);
-  const bad = await owner('PUT', '/api/team/agents/reporte', { schedule: { kind: 'weekly', day: 'lunes', hour: 8 } });
+  assert.equal((await owner('PUT', '/api/team/agents/reporte', { enabled: true })).statusCode, 400, 'el Reporte ya no es un agente');
+  const bad = await owner('PUT', '/api/team/agents/entrenador', { schedule: { kind: 'weekly', day: 'lunes', hour: 8 } });
   assert.equal(bad.statusCode, 400, bad.body);
   const unknown = await owner('PUT', '/api/team/agents/hermes', { enabled: true });
   assert.equal(unknown.statusCode, 400, unknown.body);
@@ -89,7 +94,12 @@ t('el panel lista los 13 agentes apagados; encenderlos respeta la autonomía má
   assert.equal(lower.statusCode, 200, lower.body);
   assert.equal(lower.json().autonomy, 'approve');
   // Contratos: el dueño no manda reportes, y lo que manda cumple su contrato.
-  assert.equal((await owner('POST', '/api/team/tasks', { to: 'reporte', kind: 'reporte', title: 'x', payload: {} })).statusCode, 400);
+  assert.equal((await owner('POST', '/api/team/tasks', { to: 'jefe', kind: 'reporte', title: 'x', payload: {} })).statusCode, 400);
+  // Las ventas solo las anota el Vendedor (de las tarjetas reales del embudo), nunca el dueño ni otro agente.
+  const sale = { venta_id: '11111111-2222-4333-8444-555555555555', conversacion_id: '11111111-2222-4333-8444-555555555555', tarjeta_id: '1', valor: 10, moneda: 'MXN', ganada_en: new Date().toISOString(), anuncio_id: null, borrador_id: null, anuncio: null };
+  assert.equal((await owner('POST', '/api/team/tasks', { to: 'auditor', kind: 'venta', title: 'x', payload: sale })).statusCode, 400);
+  await assert.rejects(ts.sendTask({ accountId: h.accountId, from: 'campana', to: 'auditor', kind: 'venta', title: 'x', payload: sale }), /no puede mandar/);
+  await assert.rejects(ts.sendTask({ accountId: h.accountId, from: 'vendedor', to: 'auditor', kind: 'venta', title: 'x', payload: sale }), /conversación no existe/);
   assert.equal((await owner('POST', '/api/team/tasks', { to: 'jefe', kind: 'objetivo', title: 'x', payload: {} })).statusCode, 400);
   assert.equal((await owner('POST', '/api/team/tasks', { to: 'vendedor', kind: 'plan', title: 'x', payload: { objetivo: 'x', pasos: ['a'] } })).statusCode, 400, 'los de reglas no reciben tareas');
   const fake = await owner('POST', '/api/team/tasks', { to: 'contenido', kind: 'brief_creativo', title: 'x', payload: { producto_id: '11111111-2222-4333-8444-555555555555', mensaje: 'm', publico: 'p', canal: 'redes' } });
@@ -168,28 +178,31 @@ t('la memoria es de cada agente: el estratega no ve las notas del jefe', async (
 });
 
 t('el tope del mes detiene al agente (queda anotado una vez por hora) sin tocar a los demás', async () => {
-  await enable(owner, 'reporte', { monthly_budget_usd: 0.05 });
-  plans.reporte = () => ({ content: 'Reporte listo.', cost_usd: 0.06 });
-  const first = await runAgent(deps, h.accountId, 'reporte', 'horario');
+  await enable(owner, 'entrenador', { monthly_budget_usd: 0.05 });
+  plans.entrenador = () => ({ content: 'Revisión lista.', cost_usd: 0.06 });
+  const first = await runAgent(deps, h.accountId, 'entrenador', 'horario');
   assert.equal(first.status, 'ok');
   const spent = (await pool.query(`SELECT cost_usd FROM team_runs WHERE id = $1`, [first.runId])).rows[0];
   assert.equal(Number(spent.cost_usd), 0.06);
   const before = h.copilotCalls.length;
-  const second = await runAgent(deps, h.accountId, 'reporte', 'horario');
+  const second = await runAgent(deps, h.accountId, 'entrenador', 'horario');
   assert.equal(second.status, 'skipped');
   assert.match(second.reason!, /tope del mes/);
   assert.equal(h.copilotCalls.length, before, 'no llamó a la IA');
-  const third = await runAgent(deps, h.accountId, 'reporte', 'horario');
+  const third = await runAgent(deps, h.accountId, 'entrenador', 'horario');
   assert.equal(third.status, 'skipped');
-  const { rows } = await pool.query(`SELECT count(*)::int AS n FROM team_runs WHERE account_id = $1 AND role = 'reporte' AND status = 'skipped'`, [h.accountId]);
+  const { rows } = await pool.query(`SELECT count(*)::int AS n FROM team_runs WHERE account_id = $1 AND role = 'entrenador' AND status = 'skipped'`, [h.accountId]);
   assert.equal(rows[0].n, 1);
+  // Urgente (lista cerrada): al dueño le llega en el momento, una sola vez aunque se vuelva a intentar.
+  const { rows: urgent } = await pool.query(`SELECT title, link FROM notifications WHERE account_id = $1 AND title = 'Urgente: Entrenador se detuvo por su tope del mes'`, [h.accountId]);
+  assert.deepEqual(urgent, [{ title: 'Urgente: Entrenador se detuvo por su tope del mes', link: '#/equipo' }]);
   // Otro agente sigue trabajando.
   plans.estratega = () => 'Revisé.';
   assert.equal((await runAgent(deps, h.accountId, 'estratega', 'horario')).status, 'ok');
   // Con más tope, vuelve.
-  await enable(owner, 'reporte', { monthly_budget_usd: 5 });
-  plans.reporte = () => 'Ok.';
-  assert.equal((await runAgent(deps, h.accountId, 'reporte', 'horario')).status, 'ok');
+  await enable(owner, 'entrenador', { monthly_budget_usd: 5 });
+  plans.entrenador = () => 'Ok.';
+  assert.equal((await runAgent(deps, h.accountId, 'entrenador', 'horario')).status, 'ok');
 });
 
 t('el mismo agente nunca corre dos veces a la vez; dos agentes distintos sí', async () => {
@@ -277,20 +290,35 @@ t('un cambio que llega a clientes o pide aprobación queda pendiente (no se ejec
   const { rows: [action] } = await pool.query(`SELECT a.*, t.title AS thread FROM copilot_actions a JOIN copilot_threads t ON t.id = a.thread_id WHERE a.tool = 'cambiar_unidad' AND a.account_id = $1`, [h.accountId]);
   assert.equal(action.status, 'proposed');
   assert.equal(action.thread, 'Equipo: Inventario y precios');
+  // Con el Jefe encendido no le llega en el momento: va al resumen del día (nada se aprueba solo).
   const { rows: alerts } = await pool.query(`SELECT title FROM notifications WHERE account_id = $1 AND title = 'Inventario y precios espera tu aprobación'`, [h.accountId]);
-  assert.equal(alerts.length, 1);
+  assert.equal(alerts.length, 0);
+  const { rows: queued } = await pool.query(`SELECT kind, source FROM team_digest_items WHERE account_id = $1 AND sent_at IS NULL`, [h.accountId]);
+  assert.deepEqual(queued, [{ kind: 'aprobacion', source: 'inventario_precios' }]);
+  const panel = (await owner('GET', '/api/team')).json().approvals;
+  assert.equal(panel.digest, true);
+  assert.deepEqual(panel.proposals.map((p: any) => [p.role, p.count]), [['inventario_precios', 1]]);
+  assert.ok(panel.proposals[0].thread_id);
+  assert.equal((await otherOwner('GET', '/api/team')).json().approvals.proposals.length, 0, 'el otro negocio no las ve');
+  assert.equal(await flushDigest(h.accountId), 1);
+  const { rows: digest } = await pool.query(`SELECT title, body, link FROM notifications WHERE account_id = $1 AND title LIKE 'Resumen del día%'`, [h.accountId]);
+  assert.equal(digest.length, 1);
+  assert.equal(digest[0].link, '#/equipo?aprobar=1');
+  assert.match(digest[0].body, /Inventario y precios \(1\)/);
+  assert.equal(await flushDigest(h.accountId), 0, 'un resumen al día');
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM notifications WHERE account_id = $1 AND title LIKE 'Resumen del día%'`, [h.accountId])).rows[0].n, 1);
   // Solo la dueña lo aprueba, en su Copiloto.
   const confirm = await owner('POST', `/api/copilot/actions/${action.id}/confirm`, { seen_hash: action.args_hash });
   assert.equal(confirm.statusCode, 200, confirm.body);
   assert.equal((await pool.query(`SELECT status FROM price_items WHERE id = $1`, [unitId])).rows[0].status, 'reserved');
   // Con autonomía de solo consulta, ni siquiera queda propuesta.
   let readOnly = '';
-  plans.reporte = (req, step) => {
-    if (step === 0) return { tool_calls: [{ name: 'pasar_tarea', arguments: { para: 'dueno', tipo: 'reporte', titulo: 'Semana', datos: { periodo: 'semana', resumen: 'Todo bien' } } }, { name: 'cambiar_unidad', arguments: { unidad_id: unitId, estado: 'disponible' } }] };
+  plans.entrenador = (req, step) => {
+    if (step === 0) return { tool_calls: [{ name: 'pasar_tarea', arguments: { para: 'dueno', tipo: 'hallazgo', titulo: 'Semana', datos: { hallazgo: 'Todo bien' } } }, { name: 'cambiar_unidad', arguments: { unidad_id: unitId, estado: 'disponible' } }] };
     readOnly = toolResults(req).join('\n');
     return 'Listo.';
   };
-  await runAgent(deps, h.accountId, 'reporte', 'horario');
+  await runAgent(deps, h.accountId, 'entrenador', 'horario');
   assert.match(readOnly, /no_permitida/);
   assert.match(readOnly, /entregada_al_dueno/);
 });

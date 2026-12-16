@@ -31,11 +31,13 @@ import type { User } from '../types.js';
 import { teamAccess } from './access.js';
 import { CATALOG, COMMON_RULES, type Role } from './catalog.js';
 import { CONTRACTS } from './contracts.js';
-import { ruleFindings } from './rules.js';
+import { flushDigest, tellOwner } from './digest.js';
+import { ruleTurn } from './rules.js';
 import * as ts from './store.js';
 import { contractGuide, taskBrief, teamTools, type RunState } from './tools.js';
 
-export interface TeamDeps { ai: AiProvider; inject: Inject; tools: ToolDef[] }
+/** `now`: la hora para decidir si es lunes en la zona del negocio (las pruebas la fijan; en producción, la del reloj). */
+export interface TeamDeps { ai: AiProvider; inject: Inject; tools: ToolDef[]; now?: () => Date }
 export type Trigger = 'horario' | 'tarea' | 'manual';
 export interface RunOutcome {
   status: 'ok' | 'error' | 'skipped' | 'busy' | 'idle';
@@ -141,9 +143,12 @@ async function systemPrompt(o: { role: Role; agent: ts.AgentRow; accountName: st
   return { role: 'system', content: text };
 }
 
-async function userPrompt(accountId: string, task: ts.TaskRow | null, agent: ts.AgentRow): Promise<string> {
+async function userPrompt(accountId: string, task: ts.TaskRow | null, agent: ts.AgentRow, timezone: string, now: Date): Promise<string> {
   if (!task) {
-    return `Es tu revisión de horario (${SCHEDULE_TEXT(agent.schedule)}). No hay tarea que entregar: haz tu trabajo de rutina con tus herramientas y, si algo debe saberlo otro agente o el dueño, pásale una tarea. No uses entregar_tarea. Al final, resume en dos líneas qué hiciste.`;
+    const routine = `Es tu revisión de horario (${SCHEDULE_TEXT(agent.schedule)}). No hay tarea que entregar: haz tu trabajo de rutina con tus herramientas y, si algo debe saberlo otro agente o el dueño, pásale una tarea. No uses entregar_tarea. Al final, resume en dos líneas qué hiciste.`;
+    // Los lunes (en la zona del negocio), lo que el agente hace además (el Jefe, el reporte de la semana).
+    const monday = CATALOG[agent.role].mondayRoutine;
+    return monday && localParts(now, timezone).day === 'mon' ? `${routine}\n\n${monday}` : routine;
   }
   const from = task.from_agent === 'owner' ? 'el dueño' : task.from_agent === 'sistema' ? 'el sistema' : (CATALOG[task.from_agent as Role]?.title ?? task.from_agent);
   const parts = [
@@ -180,6 +185,11 @@ export async function runAgent(deps: TeamDeps, accountId: string, role: Role, tr
     // El Equipo es un complemento de pago: sin acceso, el agente no corre (ni los de reglas).
     const access = await teamAccess(accountId);
     if (!access.allowed) return skip(access.message);
+    // El resumen diario sale en el turno de horario del Jefe, antes de revisar su IA: aunque el Jefe no pueda trabajar
+    // hoy, lo que espera al dueño le llega (una vez al día; nada se aprueba solo).
+    if (role === 'jefe' && trigger === 'horario') {
+      await flushDigest(accountId).catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: no se pudo mandar el resumen del día: ${e?.message ?? e}`, accountId }).catch(() => undefined));
+    }
 
     if (def.kind === 'reglas') return await runRules(accountId, role, trigger);
 
@@ -189,8 +199,14 @@ export async function runAgent(deps: TeamDeps, accountId: string, role: Role, tr
       return skip(e instanceof Error ? e.message.slice(0, 300) : 'La IA de la cuenta está en pausa.');
     }
     const spent = await ts.monthSpend(accountId, role);
-    if (spent >= agent.monthly_budget_usd) return skip(`Llegó a su tope del mes (${agent.monthly_budget_usd} USD).`);
-    if (await budgetTight(accountId)) return skip('El presupuesto de IA de la cuenta está por acabarse: el equipo se pausa para no dejar sin IA al agente que atiende a los clientes.');
+    if (spent >= agent.monthly_budget_usd) {
+      await budgetNotice(accountId, role, `${def.title} llegó a su tope del mes (${agent.monthly_budget_usd} USD) y se detuvo hasta el próximo mes. Puedes subir su tope en el Equipo.`);
+      return skip(`Llegó a su tope del mes (${agent.monthly_budget_usd} USD).`);
+    }
+    if (await budgetTight(accountId)) {
+      await budgetNotice(accountId, 'cuenta', 'El presupuesto de IA de la cuenta está por acabarse: el equipo se pausó para no dejar sin IA al agente que atiende a los clientes.');
+      return skip('El presupuesto de IA de la cuenta está por acabarse: el equipo se pausa para no dejar sin IA al agente que atiende a los clientes.');
+    }
     const user = await actingUser(accountId);
     if (!user) return skip('La cuenta no tiene un administrador activo.');
 
@@ -203,29 +219,32 @@ export async function runAgent(deps: TeamDeps, accountId: string, role: Role, tr
   }
 }
 
-/** Agentes de reglas: revisan cifras y mandan el hallazgo (una vez por día el mismo). */
+/**
+ * Aviso urgente (lista cerrada URGENT): un agente se detuvo por presupuesto. Uno por agente (o por la cuenta) cada 20
+ * horas, aunque el planificador lo vuelva a intentar cada minuto.
+ */
+async function budgetNotice(accountId: string, who: Role | 'cuenta', body: string): Promise<void> {
+  await tellOwner(accountId, {
+    source: who === 'cuenta' ? 'sistema' : who, kind: 'hallazgo', urgency: 'agente_sin_presupuesto', dedupeKey: `sin_presupuesto:${who}`,
+    title: who === 'cuenta' ? 'El equipo se pausó por el presupuesto de IA' : `${CATALOG[who].title} se detuvo por su tope del mes`, body,
+  }).catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: no se pudo avisar del presupuesto: ${e?.message ?? e}`, accountId }).catch(() => undefined));
+}
+
+/**
+ * Agentes de reglas (src/team/rules.ts): sin IA y sin mensajes a clientes. Procesan su bandeja y su revisión de horario.
+ * Con `tarea`, si su bandeja ya está vacía (otro proceso la tomó), no anota un turno vacío.
+ */
 async function runRules(accountId: string, role: Role, trigger: Trigger): Promise<RunOutcome> {
+  if (trigger === 'tarea') {
+    const open = await queryOne(`SELECT 1 FROM team_tasks WHERE account_id = $1 AND to_agent = $2 AND status = 'open' AND (due_at IS NULL OR due_at <= now()) LIMIT 1`, [accountId, role]);
+    if (!open) return { status: 'idle' };
+  }
   const run = await ts.startRun(accountId, role, trigger, null);
   try {
     const { timezone } = await accountInfo(accountId);
-    const finding = await ruleFindings(accountId, role, timezone);
-    if (!finding) {
-      await ts.finishRun(run.id, { status: 'ok', summary: 'Sin novedades.' });
-      return { status: 'ok', runId: run.id };
-    }
-    const payload = { hallazgo: finding.hallazgo, evidencia: finding.evidencia, ...(finding.sugerencia ? { sugerencia: finding.sugerencia } : {}) };
-    const repeated = await queryOne(
-      `SELECT 1 FROM team_tasks WHERE account_id = $1 AND from_agent = $2 AND kind = 'hallazgo' AND payload = $3::jsonb AND created_at > now() - interval '20 hours'`,
-      [accountId, role, JSON.stringify(payload)],
-    );
-    if (repeated) {
-      await ts.finishRun(run.id, { status: 'ok', summary: `Sin cambios desde el último aviso: ${finding.titulo}.` });
-      return { status: 'ok', runId: run.id };
-    }
-    const jefe = await ts.getAgent(accountId, 'jefe');
-    const task = await ts.sendTask({ accountId, from: role, to: jefe.enabled ? 'jefe' : 'owner', kind: 'hallazgo', title: finding.titulo, payload });
-    await ts.finishRun(run.id, { status: 'ok', summary: `${finding.titulo} (avisé a ${jefe.enabled ? 'Jefe' : 'el dueño'}).`, taskId: task.id });
-    return { status: 'ok', runId: run.id, taskId: task.id };
+    const out = await ruleTurn({ accountId, role, trigger, timezone, runId: run.id });
+    await ts.finishRun(run.id, { status: 'ok', summary: out.summary, taskId: out.taskIds[0] ?? null });
+    return { status: 'ok', runId: run.id, taskId: out.taskIds[0] ?? null };
   } catch (e: any) {
     await ts.finishRun(run.id, { status: 'error', error: String(e?.message ?? e).slice(0, 500) });
     await logEvent({ level: 'error', source: 'system', message: `Equipo: falló ${role}: ${e?.message ?? e}`, accountId }).catch(() => undefined);
@@ -269,7 +288,7 @@ async function runModel(deps: TeamDeps, o: {
     const own = deps.tools.filter((t) => def.tools.includes(t.name) && allowed(t, user) && !t.meta);
     const tools: ToolDef[] = [...own, ...teamTools(state)];
     const specs = tools.map(toolSpec);
-    const history: AnyMessage[] = [{ role: 'user', content: await userPrompt(accountId, task, agent) }];
+    const history: AnyMessage[] = [{ role: 'user', content: await userPrompt(accountId, task, agent, account.timezone, deps.now?.() ?? new Date()) }];
     const system = await systemPrompt({ role, agent, accountName: account.name, timezone: account.timezone });
     const ai = accountAi(deps.ai, accountId, null, 'team');
     const model = agent.model || config.copilot.model;
@@ -401,7 +420,11 @@ async function runModel(deps: TeamDeps, o: {
     await cs.addMessage({ thread_id: thread.id, turn_id: turn.id, role: 'assistant', content: note });
     await cs.touchThread(thread.id);
     if (proposals) {
-      await ts.notifyOwner(accountId, `${def.title} espera tu aprobación`, `${proposals} propuesta${proposals === 1 ? '' : 's'} en el Copiloto, conversación «${thread.title}».`);
+      // Al resumen diario del Jefe (si está encendido); si no, en el momento. Nada se aprueba solo.
+      await tellOwner(accountId, {
+        source: role, kind: 'aprobacion', title: `${def.title} espera tu aprobación`,
+        body: `${proposals} propuesta${proposals === 1 ? '' : 's'} en el Copiloto, conversación «${thread.title}».`,
+      });
     }
 
     let taskStatus: string | undefined;
@@ -418,6 +441,9 @@ async function runModel(deps: TeamDeps, o: {
           : 'El turno falló en el servidor.';
     if (!(e instanceof AiBudgetBlocked || e instanceof AiError || e instanceof ToolError)) {
       await logEvent({ level: 'error', source: 'system', message: `Equipo: falló ${role}: ${e?.message ?? e}`, accountId, details: { team_run_id: run.id } }).catch(() => undefined);
+    }
+    if (e instanceof AiBudgetBlocked && (e.code === 'budget_exhausted' || e.code === 'platform_cap')) {
+      await budgetNotice(accountId, 'cuenta', 'La cuenta llegó a su presupuesto de IA: el equipo se detuvo hasta que haya presupuesto de nuevo.');
     }
     if (task && !state.delivered) await ts.releaseTask(task, message).catch(() => undefined);
     await ts.finishRun(run.id, { status: 'error', cost, tokens, steps, error: message, taskId: task?.id ?? null }).catch(() => undefined);

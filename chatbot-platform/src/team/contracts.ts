@@ -10,8 +10,26 @@ import { queryOne } from '../db.js';
 const text = (max: number) => z.string().trim().min(1).max(max);
 const list = (max: number, each: number) => z.array(text(each)).max(max);
 const Id = z.string().uuid();
+const Money = z.number().min(0).max(100_000_000);
+/** El id de un anuncio en Meta (el mismo formato que acepta src/ads/referral.ts). */
+const AdId = z.string().regex(/^[\w.:-]{1,80}$/);
 
-export const TASK_KINDS = ['objetivo', 'plan', 'brief_creativo', 'revision_marca', 'pieza_lista', 'campana_lista', 'hallazgo', 'reporte', 'aviso'] as const;
+/**
+ * Lo que sí le avisa al dueño en el momento (lo demás le llega en el resumen diario del Jefe, src/team/digest.ts).
+ * Lista cerrada y explícita: un aviso urgente nunca aprueba nada, solo avisa antes.
+ */
+export const URGENT = {
+  campana_pausada: 'Una campaña se pausó (o no se pudo pausar) por gastar de más.',
+  pago_o_precio: 'Un problema de pago o de precio: un precio anunciado distinto al real, un cobro rechazado o en disputa.',
+  agente_sin_presupuesto: 'Un agente se detuvo porque llegó a su tope del mes o al presupuesto de IA de la cuenta.',
+} as const;
+export type UrgentKind = keyof typeof URGENT;
+export const URGENT_KINDS = Object.keys(URGENT) as [UrgentKind, ...UrgentKind[]];
+
+export const TASK_KINDS = [
+  'objetivo', 'plan', 'brief_creativo', 'revision_marca', 'pieza_lista', 'variantes', 'ganadora', 'campana_lista', 'resultados_anuncios',
+  'venta', 'interesado_sin_cierre', 'calificacion_chats', 'hallazgo', 'reporte', 'aviso',
+] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export interface Contract {
@@ -65,23 +83,112 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
     fromOwner: true,
   },
   pieza_lista: {
-    about: 'Una pieza aprobada por marca, lista para que Campaña u Orgánico la usen.',
+    about: 'Una pieza aprobada por marca, lista para que Campaña, Orgánico o el Probador de creativos la usen.',
     payload: z.object({ que: text(200), texto: text(3000), producto_id: Id.optional(), trabajo: text(200).optional() }),
     result: z.object({ resumen: text(1000) }),
   },
+  variantes: {
+    about: 'Del Probador de creativos a Campaña: 2 o 3 variantes de una pieza aprobada para armarlas como borradores y compararlas (cambia una sola cosa entre ellas).',
+    payload: z.object({
+      prueba: text(200),
+      producto_id: Id.optional(),
+      /** Qué cambia entre las variantes (una sola variable: foto, gancho, texto, llamada a la acción…). */
+      variable: text(120),
+      variantes: z.array(z.object({ nombre: text(60), texto: text(3000), cambio: text(300) }).strict()).min(2).max(3),
+      metrica: z.enum(['costo_por_chat', 'costo_por_venta']),
+      /** Días mínimos corriendo y chats mínimos por variante antes de declarar ganadora. */
+      dias_minimos: z.number().int().min(1).max(30).default(3),
+      chats_minimos: z.number().int().min(1).max(1000).default(10),
+    }).strict(),
+    result: z.object({ resumen: text(1000), borradores: list(3, 200).default([]) }),
+  },
+  ganadora: {
+    about: 'Del Probador de creativos al Estratega: qué variante ganó, por qué y con qué cifras (del revisor de campañas).',
+    payload: z.object({
+      prueba: text(200),
+      ganadora: text(120),
+      perdedoras: list(2, 120).default([]),
+      motivo: text(600),
+      cifras: list(8, 200).min(1),
+    }).strict(),
+    result: z.object({ resumen: text(1000) }),
+  },
   campana_lista: {
-    about: 'Una campaña preparada que espera la aprobación del dueño (nunca se lanza ni gasta sola).',
+    about: 'Una campaña preparada que espera la aprobación del dueño (nunca se lanza ni gasta sola). Le llega en el resumen diario del Jefe.',
     payload: z.object({ resumen: text(1000), presupuesto_diario: z.number().min(0).max(100000).optional(), pendiente_de_aprobar: list(10, 300).default([]) }),
     toOwner: true,
   },
+  resultados_anuncios: {
+    about: 'Del Auditor: las decisiones del revisor de campañas de las últimas 24 horas con sus cifras reales (chats, ventas, costo) y las ventas que llegaron de cada anuncio.',
+    payload: z.object({
+      periodo: text(60),
+      decisiones: z.array(z.object({
+        anuncio: text(200),
+        borrador_id: Id,
+        veredicto: z.enum(['esperar', 'seguir', 'vigilar', 'pausar', 'escalar', 'revisar']),
+        regla: text(40),
+        gasto: Money,
+        chats: z.number().int().min(0),
+        ventas: z.number().int().min(0),
+        costo_por_chat: Money.nullable(),
+        costo_por_venta: Money.nullable(),
+        moneda: z.string().max(3),
+      }).strict()).max(20),
+      ventas_registradas: z.number().int().min(0).default(0),
+    }).strict(),
+    result: z.object({ resumen: text(1000) }),
+  },
+  venta: {
+    about: 'Del Vendedor al Auditor: una venta cerrada (tarjeta del embudo en una columna «ganado») con el anuncio del que vino el chat.',
+    payload: z.object({
+      venta_id: Id,
+      conversacion_id: Id,
+      tarjeta_id: z.string().regex(/^\d{1,18}$/),
+      valor: Money,
+      moneda: z.string().max(3),
+      ganada_en: z.string().datetime({ offset: true }),
+      anuncio_id: AdId.nullable(),
+      borrador_id: Id.nullable(),
+      anuncio: z.string().max(200).nullable(),
+    }).strict(),
+    result: z.object({ registrada: z.boolean(), resumen: text(1000) }),
+  },
+  interesado_sin_cierre: {
+    about: 'Del Vendedor a Seguimiento: alguien que mostró interés (avanzó en el embudo o pidió cotización) y dejó de contestar sin comprar.',
+    payload: z.object({
+      conversacion_id: Id,
+      tarjeta_id: z.string().regex(/^\d{1,18}$/),
+      etapa: text(120),
+      dias_sin_movimiento: z.number().int().min(0).max(365),
+      valor: Money.optional(),
+      moneda: z.string().max(3).optional(),
+      anuncio_id: AdId.nullable().default(null),
+    }).strict(),
+    result: z.object({ resumen: text(1000) }),
+  },
+  calificacion_chats: {
+    about: 'De Calidad de chats al Entrenador: cuántas conversaciones calificó con la rúbrica, el promedio y los errores que más se repiten.',
+    payload: z.object({
+      periodo: text(60),
+      conversaciones: z.number().int().min(1).max(500),
+      promedio: z.number().min(0).max(100),
+      reprobadas: z.number().int().min(0).max(500),
+      errores: list(8, 300).default([]),
+    }).strict(),
+    result: z.object({ resumen: text(1000) }),
+  },
   hallazgo: {
-    about: 'Algo que alguien del equipo encontró y otro debe saber o atender (con las cifras que lo muestran).',
-    payload: z.object({ hallazgo: text(600), evidencia: list(8, 300).default([]), sugerencia: text(400).optional() }),
+    about: 'Algo que alguien del equipo encontró y otro debe saber o atender (con las cifras que lo muestran). Al dueño le llega en el resumen diario, salvo que sea urgente (urgencia).',
+    payload: z.object({
+      hallazgo: text(600), evidencia: list(8, 300).default([]), sugerencia: text(400).optional(),
+      /** Solo si es uno de los casos urgentes (URGENT): al dueño le llega en el momento. */
+      urgencia: z.enum(URGENT_KINDS).optional(),
+    }),
     result: z.object({ resumen: text(1000) }),
     toOwner: true,
   },
   reporte: {
-    about: 'El reporte para el dueño: qué pasó, con cifras reales del negocio, y qué se recomienda.',
+    about: 'El reporte del lunes para el dueño (lo hace el Jefe): qué pasó, con cifras reales del negocio, y qué se recomienda.',
     payload: z.object({ periodo: text(60), resumen: text(2000), cifras: list(12, 200).default([]), recomendaciones: list(6, 300).default([]) }),
     toOwner: true,
   },
@@ -97,9 +204,24 @@ export const isTaskKind = (k: string): k is TaskKind => (TASK_KINDS as readonly 
 /** Revisa lo que dice la tarea contra datos reales de la cuenta (un agente no puede pedir piezas de productos inventados). */
 export async function checkPayload(accountId: string, kind: TaskKind, payload: Record<string, unknown>): Promise<string | null> {
   const productId = typeof payload.producto_id === 'string' ? payload.producto_id : null;
-  if (productId && (kind === 'brief_creativo' || kind === 'revision_marca' || kind === 'pieza_lista')) {
+  if (productId && (kind === 'brief_creativo' || kind === 'revision_marca' || kind === 'pieza_lista' || kind === 'variantes')) {
     const found = await queryOne(`SELECT 1 FROM creative_products WHERE id = $1 AND account_id = $2`, [productId, accountId]);
     if (!found) return 'Ese producto_id no existe en el catálogo de Contenido de este negocio (usa ver_contenido para ver los productos).';
+  }
+  // Lo que viene de las reglas también se revisa: la venta, la conversación y el anuncio son de esta cuenta.
+  if (kind === 'venta' || kind === 'interesado_sin_cierre') {
+    const conv = await queryOne(`SELECT 1 FROM conversations WHERE id = $1 AND account_id = $2`, [payload.conversacion_id, accountId]);
+    if (!conv) return 'Esa conversación no existe en este negocio.';
+  }
+  if (kind === 'venta') {
+    const sale = await queryOne(`SELECT 1 FROM team_sales WHERE id = $1 AND account_id = $2`, [payload.venta_id, accountId]);
+    if (!sale) return 'Esa venta no está registrada en este negocio.';
+  }
+  const drafts = kind === 'venta' ? [payload.borrador_id] : kind === 'resultados_anuncios' ? (payload.decisiones as { borrador_id: string }[]).map((d) => d.borrador_id) : [];
+  const ids = [...new Set(drafts.filter((d): d is string => typeof d === 'string'))];
+  if (ids.length) {
+    const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM ad_whatsapp_drafts WHERE id = ANY($1::uuid[]) AND account_id = $2`, [ids, accountId]))?.n ?? 0;
+    if (n !== ids.length) return 'Ese anuncio no existe en este negocio.';
   }
   return null;
 }

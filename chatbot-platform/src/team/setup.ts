@@ -21,7 +21,7 @@ export interface SetupItem {
 }
 
 /** Los primeros agentes, en el orden en que conviene encenderlos. */
-export const RECOMMENDED: Role[] = ['auditor', 'inventario_precios', 'revisor_marca', 'vendedor', 'reporte'];
+export const RECOMMENDED: Role[] = ['auditor', 'inventario_precios', 'revisor_marca', 'vendedor', 'jefe'];
 
 interface Signals {
   ad_targets: boolean; brand: boolean; whatsapp: boolean; ads: boolean; prices: boolean; creative: boolean;
@@ -63,9 +63,9 @@ export async function teamSetup(accountId: string): Promise<{ access: TeamAccess
     { key: 'brand', label: 'Confirma la voz de tu marca', done: s.brand, optional: false, href: '#/contenido', action: 'Confirmar',
       hint: 'El trato y las palabras que usas o evitas: el Revisor de marca revisa contra eso.' },
     { key: 'whatsapp', label: 'Conecta tu WhatsApp', done: s.whatsapp, optional: false, href: '#/empezar', action: 'Conectar',
-      hint: 'El Vendedor de WhatsApp vigila los chats que esperan a una persona.' },
+      hint: 'El Vendedor de WhatsApp anota las ventas con su anuncio de origen y vigila los chats que esperan a una persona.' },
     { key: 'ads', label: 'Conecta tu cuenta de anuncios', done: s.ads, optional: false, href: '#/anuncios', action: 'Conectar',
-      hint: 'Con tus campañas conectadas, el Auditor y el Reporte usan cifras reales.' },
+      hint: 'Con tus campañas conectadas, el Auditor y el Jefe usan cifras reales.' },
   ];
   // El motor de contenido solo importa si la cuenta tiene encendido el complemento de contenido.
   if (s.creative) {

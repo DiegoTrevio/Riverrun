@@ -60,7 +60,7 @@ after(async () => {
 });
 
 t('sin el complemento no se enciende un agente; en prueba, con excepción o sin plan, sí', async () => {
-  const r = await ownerA('PUT', '/api/team/agents/reporte', { enabled: true });
+  const r = await ownerA('PUT', '/api/team/agents/jefe', { enabled: true });
   assert.equal(r.statusCode, 402, r.body);
   assert.equal(r.json().code, 'team_addon');
   assert.match(r.json().error, /complemento/);
@@ -74,26 +74,26 @@ t('sin el complemento no se enciende un agente; en prueba, con excepción o sin 
   const trial = (await h.addAccount({ name: 'En prueba', admin: { name: 'Pía', email: 'pia@prueba.mx', password: 'Pr-301-Ub-442-Ea' } })).id;
   await pool.query(`UPDATE accounts SET status = 'trial', trial_ends_at = now() + interval '10 days' WHERE id = $1`, [trial]);
   const pia = await h.loginAs('pia@prueba.mx', 'Pr-301-Ub-442-Ea');
-  assert.equal((await pia('PUT', '/api/team/agents/reporte', { enabled: true })).statusCode, 200);
+  assert.equal((await pia('PUT', '/api/team/agents/jefe', { enabled: true })).statusCode, 200);
   assert.equal((await pia('GET', '/api/team')).json().access.reason, 'trial');
 
   // Activada a mano, sin plan ni suscripción: como hasta ahora.
   const manual = (await h.addAccount({ name: 'Sin plan', admin: { name: 'Manu', email: 'manu@sinplan.mx', password: 'Sp-302-Ub-443-Ea' } })).id;
   await pool.query(`UPDATE accounts SET status = 'active', plan = '' WHERE id = $1`, [manual]);
   const manu = await h.loginAs('manu@sinplan.mx', 'Sp-302-Ub-443-Ea');
-  assert.equal((await manu('PUT', '/api/team/agents/reporte', { enabled: true })).statusCode, 200);
+  assert.equal((await manu('PUT', '/api/team/agents/jefe', { enabled: true })).statusCode, 200);
 
   // Excepción del superadmin: solo él la pone.
   assert.equal((await ownerA('PUT', `/api/accounts/${accA}`, { team_override: true })).statusCode, 403);
   assert.equal((await h.authed('PUT', `/api/accounts/${accA}`, { team_override: true })).statusCode, 200);
-  assert.equal((await ownerA('PUT', '/api/team/agents/reporte', { enabled: true })).statusCode, 200);
+  assert.equal((await ownerA('PUT', '/api/team/agents/jefe', { enabled: true })).statusCode, 200);
   assert.equal((await ownerA('GET', '/api/team')).json().access.reason, 'override');
   assert.equal((await h.authed('PUT', `/api/accounts/${accA}`, { team_override: false })).statusCode, 200);
   await pool.query(`UPDATE team_agents SET enabled = false WHERE account_id = $1`, [accA]);
   // El runner tampoco corre a un agente que quedó encendido sin acceso.
-  await pool.query(`UPDATE team_agents SET enabled = true WHERE account_id = $1 AND role = 'reporte'`, [accA]);
+  await pool.query(`UPDATE team_agents SET enabled = true WHERE account_id = $1 AND role = 'jefe'`, [accA]);
   const { runAgent } = await import('../src/team/runner.js');
-  const out = await runAgent({ ai: h.ai as any, tools: [], inject: async () => ({ statusCode: 500, body: '' }) }, accA, 'reporte', 'manual');
+  const out = await runAgent({ ai: h.ai as any, tools: [], inject: async () => ({ statusCode: 500, body: '' }) }, accA, 'jefe', 'manual');
   assert.equal(out.status, 'skipped');
   assert.match(out.reason ?? '', /complemento/);
   await pool.query(`UPDATE team_agents SET enabled = false WHERE account_id = $1`, [accA]);
@@ -155,19 +155,19 @@ t('encenderlo ajusta el cobro una vez, sube el tope de IA 15 USD y avisa con el 
   assert.equal(calls.length, 1);
   const team = (await ownerA('GET', '/api/team')).json();
   assert.deepEqual([team.access.reason, team.addon.on, team.addon.total_now_cents, team.spend.allowance_usd, team.spend.platform_cap_usd], ['addon', true, 429_200, 15, 35]);
-  assert.equal((await ownerA('PUT', '/api/team/agents/reporte', { enabled: true })).statusCode, 200);
+  assert.equal((await ownerA('PUT', '/api/team/agents/jefe', { enabled: true })).statusCode, 200);
 });
 
 t('apagarlo deja de cobrarlo y apaga los agentes, sin borrar su memoria ni sus tareas', async () => {
-  await ts.addNote(accA, 'reporte', 'El dueño prefiere cifras en pesos.');
-  await pool.query(`INSERT INTO team_tasks (account_id, kind, from_agent, to_agent, title) VALUES ($1, 'objetivo', 'owner', 'reporte', 'Ventas de diciembre')`, [accA]);
+  await ts.addNote(accA, 'jefe', 'El dueño prefiere cifras en pesos.');
+  await pool.query(`INSERT INTO team_tasks (account_id, kind, from_agent, to_agent, title) VALUES ($1, 'objetivo', 'owner', 'jefe', 'Ventas de diciembre')`, [accA]);
   calls = [];
   const r = await ownerA('POST', '/api/team/addon', { on: false });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(r.json().agents_disabled, 1);
   assert.deepEqual(calls, [{ sub: 'sub_equipo_a', social: 0, team: false }]);
   assert.deepEqual(await enabledRoles(accA), []);
-  assert.equal((await ts.listNotes(accA, 'reporte')).length, 1, 'la memoria se queda');
+  assert.equal((await ts.listNotes(accA, 'jefe')).length, 1, 'la memoria se queda');
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM team_tasks WHERE account_id = $1`, [accA])).rows[0].n, 1, 'las tareas se quedan');
   const sub = await subOf(accA);
   assert.deepEqual([sub.team_addon, sub.team_addon_billed], [false, false]);
@@ -179,14 +179,14 @@ t('Primeros pasos: dice qué falta y enciende solo los recomendados que ya puede
   const rita = await h.loginAs('rita@reco.mx', 'Rc-221-Ub-554-Ea');
   const s = (await rita('GET', '/api/team/setup')).json();
   assert.deepEqual(s.items.map((i: any) => [i.key, i.done]), [['addon', true], ['ad_targets', false], ['brand', false], ['whatsapp', false], ['ads', false]]);
-  assert.deepEqual(s.recommended.map((r: any) => [r.role, r.ready]), [['auditor', false], ['inventario_precios', false], ['revisor_marca', false], ['vendedor', false], ['reporte', true]]);
+  assert.deepEqual(s.recommended.map((r: any) => [r.role, r.ready]), [['auditor', false], ['inventario_precios', false], ['revisor_marca', false], ['vendedor', false], ['jefe', true]]);
 
   const first = (await rita('POST', '/api/team/recommended', {})).json();
-  assert.deepEqual(first.enabled, ['reporte']);
+  assert.deepEqual(first.enabled, ['jefe']);
   assert.deepEqual(first.skipped.map((x: any) => x.role), ['auditor', 'inventario_precios', 'revisor_marca', 'vendedor']);
   assert.ok(first.skipped.every((x: any) => x.reason.length > 10), 'cada uno dice qué le falta');
 
-  // Con precios, voz de marca, WhatsApp, anuncios y metas, se encienden los demás (el reporte ya estaba).
+  // Con precios, voz de marca, WhatsApp, anuncios y metas, se encienden los demás (el Jefe ya estaba).
   await pool.query(`INSERT INTO price_items (account_id, code, name, price_min) VALUES ($1, 'MOTO150', 'Moto 150cc', 3500000)`, [acc]);
   await pool.query(`INSERT INTO creative_brand (account_id, profile, confirmed) VALUES ($1, '{}', '{"voice.tone": true}')`, [acc]);
   await pool.query(`INSERT INTO channels (account_id, type, name, webhook_token, connection_state, config) VALUES ($1, 'whatsapp', 'WhatsApp', 'tok-reco', 'open', '{"instance": "reco"}')`, [acc]);
@@ -194,9 +194,9 @@ t('Primeros pasos: dice qué falta y enciende solo los recomendados que ya puede
   await pool.query(`INSERT INTO ad_judge_settings (account_id, target_cost_per_chat) VALUES ($1, 40)`, [acc]);
   const second = (await rita('POST', '/api/team/recommended', {})).json();
   assert.deepEqual(second.enabled, ['auditor', 'inventario_precios', 'revisor_marca', 'vendedor']);
-  assert.deepEqual(second.already, ['reporte']);
+  assert.deepEqual(second.already, ['jefe']);
   assert.deepEqual(second.skipped, []);
-  assert.deepEqual(await enabledRoles(acc), ['auditor', 'inventario_precios', 'reporte', 'revisor_marca', 'vendedor']);
+  assert.deepEqual(await enabledRoles(acc), ['auditor', 'inventario_precios', 'jefe', 'revisor_marca', 'vendedor']);
   assert.ok((await rita('GET', '/api/team/setup')).json().items.every((i: any) => i.done));
   // Lo de otra cuenta no cuenta: la cuenta A sigue sin datos.
   const a = (await h.authed('GET', `/api/team/setup?account_id=${accA}`)).json();
