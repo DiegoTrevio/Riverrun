@@ -3,11 +3,11 @@ import { HttpError } from '../access.js';
 import { ATTACHMENT_MAX_BYTES, attachmentAbsolutePath } from '../attachments.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
 import { clientForAccount, ZernioError } from '../channels/zernio.js';
-import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { uploadMedia } from '../social/posts.js';
 import { queueAdSync } from './ads.js';
+import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js';
 
 /**
  * Anuncios que abren WhatsApp (Click-to-WhatsApp de Meta) por Zernio Ads: `POST /v1/ads/messaging` con el preset
@@ -116,9 +116,10 @@ export async function whatsappAdsOverview(accountId: string) {
     query<{ id: string; kind: string; format: string; platform: string; created_at: string }>(
       `SELECT id, kind, format, platform, created_at FROM creative_assets WHERE account_id = $1 AND kind IN ('image', 'video') ORDER BY created_at DESC LIMIT 60`, [accountId]),
   ]);
+  const launch = await adsLaunchSettings();
   return {
-    launch_enabled: config.ads.launchEnabled,
-    max_daily_budget: config.ads.maxDailyBudget,
+    launch_enabled: launch.enabled,
+    max_daily_budget: launch.max_daily_budget,
     drafts: drafts.map(publicDraft),
     ad_accounts: adAccounts,
     assets,
@@ -272,11 +273,11 @@ export async function checkDraft(accountId: string, id: string) {
 }
 
 /** Por qué no se puede lanzar (null = se puede). Se revisa antes de pedir nada a Meta. */
-export function launchBlocker(d: AdDraftRow, confirmBudget: number): string | null {
-  if (!config.ads.launchEnabled) return 'Publicar anuncios está apagado en esta instalación (ADS_LAUNCH_ENABLED). Pide al administrador que lo encienda.';
+export function launchBlocker(d: AdDraftRow, confirmBudget: number, launch: Pick<AdsLaunchSettings, 'enabled' | 'max_daily_budget'>): string | null {
+  if (!launch.enabled) return 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).';
   if (d.status !== 'checked' || d.checked_version !== d.version) return 'Primero «Revisar»: solo se lanza lo que Meta ya revisó, sin cambios después.';
   if (Number(confirmBudget) !== Number(d.daily_budget)) return 'Escribe el mismo presupuesto diario del anuncio para confirmar el gasto.';
-  if (Number(d.daily_budget) > config.ads.maxDailyBudget) return `El presupuesto diario pasa del tope de la instalación (${config.ads.maxDailyBudget}).`;
+  if (Number(d.daily_budget) > launch.max_daily_budget) return `El presupuesto diario pasa del tope de la instalación (${launch.max_daily_budget}).`;
   return null;
 }
 
@@ -286,8 +287,9 @@ export function launchBlocker(d: AdDraftRow, confirmBudget: number): string | nu
  */
 export async function launchDraft(accountId: string, id: string, userId: string | null, confirmBudget: number) {
   const d = await getDraft(accountId, id);
-  const blocker = launchBlocker(d, confirmBudget);
-  if (blocker) throw new HttpError(config.ads.launchEnabled ? 409 : 403, blocker);
+  const launch = await adsLaunchSettings();
+  const blocker = launchBlocker(d, confirmBudget, launch);
+  if (blocker) throw new HttpError(launch.enabled ? 409 : 403, blocker);
   const claimed = await queryOne<AdDraftRow>(
     `UPDATE ad_whatsapp_drafts SET status = 'launching', launch_started_at = now(), error = '', updated_at = now()
       WHERE id = $1 AND account_id = $2 AND status = 'checked' AND checked_version = version AND version = $3 RETURNING ${COLUMNS}`,
@@ -330,7 +332,7 @@ export async function launchDraft(accountId: string, id: string, userId: string 
 export async function setDraftRunning(accountId: string, id: string, running: boolean) {
   const d = await getDraft(accountId, id);
   if (!d.platform_campaign_id || !['launched', 'paused'].includes(d.status)) throw new HttpError(409, 'Este anuncio no está publicado.');
-  if (running && !config.ads.launchEnabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación (ADS_LAUNCH_ENABLED).');
+  if (running && !(await adsLaunchSettings()).enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
   try {
     await clientForAccount(accountId).call<any>('PUT', `/ads/campaigns/${encodeURIComponent(d.platform_campaign_id)}/status`,
       { status: running ? 'active' : 'paused', platform: 'facebook' });

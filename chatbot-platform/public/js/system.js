@@ -43,7 +43,7 @@ export async function viewSystem(root) {
         !sys.alerts_configured.email && !sys.alerts_configured.webhook ? h('p', { class: 'banner danger', role: 'alert' }, 'Ninguna alerta sale del panel: si algo falla de noche, nadie se entera. Configura RESEND_API_KEY (o SMTP_URL) o ALERT_WEBHOOK_URL.') : null)));
   // Lo que se configura va antes que la bitácora; la bitácora de seguridad (larga) queda plegada al final.
   root.insertBefore(await configSection(), root.querySelector(':scope > .grid'));
-  root.append(await mailCard(), await zernioCard(),
+  root.append(await mailCard(), await zernioCard(), await adsLaunchCard(),
     h('details', { class: 'card system-security' }, h('summary', {}, h('strong', {}, 'Seguridad: accesos y cambios'), h('span', { class: 'small muted' }, ' · entradas, verificación en dos pasos, descargas y avisos de detección')),
       securityCard({ superadmin: true })));
 }
@@ -98,6 +98,43 @@ async function mailCard() {
 }
 
 /** Una sola llave de Zernio para todas las cuentas: se pega aquí, se prueba y queda activa sin reiniciar. */
+/**
+ * Publicar anuncios a WhatsApp (gasta dinero de verdad): se enciende aquí si el .env no lo define. Encenderlo no gasta:
+ * cada anuncio se revisa en Meta y se lanza a mano desde Anuncios, con código y escribiendo su presupuesto.
+ */
+async function adsLaunchCard() {
+  const card = h('div', { class: 'card', id: 'ads-launch' });
+  const draw = (s) => {
+    const form = { enabled: s.enabled, max_daily_budget: s.max_daily_budget };
+    const save = async (button) => {
+      if (form.enabled && !s.enabled
+        && !(await confirmAction('¿Dejar publicar anuncios? Los negocios podrán lanzar en Meta anuncios que gastan dinero de verdad (cada uno a mano, con código y escribiendo su presupuesto).'))) return;
+      button.disabled = true;
+      try {
+        const r = await run(() => api('PUT', '/api/system/ads-launch', { enabled: form.enabled, max_daily_budget: Number(form.max_daily_budget) }),
+          form.enabled ? 'Publicar anuncios encendido' : 'Publicar anuncios apagado');
+        if (r) draw(r);
+      } finally { button.disabled = false; }
+    };
+    fill(card,
+      h('div', { class: 'row between' }, h('h2', { style: 'margin:0' }, 'Publicar anuncios'),
+        h('span', { class: `badge ${s.enabled ? 'green' : 'orange'}` }, s.enabled ? 'Encendido' : 'Apagado')),
+      h('p', { class: 'small muted' }, 'Deja que los negocios publiquen en Meta los anuncios que abren WhatsApp. Encenderlo no gasta nada: cada anuncio se revisa en Meta y se publica a mano desde Anuncios, con código y escribiendo su presupuesto.'),
+      s.source === 'env'
+        ? h('p', { class: 'small' }, `Definido en el servidor (ADS_LAUNCH_ENABLED). Tope diario por anuncio: ${s.max_daily_budget}. Se administra en el .env.`)
+        : [
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': 'Publicar anuncios', onchange: (e) => (form.enabled = e.target.checked) }), ' Dejar publicar anuncios'),
+          h('div', { class: 'row', style: 'align-items:flex-end' },
+            field('Tope diario por anuncio', h('input', { type: 'number', min: 1, step: 1, max: s.budget_ceiling ?? undefined, value: String(s.max_daily_budget), oninput: (e) => (form.max_daily_budget = e.target.value) }),
+              s.budget_ceiling ? `En la moneda de cada cuenta publicitaria. El servidor no deja pasar de ${s.budget_ceiling}.` : 'En la moneda de cada cuenta publicitaria.'),
+            h('button', { class: 'primary', onclick: (e) => save(e.currentTarget) }, 'Guardar')),
+          s.updated_at ? h('p', { class: 'small muted' }, `Último cambio: ${fmtDate(s.updated_at)}`) : null,
+        ]);
+  };
+  try { draw(await api('GET', '/api/system/ads-launch')); } catch (e) { fill(card, h('h2', { style: 'margin-top:0' }, 'Publicar anuncios'), h('p', { class: 'error' }, e.message)); }
+  return card;
+}
+
 async function zernioCard() {
   const card = h('div', { class: 'card', id: 'zernio-key' });
   const draw = (s) => {

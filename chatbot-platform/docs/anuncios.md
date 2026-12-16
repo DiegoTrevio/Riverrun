@@ -34,7 +34,7 @@ Un anuncio de Facebook e Instagram con el botón *Enviar mensaje*: quien lo toca
 3. **Publicar**: solo administradores, con el código de dos pasos reciente, sobre la versión exacta que Meta revisó, escribiendo otra vez el presupuesto diario y bajo el tope de la instalación. Se manda con una llave de idempotencia por versión (`riverrun-ctwa-<id>-v<versión>`), así un reintento nunca crea un segundo anuncio. Si Meta lo crea pero no lo enciende queda *Pausado* con el motivo. Uno que se queda *Publicando* más de 5 minutos pasa a *No se publicó* para revisarlo y reintentarlo.
 4. **Pausar y reanudar** la campaña (`PUT /v1/ads/campaigns/{id}/status`). Reanudar vuelve a gastar: pide el código y la publicación encendida.
 
-**Publicar está apagado por omisión.** Se enciende por instalación con `ADS_LAUNCH_ENABLED=true`; `ADS_MAX_DAILY_BUDGET` (por omisión 1000, en la moneda de la cuenta publicitaria) es el tope por anuncio. Meta cobra el gasto a la tarjeta de la cuenta publicitaria del negocio, no a Riverrun ni a Zernio.
+**Publicar está apagado por omisión.** El superadministrador lo enciende para toda la instalación en *Sistema › Publicar anuncios* (con su código), junto con el tope diario por anuncio, y vale al instante. Si el `.env` trae `ADS_LAUNCH_ENABLED` (`true` o `false`), manda él y el panel solo lo muestra; si trae `ADS_MAX_DAILY_BUDGET` (por omisión 1000, en la moneda de la cuenta publicitaria), ese es el máximo que el panel puede poner. Encenderlo no gasta nada por sí solo: cada anuncio se revisa en Meta y se lanza a mano. Meta cobra el gasto a la tarjeta de la cuenta publicitaria del negocio, no a Riverrun ni a Zernio.
 
 El Copiloto y los asistentes externos (Hermes, Grok Bot) pueden ver, armar y revisar (`preparar_anuncio_whatsapp`, reversible) y pausar (se aprueba). **Publicar no es herramienta**: solo lo hace una persona en esta pantalla.
 
@@ -86,7 +86,7 @@ Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Ze
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido) y 146 (revisor de campañas). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además `ADS_LAUNCH_ENABLED=true` (y, si se quiere, `ADS_MAX_DAILY_BUDGET`).
+`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido) y 146 (revisor de campañas). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
 
 Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts` y `npm run test:ads:ux`.
 

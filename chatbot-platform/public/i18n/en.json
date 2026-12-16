@@ -7390,5 +7390,19 @@
  "Estilo visual": "Visual style",
  "Según lo que pidas (realista si no dices nada)": "Based on your request (realistic if you don't say)",
  "Todo el trabajo sale en el mismo estilo. Si escribes «animado» o «caricatura» en tu pedido, se toma de ahí.": "The whole job comes out in the same style. If your request says “animated” or “cartoon”, it is taken from there.",
- "Un comercial completo con varias tomas, música y cierre. Las calidades realistas usan tu producto real al inicio y al final de cada toma y revisan que no cambie; con un estilo animado o dibujado usa borrador, económico, final o cine. Los controles de cine se usan solo con la calidad Cine.": "A complete commercial with several shots, music and an ending. Realistic qualities use your real product at the start and end of each shot and check that it doesn't change; with an animated or drawn style use draft, budget, final or cinema. Cinema controls are only used with the Cinema quality."
+ "Un comercial completo con varias tomas, música y cierre. Las calidades realistas usan tu producto real al inicio y al final de cada toma y revisan que no cambie; con un estilo animado o dibujado usa borrador, económico, final o cine. Los controles de cine se usan solo con la calidad Cine.": "A complete commercial with several shots, music and an ending. Realistic qualities use your real product at the start and end of each shot and check that it doesn't change; with an animated or drawn style use draft, budget, final or cinema. Cinema controls are only used with the Cinema quality.",
+ "Publicar anuncios encendido": "Ad publishing turned on",
+ "Publicar anuncios apagado": "Ad publishing turned off",
+ "Publicar anuncios": "Publish ads",
+ "Deja que los negocios publiquen en Meta los anuncios que abren WhatsApp. Encenderlo no gasta nada: cada anuncio se revisa en Meta y se publica a mano desde Anuncios, con código y escribiendo su presupuesto.": "Lets businesses publish click-to-WhatsApp ads in Meta. Turning it on spends nothing: each ad is checked in Meta and published by hand from Ads, with a code and by typing its budget.",
+ "Definido en el servidor (ADS_LAUNCH_ENABLED). Tope diario por anuncio: {0}. Se administra en el .env.": "Set on the server (ADS_LAUNCH_ENABLED). Daily cap per ad: {0}. Managed in the .env.",
+ "Dejar publicar anuncios": "Allow publishing ads",
+ "Tope diario por anuncio": "Daily cap per ad",
+ "En la moneda de cada cuenta publicitaria. El servidor no deja pasar de {0}.": "In each ad account's currency. The server won't allow more than {0}.",
+ "En la moneda de cada cuenta publicitaria.": "In each ad account's currency.",
+ "Último cambio: {0}": "Last change: {0}",
+ "Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).": "Ad publishing is off in this installation. The superadmin turns it on in System › Publish ads (or with ADS_LAUNCH_ENABLED on the server).",
+ "Publicar anuncios está definido en el servidor (ADS_LAUNCH_ENABLED en el .env). Para administrarlo desde aquí, quítalo de allí y reinicia.": "Ad publishing is set on the server (ADS_LAUNCH_ENABLED in the .env). To manage it from here, remove it there and restart.",
+ "Publicar anuncios {0} desde el panel por {1} (tope diario por anuncio: {2})": "Ad publishing {0} from the panel by {1} (daily cap per ad: {2})",
+ "¿Dejar publicar anuncios? Los negocios podrán lanzar en Meta anuncios que gastan dinero de verdad (cada uno a mano, con código y escribiendo su presupuesto).": "Allow publishing ads? Businesses will be able to launch ads in Meta that spend real money (each one by hand, with a code and by typing its budget)."
 }
