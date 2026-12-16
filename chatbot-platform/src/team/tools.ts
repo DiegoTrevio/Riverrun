@@ -17,6 +17,7 @@ import { LessonError, measuredBasis, proposeLesson } from './lessons.js';
 import { AUTONOMY_NAME, LEVEL_UP_RATE, LevelError, levelUpCheck, proposeLevel } from './levels.js';
 import { MIN_MEASURED, SCORE_DAYS, agentScores } from './measure.js';
 import { hasEvals } from './evals.js';
+import { MAX_NOTICE_REFS, MIN_NOTICE_CHATS, NOTICE_MAX_CHARS, NOTICES_PER_RUN, NoticeError, isNoticeRole, listNotices, proposeNotice } from './seller-notices.js';
 import * as ts from './store.js';
 
 /** Lo que el turno sabe de sí mismo (lo cambian las herramientas: si entregó, qué partes pasó). */
@@ -34,6 +35,8 @@ export interface RunState {
   budgetLeft?: () => number;
   /** Pruebas que corrió a pedido en este turno. */
   evals?: number;
+  /** Avisos al Vendedor que propuso en este turno. */
+  notices?: number;
   /** El reloj del turno (inyectable en pruebas) y la zona del negocio: las lecciones se proponen los lunes. */
   now?: () => Date;
   timezone?: string;
@@ -155,7 +158,7 @@ export function teamTools(run: RunState): ToolDef[] {
     },
   });
 
-  const all = [pasar, entregar, guardar, verNotas, verTareas, ...trainerTools(run)] as ToolDef[];
+  const all = [pasar, entregar, guardar, verNotas, verTareas, ...trainerTools(run), ...noticeTools(run)] as ToolDef[];
   return all.filter((t) => def.tools.includes(t.name));
 }
 
@@ -422,3 +425,60 @@ export function contractGuide(role: Role): string {
 }
 
 export { brief as taskBrief };
+
+/**
+ * Solo de Calidad de chats e Inventario y precios: avisarle al Vendedor algo que debe tener presente al contestar. El
+ * aviso no llega al Vendedor hasta que lo aprueba el dueño (src/team/seller-notices.ts).
+ */
+function noticeTools(run: RunState): ToolDef[] {
+  const avisar = defineTool({
+    name: 'avisar_al_vendedor',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: 'Propón al dueño un aviso de una línea para el Vendedor (el que contesta en WhatsApp), con chats o piezas como prueba. Sin cantidades, enlaces, descuentos ni cobros. No llega hasta que lo aprueba.',
+    schema: z.object({
+      aviso: z.string().trim().min(10).max(NOTICE_MAX_CHARS).describe('Lo que el Vendedor debe tener presente o hacer distinto al contestar, con tus palabras'),
+      chats: z.array(z.string().trim().min(1).max(60)).max(MAX_NOTICE_REFS).default([]).describe(`Calidad de chats: ids de al menos ${MIN_NOTICE_CHATS} chats donde se ve`),
+      piezas: z.array(z.string().trim().min(1).max(60)).max(MAX_NOTICE_REFS).default([]).describe('Inventario y precios: ids de las piezas (ver_inventario)'),
+      anuncio: z.string().trim().max(120).default('').describe('Opcional: id del anuncio en Meta si solo aplica a los chats que llegan por él'),
+    }),
+    label: () => 'Proponiendo un aviso para el Vendedor…',
+    risk: () => 'read',
+    async execute(a) {
+      if (!isNoticeRole(run.role)) throw new ToolError('sin_permiso', 'Solo Calidad de chats e Inventario y precios avisan al Vendedor.');
+      if ((run.notices ?? 0) >= NOTICES_PER_RUN) throw new ToolError('limite', `Ya propusiste ${NOTICES_PER_RUN} avisos en este turno.`);
+      try {
+        const n = await proposeNotice({
+          accountId: run.accountId, role: run.role, text: a.aviso, chatIds: a.chats, unitIds: a.piezas, adId: a.anuncio || null,
+          runId: run.runId ?? null, now: run.now?.(),
+        });
+        run.notices = (run.notices ?? 0) + 1;
+        return {
+          title: 'Propuse un aviso para el Vendedor',
+          data: { id: n.id, estado: 'propuesto', nota: 'El Vendedor no lo usa hasta que el dueño lo aprueba en el Equipo.' },
+        };
+      } catch (e) {
+        if (e instanceof NoticeError) throw new ToolError(e.code === 'limite' ? 'limite' : e.code === 'repetido' ? 'conflicto' : 'datos_invalidos', e.message);
+        throw e;
+      }
+    },
+  });
+
+  const ver = defineTool({
+    name: 'ver_avisos_vendedor',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: 'Los avisos al Vendedor de este negocio: los activos, los que esperan al dueño y los últimos rechazados o retirados, con quién los propuso. Para no repetir uno.',
+    schema: z.object({}),
+    label: () => 'Revisando los avisos al Vendedor…',
+    risk: () => 'read',
+    async execute() {
+      const l = await listNotices(run.accountId, run.now?.());
+      const brief = (n: (typeof l.active)[number]) => ({ id: n.id, de: n.from, tipo: n.kind, aviso: n.text, anuncio: n.ad ?? undefined, caduca: n.expires_at ?? undefined, motivo: n.retire_reason || undefined });
+      return {
+        title: `Revisé los avisos al Vendedor: ${l.active.length} activos, ${l.proposed.length} esperando`, untrusted: true,
+        data: { aviso: AVISO, activos: l.active.map(brief), esperando: l.proposed.map(brief), anteriores: l.past.map(brief) },
+      };
+    },
+  });
+
+  return [avisar, ver];
+}

@@ -80,13 +80,24 @@ Gana la primera regla que aplica, en ese orden. La decisión es una función pur
 
 Rutas (administradores): `GET /api/ads/judge` (metas, cada anuncio con su veredicto y las últimas 50 decisiones), `PUT /api/ads/judge/settings` y `POST /api/ads/judge/run`. Migración `146_ad_judge.sql`. Pruebas: `test/ad-judge.unit.test.ts` (cada regla y sus bordes), `test/ad-referral.unit.test.ts` (lectura del anuncio en Evolution y Zernio) y `test/ad-judge.test.ts` (de punta a punta).
 
+## Ventas a Meta
+
+Cuando un chat que llegó por un anuncio a WhatsApp termina en venta, Riverrun se lo dice a Meta con un evento **Purchase** (Conversions API para mensajes de negocio) por Zernio (`POST /whatsapp/conversions`). Así el anuncio aprende a buscar gente que compra, no solo gente que escribe. Está en *Anuncios → Ventas a Meta* (solo administradores).
+
+- **Apagado por omisión** (`ad_conversion_settings`). Primero *Preparar Meta* crea el conjunto de datos de WhatsApp en Meta (`POST /whatsapp/dataset`, una vez por número; pide el WhatsApp con la API oficial conectado en Zernio). Luego el interruptor lo enciende; al encenderlo solo cuentan las ventas desde ese momento. Opcional: un código de prueba de Meta (Administrador de eventos → Probar eventos) para ver los eventos sin que cuenten.
+- **Qué es una venta**: la tarjeta del embudo del chat entró a una columna «ganado» (la misma señal del revisor), una sola vez por tarjeta, si el chat llegó por un anuncio en los 7 días anteriores y por el WhatsApp oficial (un WhatsApp por código QR no manda eventos). Más de 7 días después de la venta, Meta ya no la acepta y queda «omitida» con el motivo.
+- **Qué se manda**: el chat de Zernio, el valor de la tarjeta y la moneda del embudo, con un id fijo por tarjeta (`riverrun-venta-<tarjeta>`): si llega dos veces, Meta la cuenta una. Nada del cliente (ni nombre ni teléfono). El id del clic del anuncio (`ctwaClid`) se guarda en `ad_referrals.click_id`.
+- **Cuándo**: cada 10 minutos (hasta 50 ventas anotadas y 20 envíos por negocio por vuelta) o con *Mandar ahora*. Si falla, reintenta a los 15 min, 1 h, 4 h y 12 h; al 5.º intento queda «fallida» con el error. Una respuesta 200 con eventos rechazados también cuenta como fallo.
+
+Rutas (administradores): `GET /api/ads/meta-sales`, `PUT /api/ads/meta-sales`, `POST /api/ads/meta-sales/prepare` y `POST /api/ads/meta-sales/run`. Migración `152_meta_sales.sql`. Código: `src/ads/meta-sales.ts`. Pruebas: `test/meta-sales.test.ts`.
+
 ## Costo
 
 Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Zernio (sumando todos los negocios). **Sin tarjeta registrada en Zernio, la sincronización se detiene al llegar a 500**; el panel lo dice con un aviso. Cada conexión de anuncios también cuenta como cuenta conectada en Zernio; hoy no cuenta contra el límite de redes del plan.
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido) y 146 (revisor de campañas). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
+`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas) y 152 (ventas a Meta, apagado). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
 
 Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts` y `npm run test:ads:ux`.
 

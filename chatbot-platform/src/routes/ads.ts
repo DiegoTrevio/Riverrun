@@ -11,6 +11,7 @@ import { ipLimitKey, limited } from '../identity/rate-limit.js';
 import { logEvent } from '../logs.js';
 import { stepUp } from '../identity/step-up.js';
 import { judgeOverview, runJudge, saveJudgeSettings } from '../ads/judge.js';
+import { MetaSalesError, metaSalesOverview, prepareMeta, runMetaSales, saveMetaSalesSettings } from '../ads/meta-sales.js';
 import { checkDraft, createDraft, deleteDraft, launchDraft, setDraftRunning, updateDraft, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
@@ -145,6 +146,49 @@ export async function adsRoutes(api: FastifyInstance) {
     return { ...r, overview: await judgeOverview(accountId) };
   });
 
+  /* ---------------- Ventas a Meta ---------------- */
+
+  /** El interruptor, cuántas ventas se mandaron y las últimas (sin datos de clientes). */
+  api.get('/api/ads/meta-sales', admins, async (req: any) => metaSalesOverview(await accountOf(req)));
+
+  /** Encender o apagar «Mandar ventas a Meta» y el código de prueba. Apagado por defecto. */
+  api.put('/api/ads/meta-sales', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const b = parse(metaSalesSchema, req.body ?? {});
+    if (b.enabled) zernioOn();
+    if (await limited(`ads-meta-sales:${accountId}`, 20, 60 * 60_000)) throw new HttpError(429, 'Hiciste muchos cambios en la última hora; espera un poco.');
+    try {
+      await saveMetaSalesSettings(accountId, req.user.id, b);
+    } catch (e) {
+      if (e instanceof MetaSalesError) throw new HttpError(400, e.message);
+      throw e;
+    }
+    return metaSalesOverview(accountId);
+  });
+
+  /** «Preparar Meta»: liga a cada WhatsApp oficial el conjunto de datos de Meta que recibe las ventas (una sola vez). */
+  api.post('/api/ads/meta-sales/prepare', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    zernioOn();
+    if (await limited(`ads-meta-prepare:${accountId}`, 5, 60 * 60_000)) throw new HttpError(429, 'Espera un poco antes de volver a preparar Meta.');
+    try {
+      const results = await viaZernio(() => prepareMeta(accountId));
+      return { results, overview: await metaSalesOverview(accountId) };
+    } catch (e) {
+      if (e instanceof MetaSalesError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  });
+
+  /** «Mandar ahora»: la misma vuelta de cada 10 minutos (solo si está encendido). */
+  api.post('/api/ads/meta-sales/run', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    zernioOn();
+    if (await limited(`ads-meta-run:${accountId}`, 3, 60_000)) throw new HttpError(429, 'Espera un minuto antes de volver a mandar.');
+    const r = await runMetaSales(accountId);
+    return { ...r, overview: await metaSalesOverview(accountId) };
+  });
+
   /** Reanudar vuelve a gastar: lo mismo que lanzar (código reciente). */
   api.post('/api/ads/whatsapp/:id/resume', { ...admins, ...stepUp }, async (req: any) => {
     const accountId = await accountOf(req);
@@ -152,6 +196,12 @@ export async function adsRoutes(api: FastifyInstance) {
     return setDraftRunning(accountId, idParam(req), true);
   });
 }
+
+const metaSalesSchema = z.object({
+  account_id: z.string().uuid().optional(),
+  enabled: z.boolean().optional(),
+  test_code: z.string().trim().max(40, 'El código de prueba tiene como máximo 40 caracteres').regex(/^[A-Za-z0-9_-]*$/, 'El código de prueba solo lleva letras, números, guion y guion bajo').optional(),
+}).transform(({ account_id: _a, ...rest }) => rest);
 
 /** Metas del revisor: una meta vacía (null) es «sin meta»; lo que no se manda se queda como estaba. */
 const target = z.union([z.null(), z.coerce.number().positive('La meta debe ser mayor a cero').max(1_000_000_000)]).optional();

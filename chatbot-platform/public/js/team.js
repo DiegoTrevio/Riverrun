@@ -126,10 +126,12 @@ function approvalsCard(d) {
 function learningLine(d) {
   const lessons = d.agents.filter((a) => a.lessons?.proposed.length).map((a) => `${a.title} (${a.lessons.proposed.length})`);
   const levels = d.agents.filter((a) => a.level?.pending).map((a) => a.title);
-  if (!lessons.length && !levels.length) return null;
+  const notices = d.agents.reduce((n, a) => n + (a.notices?.proposed.length ?? 0), 0);
+  if (!lessons.length && !levels.length && !notices) return null;
   return h('p', {},
     lessons.length ? `Lecciones que propone el Entrenador: ${lessons.join(', ')}. ` : '',
     levels.length ? `Subidas de nivel que propone: ${levels.join(', ')}. ` : '',
+    notices ? `Avisos para el Vendedor que esperan tu aprobación: ${notices}. ` : '',
     h('span', { class: 'muted' }, 'Las decides en la tarjeta de cada agente.'));
 }
 
@@ -274,6 +276,7 @@ function agentCard(a) {
     evalLine(a),
     levelBlock(a),
     lessonsBlock(a),
+    noticesBlock(a),
     h('p', { class: 'small muted' },
       a.kind === 'reglas' ? 'Vigila con reglas fijas: no usa IA ni gasta.' : `Gastado este mes: ${usd(a.spent_month_usd)} de ${usd(a.monthly_budget_usd)}.`,
       ' ', `Tareas pendientes: ${a.open_tasks}.`, ' ', scheduleText(a.schedule), '.'),
@@ -347,6 +350,39 @@ function lessonsBlock(a) {
     ls.retired.length ? h('details', {}, h('summary', {}, 'Lecciones retiradas'),
       h('ul', {}, ls.retired.map((l) => h('li', {}, h('span', { translate: 'no' }, l.text), ' ',
         h('span', { class: 'muted' }, l.retired_by_system ? `Se retiró sola: ${l.retire_reason}` : 'La retiraste tú.'))))) : null);
+}
+
+/**
+ * Avisos al Vendedor (src/team/seller-notices.ts): lo que proponen Calidad de chats e Inventario y precios para que el
+ * Vendedor lo tenga presente al contestar. No llega al Vendedor hasta que lo apruebas; los activos los puedes retirar.
+ */
+function noticesBlock(a) {
+  const ns = a.notices;
+  if (!ns) return null;
+  const act = async (n, action) => {
+    if (action === 'retire' && !await confirmAction('¿Retirar este aviso? El Vendedor deja de usarlo desde su siguiente respuesta.')) return;
+    const done = { approve: 'Aviso aprobado', reject: 'Aviso rechazado', retire: 'Aviso retirado' }[action];
+    const r = await run(() => api('POST', withAcct(`/api/team/notices/${n.id}/${action}`), {}), done);
+    if (r) render();
+  };
+  const basis = (n) => [n.from_title, n.chats ? `${n.chats} chats como prueba` : '', n.pieces ? `${n.pieces} pieza(s) del inventario` : '', n.ad ? 'solo para los chats de un anuncio' : ''].filter(Boolean).join(' · ');
+  return h('div', { class: 'small' },
+    h('p', { style: 'margin-bottom:0' }, h('strong', {}, `Avisos del equipo: ${ns.active.length} de ${ns.max_active}.`),
+      ' ', h('span', { class: 'muted' }, 'Los tiene presentes al contestar. Nunca cambian sus reglas, tus precios ni cuándo pasa con una persona. Si un chat llegó por un anuncio de una pieza apartada o vendida, ya no la ofrece.')),
+    ns.active.length ? h('ul', {}, ns.active.map((n) => h('li', { class: 'row between' },
+      h('span', {}, h('span', { translate: 'no' }, n.text), ' ', h('span', { class: 'muted' }, basis(n), n.expires_at ? ` · hasta ${new Date(n.expires_at).toLocaleDateString()}` : '')),
+      h('button', { class: 'small', onclick: () => act(n, 'retire') }, 'Retirar aviso')))) : null,
+    ns.proposed.length ? h('div', {}, h('p', { style: 'margin-bottom:0' }, h('strong', {}, 'Avisos que esperan tu aprobación')),
+      ns.proposed.map((n) => h('div', { class: 'card' },
+        h('p', { style: 'margin-top:0', translate: 'no' }, n.text),
+        h('p', { class: 'muted' }, basis(n), n.kind === 'inventario' ? '. Dura 14 días desde que lo apruebas.' : '.'),
+        ns.active.length >= ns.max_active ? h('p', { class: 'muted' }, `Ya hay ${ns.max_active} activos: retira uno para aprobar este.`) : null,
+        h('div', { class: 'row' },
+          h('button', { class: 'small primary', onclick: () => act(n, 'approve') }, 'Aprobar aviso'),
+          h('button', { class: 'small', onclick: () => act(n, 'reject') }, 'Rechazar aviso'))))) : null,
+    ns.past.length ? h('details', {}, h('summary', {}, 'Avisos anteriores'),
+      h('ul', {}, ns.past.map((n) => h('li', {}, h('span', { translate: 'no' }, n.text), ' ',
+        h('span', { class: 'muted' }, n.status === 'rechazado' ? 'Lo rechazaste.' : n.retire_reason || 'Retirado.'))))) : null);
 }
 
 /** Su calificación de 30 días: porcentaje de aciertos con sus cuentas, o «sin datos suficientes» (nunca un número inventado). */

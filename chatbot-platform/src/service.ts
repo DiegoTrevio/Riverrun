@@ -50,6 +50,7 @@ import { Quotes } from './quotes/agent.js';
 import * as store from './store/index.js';
 import type { Channel, Chatbot, Contact, Conversation } from './types.js';
 import { runMailRetry } from './mail-retry.js';
+import { noticesForChat } from './team/seller-notices.js';
 import { configureAlertDelivery, processAlertReceipts } from './automation/alert-delivery.js';
 
 /** Antigüedad máxima de un mensaje entrante para responderlo automáticamente. */
@@ -102,6 +103,7 @@ export class ChatService {
     this.receivables = new Receivables(this);
     this.engine = new Engine(ai, {
       receivables: (conv) => this.receivables.contextFor(conv),
+      teamNotices: (conv) => noticesForChat(conv.account_id, conv.id),
       intents: (accountId, chatbotId) => this.automator.intentsFor(accountId, chatbotId),
       pipeline: (conv) => this.pipelines.contextFor(conv),
       agenda: this.agenda,
@@ -781,12 +783,15 @@ export class ChatService {
   private async recordAdReferral(channel: Channel, conversationId: string, contactId: string, ad: NonNullable<InboundMessage['ad']>) {
     try {
       await query(
-        `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, source_url, headline)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, source_url, headline, click_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (conversation_id, platform_ad_id) DO UPDATE SET hits = ad_referrals.hits + 1, last_at = now(),
            source_url = CASE WHEN EXCLUDED.source_url <> '' THEN EXCLUDED.source_url ELSE ad_referrals.source_url END,
-           headline = CASE WHEN EXCLUDED.headline <> '' THEN EXCLUDED.headline ELSE ad_referrals.headline END`,
-        [channel.account_id, conversationId, contactId, String(ad.adId).slice(0, 120), String(ad.sourceUrl ?? '').slice(0, 500), [...String(ad.headline ?? '')].slice(0, 200).join('')]);
+           headline = CASE WHEN EXCLUDED.headline <> '' THEN EXCLUDED.headline ELSE ad_referrals.headline END,
+           -- Un clic nuevo reemplaza al anterior; un mensaje sin id de clic nunca lo borra (igual que Zernio).
+           click_id = CASE WHEN EXCLUDED.click_id <> '' THEN EXCLUDED.click_id ELSE ad_referrals.click_id END`,
+        [channel.account_id, conversationId, contactId, String(ad.adId).slice(0, 120), String(ad.sourceUrl ?? '').slice(0, 500), [...String(ad.headline ?? '')].slice(0, 200).join(''),
+          String(ad.clickId ?? '').slice(0, 200)]);
     } catch (e: any) {
       await logEvent({ level: 'warn', source: 'engine', message: `No se pudo anotar de qué anuncio vino el chat: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id, conversationId }).catch(() => undefined);
     }

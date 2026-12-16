@@ -1,4 +1,4 @@
-import { ago, api, area, ask, check, confirmAction, field, fill, h, LOCALE, num, poll, run, state, text, toast } from './core.js';
+import { ago, api, area, ask, check, confirmAction, field, fill, fmtDate, h, LOCALE, num, poll, run, state, text, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { withAcct } from './session.js';
@@ -82,6 +82,8 @@ export async function viewAds(root, params = new URLSearchParams()) {
   if (wa.ad_accounts.length || wa.drafts.some((x) => x.status === 'launched' || x.status === 'paused')) {
     const jd = await api('GET', withAcct('/api/ads/judge'));
     if (root.isConnected) root.append(judgeBox(jd));
+    const ms = await api('GET', withAcct('/api/ads/meta-sales'));
+    if (root.isConnected) root.append(metaSalesBox(ms));
   }
 }
 
@@ -399,4 +401,66 @@ function judgeHistory(items) {
     h('h3', {}, 'Lo que ha decidido'),
     list(items.slice(0, 8)),
     items.length > 8 ? h('details', {}, h('summary', {}, `Ver ${count(items.length - 8)} más`), list(items.slice(8))) : null);
+}
+
+/* ---------------- Ventas a Meta (src/ads/meta-sales.ts) ---------------- */
+
+const SALE_STATUS = { pendiente: ['orange', 'Por mandar'], enviada: ['green', 'Mandada'], fallida: ['red', 'No se pudo'], omitida: ['', 'No se manda'] };
+
+/**
+ * «Mandar ventas a Meta»: cuando un chat que llegó por un anuncio termina en venta, se le avisa a Meta para que el
+ * anuncio busque compradores. Apagado por omisión; lo enciende el negocio.
+ */
+function metaSalesBox(initial) {
+  const section = h('section', { class: 'card', 'aria-labelledby': 'ads-meta-sales-title' });
+  const draw = (m) => {
+    const s = { enabled: m.settings.enabled, test_code: m.settings.test_code || '' };
+    const save = async () => {
+      if (s.enabled && !m.settings.enabled
+        && !(await confirmAction('¿Mandar a Meta tus ventas de chats que llegaron por anuncios? Meta recibe solo que hubo una compra, su monto y su moneda, ligada al clic del anuncio; nunca el nombre ni los mensajes del cliente. Cuentan las ventas desde ahora.'))) return;
+      const r = await run(() => api('PUT', withAcct('/api/ads/meta-sales'), { enabled: !!s.enabled, test_code: s.test_code.trim() }), 'Guardado');
+      if (r) draw(r);
+    };
+    const prepare = async () => {
+      const r = await run(() => api('POST', withAcct('/api/ads/meta-sales/prepare')));
+      if (!r) return;
+      const bad = r.results.filter((x) => !x.ok);
+      toast(bad.length ? `No quedó listo: ${bad.map((x) => `${x.name}: ${x.error}`).join(' · ')}` : 'Meta quedó lista para recibir tus ventas.');
+      draw(r.overview);
+    };
+    const runNow = async () => {
+      const r = await run(() => api('POST', withAcct('/api/ads/meta-sales/run')));
+      if (!r) return;
+      toast(r.ran ? `Ventas nuevas: ${count(r.queued)} · mandadas: ${count(r.sent)}` : 'Está apagado: enciéndelo para mandar ventas.');
+      if (r.overview) draw(r.overview);
+    };
+    const c = m.counts;
+    fill(section,
+      h('h2', { id: 'ads-meta-sales-title' }, 'Ventas a Meta'),
+      h('p', { class: 'small muted' }, 'Cuando un chat que llegó por un anuncio de WhatsApp termina en venta (su oportunidad llega a la columna «ganado» de tu embudo), Riverrun le avisa a Meta. Así tus anuncios aprenden a buscar gente que compra, no solo gente que escribe.'),
+      m.whatsapps.length ? null : h('p', { class: 'banner warn' }, 'Solo funciona con WhatsApp conectado por la API oficial (Canales › Redes sociales › WhatsApp Business). Con WhatsApp por código QR, Meta no recibe ventas.'),
+      check(s, 'enabled', 'Mandar mis ventas a Meta'),
+      h('p', { class: 'small muted' }, 'Apagado por omisión. Meta recibe solo que hubo una compra, el monto y la moneda; nunca el nombre, el teléfono ni los mensajes del cliente. Las ventas de más de 7 días ya no se mandan.'),
+      field('Código de prueba de Meta (opcional)', text(s, 'test_code', { maxlength: 40, autocomplete: 'off', placeholder: 'TEST12345' }), 'Lo da Meta en el Administrador de eventos › Eventos de prueba. Con él, las ventas aparecen ahí para revisar, pero no cuentan para tus anuncios. Bórralo cuando termines de probar.'),
+      h('div', { class: 'row', style: 'gap:8px;margin:8px 0;flex-wrap:wrap' },
+        h('button', { class: 'primary', onclick: save }, 'Guardar'),
+        h('button', { onclick: prepare, disabled: !m.whatsapps.length }, 'Preparar Meta'),
+        h('button', { onclick: runNow, disabled: !m.settings.enabled }, 'Mandar ahora')),
+      h('p', { class: 'small muted' }, '«Preparar Meta» liga tu WhatsApp con el lugar de Meta donde llegan las ventas; se hace una vez. Si Meta lo rechaza, revisa que tu negocio esté verificado en Meta Business.'),
+      h('p', {}, `Mandadas: ${count(c.enviada)} · por mandar: ${count(c.pendiente)} · no se pudo: ${count(c.fallida)} · no se mandan: ${count(c.omitida)}`),
+      m.recent.length ? h('div', { class: 'table-scroll' }, h('table', {},
+        h('caption', { class: 'sr-only' }, 'Últimas ventas mandadas a Meta'),
+        h('thead', {}, h('tr', {}, ['Anuncio', 'Venta', 'Cuándo', 'Estado'].map((t, i) => h('th', { scope: 'col', class: i === 1 ? 'num' : '' }, t)))),
+        h('tbody', {}, m.recent.map((x) => {
+          const [color, label] = SALE_STATUS[x.status] || ['', x.status];
+          return h('tr', {},
+            h('td', {}, x.ad_name),
+            h('td', { class: 'num' }, Number(x.value) > 0 ? money(Number(x.value), x.currency || 'MXN') : '—'),
+            h('td', {}, fmtDate(x.won_at)),
+            h('td', {}, h('span', { class: `badge ${color}` }, label), x.test ? h('span', { class: 'small muted' }, ' · de prueba') : null,
+              x.last_error && x.status !== 'enviada' ? h('div', { class: 'small muted' }, x.last_error) : null));
+        })))) : h('p', { class: 'muted' }, m.settings.enabled ? 'Todavía no hay ventas de chats que llegaron por anuncios desde que lo encendiste.' : 'Enciéndelo para empezar a mandar tus ventas.'));
+  };
+  draw(initial);
+  return section;
 }

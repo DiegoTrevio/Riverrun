@@ -18,6 +18,7 @@ import { digestActive, pendingApprovals, queuedItems } from '../team/digest.js';
 import { EVAL_CASES, evalSummary, hasEvals, requestEval } from '../team/evals.js';
 import { MAX_ACTIVE_LESSONS, takesLessons } from '../team/lesson-rules.js';
 import { LessonError, approveLesson, lessonsByRole, rejectLesson, retireLesson } from '../team/lessons.js';
+import { MAX_ACTIVE_NOTICES, NoticeError, approveNotice, listNotices, rejectNotice, retireNotice } from '../team/seller-notices.js';
 import { AUTONOMY_NAME, LevelError, approveLevel, levelsByRole, recordOwnerChange, rejectLevel } from '../team/levels.js';
 import { MIN_MEASURED, SCORE_DAYS, agentScores, listDecisions } from '../team/measure.js';
 import type { TeamDeps } from '../team/runner.js';
@@ -64,6 +65,9 @@ const NewTaskBody = z.object({
 
 function asHttp(e: unknown): never {
   if (e instanceof ts.TaskError) throw new HttpError(e.code === 'limite' ? 429 : e.code === 'no_encontrado' ? 404 : 400, e.message);
+  if (e instanceof NoticeError) {
+    throw new HttpError(e.code === 'no_encontrado' ? 404 : e.code === 'ya_decidido' || e.code === 'lleno' || e.code === 'repetido' ? 409 : 400, e.message);
+  }
   if (e instanceof LessonError || e instanceof LevelError) {
     throw new HttpError(e.code === 'no_encontrada' ? 404 : e.code === 'ya_decidida' || e.code === 'lleno' || e.code === 'caducada' || e.code === 'repetida' ? 409 : 400, e.message);
   }
@@ -125,7 +129,7 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       agentScores(accountId),
       evalSummary(accountId),
     ]);
-    const [lessons, levels] = await Promise.all([lessonsByRole(accountId), levelsByRole(accountId)]);
+    const [lessons, levels, notices] = await Promise.all([lessonsByRole(accountId), levelsByRole(accountId), listNotices(accountId)]);
     const monthUsd = spend.reduce((n, s) => n + Number(s.usd), 0);
     const spent = new Map(spend.map((s) => [s.role, Number(s.usd)]));
     const pending = new Map(open.map((o) => [o.to_agent, o.n]));
@@ -158,6 +162,8 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
           })(),
           // Lecciones (src/team/lessons.ts): activas, propuestas por el Entrenador y las últimas retiradas. Solo de esta cuenta.
           lessons: takesLessons(a.role) ? { max_active: MAX_ACTIVE_LESSONS, ...(lessons.get(a.role) ?? { active: [], proposed: [], retired: [] }) } : null,
+          // Avisos del equipo al Vendedor (src/team/seller-notices.ts): los activos, los que esperan al dueño y los últimos que ya no aplican.
+          notices: a.role === 'vendedor' ? { max_active: MAX_ACTIVE_NOTICES, ...notices } : null,
           // Nivel (src/team/levels.ts): la propuesta de subirlo que espera al dueño y los últimos cambios con quién y por qué.
           level: (() => {
             const g = levels.get(a.role);
@@ -324,6 +330,27 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
           : action === 'reject' ? await rejectLesson(accountId, id, req.user.id)
             : await retireLesson(accountId, id, req.user.id, body.reason || 'La retiraste en el panel.');
         return { lesson: { id: l.id, role: l.role, text: l.text, status: l.status }, evals_pending: action !== 'reject' && hasEvals(l.role as Role) };
+      } catch (e) { asHttp(e); }
+    });
+  }
+
+  /**
+   * Avisos al Vendedor: el dueño o un administrador aprueba, rechaza o retira lo que propusieron Calidad de chats e
+   * Inventario y precios. Aprobar el 11.º activo se rechaza (409): primero retira uno. El Vendedor lo usa (o deja de
+   * usarlo) desde su siguiente respuesta.
+   */
+  for (const action of ['approve', 'reject', 'retire'] as const) {
+    api.post(`/api/team/notices/:id/${action}`, admins, async (req: any) => {
+      humansOnly(req);
+      const id = idParam(req);
+      const body = parse(z.object({ account_id: z.string().uuid().optional(), reason: z.string().trim().max(300).optional() }).strict(), req.body ?? {});
+      const accountId = await accountOf(req);
+      if (await limited(`team-notice:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Hiciste muchos cambios a los avisos en la última hora.');
+      try {
+        const n = action === 'approve' ? await approveNotice(accountId, id, req.user.id)
+          : action === 'reject' ? await rejectNotice(accountId, id, req.user.id)
+            : await retireNotice(accountId, id, req.user.id, body.reason || 'Lo retiraste en el panel.');
+        return { notice: { id: n.id, from: n.from_role, text: n.text, status: n.status, expires_at: n.expires_at } };
       } catch (e) { asHttp(e); }
     });
   }
