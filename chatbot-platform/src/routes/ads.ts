@@ -71,7 +71,7 @@ export async function adsRoutes(api: FastifyInstance) {
   api.post('/api/ads/connections/:id/disconnect', admins, async (req: any) => {
     const accountId = await accountOf(req);
     zernioOn();
-    await disconnectAdConnection(accountId, idParam(req));
+    await disconnectAdConnection(accountId, idParam(req), req.user?.id ?? null);
     return { ok: true };
   });
 

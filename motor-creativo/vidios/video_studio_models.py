@@ -162,7 +162,7 @@ class _FromVideo(Strict):
     """A video to work on: one made by the studio (video), an uploaded one (referencia) or a commercial (comercial)."""
     video: Optional[str] = Field(default=None, max_length=20)
     referencia: Optional[str] = Field(default=None, max_length=24)
-    comercial: Optional[Literal["borrador", "economico", "final", "realista", "cine"]] = None
+    comercial: Optional[Literal["borrador", "economico", "final", "realista", "realista_hd", "realista_kling", "cine"]] = None
     resolucion: Optional[Resolucion] = None
     instruccion: str = Field(default="", max_length=500)
 

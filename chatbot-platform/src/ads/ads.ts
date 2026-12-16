@@ -144,21 +144,71 @@ export async function saveAdConnection(accountId: string, net: AdNetwork, zernio
      WHERE ad_connections.account_id = $1 RETURNING id`,
     [accountId, zernioAccountId, profileId, net.id, net.platform, info.username, info.displayName, userId]);
   if (!row) throw new ZernioOwnershipError('in_use', 'Esa cuenta de anuncios ya está conectada en otro negocio.');
+  await recordAdEventSafe({ accountId, connectionId: row.id, network: net.id, kind: 'connected', name: info.displayName || info.username, userId });
   await queueAdSync(accountId, row.id, 0);
   await logEvent({ level: 'info', source: 'channel', message: `Anuncios: ${net.label} conectado${info.username ? ` (${info.username})` : ''}`, accountId });
   return row.id;
 }
 
 /** Desconecta los anuncios de una red: primero en Zernio (si falla, no se toca nada) y luego aquí, con sus cifras. */
-export async function disconnectAdConnection(accountId: string, id: string) {
-  const row = await queryOne<{ zernio_account_id: string; network: string }>(`SELECT zernio_account_id, network FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
+export async function disconnectAdConnection(accountId: string, id: string, userId: string | null = null) {
+  const row = await queryOne<{ zernio_account_id: string; network: string; display_name: string; username: string }>(
+    `SELECT zernio_account_id, network, display_name, username FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
   if (!row) throw new HttpError(404, 'Conexión de anuncios no encontrada');
   await disconnectAccount(clientFor(), row.zernio_account_id).catch((e) => {
     if (e instanceof ZernioError && e.status === 404) return;
     throw new HttpError(502, `No se pudo desconectar en Zernio; inténtalo de nuevo en unos minutos (${e?.message ?? e})`);
   });
   await query(`DELETE FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
+  await recordAdEventSafe({ accountId, connectionId: null, network: row.network, kind: 'disconnected', name: row.display_name || row.username, userId });
   await logEvent({ level: 'warn', source: 'admin', message: `Anuncios: ${adNetworkOf(row.network)?.label ?? row.network} desconectado`, accountId });
+}
+
+/* ------------------------------ Historia (Actividad) ------------------------------ */
+
+export type AdEventKind = 'connected' | 'disconnected' | 'created' | 'status' | 'budget' | 'removed';
+interface AdEventInput {
+  accountId: string; connectionId: string | null; network: string; kind: AdEventKind;
+  campaignId?: string; name?: string; before?: string; after?: string; currency?: string; userId?: string | null;
+}
+
+/** Anota un cambio de anuncios para la pantalla Actividad. */
+export async function recordAdEvent(e: AdEventInput): Promise<void> {
+  await query(
+    `INSERT INTO ad_events (account_id, connection_id, network, kind, campaign_id, name, before, after, currency, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [e.accountId, e.connectionId, str(e.network, 20) || 'otra', e.kind, str(e.campaignId, 120), str(e.name, 300), str(e.before, 40), str(e.after, 40), str(e.currency, 8), e.userId ?? null]);
+}
+
+/** Igual, pero una falla al anotar no deshace lo que ya se hizo (conectar, desconectar, sincronizar): solo se registra. */
+async function recordAdEventSafe(e: AdEventInput): Promise<void> {
+  try {
+    await recordAdEvent(e);
+  } catch (err: any) {
+    await logEvent({ level: 'error', source: 'channel', message: `Anuncios: no se pudo anotar en Actividad (${e.kind}): ${err?.message ?? err}`, accountId: e.accountId });
+  }
+}
+
+interface StoredCampaign { platform_id: string; name: string; status: string; budget_amount: string | null; currency: string }
+const budgetText = (v: unknown) => (v === null || v === undefined || v === '' ? '' : String(Number(v)));
+
+/**
+ * Lo que cambió entre la foto guardada y la nueva: campañas nuevas, cambios de estado y de presupuesto, y las que ya no
+ * están (solo si la lista llegó completa). La primera sincronización no anota «nuevas»: serían todas las de la cuenta.
+ */
+export function diffCampaigns(before: StoredCampaign[], after: { id: string; name: string; status: string; budget: string; currency: string }[], firstSync: boolean, complete: boolean) {
+  const old = new Map(before.map((c) => [c.platform_id, c]));
+  const events: Omit<AdEventInput, 'accountId' | 'connectionId' | 'network'>[] = [];
+  for (const c of after) {
+    const prev = old.get(c.id);
+    if (!prev) { if (!firstSync) events.push({ kind: 'created', campaignId: c.id, name: c.name, after: c.status, currency: c.currency }); continue; }
+    if (prev.status !== c.status) events.push({ kind: 'status', campaignId: c.id, name: c.name, before: prev.status, after: c.status, currency: c.currency });
+    if (budgetText(prev.budget_amount) !== c.budget && c.budget !== '') events.push({ kind: 'budget', campaignId: c.id, name: c.name, before: budgetText(prev.budget_amount), after: c.budget, currency: c.currency });
+  }
+  if (complete) {
+    const now = new Set(after.map((c) => c.id));
+    for (const p of before) if (!now.has(p.platform_id)) events.push({ kind: 'removed', campaignId: p.platform_id, name: p.name, before: p.status, currency: p.currency });
+  }
+  return events;
 }
 
 /* ------------------------------ Sincronizar ------------------------------ */
@@ -267,10 +317,14 @@ async function fetchSnapshot(client: ZernioClient, zid: string): Promise<AdSnaps
 
 /** Escribe la foto en una sola transacción: o queda toda, o nada. Si la conexión ya no existe (se desconectó), no escribe. */
 async function writeSnapshot(conn: { id: string; account_id: string }, snap: AdSnapshot): Promise<boolean> {
-  return withTransaction(async (db) => {
+  let events: AdEventInput[] = [];
+  const saved = await withTransaction(async (db) => {
     // Bloquea la conexión: dos sincronizaciones de la misma conexión escriben una después de la otra.
-    const own = await db.query(`SELECT 1 FROM ad_connections WHERE id = $1 FOR UPDATE`, [conn.id]);
+    const own = await db.query(`SELECT network, synced_at FROM ad_connections WHERE id = $1 FOR UPDATE`, [conn.id]);
     if (!own.rowCount) return false;
+    const { network, synced_at: syncedAt } = own.rows[0];
+    const stored = (await db.query(`SELECT platform_id, name, status, budget_amount, currency FROM ad_campaigns WHERE connection_id = $1`, [conn.id])).rows as StoredCampaign[];
+    const fresh: { id: string; name: string; status: string; budget: string; currency: string }[] = [];
     for (const a of snap.accounts) {
       await db.query(
         `INSERT INTO ad_accounts (connection_id, account_id, platform_id, name, currency, status) VALUES ($1, $2, $3, $4, $5, $6)
@@ -292,7 +346,10 @@ async function writeSnapshot(conn: { id: string; account_id: string }, snap: AdS
         [conn.id, conn.account_id, id, str(c?.platformAdAccountId, 120), str(c?.platformAdAccountName, 200), str(c?.campaignName, 300), str(c?.status, 30),
           str(c?.reviewStatus, 30), str(c?.goal, 40), num(budget?.amount), str(budget?.type, 20), str(c?.currency, 8).toUpperCase(), int(c?.adCount, INT32),
           JSON.stringify(toMetrics(c?.metrics))]);
+      fresh.push({ id, name: str(c?.campaignName, 300), status: str(c?.status, 30), budget: budgetText(num(budget?.amount)), currency: str(c?.currency, 8).toUpperCase() });
     }
+    // Sin foto anterior (primera vez, o la primera falló) no se anotan «nuevas»: serían todas las de la cuenta.
+    events = diffCampaigns(stored, fresh, !syncedAt || !stored.length, snap.complete).map((e) => ({ ...e, accountId: conn.account_id, connectionId: conn.id, network }));
     // Solo con la lista completa se borra lo que ya no está en la red.
     if (snap.complete) await db.query(`DELETE FROM ad_campaigns WHERE connection_id = $1 AND platform_id <> ALL($2::text[])`, [conn.id, [...seen]]);
     // El gasto diario del periodo se reemplaza entero (las redes corrigen cifras de días pasados).
@@ -306,6 +363,9 @@ async function writeSnapshot(conn: { id: string; account_id: string }, snap: AdS
       [conn.id, JSON.stringify(snap.alerts)]);
     return true;
   });
+  // La historia se anota después de guardar: si falla, las cifras ya quedaron al día.
+  for (const e of events) await recordAdEventSafe(e);
+  return saved;
 }
 
 /**

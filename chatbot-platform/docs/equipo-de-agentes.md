@@ -4,7 +4,7 @@
 
 ## Cómo funciona en Riverrun
 
-*Lo que ya está construido (migración `146_agent_team.sql`, carpeta `src/team/`, página **Equipo** del panel). El resto de este documento es el diseño de cada oficio.*
+*Lo que ya está construido (migración `147_agent_team.sql`, carpeta `src/team/`, página **Equipo** del panel). El resto de este documento es el diseño de cada oficio.*
 
 **Trece agentes independientes.** Cada agente es una fila propia por cuenta (`team_agents`): se enciende y se apaga solo, tiene su horario, su tope de gasto al mes, su nivel de autonomía, su propia conversación en el Copiloto («Equipo: Contenido», «Equipo: Jefe»…) y su memoria privada (`team_memory`, hasta 50 notas que ningún otro agente lee). Su ficha de experto, sus reglas y la lista exacta de herramientas que puede usar están en `src/team/catalog.ts`: el Revisor de marca y el Reporte solo leen; nadie fuera de Contenido pide trabajos al motor creativo. Diez agentes piensan con IA; tres (Vendedor de WhatsApp, Seguimiento y Auditor de campañas) vigilan con reglas fijas y no gastan IA: el que atiende a los clientes sigue siendo el agente de WhatsApp de siempre.
 
