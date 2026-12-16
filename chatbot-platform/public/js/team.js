@@ -4,17 +4,25 @@ import { isOwner, withAcct } from './session.js';
 
 /* ------------------------------ Equipo de agentes ------------------------------ */
 // Trece agentes con su propia bandeja, memoria, herramientas, tope y horario. Aquí se encienden, se ajustan, se les da
-// una meta y se ve qué se pasaron entre ellos. Lo que cambia algo de verdad queda en el Copiloto para que lo apruebes.
+// una meta y se ve qué se pasaron entre ellos. Lo que cambia algo de verdad queda en el Copiloto para que lo apruebes,
+// y lo que espera tu aprobación te llega en un solo resumen al día (salvo lo urgente).
 
 const STATUS = { open: 'En su bandeja', claimed: 'Trabajando', waiting: 'Esperando a otro agente', done: 'Terminada', failed: 'No se pudo', cancelled: 'Cancelada', expired: 'Caducó' };
 const RUN_STATUS = { running: 'En curso', ok: 'Terminó', error: 'Falló', skipped: 'No corrió' };
 const TRIGGER = { horario: 'Por horario', tarea: 'Por una tarea', manual: 'Lo corriste tú' };
 const AUTONOMY = { read: 'Solo mira y avisa', approve: 'Propone y tú apruebas', reversible: 'Hace lo que se puede deshacer' };
 const AUTONOMY_ORDER = ['read', 'approve', 'reversible'];
-const KIND = { objetivo: 'Meta', plan: 'Parte del plan', brief_creativo: 'Encargo de contenido', revision_marca: 'Revisión de marca', pieza_lista: 'Pieza lista', campana_lista: 'Campaña lista', hallazgo: 'Hallazgo', reporte: 'Reporte', aviso: 'Aviso' };
+const KIND = {
+  objetivo: 'Meta', plan: 'Parte del plan', brief_creativo: 'Encargo de contenido', revision_marca: 'Revisión de marca', pieza_lista: 'Pieza lista',
+  variantes: 'Variantes a probar', ganadora: 'Variante ganadora', campana_lista: 'Campaña lista', resultados_anuncios: 'Resultados de anuncios',
+  venta: 'Venta con su anuncio', interesado_sin_cierre: 'Interesado sin cierre', calificacion_chats: 'Calificación de chats', hallazgo: 'Hallazgo',
+  reporte: 'Reporte', aviso: 'Aviso',
+};
 const DAYS = [['mon', 'Lunes'], ['tue', 'Martes'], ['wed', 'Miércoles'], ['thu', 'Jueves'], ['fri', 'Viernes'], ['sat', 'Sábado'], ['sun', 'Domingo']];
 const CANAL = [['anuncio_whatsapp', 'Anuncio a WhatsApp'], ['redes', 'Redes sociales'], ['catalogo', 'Catálogo'], ['otro', 'Otro']];
 const OPEN = new Set(['open', 'claimed', 'waiting']);
+// El Copiloto se carga solo cuando hace falta (como en el menú).
+const openThread = (id) => import('./copilot.js').then((m) => m.openCopilotThread(id)).catch(() => false);
 const usd = (n) => `US$${Number(n || 0).toFixed(2)}`;
 const cents = (n, currency) => `$${new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format((n || 0) / 100)} ${currency}`;
 const hourLabel = (n) => `${String(n).padStart(2, '0')}:00`;
@@ -26,21 +34,26 @@ function scheduleText(s) {
   return `Cada ${(DAYS.find(([k]) => k === s.day)?.[1] || s.day).toLowerCase()} a las ${hourLabel(s.hour)}`;
 }
 
-const who = (agents, key) => (key === 'owner' ? 'Tú' : agents.find((a) => a.role === key)?.title || key);
+// Un agente que ya no existe (p. ej. el Reporte semanal, que ahora hace el Jefe) sigue con su nombre en el historial.
+const who = (d, key) => (key === 'owner' ? 'Tú' : key === 'sistema' ? 'Riverrun' : d.agents.find((a) => a.role === key)?.title || d.retired_roles?.[key] || key);
 
 export async function viewTeam(root) {
   const data = await api('GET', withAcct('/api/team'));
   const tasksBox = h('div', {});
   const runsBox = h('div', {});
   const setupBox = h('div', {});
+  const approvalsBox = h('div', {});
+  // El resumen del día lleva aquí (#/equipo?aprobar=1): la tarjeta de lo que espera tu aprobación queda a la vista.
+  const focusApprovals = new URLSearchParams(location.hash.split('?')[1] || '').has('aprobar');
   // «Primeros pasos» se carga aparte: si falla, el resto de la página sigue.
   api('GET', withAcct('/api/team/setup')).then((s) => fill(setupBox, setupCard(s))).catch(() => undefined);
-  const paint = (d) => { fill(tasksBox, tasksCard(d)); fill(runsBox, runsCard(d)); };
+  const paint = (d) => { fill(approvalsBox, approvalsCard(d)); fill(tasksBox, tasksCard(d)); fill(runsBox, runsCard(d)); };
   root.append(
     h('div', { class: 'row between' }, h('h1', {}, 'Equipo de agentes'), h('button', { onclick: () => render() }, 'Actualizar')),
     h('p', { class: 'help' }, 'Cada agente trabaja solo en lo suyo y se pasan el trabajo por tareas. Nada llega a tus clientes ni gasta dinero sin tu aprobación: lo que propongan queda en el Copiloto, en la conversación del agente.'),
     addonCard(data),
     setupBox,
+    approvalsBox,
     spendCard(data),
     goalCard(data),
     h('h2', {}, 'Agentes'),
@@ -49,7 +62,35 @@ export async function viewTeam(root) {
     runsBox,
   );
   paint(data);
+  if (focusApprovals) approvalsBox.scrollIntoView({ block: 'start' });
   poll(async () => paint(await api('GET', withAcct('/api/team'))), 15000, root);
+}
+
+/**
+ * Lo que espera tu aprobación: las propuestas de cada agente (se aprueban en su conversación del Copiloto, una por una)
+ * y lo que va en el resumen del día. Nada se aprueba solo.
+ */
+function approvalsCard(d) {
+  const a = d.approvals;
+  if (!a) return null;
+  const total = a.proposals.reduce((n, p) => n + p.count, 0);
+  const open = async (p) => {
+    if (!await openThread(p.thread_id)) await dialog(p.title, h('p', {}, 'Abre el Copiloto y busca la conversación «Equipo: ', p.title, '» para revisar sus propuestas.'), 'Entendido');
+  };
+  return h('div', { class: 'card', id: 'equipo-aprobar' },
+    h('h2', { style: 'margin-top:0' }, 'Esperan tu aprobación'),
+    h('p', { class: 'help' }, a.digest
+      ? 'Te llega un solo resumen al día, en el turno del Jefe. En el momento solo te avisamos lo urgente: una campaña pausada por gastar de más, un problema de pago o de precio, o un agente detenido por su presupuesto. Nada se aprueba solo.'
+      : 'Con el Jefe encendido te llega un solo resumen al día; sin él, cada aviso te llega en el momento. Nada se aprueba solo.'),
+    total
+      ? h('ul', {}, a.proposals.map((p) => h('li', { class: 'row between' },
+        h('span', {}, p.title, ': ', p.count === 1 ? '1 propuesta' : `${p.count} propuestas`),
+        h('button', { class: 'small', onclick: () => open(p) }, 'Abrir en el Copiloto'))))
+      : h('p', { class: 'muted' }, 'Ninguna propuesta espera tu aprobación.'),
+    a.queued.length
+      ? h('div', {}, h('h3', {}, 'Para tu próximo resumen'),
+        h('ul', { translate: 'no' }, a.queued.map((q) => h('li', {}, h('strong', {}, KIND[q.kind] || q.kind), ' · ', who(d, q.source), ': ', q.title, ' ', h('span', { class: 'small muted' }, ago(q.created_at))))))
+      : null);
 }
 
 /** El complemento: encendido o no, su precio y el total mensual exacto antes de confirmar (como cambiar de plan). */
@@ -131,7 +172,7 @@ function goalCard(data) {
     const kind = kinds.find((k) => k.kind === f.kind);
     if (!kind.to.includes(f.to)) f.to = kind.to[0];
     about.textContent = kind.about;
-    fill(toBox, labeled('Para', select(f, 'to', kind.to.map((r) => [r, who(data.agents, r)]))));
+    fill(toBox, labeled('Para', select(f, 'to', kind.to.map((r) => [r, who(data, r)]))));
     fill(fields,
       f.kind === 'objetivo' ? labeled('¿Qué quieres lograr?', area(f, 'objetivo', { placeholder: 'Vender 10 motos 150cc este mes' })) : null,
       f.kind === 'plan' ? [labeled('Qué lograr', area(f, 'objetivo')), labeled('Pasos (uno por renglón)', lines(f, 'pasos'))] : null,
@@ -148,7 +189,7 @@ function goalCard(data) {
   const send = async () => {
     const r = await run(() => api('POST', withAcct('/api/team/tasks'), { to: f.to, kind: f.kind, title: f.title.trim() || KIND[f.kind], payload: payload() }), 'Tarea enviada');
     if (r?.task) {
-      if (!r.agent_enabled) await dialog('El agente está apagado', h('p', {}, `${who(data.agents, f.to)} tiene la tarea en su bandeja; empieza a trabajar cuando lo enciendas.`), 'Entendido');
+      if (!r.agent_enabled) await dialog('El agente está apagado', h('p', {}, `${who(data, f.to)} tiene la tarea en su bandeja; empieza a trabajar cuando lo enciendas.`), 'Entendido');
       render();
     }
   };
@@ -188,6 +229,7 @@ function agentCard(a) {
     h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, a.title),
       h('span', { class: a.running ? 'badge accent' : a.enabled ? 'badge ok' : 'badge' }, a.running ? 'Trabajando' : a.enabled ? 'Encendido' : 'Apagado')),
     h('p', { class: 'small' }, a.summary),
+    a.role === 'entrenador' ? h('p', { class: 'small muted' }, 'La calificación de cada agente llega en la siguiente etapa: por ahora revisa el trabajo del equipo y le avisa al Jefe, sin puntajes.') : null,
     h('p', { class: 'small muted' },
       a.kind === 'reglas' ? 'Vigila con reglas fijas: no usa IA ni gasta.' : `Gastado este mes: ${usd(a.spent_month_usd)} de ${usd(a.monthly_budget_usd)}.`,
       ' ', `Tareas pendientes: ${a.open_tasks}.`, ' ', scheduleText(a.schedule), '.'),
@@ -235,7 +277,7 @@ function tasksCard(d) {
         h('thead', {}, h('tr', {}, h('th', {}, 'Tarea'), h('th', {}, 'De'), h('th', {}, 'Para'), h('th', {}, 'Estado'), h('th', {}, 'Resultado'), h('th', {}, 'Acciones'))),
         h('tbody', {}, d.tasks.map((t) => h('tr', {},
           h('td', {}, h('div', { translate: 'no' }, t.title), h('div', { class: 'small muted' }, KIND[t.kind] || t.kind, ' · ', ago(t.created_at))),
-          h('td', {}, who(d.agents, t.from)), h('td', {}, who(d.agents, t.to)),
+          h('td', {}, who(d, t.from)), h('td', {}, who(d, t.to)),
           h('td', {}, STATUS[t.status] || t.status, t.attempts > 1 ? h('div', { class: 'small muted' }, `Intento ${t.attempts} de ${t.max_attempts}`) : null),
           h('td', { class: 'small', translate: 'no' }, resultText(t)),
           h('td', {}, OPEN.has(t.status) ? h('button', { class: 'small', onclick: () => cancel(t) }, 'Cancelar') : null)))))
@@ -249,7 +291,7 @@ function runsCard(d) {
       ? h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Agente'), h('th', {}, 'Por qué'), h('th', {}, 'Cómo terminó'), h('th', { class: 'num' }, 'Costo'), h('th', {}, 'Qué hizo'))),
         h('tbody', {}, d.runs.map((r) => h('tr', {},
-          h('td', {}, who(d.agents, r.role), h('div', { class: 'small muted' }, ago(r.started_at))),
+          h('td', {}, who(d, r.role), h('div', { class: 'small muted' }, ago(r.started_at))),
           h('td', {}, TRIGGER[r.trigger] || r.trigger), h('td', {}, RUN_STATUS[r.status] || r.status),
           h('td', { class: 'num' }, usd(r.cost_usd)),
           h('td', { class: 'small', translate: 'no' }, r.summary || r.error)))))

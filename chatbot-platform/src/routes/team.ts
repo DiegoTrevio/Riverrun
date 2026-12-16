@@ -12,8 +12,9 @@ import { limited } from '../identity/rate-limit.js';
 import { teamAccess } from '../team/access.js';
 import { enableRecommended, teamSetup } from '../team/setup.js';
 import { providerFailure } from './billing.js';
-import { AUTONOMIES, CATALOG, ROLES, ScheduleSchema, autonomyRank, type Role } from '../team/catalog.js';
-import { CONTRACTS, TASK_KINDS } from '../team/contracts.js';
+import { AUTONOMIES, CATALOG, RETIRED_ROLES, ROLES, ScheduleSchema, autonomyRank, type Role } from '../team/catalog.js';
+import { CONTRACTS, TASK_KINDS, URGENT } from '../team/contracts.js';
+import { digestActive, pendingApprovals, queuedItems } from '../team/digest.js';
 import type { TeamDeps } from '../team/runner.js';
 import { runNow } from '../team/scheduler.js';
 import * as ts from '../team/store.js';
@@ -96,7 +97,7 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
 
   api.get('/api/team', admins, async (req: any) => {
     const accountId = await accountOf(req);
-    const [agents, tasks, runs, spend, open, access, addon, cap] = await Promise.all([
+    const [agents, tasks, runs, spend, open, access, addon, cap, approvals, queued, digest] = await Promise.all([
       ts.listAgents(accountId),
       ts.listTasks(accountId, { limit: 60 }),
       ts.listRuns(accountId, { limit: 40 }),
@@ -108,6 +109,9 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       teamAccess(accountId),
       addonInfo(accountId),
       platformAiCap(accountId),
+      pendingApprovals(accountId),
+      queuedItems(accountId, 30),
+      digestActive(accountId),
     ]);
     const monthUsd = spend.reduce((n, s) => n + Number(s.usd), 0);
     const spent = new Map(spend.map((s) => [s.role, Number(s.usd)]));
@@ -139,6 +143,16 @@ export async function teamRoutes(api: FastifyInstance, deps: TeamDeps) {
       runs: runs.map((r) => ({ id: r.id, role: r.role, trigger: r.trigger, status: r.status, cost_usd: Number(r.cost_usd), steps: r.steps, summary: r.summary, error: r.error, task_id: r.task_id, started_at: r.started_at, finished_at: r.finished_at })),
       // Lo que el dueño puede mandar y a quién.
       owner_kinds: TASK_KINDS.filter((k) => CONTRACTS[k].fromOwner).map((k) => ({ kind: k, about: CONTRACTS[k].about, to: ROLES.filter((r) => CATALOG[r].kind === 'ia' && CATALOG[r].accepts.includes(k)) })),
+      // Lo que espera al dueño: propuestas vigentes de cada agente (se aprueban en su conversación del Copiloto) y lo que
+      // va en el próximo resumen del día. `digest`: si hay resumen diario (el Jefe encendido); si no, todo llega al momento.
+      approvals: {
+        digest,
+        proposals: approvals.map((a) => ({ role: a.role, title: a.title, thread_id: a.thread_id, count: a.count })),
+        queued: queued.filter((q) => q.kind !== 'aprobacion').map((q) => ({ id: q.id, kind: q.kind, source: q.source, title: q.title, body: q.body, created_at: q.created_at })),
+        urgent: Object.entries(URGENT).map(([key, about]) => ({ key, about })),
+      },
+      // Agentes que ya no existen y siguen en el historial (p. ej. el Reporte semanal, que ahora hace el Jefe).
+      retired_roles: RETIRED_ROLES,
     };
   });
 

@@ -227,7 +227,14 @@ before(async () => {
   B.team_role = B.account;
   await pool.query(`INSERT INTO team_memory (account_id, role, note) VALUES ($1, 'jefe', $2)`, [B.account, `Nota ${MARK}`]);
   // Gasto del equipo de B (lo que muestra «Gasto de IA del equipo»): no debe aparecer en ninguna lectura de A.
-  await pool.query(`INSERT INTO team_runs (account_id, role, trigger, status, cost_usd, summary) VALUES ($1, 'reporte', 'manual', 'ok', 1.2345, $2)`, [B.account, `Turno ${MARK}`]);
+  await pool.query(`INSERT INTO team_runs (account_id, role, trigger, status, cost_usd, summary) VALUES ($1, 'jefe', 'manual', 'ok', 1.2345, $2)`, [B.account, `Turno ${MARK}`]);
+  // Una venta de B anotada por su Vendedor (con su anuncio) y lo que espera su resumen diario: A no los ve ni los manda.
+  B.team_sale = (await pool.query(
+    `INSERT INTO team_sales (account_id, card_id, conversation_id, value, currency, won_at, platform_ad_id, draft_id, ad_name) VALUES ($1, $2, $3, 999, 'MXN', now(), 'pad_b', $4, $5) RETURNING id`,
+    [B.account, B.card, B.conv, B.ad_whatsapp, `Venta ${MARK}`])).rows[0].id;
+  B.team_digest = (await pool.query(
+    `INSERT INTO team_digest_items (account_id, kind, source, title, body, link) VALUES ($1, 'campana_lista', 'campana', $2, $3, '#/equipo?aprobar=1') RETURNING id`,
+    [B.account, `Campaña ${MARK}`, `Resumen ${MARK}`])).rows[0].id;
   B.user_session = (await pool.query(`SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'admin@b.mx' AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 1`)).rows[0].id;
   await h.idle();
 });
@@ -272,6 +279,13 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
     assert.equal(res.statusCode, 200, res.body);
     assert.ok(!res.body.includes(MARK), `admin A → GET ${url} filtró el equipo de B`);
   }
+  // Lo de B sigue igual: su venta anotada y su resumen sin mandar (nadie de A lo mandó ni lo vació).
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM team_sales WHERE account_id = $1 AND id = $2`, [B.account, B.team_sale])).rows[0].n, 1);
+  assert.equal((await pool.query(`SELECT sent_at FROM team_digest_items WHERE id = $1`, [B.team_digest])).rows[0].sent_at, null);
+  // Control: B sí ve lo que espera su resumen (la prueba de arriba no pasa solo porque el panel no lo muestre).
+  const own = await adminB('GET', '/api/team');
+  assert.equal(own.statusCode, 200, own.body);
+  assert.ok(own.json().approvals.queued.some((q: any) => q.title === `Campaña ${MARK}`), 'B ve su campaña en cola');
 });
 
 t('listados y rutas sin parámetros: A nunca ve datos de B (aunque pida ?account_id=B)', async () => {

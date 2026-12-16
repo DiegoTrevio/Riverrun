@@ -198,12 +198,21 @@ export const config = {
     /** Llamadas a herramientas por llave y por minuto. */
     perMinute: positiveOr(Number(env('MCP_CALLS_PER_MINUTE', '60')), 60),
   },
-  /** Equipo de agentes (src/team/scheduler.ts): cuántos turnos corren a la vez en este proceso. */
+  /**
+   * Equipo de agentes (src/team/scheduler.ts): cuántos turnos con IA corren a la vez en este proceso. Los agentes de
+   * reglas (sin IA) van por un carril aparte y no cuentan contra estos topes.
+   */
   team: {
-    /** Turnos a la vez, sumando todas las cuentas. */
-    maxConcurrent: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_CONCURRENT', '4')), 4))),
-    /** Turnos a la vez de una misma cuenta: una cuenta con muchos agentes no acapara los lugares. */
-    maxPerAccount: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_PER_ACCOUNT', '2')), 2))),
+    /** Turnos con IA a la vez, sumando todas las cuentas. */
+    maxConcurrent: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_CONCURRENT', '12')), 12))),
+    /** Turnos con IA a la vez de una misma cuenta: una cuenta con muchos agentes no acapara los lugares. */
+    maxPerAccount: Math.max(1, Math.floor(positiveOr(Number(env('TEAM_MAX_PER_ACCOUNT', '5')), 5))),
+    /**
+     * Veces al día que un agente puede despertar al instante a otro de la misma cuenta al dejarle trabajo. Frena un ciclo
+     * entre agentes que gaste IA sin parar: al llegar al tope, el que recibe espera la vuelta de cada minuto. 0 = nunca
+     * despertar al instante.
+     */
+    wakesPerDay: Math.max(0, Math.floor(Number(env('TEAM_WAKES_PER_DAY', '60')) || 0)),
   },
   copilot: {
     enabled: env('COPILOT_ENABLED', 'true') === 'true',
