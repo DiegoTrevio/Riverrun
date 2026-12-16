@@ -147,6 +147,7 @@ def build_prompt(
     n_videos: int = 0,
     video_mode: str = "motion",   # "motion" = copy camera move of a reference clip; "draft" = re-render approved draft
     fix_hint: str = "",
+    has_end_frame: bool = False,  # ancla doble: el último cuadro también es el producto real (vidios/anchors.py)
 ) -> str:
     style = project.style
     settings = project.settings
@@ -167,6 +168,9 @@ def build_prompt(
     else:
         tags = reference_tags(project, n_refs)
         refs = f"Use {', '.join(tags)} as the exact visual reference for the {noun}; match it precisely."
+    if has_end_frame:
+        refs += (f" The provided last frame is exactly where this shot ends: the camera arrives at it smoothly and the "
+                 f"{noun} looks identical at the start, during and at the end of the shot.")
     if n_videos:
         vt = ", ".join(video_tags(project, n_videos))
         if video_mode == "draft":
@@ -200,6 +204,12 @@ def build_prompt(
         sections.append(("Notes", extra, 8))
     if fix_hint:
         sections.append(("Important fix", _clean(fix_hint), 9))
+    safe = settings.get("safe_motion") or {}
+    if project.tier_cfg.get("safe_motion") and safe.get("constraint"):
+        from .anchors import can_orbit
+
+        if not can_orbit(project, safe):
+            sections.append(("Product", _clean(fill(str(safe["constraint"]), project)), 9))
     sections.append(("Constraints", constraints_for(project), 8))
 
     limit = int(project.model.get("prompt_max_chars", 4000))
@@ -228,6 +238,7 @@ def build_payload(
     ref_urls: list[str],
     keyframe_url: str | None = None,
     video_urls: list[str] | None = None,
+    end_keyframe_url: str | None = None,
 ) -> dict:
     m = project.model
     fields = m.get("fields") or {}
@@ -242,6 +253,8 @@ def build_payload(
         payload[m["video_refs_field"]] = list(video_urls)[: int(m.get("max_video_refs", len(video_urls)))]
     if keyframe_url and m.get("first_frame_field"):
         payload[m["first_frame_field"]] = keyframe_url
+    if end_keyframe_url and m.get("last_frame_field"):
+        payload[m["last_frame_field"]] = end_keyframe_url
 
     duration = shot_duration(m, shot)
     if fields.get("duration"):
@@ -292,12 +305,21 @@ def shot_duration(model: dict, shot: dict) -> int:
 
 def first_frame_needed(project: Project) -> bool:
     """Image-to-video models always start from a keyframe; reference models only if keyframes are enabled."""
-    return project.model.get("input") == "image" or bool((project.settings.get("keyframes") or {}).get("enabled"))
+    return (project.model.get("input") == "image" or bool(project.tier_cfg.get("first_frame"))
+            or bool((project.settings.get("keyframes") or {}).get("enabled")))
+
+
+def composite_first_frame(project: Project) -> bool:
+    """El primer cuadro es tu producto real pegado en una escena (no lo dibuja la IA)."""
+    if not first_frame_needed(project):
+        return False
+    return ((project.settings.get("keyframes") or {}).get("mode", "composite") == "composite"
+            or project.model.get("input") == "image" or bool(project.tier_cfg.get("first_frame")))
 
 
 def keyframe_cost(project: Project) -> float:
     kf = project.settings.get("keyframes") or {}
-    if kf.get("mode", "composite") == "composite":
+    if composite_first_frame(project) or kf.get("mode", "composite") == "composite":
         return float(scene_model(project)[1].get("price_per_image_usd", 0))
     return float(kf.get("price_per_image_usd", 0))
 

@@ -622,8 +622,8 @@ def test_commands_act_on_every_variant_and_pick_the_right_tier(monkeypatch, tmp_
     p = cfg.load_project("camp", "borrador", names[0])
     sid = p.shots()[0]["id"]
     assert pl.load_state(p).shot(sid).get("manual") is True
-    # best quality first: realista (product exact + Seedance) after hd; economico never wins over hd/final
-    assert pl.tier_order(p)[:5] == ["hd", "cine", "realista", "final", "economico"]
+    # best quality first: realista_hd (product exact at 1080p) first, realista after hd; economico never wins over final
+    assert pl.tier_order(p)[:7] == ["realista_hd", "hd", "cine", "realista", "realista_kling", "final", "economico"]
 
 
 # ----------------------------------------------------------------------------- images & designs

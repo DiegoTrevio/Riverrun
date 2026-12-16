@@ -343,9 +343,19 @@ def _generate(a, project) -> None:
     takes = getattr(a, "takes", None) or project.takes
     only = _split(getattr(a, "tomas_ids", None))
     shots = match_shots(project, only)
-    est = prompts.estimate_cost(project, takes, shots)
+    preview = bool(getattr(a, "vista_previa", False))
+    if preview:                                       # solo los cuadros que faltan
+        from .pipeline import load_state
+
+        st = load_state(project)
+        todo = sum(1 for s in shots for n in range(1, takes + 1)
+                   if not (st.take(s["id"], n) or {}).get("keyframe_url"))
+        est = round(todo * prompts.keyframe_cost(project), 2)
+    else:
+        est = prompts.estimate_cost(project, takes, shots)
     if not getattr(a, "si", False):
-        ans = input(f"{project.name} [{project.tier}]: {len(shots)} toma(s) × {takes} take(s), ~${est:.2f} USD "
+        what = "cuadros de inicio y fin de" if preview else ""
+        ans = input(f"{project.name} [{project.tier}]: {what} {len(shots)} toma(s) × {takes} take(s), ~${est:.2f} USD "
                     f"(+ reintentos solo si fallan el QC). ¿Continuar? [s/N] ")
         if ans.strip().lower() not in ("s", "si", "sí", "y", "yes"):
             raise ConfigError("Cancelado.")
@@ -354,7 +364,7 @@ def _generate(a, project) -> None:
     client = HiggsfieldClient()
     try:
         generate(project, client, only=only, takes=takes, redo=getattr(a, "rehacer", False),
-                 budget=getattr(a, "presupuesto", None))
+                 budget=getattr(a, "presupuesto", None), preview=preview)
     finally:
         client.close()
 
@@ -362,7 +372,7 @@ def _generate(a, project) -> None:
 def cmd_generar(a, then_assemble: bool = False):
     def run(project):
         _generate(a, project)
-        if then_assemble:
+        if then_assemble and not getattr(a, "vista_previa", False):
             _assemble(project, a.calidad)
 
     _each(a, run)
@@ -757,7 +767,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_calidad(s):
-        s.add_argument("--calidad", default=None, help="borrador (480p) | economico | final (720p) | realista (tu producto real + Seedance) | hd (1080p)")
+        s.add_argument("--calidad", default=None, help="borrador (480p) | economico | final (720p) | realista (tu producto real + Seedance) | "
+                       "realista_hd (lo mismo en 1080p) | realista_kling (manos o personas) | hd (1080p) | cine")
 
     def add_variante(s):
         s.add_argument("--variante", default=None, help="nombre de una variante del proyecto")
@@ -811,6 +822,8 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=helptext)
         s.add_argument("proyecto")
         s.add_argument("--tomas", dest="tomas_ids", help="ids separados por coma, p. ej. 01,03")
+        s.add_argument("--vista-previa", dest="vista_previa", action="store_true",
+                       help="solo los cuadros de inicio y fin de cada toma (realista/economico), para aprobarlos")
         add_variante(s)
         add_gen_flags(s)
         if name == "todo":

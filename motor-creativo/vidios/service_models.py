@@ -282,6 +282,7 @@ class ComercialOpts(WithBrief):
     calidad: str = Field(default="borrador", max_length=20)
     cine: Optional[CineOpts] = None      # solo con calidad cine: cámara, lente, luz, paleta… de Cinema Studio 4.0
     tomas: Optional[list[str]] = Field(default=None, max_length=20)
+    vista_previa: bool = False           # solo los cuadros de inicio y fin de cada toma, para aprobarlos antes del video
 
     @field_validator("tomas")
     @classmethod
