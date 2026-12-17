@@ -8,9 +8,11 @@
  *    - Probador de creativos: cada ganadora que declaró.
  *    - Calidad de chats: cada conversación que calificó (de `calificacion_chats.calificadas`).
  *    - Cualquier agente: cada propuesta que dejó para la aprobación del dueño (riesgo confirmar o con código).
- *    - Solo se anotan, sin medir (todavía no hay nada medible): el plan del Jefe, los briefs del Estratega, las piezas
- *      de Contenido, las campañas listas de Campaña, las revisiones que pide Orgánico, los hallazgos de Inventario,
- *      las variantes del Probador y los dictámenes del Revisor de marca.
+ *    - Calidad de chats e Inventario y precios: cada aviso al Vendedor que propusieron (src/team/seller-notices.ts).
+ *    - El plan del Jefe, los briefs del Estratega, las piezas de Contenido, las campañas listas de Campaña, las
+ *      revisiones que pide Orgánico, los hallazgos de Inventario, las variantes del Probador y los dictámenes del
+ *      Revisor de marca. Todos se miden con resultados reales (workResults): cómo les fue a los anuncios que salieron
+ *      de ese trabajo, las ventas antes y después del plan, si la prueba dio ganadora, el dictamen del Revisor.
  * 2. Medir: con reglas fijas (abajo, cada una con su ventana mínima), sin IA y sin escribirle a nadie. Lo que no se puede
  *    medir todavía queda vacío; nunca se inventa un resultado.
  * 3. Calificar: aciertos ÷ (aciertos + errores) de los últimos 30 días; con menos de 20 decisiones medidas, «sin datos
@@ -182,6 +184,113 @@ export function measureProposal(o: { status: ProposalStatus | null; ageDays: num
   return null;
 }
 
+/** Días que tiene un plan del Jefe para mostrar resultado (ventas antes contra ventas después). */
+export const PLAN_DAYS = 14;
+
+/** Cómo le fue a un anuncio (borrador) hasta la medición: si se publicó, ventas anotadas y el último juicio del revisor. */
+export interface AdFate { launched: boolean; sales: number; verdict: 'pausar' | 'seguir' | 'escalar' | null }
+
+const adCounts = (ads: AdFate[], discarded = 0) => {
+  const launched = ads.filter((a) => a.launched);
+  const good = launched.filter((a) => a.sales > 0 || a.verdict === 'seguir' || a.verdict === 'escalar').length;
+  const paused = launched.filter((a) => a.sales === 0 && a.verdict === 'pausar').length;
+  const evidence: Evidence = { anuncios: ads.length, publicados: launched.length, funcionaron: good, pausados: paused, ventas: ads.reduce((n, a) => n + a.sales, 0) };
+  if (discarded) evidence.deshechos = discarded;
+  return { launched: launched.length, good, bad: paused + discarded, evidence };
+};
+
+/**
+ * Lo que terminó en anuncios (piezas de Contenido, briefs del Estratega, campañas de Campaña, piezas aprobadas por el
+ * Revisor de marca), medido por cómo les fue a esos anuncios (lo mide el Auditor con el revisor de campañas y las
+ * ventas que anota el Vendedor):
+ *  - Más anuncios que funcionaron (con ventas, o que el revisor decidió seguir o escalar) que pausados → acierto.
+ *  - Más pausados sin ventas (o borradores que el dueño deshizo, `discarded`) que los que funcionaron → error.
+ *  - Lo demás espera; a los 30 días, neutral (tantos funcionaron como se pausaron, sin resultado, no se publicó o no hubo anuncio).
+ */
+export function measureByAds(o: { ads: AdFate[]; ageDays: number; discarded?: number }, rules = { good: 'anuncio_funciono', bad: 'anuncio_pausado' }): Measured | null {
+  const c = adCounts(o.ads, o.discarded);
+  if (c.good > c.bad) return { outcome: 'acierto', rule: rules.good, by: 'auditor', evidence: c.evidence };
+  if (c.bad > c.good) return { outcome: 'error', rule: rules.bad, by: 'auditor', evidence: c.evidence };
+  if (o.ageDays < GIVE_UP_DAYS) return null;
+  return neutral(c.good ? 'anuncios_mixtos' : c.launched ? 'sin_resultado_claro' : o.ads.length ? 'no_se_publico' : 'sin_anuncios', 'regla', c.evidence);
+}
+
+/**
+ * Dictamen del Revisor de marca, por lo que pasó con las piezas que revisó:
+ *  - Aprobado: como measureByAds (funcionó → acierto; pausado sin ventas → error).
+ *  - Cambios o bloquear: si de todos modos se publicaron y funcionaron → error; si se publicaron y se pausaron sin
+ *    ventas → acierto. Si no se publicaron, a los 30 días, neutral (no hay con qué medir).
+ */
+export function measureBrandVerdict(o: { dictamen: string | null; ads: AdFate[]; ageDays: number }): Measured | null {
+  if (o.dictamen === 'aprobado') return measureByAds(o, { good: 'aprobada_funciono', bad: 'aprobada_pausada' });
+  if (o.dictamen !== 'cambios' && o.dictamen !== 'bloquear') return neutral('sin_dictamen');
+  const c = adCounts(o.ads);
+  const evidence: Evidence = { ...c.evidence, dictamen: o.dictamen };
+  if (c.good > c.bad) return { outcome: 'error', rule: 'detenida_funciono', by: 'auditor', evidence };
+  if (c.bad > c.good) return { outcome: 'acierto', rule: 'detenida_fallo', by: 'auditor', evidence };
+  return o.ageDays >= GIVE_UP_DAYS ? neutral(c.launched ? 'sin_resultado_claro' : 'no_se_publico', 'regla', evidence) : null;
+}
+
+/**
+ * Variantes que propuso el Probador de creativos: la prueba sirve si llegó a una ganadora.
+ *  - Declaró ganadora de esa prueba → acierto.
+ *  - A los 30 días sin ganadora: si se publicaron al menos dos variantes → error (la prueba no decidió nada); si no, neutral.
+ */
+export function measureVariants(o: { winner: boolean; launched: number; ageDays: number }): Measured | null {
+  const evidence: Evidence = { ganadora: o.winner, variantes_publicadas: o.launched };
+  if (o.winner) return { outcome: 'acierto', rule: 'dio_ganadora', by: 'probador', evidence };
+  if (o.ageDays < GIVE_UP_DAYS) return null;
+  return o.launched >= 2 ? { outcome: 'error', rule: 'sin_ganadora', by: 'regla', evidence } : neutral('no_se_probo', 'regla', evidence);
+}
+
+export type TaskStatus = 'open' | 'claimed' | 'waiting' | 'done' | 'failed' | 'cancelled' | 'expired';
+
+/**
+ * Lo que Orgánico manda a revisar al Revisor de marca, por su dictamen: aprobado → acierto; bloquear → error; cambios →
+ * neutral. Sin dictamen (caducó, falló o se canceló) → neutral; pendiente → se espera hasta 30 días.
+ */
+export function measureReviewed(o: { status: TaskStatus | null; dictamen: string | null; ageDays: number }): Measured | null {
+  if (o.status === 'done') {
+    if (o.dictamen === 'aprobado') return { outcome: 'acierto', rule: 'revisor_aprobo', by: 'revisor_marca', evidence: { dictamen: 'aprobado' } };
+    if (o.dictamen === 'bloquear') return { outcome: 'error', rule: 'revisor_bloqueo', by: 'revisor_marca', evidence: { dictamen: 'bloquear' } };
+    if (o.dictamen === 'cambios') return neutral('revisor_pidio_cambios', 'revisor_marca', { dictamen: 'cambios' });
+    return neutral('sin_dictamen');
+  }
+  if (o.status === null || ['failed', 'expired', 'cancelled'].includes(o.status)) return neutral('sin_dictamen', 'regla', { estado: o.status ?? 'sin_tarea' });
+  return o.ageDays >= GIVE_UP_DAYS ? neutral('sin_dictamen', 'regla', { estado: o.status }) : null;
+}
+
+/**
+ * Plan del Jefe: ventas anotadas en los 14 días después del plan contra los 14 días antes (lo que anota el Vendedor).
+ *  - Más → acierto; menos → error; iguales → neutral. Se mide a los 14 días.
+ *  - El plan caducó, falló o se canceló sin hacerse → neutral «no_se_hizo».
+ */
+export function measurePlan(o: { status: TaskStatus | null; before: number; after: number; ageDays: number }): Measured | null {
+  if (o.status !== null && ['failed', 'expired', 'cancelled'].includes(o.status)) return neutral('no_se_hizo', 'regla', { estado: o.status });
+  if (o.ageDays < PLAN_DAYS) return null;
+  const evidence: Evidence = { ventas_14d_antes: o.before, ventas_14d_despues: o.after };
+  if (o.after > o.before) return { outcome: 'acierto', rule: 'mas_ventas', by: 'vendedor', evidence };
+  if (o.after < o.before) return { outcome: 'error', rule: 'menos_ventas', by: 'vendedor', evidence };
+  return neutral('mismas_ventas', 'vendedor', evidence);
+}
+
+/**
+ * Aviso al Vendedor que propuso Calidad de chats o Inventario y precios (src/team/seller-notices.ts); lo mide el dueño:
+ * aprobado (aunque después lo retire o caduque) → acierto; rechazado → error; a los 30 días sin decidir → neutral.
+ */
+export function measureNotice(o: { status: string | null; activated: boolean; ageDays: number }): Measured | null {
+  if (o.activated) return { outcome: 'acierto', rule: 'aviso_aprobado', by: 'dueno', evidence: { estado: 'aprobado' } };
+  if (o.status === 'rechazado') return { outcome: 'error', rule: 'aviso_rechazado', by: 'dueno', evidence: { estado: 'rechazado' } };
+  if (o.status === null) return neutral('sin_aviso');
+  if (o.status === 'retirado') return neutral('retirado_sin_aprobar', 'regla', { estado: 'retirado' });
+  return o.ageDays >= GIVE_UP_DAYS ? neutral('aviso_sin_decidir', 'regla', { estado: o.status }) : null;
+}
+
+/** Hallazgo de Inventario y precios para el dueño: se queda informativo (neutral) a los 7 días; lo que lo califica son sus avisos al Vendedor. */
+export function measureFinding(o: { ageDays: number }): Measured | null {
+  return o.ageDays >= PROPOSAL_DAYS ? neutral('informativo') : null;
+}
+
 // --- Calificación ----------------------------------------------------------------------------------------------------
 
 export interface Score {
@@ -250,8 +359,8 @@ export async function scoreDrops(accountId: string, now: Date, timezone: string)
 
 // --- Anotar ----------------------------------------------------------------------------------------------------------
 
-/** Lo que solo se anota (sin medir): quién lo manda y de qué tipo. */
-const RECORD_ONLY: [Role, string][] = [
+/** Lo que mandan los agentes que se mide con su resultado (workResults): quién lo manda y de qué tipo. */
+const WORK_RECORD: [Role, string][] = [
   ['jefe', 'plan'], ['estratega', 'brief_creativo'], ['contenido', 'pieza_lista'], ['campana', 'campana_lista'],
   ['organico', 'revision_marca'], ['inventario_precios', 'hallazgo'], ['probador', 'variantes'],
 ];
@@ -336,7 +445,7 @@ export async function recordDecisions(accountId: string, now = new Date()): Prom
        ON CONFLICT (account_id, source, source_id) DO NOTHING RETURNING id`,
       params,
     ),
-    // Solo se anotan: lo que mandan (todavía no hay con qué medirlo).
+    // Lo que mandan el Jefe, el Estratega, Contenido, Campaña, Orgánico, Inventario y el Probador (se mide en workResults).
     query(
       `${insert}
        SELECT t.account_id, t.from_agent, ${RUN_OF('t.from_agent', 't.created_at')}, 'tarea', t.id::text, t.kind, left(t.title, 200), 'tarea', t.id::text, t.created_at,
@@ -345,7 +454,7 @@ export async function recordDecisions(accountId: string, now = new Date()): Prom
          JOIN unnest($4::text[], $5::text[]) AS k(role, kind) ON k.role = t.from_agent AND k.kind = t.kind
         WHERE t.account_id = $1 AND t.status <> 'cancelled' AND t.created_at > ${since} AND t.created_at <= $2
        ON CONFLICT (account_id, source, source_id) DO NOTHING RETURNING id`,
-      [...params, RECORD_ONLY.map((r) => r[0]), RECORD_ONLY.map((r) => r[1])],
+      [...params, WORK_RECORD.map((r) => r[0]), WORK_RECORD.map((r) => r[1])],
     ),
     // Revisor de marca: cada dictamen que entregó.
     query(
@@ -356,6 +465,16 @@ export async function recordDecisions(accountId: string, now = new Date()): Prom
          FROM team_tasks t
         WHERE t.account_id = $1 AND t.to_agent = 'revisor_marca' AND t.kind = 'revision_marca' AND t.status = 'done'
           AND t.finished_at > ${since} AND t.finished_at <= $2
+       ON CONFLICT (account_id, source, source_id) DO NOTHING RETURNING id`,
+      params,
+    ),
+    // Avisos al Vendedor que propusieron Calidad de chats e Inventario y precios (los mide el dueño al aprobarlos o no).
+    query(
+      `${insert}
+       SELECT n.account_id, n.from_role, n.run_id, 'aviso_vendedor', n.id::text, 'aviso_vendedor', left('Aviso al Vendedor: ' || n.text, 200),
+              'aviso', n.id::text, n.proposed_at, jsonb_build_object('tipo', n.kind)
+         FROM seller_notices n
+        WHERE n.account_id = $1 AND n.proposed_at > ${since} AND n.proposed_at <= $2
        ON CONFLICT (account_id, source, source_id) DO NOTHING RETURNING id`,
       params,
     ),
@@ -406,15 +525,140 @@ async function conversationStates(accountId: string, ids: string[]): Promise<Map
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v);
 
+/** Las decisiones de tareas que se miden con workResults (las demás de `tarea` tienen su propia regla abajo). */
+const WORK_KINDS = new Set(['plan', 'brief_creativo', 'pieza_lista', 'campana_lista', 'revision_marca', 'variantes', 'dictamen', 'hallazgo']);
+const AD_KINDS = new Set(['brief_creativo', 'pieza_lista', 'campana_lista', 'variantes', 'dictamen']);
+const idsIn = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isUuid).map((x) => x.toLowerCase()) : []);
+const textKey = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase().replace(/\s+/g, ' ') : '');
+
 /**
- * Mide las decisiones pendientes que ya se pueden medir (con `now` como la hora de medición). Las que solo se anotan
- * nunca se miden aquí. Devuelve cuántas midió.
+ * Carga lo que hace falta para medir el trabajo del equipo que antes solo se anotaba (el plan del Jefe, los briefs del
+ * Estratega, las piezas de Contenido, las campañas de Campaña, las revisiones de Orgánico, las variantes del Probador,
+ * los dictámenes del Revisor de marca, los hallazgos y los avisos al Vendedor) y devuelve la regla que mide cada uno
+ * (null: no es de este grupo o todavía no se puede medir).
+ */
+async function workResults(accountId: string, pending: Pending[], now: Date): Promise<(p: Pending, age: number) => Measured | null> {
+  const work = pending.filter((p) => (p.source === 'tarea' && WORK_KINDS.has(p.kind)) || p.source === 'aviso_vendedor');
+  if (!work.length) return () => null;
+  const taskIds = [...new Set(work.filter((p) => p.source === 'tarea').map((p) => p.target_id).filter(isUuid))];
+  const needAds = work.some((p) => AD_KINDS.has(p.kind));
+  const campaigns = work.filter((p) => p.kind === 'campana_lista');
+  const plans = work.filter((p) => p.kind === 'plan');
+  const notices = work.filter((p) => p.source === 'aviso_vendedor');
+
+  const [tasks, drafts, campaignDrafts, planSales, winners, noticeRows] = await Promise.all([
+    taskIds.length ? query<{ id: string; status: TaskStatus; payload: any; result: any }>(
+      `SELECT id::text, status, payload, result FROM team_tasks WHERE account_id = $1 AND id = ANY($2::uuid[])`, [accountId, taskIds],
+    ) : Promise.resolve([]),
+    // Los anuncios de la cuenta de los últimos días (los que pudieron salir de este trabajo), con cómo les fue hasta `now`.
+    needAds ? query<{ id: string; asset_id: string | null; product_id: string | null; created_at: Date; launched: boolean; sales: number; verdict: AdFate['verdict'] }>(
+      `SELECT d.id::text, d.asset_id::text, a.product_id::text, d.created_at,
+              (d.launched_at IS NOT NULL AND d.launched_at <= $2) AS launched,
+              (SELECT count(*)::int FROM team_sales s WHERE s.account_id = $1 AND s.draft_id = d.id AND s.won_at <= $2) AS sales,
+              (SELECT j.verdict FROM ad_judgments j WHERE j.account_id = $1 AND j.draft_id = d.id AND j.verdict IN ('pausar', 'seguir', 'escalar')
+                  AND j.decided_at <= $2 ORDER BY j.decided_at DESC, j.id DESC LIMIT 1) AS verdict
+         FROM ad_whatsapp_drafts d LEFT JOIN creative_assets a ON a.id = d.asset_id AND a.account_id = d.account_id
+        WHERE d.account_id = $1 AND d.created_at <= $2 AND d.created_at > $2::timestamptz - make_interval(days => $3)
+        ORDER BY d.created_at DESC LIMIT 2000`,
+      [accountId, now, RECORD_DAYS + GIVE_UP_DAYS],
+    ) : Promise.resolve([]),
+    // Los borradores que armó Campaña en el turno en que avisó (o en las 6 horas antes), y si el dueño los deshizo.
+    campaigns.length ? query<{ dec_id: string; draft_id: string | null; status: string }>(
+      `SELECT d.id::text AS dec_id, coalesce(a.undo->'custom'->'params'->>'id', a.result->>'id') AS draft_id, a.status
+         FROM team_decisions d
+         LEFT JOIN team_runs r ON r.id = d.run_id AND r.account_id = d.account_id
+         JOIN copilot_actions a ON a.account_id = d.account_id AND a.tool = 'preparar_anuncio_whatsapp' AND a.status IN ('done', 'undone')
+          AND a.created_at >= coalesce(r.started_at, d.made_at - interval '6 hours') AND a.created_at <= coalesce(r.finished_at, d.made_at) + interval '1 minute'
+         JOIN copilot_turns tu ON tu.id = a.turn_id AND tu.account_id = a.account_id AND tu.origin = 'team' AND tu.model = 'team:campana'
+        WHERE d.account_id = $1 AND d.id = ANY($2::bigint[])`,
+      [accountId, campaigns.map((c) => c.id)],
+    ) : Promise.resolve([]),
+    plans.length ? query<{ id: string; before: number; after: number }>(
+      `SELECT d.id::text,
+              (SELECT count(*)::int FROM team_sales s WHERE s.account_id = $1 AND s.won_at >= d.made_at - make_interval(days => $3) AND s.won_at < d.made_at) AS before,
+              (SELECT count(*)::int FROM team_sales s WHERE s.account_id = $1 AND s.won_at >= d.made_at AND s.won_at < d.made_at + make_interval(days => $3)
+                  AND s.won_at <= $4) AS after
+         FROM team_decisions d WHERE d.account_id = $1 AND d.id = ANY($2::bigint[])`,
+      [accountId, plans.map((p) => p.id), PLAN_DAYS, now],
+    ) : Promise.resolve([]),
+    work.some((p) => p.kind === 'variantes') ? query<{ prueba: string; created_at: Date }>(
+      `SELECT payload->>'prueba' AS prueba, created_at FROM team_tasks
+        WHERE account_id = $1 AND from_agent = 'probador' AND kind = 'ganadora' AND status <> 'cancelled'
+          AND created_at <= $2 AND created_at > $2::timestamptz - make_interval(days => $3)`,
+      [accountId, now, RECORD_DAYS + GIVE_UP_DAYS],
+    ) : Promise.resolve([]),
+    notices.length ? query<{ id: string; status: string; activated: boolean }>(
+      `SELECT id::text, status, (activated_at IS NOT NULL AND activated_at <= $3) AS activated FROM seller_notices WHERE account_id = $1 AND id = ANY($2::uuid[])`,
+      [accountId, notices.map((n) => n.target_id).filter(isUuid), now],
+    ) : Promise.resolve([]),
+  ]);
+
+  const taskBy = new Map(tasks.map((t) => [t.id, t]));
+  const fate = (d: (typeof drafts)[number]): AdFate => ({ launched: d.launched, sales: d.sales, verdict: d.verdict });
+  const byAssets = (assets: string[]) => drafts.filter((d) => d.asset_id && assets.includes(d.asset_id.toLowerCase())).map(fate);
+  const byProduct = (product: unknown, after: Date) =>
+    isUuid(product) ? drafts.filter((d) => d.product_id?.toLowerCase() === product.toLowerCase() && new Date(d.created_at) >= new Date(after)).map(fate) : [];
+  const draftBy = new Map(drafts.map((d) => [d.id, d]));
+  const campaignBy = new Map<string, { drafts: string[]; undone: number }>();
+  for (const c of campaignDrafts) {
+    const e = campaignBy.get(c.dec_id) ?? { drafts: [], undone: 0 };
+    if (c.status === 'undone') e.undone++;
+    else if (isUuid(c.draft_id)) e.drafts.push(c.draft_id.toLowerCase());
+    campaignBy.set(c.dec_id, e);
+  }
+  const salesBy = new Map(planSales.map((s) => [s.id, s]));
+  const noticeBy = new Map(noticeRows.map((n) => [n.id, n]));
+
+  return (p, age) => {
+    if (p.source === 'aviso_vendedor') {
+      const n = noticeBy.get(p.target_id ?? '');
+      return measureNotice({ status: n?.status ?? null, activated: !!n?.activated, ageDays: age });
+    }
+    if (p.source !== 'tarea' || !WORK_KINDS.has(p.kind)) return null;
+    const t = taskBy.get(p.target_id ?? '');
+    const payload = t?.payload && typeof t.payload === 'object' ? t.payload : {};
+    switch (p.kind) {
+      case 'hallazgo':
+        return measureFinding({ ageDays: age });
+      case 'plan': {
+        const s = salesBy.get(p.id);
+        return measurePlan({ status: t?.status ?? null, before: s?.before ?? 0, after: s?.after ?? 0, ageDays: age });
+      }
+      case 'revision_marca':
+        return measureReviewed({ status: t?.status ?? null, dictamen: typeof t?.result?.dictamen === 'string' ? t.result.dictamen : null, ageDays: age });
+      case 'pieza_lista':
+        return measureByAds({ ads: byAssets(idsIn(payload.pieza_ids)), ageDays: age });
+      case 'brief_creativo':
+        if (!isUuid(payload.producto_id)) return neutral('sin_producto');
+        return measureByAds({ ads: byProduct(payload.producto_id, p.made_at), ageDays: age });
+      case 'campana_lista': {
+        const c = campaignBy.get(p.id) ?? { drafts: [], undone: 0 };
+        const ads = c.drafts.map((id) => draftBy.get(id)).filter((d): d is (typeof drafts)[number] => !!d).map(fate);
+        return measureByAds({ ads, ageDays: age, discarded: c.undone });
+      }
+      case 'variantes': {
+        const key = textKey(payload.prueba);
+        const winner = !!key && winners.some((w) => textKey(w.prueba) === key && new Date(w.created_at) >= new Date(p.made_at));
+        const pieces = Array.isArray(payload.variantes) ? idsIn(payload.variantes.map((v: any) => v?.pieza_id)) : [];
+        return measureVariants({ winner, launched: byAssets(pieces).filter((a) => a.launched).length, ageDays: age });
+      }
+      case 'dictamen': {
+        const pieces = idsIn(payload.pieza_ids);
+        const ads = pieces.length ? byAssets(pieces) : byProduct(payload.producto_id, p.made_at);
+        return measureBrandVerdict({ dictamen: typeof p.evidence.dictamen === 'string' ? p.evidence.dictamen : null, ads, ageDays: age });
+      }
+    }
+    return null;
+  };
+}
+
+/**
+ * Mide las decisiones pendientes que ya se pueden medir (con `now` como la hora de medición). Devuelve cuántas midió.
  */
 export async function measureDecisions(accountId: string, now = new Date()): Promise<number> {
   const pending = await query<Pending>(
     `SELECT id::text, role, source, kind, target_kind, target_id, made_at, evidence FROM team_decisions
       WHERE account_id = $1 AND outcome IS NULL AND made_at <= $2 AND made_at > $2::timestamptz - make_interval(days => $3)
-        AND (source IN ('juicio_anuncio', 'propuesta', 'chat_calificado') OR kind IN ('seguir_interesado', 'ganadora'))
       ORDER BY made_at LIMIT $4`,
     [accountId, now, RECORD_DAYS, MEASURE_PER_PASS],
   );
@@ -454,11 +698,14 @@ export async function measureDecisions(accountId: string, now = new Date()): Pro
     return r ? { spend: r.metrics.spend, chats: r.metrics.chats, sales: r.metrics.sales, fresh: fresh(r.metrics) } : null;
   };
 
+  const work = await workResults(accountId, pending, now);
+
   let measured = 0;
   for (const p of pending) {
     const age = days(p.made_at, now);
-    let m: Measured | null = null;
-    if (p.source === 'juicio_anuncio') {
+    let m: Measured | null = work(p, age);
+    if (m) { /* medido arriba (trabajo del equipo que termina en anuncios, planes, revisiones y avisos) */ }
+    else if (p.source === 'juicio_anuncio') {
       const r = p.target_id ? byDraft.get(p.target_id) : undefined;
       m = measureAd({
         verdict: p.kind.replace(/^anuncio_/, '') as Verdict, ageDays: age, minDays: settings!.min_days,
