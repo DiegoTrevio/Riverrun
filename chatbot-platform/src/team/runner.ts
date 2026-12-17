@@ -21,6 +21,7 @@ import { makeCaller, ToolError, type Inject } from '../copilot/executor.js';
 import { allowed, riskInfo, toolSpec, type Ctx, type RiskInfo, type ToolDef } from '../copilot/registry.js';
 import { assessRisk } from '../copilot/risk.js';
 import { accountInfo, genericPreview } from '../copilot/runner.js';
+import { verticalSection } from './verticals.js';
 import { forModel } from '../copilot/summarize.js';
 import * as cs from '../copilot/store.js';
 import { cookieName, createSession, sessionLimits } from '../auth.js';
@@ -144,13 +145,15 @@ const AUTONOMY_TEXT = {
   reversible: 'Lo que se puede deshacer se aplica al momento; lo demás (y lo que llega a clientes o gasta) queda pendiente de aprobación.',
 };
 
-async function systemPrompt(o: { role: Role; agent: ts.AgentRow; accountName: string; timezone: string }): Promise<AnyMessage> {
+async function systemPrompt(o: { role: Role; agent: ts.AgentRow; accountName: string; timezone: string; businessType?: string }): Promise<AnyMessage> {
   const def = CATALOG[o.role];
   const notes = await ts.listNotes(o.agent.account_id, o.role, 20);
   const now = localParts(new Date(), o.timezone);
   const text = [
     def.ficha,
     COMMON_RULES,
+    // Lo propio del giro (inmobiliaria, …), debajo de la ficha y de las reglas fijas: no las cambia.
+    verticalSection(o.businessType, o.role),
     `Negocio: ${o.accountName}. Hoy es ${now.date} (${now.day}), ${now.time}, zona ${o.timezone}.`,
     `Tu autonomía: ${AUTONOMY_TEXT[o.agent.autonomy]}`,
     `Tu clave en el equipo: ${o.role}. Contratos de las tareas que mandas o recibes:\n${contractGuide(o.role)}`,
@@ -330,7 +333,8 @@ async function runModel(deps: TeamDeps, o: {
     const tools: ToolDef[] = [...own, ...teamTools(state)];
     const specs = tools.map(toolSpec);
     const history: AnyMessage[] = [{ role: 'user', content: await userPrompt(accountId, task, agent, account.timezone, deps.now?.() ?? new Date()) }];
-    const system = await systemPrompt({ role, agent, accountName: account.name, timezone: account.timezone });
+    const giro = await queryOne<{ business_type: string | null }>(`SELECT business_type FROM accounts WHERE id = $1`, [accountId]);
+    const system = await systemPrompt({ role, agent, accountName: account.name, timezone: account.timezone, businessType: giro?.business_type ?? undefined });
     const ai = accountAi(deps.ai, accountId, null, 'team');
     const model = agent.model || config.copilot.model;
     const fallback = config.copilot.fallbackModels.length ? config.copilot.fallbackModels : 'none' as const;
