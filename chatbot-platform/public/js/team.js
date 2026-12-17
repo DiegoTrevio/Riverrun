@@ -42,6 +42,15 @@ const MEASURE_RULE = {
   buena_y_perdio: 'Calificó bien un chat que se perdió', mala_y_perdio: 'Calificó mal un chat que se perdió', mala_sin_venta: 'Calificó mal un chat que no vendió',
   buena_sin_venta: 'Calificó bien un chat que no vendió', nota_media: 'Nota intermedia', rechazada: 'Rechazaste la propuesta', aprobada: 'Aprobaste la propuesta',
   contradicha: 'La aprobaste, pero lo medido después la contradice', sin_propuesta: 'La propuesta ya no existe', sin_veredicto: 'Sin veredicto tuyo (caducó, falló o se deshizo)',
+  anuncio_funciono: 'Sus anuncios vendieron o siguieron', anuncio_pausado: 'Sus anuncios se pausaron sin ventas', anuncios_mixtos: 'Tantos anuncios funcionaron como se pausaron',
+  no_se_publico: 'No se publicó en 30 días', sin_anuncios: 'No salió ningún anuncio', sin_producto: 'No decía de qué producto',
+  aprobada_funciono: 'La aprobó y el anuncio funcionó', aprobada_pausada: 'La aprobó y el anuncio se pausó sin ventas',
+  detenida_funciono: 'La detuvo, se publicó y funcionó', detenida_fallo: 'La detuvo, se publicó y se pausó sin ventas', sin_dictamen: 'Sin dictamen',
+  dio_ganadora: 'La prueba dio ganadora', sin_ganadora: 'Se publicaron las variantes y no hubo ganadora', no_se_probo: 'Las variantes no se publicaron',
+  revisor_aprobo: 'El Revisor de marca la aprobó', revisor_bloqueo: 'El Revisor de marca la bloqueó', revisor_pidio_cambios: 'El Revisor de marca pidió cambios',
+  mas_ventas: 'Más ventas en los 14 días después', menos_ventas: 'Menos ventas en los 14 días después', mismas_ventas: 'Las mismas ventas antes y después',
+  no_se_hizo: 'El plan no se hizo', aviso_aprobado: 'Aprobaste el aviso', aviso_rechazado: 'Rechazaste el aviso', aviso_sin_decidir: 'No decidiste el aviso en 30 días',
+  retirado_sin_aprobar: 'Se retiró sin aprobarse', sin_aviso: 'El aviso ya no existe', informativo: 'Hallazgo informativo (no se califica)',
 };
 const EVIDENCE = {
   gasto: 'Gasto', chats: 'Chats', ventas: 'Ventas', costo_por_chat: 'Costo por chat', regla_revisor: 'Regla del revisor',
@@ -49,7 +58,9 @@ const EVIDENCE = {
   ventas_antes: 'Ventas al decidir', ventas_ahora: 'Ventas al medir', ventas_registradas_despues: 'Ventas anotadas después', veredicto_ahora: 'Juicio al medir',
   dias_sin_movimiento: 'Días sin moverse', valor: 'Valor', estado_tarjeta: 'Tarjeta', calificacion: 'Nota', reprobada: 'Reprobada',
   metrica: 'Métrica', costo_ganadora: 'Costo de la ganadora', costo_mejor_perdedora: 'Costo de la mejor perdedora', herramienta: 'Herramienta',
-  estado: 'Estado', dictamen: 'Dictamen',
+  estado: 'Estado', dictamen: 'Dictamen', anuncios: 'Anuncios', publicados: 'Publicados', funcionaron: 'Funcionaron', pausados: 'Pausados',
+  deshechos: 'Borradores que deshiciste', ganadora: 'Dio ganadora', variantes_publicadas: 'Variantes publicadas',
+  ventas_14d_antes: 'Ventas 14 días antes', ventas_14d_despues: 'Ventas 14 días después',
 };
 const evidenceText = (e) => Object.entries(e || {})
   .filter(([k, v]) => EVIDENCE[k] && v !== null && v !== undefined && !Array.isArray(v))

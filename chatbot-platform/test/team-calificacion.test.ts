@@ -151,7 +151,7 @@ t('anotar y medir con reglas: cada decisión una sola vez, con su resultado o pe
   await proposals(h.accountId, ownerId, 'campana', [
     { status: 'declined', at: ago(2) }, { status: 'done', at: ago(9) }, { status: 'proposed', at: ago(1) }, { status: 'done', at: ago(9), risk: 'read' },
   ]);
-  // Lo que solo se anota: el plan del Jefe.
+  // El plan del Jefe: se mide con las ventas de 14 días antes y después.
   await teamTask(h.accountId, { kind: 'plan', from: 'jefe', to: 'estratega', title: 'Plan de motos', at: ago(1), payload: { objetivo: 'Vender motos', pasos: ['Brief'] } });
 
   const sentBefore = h.sent.length;
@@ -187,12 +187,13 @@ t('anotar y medir con reglas: cada decisión una sola vez, con su resultado o pe
   // Lo que cambia después se mide en la siguiente pasada: el interesado abierto se gana.
   await pool.query(`UPDATE pipeline_cards SET stage_id = 'ganado' WHERE id = $1`, [open]);
   assert.deepEqual(await measurePass(h.accountId), { recorded: 0, measured: 1 });
-  // A los 20 días: la escalada (hoy diría pausar: empeoró) y el chat bueno que sigue abierto (14 días, neutral) se miden;
-  // la propuesta sin contestar sigue pendiente y lo que solo se anota nunca se mide.
-  assert.deepEqual(await measurePass(h.accountId, new Date(Date.now() + 20 * DAY)), { recorded: 0, measured: 2 });
+  // A los 20 días: la escalada (hoy diría pausar: empeoró), el chat bueno que sigue abierto (14 días, neutral)
+  // y el plan del Jefe (mismas ventas antes y después: neutral) se miden; la propuesta sin contestar sigue pendiente.
+  assert.deepEqual(await measurePass(h.accountId, new Date(Date.now() + 20 * DAY)), { recorded: 0, measured: 3 });
   assert.deepEqual(outcomes(await decisions(h.accountId, 'auditor'))[2], ['anuncio_escalar', 'error', 'empeoro']);
   assert.deepEqual((await decisions(h.accountId, 'calidad_chats'))[2].rule, 'buena_sin_venta');
-  assert.equal((await decisions(h.accountId, 'jefe'))[0].outcome, null);
+  assert.deepEqual(outcomes(await decisions(h.accountId, 'jefe')), [['plan', 'neutral', 'mismas_ventas']]);
+  assert.equal((await decisions(h.accountId, 'jefe'))[0].measured_by, 'vendedor');
   assert.deepEqual(outcomes(await decisions(h.accountId, 'campana')).find((d) => d[1] === null), ['propuesta', null, null], 'una propuesta sin contestar sigue pendiente');
   // Medir no usa IA ni le escribe a nadie; nada de otra cuenta.
   assert.equal(h.sent.length, sentBefore);

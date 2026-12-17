@@ -9,7 +9,8 @@
  * - Seguimiento (cada día): recibe los interesados (los anota al momento) y en su revisión diaria los junta en un hallazgo
  *   con los cobros vencidos y las oportunidades detenidas.
  * - Auditor (cada hora): mide cada venta contra la decisión del revisor de campañas que estaba vigente para su anuncio;
- *   avisa en el momento si el revisor pausó (o no pudo pausar) una campaña por gastar de más; una vez al día manda
+ *   avisa en el momento si el revisor pausó (o no pudo pausar) una campaña por gastar de más, y si hay un problema de pago
+ *   o de precio (src/team/price-alerts.ts); una vez al día manda
  *   `resultados_anuncios` a Campaña, Probador, Estratega y Entrenador; avisa de decisiones que esperan a una persona; y
  *   anota y mide las decisiones del equipo (src/team/measure.ts).
  *
@@ -20,6 +21,7 @@ import { query, queryOne } from '../db.js';
 import { CATALOG, type Role } from './catalog.js';
 import { tellOwner } from './digest.js';
 import { measurePass } from './measure.js';
+import { priceAlertPass } from './price-alerts.js';
 import { recordSales, staleLeads, SALES_LOOKBACK_DAYS, type SaleRow } from './sales.js';
 import * as ts from './store.js';
 
@@ -278,6 +280,9 @@ async function auditorTurn(accountId: string, timezone: string, scheduled: boole
     });
     if (r === 'sent') notes.push(`Avisé al dueño: ${p.action === 'paused' ? 'campaña pausada' : 'pausa fallida'} («${p.name}»).`);
   }
+  // Aviso de pago o precio (urgente): anuncios con un precio que ya cambió en el inventario y chats donde un cliente
+  // dice que su pago no pasó o que le dieron otro precio (src/team/price-alerts.ts). Solo avisa al dueño.
+  notes.push(...await priceAlertPass(accountId, since));
 
   const results = await sendResults(accountId, out);
   if (results) notes.push(results);
