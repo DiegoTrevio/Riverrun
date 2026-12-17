@@ -22,9 +22,9 @@ jobs:
   test:
     name: Tipos y pruebas
     runs-on: ubuntu-latest
-    # Una corrida sana tarda ~18 min (14 de pruebas y el resto en el navegador); el margen deja lugar a los reintentos
-    # de los paquetes del sistema y del navegador sin cancelar una corrida sana.
-    timeout-minutes: 35
+    # Una corrida sana ya tarda ~34 min (unos 32 de pruebas y el resto en el navegador); con 35 se cancelaban corridas
+    # sanas al final. El margen deja lugar a los reintentos de los paquetes del sistema y del navegador.
+    timeout-minutes: 50
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg16
