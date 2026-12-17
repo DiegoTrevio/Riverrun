@@ -69,3 +69,19 @@ test('notas de la visita: lo que la persona ya dijo, sin nombre, teléfono ni co
   assert.equal(bookingNotes(fields, null), '');
   assert.ok(bookingNotes([{ key: 'x', label: 'X', type: 'text' }], { x: 'a'.repeat(500) }).length <= 1000);
 });
+
+test('inmobiliaria: el asistente de creación propone el servicio «Visita a propiedad» de 45 min; los demás siguen igual', async () => {
+  const { buildAgent, WizardSchema } = await import('../src/templates/agent-builder.js');
+  const w = (business_type: string) => WizardSchema.parse({
+    company: { name: 'Casas del Valle', business_type, description: 'Casas y departamentos en Monterrey.', location: 'Monterrey' },
+    scope: { role: 'book', collect: ['nombre'], collect_other: '', prices: 'yes', unknown: 'confirm', forbidden: '', handoff_extra: '' },
+    style: { assistant_name: 'Sofía', formality: 'usted', tone: 'profesional', emojis: 'none', length: 'corta' },
+    knowledge: { sections: { catalog: '', hours: '', location: '', faq: '', other: '' }, extra: '', sources: [] },
+  });
+  const casa = buildAgent(w('inmobiliaria')).service!;
+  assert.equal(casa.name, 'Visita a propiedad');
+  assert.equal(casa.duration_minutes, 45);
+  const otro = buildAgent(w('salud')).service!;
+  assert.equal(otro.name, 'Cita en Casas del Valle');
+  assert.equal(otro.duration_minutes, 30);
+});

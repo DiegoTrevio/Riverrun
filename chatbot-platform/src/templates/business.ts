@@ -20,6 +20,8 @@ export interface BusinessTemplate {
    * los datos que pide. El teléfono nunca va por omisión: WhatsApp ya lo da.
    */
   wizard?: { role: 'filter' | 'book' | 'assist' | 'sell'; collect: string[]; collect_other?: string; handoff_extra?: string };
+  /** Servicio de la agenda que crea el asistente cuando el agente agenda (si no, «Cita en {negocio}» de 30 min). */
+  service?: { name: string; duration_minutes: number };
 }
 
 const nameField = { key: 'nombre', label: 'Nombre', type: 'name', ask_when: 'de forma natural al inicio de la conversación' } as const;
@@ -140,6 +142,7 @@ export const BUSINESS_TYPES: BusinessTemplate[] = [
   },
   {
     key: 'inmobiliaria',
+    service: { name: 'Visita a propiedad', duration_minutes: 45 },
     wizard: {
       role: 'book',
       collect: ['nombre', 'ciudad', 'presupuesto'],
