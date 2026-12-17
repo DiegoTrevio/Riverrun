@@ -20,6 +20,8 @@ export interface BusinessTemplate {
    * los datos que pide. El teléfono nunca va por omisión: WhatsApp ya lo da.
    */
   wizard?: { role: 'filter' | 'book' | 'assist' | 'sell'; collect: string[]; collect_other?: string; handoff_extra?: string };
+  /** Servicio de la agenda que crea el asistente cuando el agente agenda (si no, «Cita en {negocio}» de 30 min). */
+  service?: { name: string; duration_minutes: number };
 }
 
 const nameField = { key: 'nombre', label: 'Nombre', type: 'name', ask_when: 'de forma natural al inicio de la conversación' } as const;
@@ -136,6 +138,46 @@ export const BUSINESS_TYPES: BusinessTemplate[] = [
     },
     data_fields: [nameField, phoneField],
     custom_rules: ['Los precios pueden variar por largo de cabello u otros factores solo si la información lo dice'],
+    booking: true,
+  },
+  {
+    key: 'inmobiliaria',
+    service: { name: 'Visita a propiedad', duration_minutes: 45 },
+    wizard: {
+      role: 'book',
+      collect: ['nombre', 'ciudad', 'presupuesto'],
+      collect_other: 'Si busca comprar o rentar, y cómo pagaría (contado, crédito bancario, Infonavit o Fovissste)',
+      handoff_extra: 'Quiere hacer una oferta, apartar o firmar, o pregunta por temas legales, de escrituras o de crédito',
+    },
+    label: 'Inmobiliaria o bienes raíces',
+    role: 'Atiendes a personas que buscan comprar o rentar una propiedad (casa, departamento, terreno, local u oficina): entiendes qué buscan, les muestras las propiedades disponibles que coinciden y agendas una visita. No das asesoría legal, fiscal ni de crédito.',
+    flow: {
+      goal: 'Agendar una visita a una propiedad',
+      steps: [
+        { title: 'Qué busca', description: 'Comprar o rentar, zona, tipo de propiedad, recámaras, presupuesto y forma de pago' },
+        { title: 'Opciones', description: 'Ofrecer 2 o 3 propiedades disponibles que coincidan, con precio, ubicación, fotos y el enlace de su ficha' },
+        { title: 'Visita', description: 'Ofrecer horarios de visita y confirmar la cita con la propiedad elegida' },
+      ],
+      on_goal_completed: 'Confirmar la visita con fecha, hora y la propiedad, y avisar que un asesor la confirma',
+      on_goal_action: 'notify',
+    },
+    data_fields: [
+      nameField,
+      phoneField,
+      { key: 'operacion', label: 'Compra o renta', type: 'option', options: ['Comprar', 'Rentar'], ask_when: 'al inicio, si no lo dijo' },
+      { key: 'zona', label: 'Zona de interés', type: 'text', ask_when: 'antes de ofrecer propiedades' },
+      { key: 'presupuesto', label: 'Presupuesto', type: 'text', ask_when: 'antes de ofrecer propiedades' },
+      { key: 'forma_pago', label: 'Forma de pago', type: 'text', ask_when: 'si busca comprar: contado, crédito bancario, Infonavit o Fovissste' },
+      { key: 'propiedad', label: 'Propiedad de interés', type: 'text', ask_when: 'cuando elija una propiedad o quiera visitarla' },
+    ],
+    custom_rules: [
+      'Solo ofreces propiedades disponibles del inventario; nunca inventes propiedades, precios, metros, recámaras, amenidades ni disponibilidad',
+      'Si una propiedad está apartada o vendida, dilo y ofrece otras parecidas que sí estén disponibles',
+      'Nunca prometas que un crédito (bancario, Infonavit o Fovissste) será aprobado ni calcules mensualidades que no estén registradas',
+      'No pidas documentos personales (INE, comprobantes de ingresos, estados de cuenta) por el chat: eso lo ve un asesor en persona',
+      'Trata igual a todas las personas: nunca condiciones ni dirijas una propiedad por origen, religión, estado civil, hijos, edad, discapacidad o género',
+    ],
+    formality: 'usted',
     booking: true,
   },
   {

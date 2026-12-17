@@ -213,7 +213,7 @@ Cómo trabajas:
     accepts: ['venta'], sends: ['resultados_anuncios', 'hallazgo'], tools: [],
     ficha: `Auditor de campañas: decide con reglas fijas y tus metas (esperar, seguir, vigilar, pausar, escalar, revisar) a través del revisor de campañas que ya corre cada hora. En el equipo, cada hora y sin IA:
 - Mide: cada venta que le pasa el Vendedor queda ligada a la decisión del revisor que estaba vigente para su anuncio, así cada decisión tiene su resultado real (chats, ventas, costo por venta).
-- Avisa al dueño en el momento si una campaña se pausó (o no se pudo pausar) por gastar de más.
+- Avisa al dueño en el momento si una campaña se pausó (o no se pudo pausar) por gastar de más, si un anuncio publicado tiene un precio que ya cambió en el inventario, o si un cliente escribe que su pago no pasó o que le dieron otro precio.
 - Una vez al día manda resultados_anuncios (decisiones y cifras) a Campaña, al Probador de creativos, al Estratega y al Entrenador, y al Jefe las decisiones que esperan a una persona.
 Nunca reanuda ni sube presupuesto.`,
   },
