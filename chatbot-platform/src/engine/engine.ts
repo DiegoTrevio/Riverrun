@@ -573,7 +573,9 @@ export class Engine {
       // A restart after a booking begins requires review rather than booking again.
       if(currentOperation()) await query(`INSERT INTO delivery_attempts(operation_key,part,conversation_id,state) VALUES($1,-1,$2,'sending') ON CONFLICT DO NOTHING`,[currentOperation(),conv.id]);
       if (plan.booking.action === 'book') {
-        const r = await this.ext.agenda.book({ accountId: conv.account_id, serviceId: plan.booking.serviceId, slotKey: plan.booking.slot, conversation: conv, contact, source: 'bot', assignedUserId: plan.booking.userId });
+        // Lo que la persona ya dijo (la propiedad, la zona, el motivo…) va en la cita: quien la atiende sabe a qué va.
+        const notes = bookingNotes([...bot.data_fields, ...accountFields], contact.data);
+        const r = await this.ext.agenda.book({ accountId: conv.account_id, serviceId: plan.booking.serviceId, slotKey: plan.booking.slot, conversation: conv, contact, source: 'bot', assignedUserId: plan.booking.userId, ...(notes ? { notes } : {}) });
         if (!r.ok) {
           plan = {
             ...plan,
@@ -1140,6 +1142,24 @@ export class Engine {
     const updated = await store.saveConversationMemory(conversationId, contact.id, { data: plan.saveData, name: plan.contactName ?? undefined, remember: plan.remember }, sourceMessageId, sources);
     Object.assign(contact, updated);
   }
+}
+
+/**
+ * Notas de una cita que agenda el agente: los datos que la persona ya dio (la propiedad de interés, la zona, el motivo…)
+ * con su nombre, uno por renglón. El nombre, el teléfono y el correo ya van en la cita y no se repiten.
+ */
+export function bookingNotes(fields: Pick<DataField, 'key' | 'label' | 'type'>[], data: Record<string, unknown> | null | undefined): string {
+  if (!data) return '';
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const f of fields) {
+    if (seen.has(f.key) || f.type === 'name' || f.type === 'phone' || f.type === 'email') continue;
+    seen.add(f.key);
+    const v = data[f.key];
+    const text = typeof v === 'string' ? v.trim() : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+    if (text) lines.push(`${f.label || f.key}: ${text.replace(/\s+/g, ' ').slice(0, 200)}`);
+  }
+  return lines.join('\n').slice(0, 1000);
 }
 
 /** Palabra o frase completa en el texto (sin distinguir acentos ni mayúsculas). Los emojis cuentan como palabras. */

@@ -33,7 +33,7 @@ import { logEvent } from '../logs.js';
 import type { ChatService } from '../service.js';
 import * as store from '../store/index.js';
 import { AiSettingsSchema, DataFieldSchema, FlowSchema, ImageSendWhenSchema, imageSendWhen, PersonalitySchema, RulesSchema, SavedMessagesSchema, type Chatbot, type SavedMessage, type User } from '../types.js';
-import { alignFixedMessages, chatbotFromTemplate } from '../templates/business.js';
+import { alignFixedMessages, BUSINESS_TYPES, chatbotFromTemplate } from '../templates/business.js';
 import { dispositionHeader, parse, readUpload, saveFile, sendRanged, type UploadFile } from './util.js';
 import { cleanSourceUrl } from '../knowledge-import.js';
 
@@ -236,6 +236,12 @@ export async function chatbotRoutes(api: FastifyInstance, service: ChatService) 
     if (built.service && !(await astore.listServices(accountId)).length) {
       const s = await astore.saveService(accountId, built.service);
       service = { id: s!.id, name: s!.name };
+    }
+    // El giro elegido aquí también es el de la cuenta si aún no tenía uno: así el equipo de agentes recibe su guía.
+    const giro = w.company.business_type;
+    if (giro !== 'otro' && BUSINESS_TYPES.some((t) => t.key === giro)) {
+      const acc = await store.getAccount(accountId);
+      if (acc && (!acc.business_type || acc.business_type === 'otro')) await store.updateAccount(accountId, { business_type: giro });
     }
     const hoursSaved = await saveWizardHours(accountId, w.hours);
     await logEvent({ level: 'info', source: 'admin', message: `Agente creado con el asistente: ${result.name} (${w.scope.role}${service ? `, servicio "${service.name}"` : ''}${w.start_on_connect ? '; se encenderá al conectar su WhatsApp' : ''}${hoursSaved ? '; horario de atención guardado' : ''})`, accountId, chatbotId: result.id });

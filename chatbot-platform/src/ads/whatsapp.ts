@@ -319,7 +319,11 @@ export async function launchDraft(accountId: string, id: string, userId: string 
     ? ['Meta creó el anuncio pero no lo encendió; quedó en pausa sin gastar. Revisa la cuenta en Meta Business.', ...notes]
     : notes;
   const row = await queryOne<AdDraftRow>(
+    // launch_price: el precio que tenía el producto de la pieza al publicarse (el que pudo salir en el anuncio); el Auditor
+    // avisa si después cambia en el inventario (src/team/price-alerts.ts).
     `UPDATE ad_whatsapp_drafts SET status = $3, platform_campaign_id = $4, platform_ad_id = $5, warnings = $6, launched_by = $7, launched_at = now(),
+            launch_price = (SELECT nullif(p.price, '') FROM creative_assets a JOIN creative_products p ON p.id = a.product_id AND p.account_id = a.account_id
+                             WHERE a.id = ad_whatsapp_drafts.asset_id AND a.account_id = ad_whatsapp_drafts.account_id),
             updated_at = now()
       WHERE id = $1 AND account_id = $2 RETURNING ${COLUMNS}`,
     [id, accountId, activationFailed ? 'paused' : 'launched', campaignId, adId, JSON.stringify(warnings.slice(0, 10)), userId]);

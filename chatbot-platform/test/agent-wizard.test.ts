@@ -127,6 +127,16 @@ t('agendar: crea un servicio de la agenda una sola vez (el segundo agente no lo 
   assert.equal(a.json().rules.booking_enabled, true);
 });
 
+t('giro: el asistente guarda el giro en la cuenta solo si aún no tenía uno', async () => {
+  await pool.query(`UPDATE accounts SET business_type = 'otro' WHERE id = $1`, [h.accountId]);
+  const giro = async () => (await pool.query(`SELECT business_type FROM accounts WHERE id = $1`, [h.accountId])).rows[0].business_type;
+  const mk = (business_type: string) => h.authed('POST', '/api/chatbots/wizard', { account_id: h.accountId, ...base({ company: { ...base().company, business_type } }) });
+  assert.equal((await mk('inmobiliaria')).statusCode, 200);
+  assert.equal(await giro(), 'inmobiliaria');
+  assert.equal((await mk('salud')).statusCode, 200);
+  assert.equal(await giro(), 'inmobiliaria', 'no cambia el giro que ya tenía la cuenta');
+});
+
 t('validaciones, permisos y límites del plan', async () => {
   const bad = (body: unknown) => h.authed('POST', '/api/chatbots/wizard', { account_id: h.accountId, ...(body as object) });
   assert.equal((await bad(base({ company: { name: '', description: 'x' } }))).statusCode, 400);
