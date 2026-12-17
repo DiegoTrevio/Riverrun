@@ -92,8 +92,8 @@ t('medir a todos: la pieza que terminó en un anuncio que siguió es acierto; el
   await pool.query(`INSERT INTO team_tasks (account_id, kind, from_agent, to_agent, title, payload, status, created_at, finished_at) VALUES ($1, 'pieza_lista', 'contenido', 'campana', 'Pieza de la moto', $2, 'done', $3, $3)`,
     [h.accountId, JSON.stringify({ pieza_ids: [asset] }), ago(5)]);
   await pool.query(`INSERT INTO ad_judgments (account_id, draft_id, verdict, rule, reason, metrics, decided_at) VALUES ($1, $2, 'seguir', 'regla', 'Prueba', '{}', $3)`, [h.accountId, draft, ago(1)]);
-  await pool.query(`INSERT INTO seller_notices (account_id, from_role, kind, text, status, activated_at, proposed_at) VALUES ($1, 'calidad_chats', 'regla', 'Pregunta la cilindrada antes de mandar fotos.', 'activo', now(), $2)`,
-    [h.accountId, ago(2)]);
+  await pool.query(`INSERT INTO seller_notices (account_id, from_role, kind, text, status, activated_at, proposed_at) VALUES ($1, 'calidad_chats', 'regla', 'Pregunta la cilindrada antes de mandar fotos.', 'activo', $3, $2)`,
+    [h.accountId, ago(2), ago(1)]);
 
   await measurePass(h.accountId);
   const rows = (await pool.query(`SELECT role, kind, outcome, rule, measured_by FROM team_decisions WHERE account_id = $1 ORDER BY role`, [h.accountId])).rows;

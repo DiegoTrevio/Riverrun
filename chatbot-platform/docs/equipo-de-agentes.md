@@ -214,6 +214,15 @@ Sin esto, los agentes no pueden decidir bien ni actuar:
 9. **Decisión sobre pausa automática**: ¿el Auditor puede pausar solo un anuncio que va mal (`auto_pause`) o solo te lo sugiere? Por omisión, solo sugiere.
 10. **Lista de quién puede aprobar** (tú y quién más), con verificación en dos pasos.
 
+### Según el giro del negocio
+
+El tipo de negocio de la cuenta (el que se elige al registrarse o en el asistente para crear el agente) cambia dos cosas:
+
+- **El agente que contesta** nace con su plantilla (`src/templates/business.ts`): qué atiende, qué datos pide, su meta y sus reglas.
+- **Los agentes de IA del equipo** leen, debajo de su ficha y de las reglas fijas, lo propio del giro en su puesto (`src/team/verticals.ts`). No cambia sus reglas ni lo que necesita tu aprobación.
+
+**Inmobiliaria** (`inmobiliaria`): cada unidad del inventario es una propiedad (precio, estado disponible/apartada/vendida, ubicación, enlace de su ficha y fotos; se cargan en *Cotizaciones › Lista de precios*, a mano o con un CSV con las columnas `estado`, `ubicacion` y `enlace`). El agente pide compra o renta, zona, presupuesto y forma de pago, ofrece 2 o 3 propiedades disponibles y agenda la visita; la cita guarda la propiedad y lo que busca la persona. Para agendar hace falta un servicio en *Agenda › Servicios*: el asistente de creación arma «Visita a propiedad» (45 minutos) si la cuenta no tiene servicios; falta asignarle asesores y horarios. Si la cuenta aún no tenía giro, el asistente le pone el que elegiste, y así el equipo recibe esta guía. Los agentes miden visitas y apartados además de ventas, el Revisor bloquea textos que discriminen o prometan crédito, y Campaña no arma anuncios para Estados Unidos, Canadá o Europa (ahí Meta exige la categoría especial de vivienda).
+
 ---
 
 ## Formato de cada agente

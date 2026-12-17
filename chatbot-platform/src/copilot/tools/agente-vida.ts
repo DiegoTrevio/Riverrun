@@ -9,6 +9,7 @@ import { defineTool, type Ctx } from '../registry.js';
 import { links, when } from '../summarize.js';
 import { botOf, Id } from './common.js';
 import { versions } from './agente.js';
+import { BUSINESS_TYPES } from '../../templates/business.js';
 
 const Text = (max: number) => z.string().trim().max(max);
 
@@ -22,7 +23,7 @@ const DATOS = ['nombre', 'telefono', 'correo', 'ciudad', 'interes', 'presupuesto
 
 const CrearAgente = z.object({
   nombre_negocio: Text(120).min(1),
-  tipo_de_negocio: z.enum(['restaurante', 'salud', 'hotel', 'tienda', 'servicios', 'belleza', 'otro']).optional(),
+  tipo_de_negocio: z.enum(BUSINESS_TYPES.map((t) => t.key) as [string, ...string[]]).optional(),
   a_que_se_dedica: Text(2000).optional(),
   ubicacion: Text(300).optional(),
   que_hara: z.enum(['resolver_dudas', 'agendar_citas', 'tomar_pedidos', 'solo_tomar_datos']).optional(),
