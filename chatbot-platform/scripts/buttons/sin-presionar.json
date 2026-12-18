@@ -661,7 +661,8 @@
     "ads.js|button|Mandar ahora|click|0",
     "team.js|button|Retirar aviso|click|0",
     "team.js|button|Aprobar aviso|click|0",
-    "team.js|button|Rechazar aviso|click|0"
+    "team.js|button|Rechazar aviso|click|0",
+    "creative.js|button|Activar Contenido y Publicidad|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1028,6 +1029,7 @@
     "ads.js|button|Mandar ahora|click|0": "Estado no alcanzado: la tarjeta «Ventas a Meta» solo aparece con Zernio y anuncios de Meta conectados, y el recorrido no los prepara; test/meta-sales.test.ts prueba cada acción en el servidor (solo administradores, apagado por defecto)",
     "team.js|button|Retirar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)",
     "team.js|button|Aprobar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)",
-    "team.js|button|Rechazar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)"
+    "team.js|button|Rechazar aviso|click|0": "Estado no alcanzado: solo aparece con avisos para el Vendedor que propusieron Calidad de chats o Inventario y precios; test/seller-notices.test.ts cubre la API que usa (tope de 10 activos, por cuenta y solo dueño o administradores)",
+    "creative.js|button|Activar Contenido y Publicidad|click|0": "Estado no alcanzado: el botón solo aparece con el motor creativo configurado y el recorrido no lo configura; test:creative:ux lo presiona con el motor simulado"
   }
 }

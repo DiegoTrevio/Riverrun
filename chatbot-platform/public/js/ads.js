@@ -1,7 +1,9 @@
 import { ago, api, area, ask, check, confirmAction, field, fill, fmtDate, h, LOCALE, num, poll, run, state, text, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
-import { withAcct } from './session.js';
+import { isSuper, withAcct } from './session.js';
+import { adsSetupNotice } from './module-setup.js';
+import { needAccount } from './admin.js';
 
 /**
  * Anuncios: las campañas de todas las redes en un solo lugar (Meta, Google, TikTok, LinkedIn…), por Zernio Ads. El
@@ -43,10 +45,14 @@ const moneyByCurrency = (m) => {
 
 export async function viewAds(root, params = new URLSearchParams()) {
   root.append(h('h1', {}, 'Anuncios'));
-  if (!state.meta.zernio_enabled) {
-    root.append(h('p', { class: 'banner warn' }, 'Los anuncios no están activados en esta instalación. Pide al administrador que configure Zernio.'));
+  const notice = adsSetupNotice(state.meta, { superadmin: isSuper() });
+  if (notice) {
+    root.append(h('p', { class: 'banner warn' }, notice),
+      isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null);
     return;
   }
+  // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (la pantalla es de un perfil).
+  if (needAccount(root)) return;
   const d = await api('GET', withAcct('/api/ads'));
   if (!root.isConnected) return;
   const code = params.get('anuncios');

@@ -51,7 +51,8 @@ async function axeClean(page: import('playwright').Page, label: string) {
 
 try {
   await h.createBot({});
-  await pool.query(`UPDATE accounts SET creative_enabled = true, creative_monthly_usd = 50 WHERE id = $1`, [h.accountId]);
+  // El perfil empieza sin el complemento: la cuenta maestra lo enciende desde Contenido (abajo).
+  await pool.query(`UPDATE accounts SET creative_enabled = false, creative_monthly_usd = NULL WHERE id = $1`, [h.accountId]);
   fake.reset();
   await h.app.listen({ host: '127.0.0.1', port: 0 });
   const base = `http://127.0.0.1:${(h.app.server.address() as any).port}`;
@@ -63,11 +64,16 @@ try {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
 
-  // Menú y producto nuevo.
+  // Menú: la cuenta maestra enciende Contenido y Publicidad en el perfil, con su tope de gasto.
   await page.goto(`${base}/#/agentes`);
   await page.getByRole('link', { name: 'Contenido', exact: true }).click();
+  await page.getByRole('heading', { name: 'Activar en este perfil' }).waitFor();
+  await page.getByLabel('Tope de gasto al mes (USD)', { exact: true }).fill('50');
+  await page.getByRole('button', { name: 'Activar Contenido y Publicidad' }).click();
   await page.getByRole('heading', { name: 'Contenido', exact: true }).waitFor();
   await page.getByText('Este mes llevas USD 0.00 de USD 50.00.', { exact: false }).waitFor();
+  const saved = (await pool.query(`SELECT creative_enabled, creative_monthly_usd FROM accounts WHERE id = $1`, [h.accountId])).rows[0];
+  assert.deepEqual([saved.creative_enabled, Number(saved.creative_monthly_usd)], [true, 50], 'el complemento quedó encendido con su tope');
   await page.getByLabel('Nombre', { exact: true }).fill('Perfume Noir');
   await page.getByLabel('Precio, tal como lo muestras', { exact: true }).fill('$899 MXN');
   await page.getByLabel('Cómo quieres tus fotos y videos', { exact: true }).fill('Ambiente de noche elegante, luz cálida');
