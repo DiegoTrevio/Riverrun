@@ -1,7 +1,8 @@
 import { api, confirmAction, dialog, field, fill, fmtDate, h, poll, run, state, toast, LOCALE } from './core.js';
 import { icon } from './icons.js';
 import { render } from './main.js';
-import { withAcct } from './session.js';
+import { isSuper, withAcct } from './session.js';
+import { PROFILE_STEP, creativeSetup, needsProfile } from './module-setup.js';
 import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
 
 /**
@@ -21,19 +22,48 @@ const newKey = () => `panel-${Date.now().toString(36)}-${Math.random().toString(
 export async function viewCreative(root, sectionKey, productId) {
   const section = SECTION[sectionKey];
   root.append(h('h1', {}, section.title));
-  if (!state.meta.creative_enabled) {
-    root.append(h('p', { class: 'banner warn' }, 'El servicio de fotos y videos no está activado en esta instalación. Pide al administrador de la plataforma que lo configure.'));
+  const superadmin = isSuper();
+  const motor = creativeSetup(state.meta, { enabled: true }, { superadmin });
+  if (motor.state === 'motor') {
+    root.append(h('p', { class: 'banner warn' }, motor.notice));
+    return;
+  }
+  if (needsProfile({ superadmin, hasProfile: !!state.accountId })) {
+    root.append(h('p', { class: 'banner warn' }, PROFILE_STEP));
     return;
   }
   const addon = await api('GET', withAcct('/api/creative/addon'));
   if (!root.isConnected) return;
-  if (!addon.enabled) {
-    root.append(h('p', { class: 'banner warn' }, 'Este perfil todavía no tiene Contenido y Publicidad. Pide al administrador de la plataforma que lo active y le ponga un tope de gasto.'));
+  const setup = creativeSetup(state.meta, addon, { superadmin });
+  if (setup.state === 'addon') {
+    root.append(h('p', { class: 'banner warn' }, setup.notice), setup.canEnable ? addonForm(addon) : null);
     return;
   }
   root.append(h('p', { class: 'muted' }, section.intro, ' ', addon.monthly_usd != null ? `Este mes llevas ${usd(addon.used_usd)} de ${usd(addon.monthly_usd)}.` : `Este mes llevas ${usd(addon.used_usd)}.`));
   if (productId) return productView(root, sectionKey, productId);
   return productList(root, sectionKey);
+}
+
+/**
+ * La cuenta maestra enciende Contenido y Publicidad en el perfil abierto, con su tope de gasto al mes (vacío = sin tope).
+ * Es el mismo complemento que cobra el servidor (PUT /api/creative/addon): pide el código si toca.
+ */
+function addonForm(addon) {
+  const v = { cap: addon.monthly_usd != null ? String(addon.monthly_usd) : '50' };
+  return h('div', { class: 'card' },
+    h('h2', { style: 'margin-top:0' }, 'Activar en este perfil'),
+    field('Tope de gasto al mes (USD)', h('input', { type: 'number', min: '0', step: '1', value: v.cap, oninput: (e) => { v.cap = e.target.value; } }),
+      'Lo que se puede gastar en fotos y videos de este perfil cada mes. Déjalo vacío para no poner tope.'),
+    h('button', { class: 'primary', onclick: async (e) => {
+      const button = e.currentTarget;
+      const cap = String(v.cap ?? '').trim();
+      const monthly = cap === '' ? null : Number(cap);
+      if (monthly !== null && (!Number.isFinite(monthly) || monthly < 0)) return toast('Escribe un tope válido en dólares, o déjalo vacío.', true);
+      button.disabled = true;
+      try {
+        if (await run(() => api('PUT', '/api/creative/addon', { account_id: state.accountId, enabled: true, monthly_usd: monthly }), 'Contenido y Publicidad activos en este perfil')) render();
+      } finally { button.disabled = false; }
+    } }, 'Activar Contenido y Publicidad'));
 }
 
 /* ------------------------------ Productos ------------------------------ */

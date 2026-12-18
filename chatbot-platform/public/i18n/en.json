@@ -7499,5 +7499,18 @@
  "Ventas 14 días después": "Sales 14 days after",
  "El precio de «{0}» cambió y el anuncio «{1}» sigue publicado": "The price of “{0}” changed and the ad “{1}” is still running",
  "Un cliente dice que tuvo un problema con su pago": "A customer says they had a problem with their payment",
- "Un cliente dice que le dieron otro precio": "A customer says they were given a different price"
+ "Un cliente dice que le dieron otro precio": "A customer says they were given a different price",
+ "Ir a Sistema": "Go to System",
+ "Activar en este perfil": "Turn on for this profile",
+ "Tope de gasto al mes (USD)": "Monthly spending cap (USD)",
+ "Lo que se puede gastar en fotos y videos de este perfil cada mes. Déjalo vacío para no poner tope.": "How much this profile can spend on photos and videos each month. Leave it empty for no cap.",
+ "Escribe un tope válido en dólares, o déjalo vacío.": "Enter a valid cap in dollars, or leave it empty.",
+ "Contenido y Publicidad activos en este perfil": "Content and Advertising are on for this profile",
+ "Activar Contenido y Publicidad": "Turn on Content and Advertising",
+ "Pega la llave de Zernio en Ajustes → Sistema → Redes sociales y pulsa «Guardar y probar».": "Paste the Zernio key in Settings → System → Social networks and click “Save and test”.",
+ "En la consola del servidor, dentro de la carpeta de Riverrun, corre ./riverrun motor activar (pide las llaves de Higgsfield).": "In the server console, inside the Riverrun folder, run ./riverrun motor activar (it asks for the Higgsfield keys).",
+ "Anuncios todavía no está activo en esta instalación. {0}": "Ads aren't on yet on this installation. {0}",
+ "Contenido y Publicidad todavía no están activos en esta instalación. {0}": "Content and Advertising aren't on yet on this installation. {0}",
+ "Este perfil todavía no tiene Contenido y Publicidad. Actívalo aquí y ponle un tope de gasto al mes.": "This profile doesn't have Content and Advertising yet. Turn it on here and set a monthly spending cap.",
+ "Abre un perfil de negocio (arriba, en «Cuenta maestra») para ver y activar esto en ese negocio.": "Open a business profile (at the top, under “Master account”) to see and turn this on for that business."
 }

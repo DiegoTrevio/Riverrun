@@ -6,6 +6,8 @@ La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar 
 
 Todo pasa por la API de anuncios de [Zernio](https://docs.zernio.com) con la misma llave de la plataforma y el mismo perfil de Zernio del negocio (ver [zernio.md](zernio.md)). No hay apps propias en Meta, Google ni TikTok.
 
+Sin llave de Zernio, la pantalla solo aparece en el menú de la cuenta maestra y le dice dónde pegarla (Ajustes → Sistema → Redes sociales, *Guardar y probar*); los demás administradores la ven en cuanto la llave está guardada.
+
 | Red | Se conecta con |
 |---|---|
 | Meta (Facebook e Instagram) | La autorización de Facebook ya conectada en *Redes sociales*, si existe; si no, una nueva |
