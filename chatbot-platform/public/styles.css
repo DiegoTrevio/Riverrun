@@ -115,6 +115,9 @@ h3 { font-size: var(--font-size-base); line-height: 1.4; margin: 16px 0 8px; fon
 .account-switch-list li[aria-selected="true"] { font-weight: 600; }
 .account-switch-empty { margin: 4px 6px; }
 .nav-list { display: flex; flex-direction: column; gap: 2px; }
+.nav-section { display: flex; flex-direction: column; gap: 2px; }
+.nav-section + .nav-section { margin-top: 12px; }
+.nav-section-title { padding: 0 10px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .sidebar .nav-item { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 0 10px; min-height: 34px; border-radius: var(--radius-control); font-weight: 500; position: relative; }
 .sidebar .nav-item .icon { color: var(--muted); }
 .sidebar .nav-item:hover { background: color-mix(in srgb, var(--active) 60%, transparent); color: var(--text); }
@@ -541,11 +544,6 @@ a.tile:hover { border-color: var(--accent-track); background: var(--accent-soft)
 .import-card { border-color: var(--accent-track); background: var(--accent-soft); }
 .import-card h3 { color: var(--accent-ink); }
 
-.nav-group { margin: 3px 0; }
-.nav-group summary { padding: 10px; border-radius: var(--radius-control); color: var(--text); font-weight: 600; }
-.nav-group summary.active { background: var(--accent-soft); color: var(--accent-ink); }
-.nav-group > div { display: flex; flex-direction: column; padding-left: 10px; }
-.nav-group a { font-size: 13px; }
 
 /* Barras de uso (límites del plan): la pista en el tinte, el relleno en el tono */
 .bar { height: 8px; background: var(--accent-track); border-radius: 99px; overflow: hidden; margin-top: 6px; }

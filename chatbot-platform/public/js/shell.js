@@ -5,7 +5,7 @@ import { LANGS, currentLang, helpUrl, setLang } from './i18n.js';
 import { render } from './main.js';
 import { accountPicker, masterBanner } from './account-switch.js';
 import { ROLE_LABEL, copilotAvailable, isAdmin, isSuper, isOwner } from './session.js';
-import { setupMenu } from './module-setup.js';
+import { navSections } from './nav-sections.js';
 
 /** Abre o cierra el Copiloto (su módulo se carga solo si la cuenta lo tiene). */
 const toggleCopilot = () => import('./copilot.js').then((m) => m.toggleCopilot());
@@ -165,30 +165,18 @@ export function shell(active, content) {
   };
   document.addEventListener('click', closeMenu);
 
-  // Anuncios, Contenido y Publicidad: la cuenta maestra los ve siempre (cada pantalla le dice qué falta para activarlos).
-  const mods = setupMenu(state.meta, { admin: isAdmin(), superadmin: isSuper() });
+  // Menú en apartados: lo conversacional, la publicidad y lo general. Quién ve cada entrada no cambia: Anuncios,
+  // Contenido y Publicidad la cuenta maestra los ve siempre (cada pantalla le dice qué falta para activarlos).
+  const sections = navSections(state.meta, { admin: isAdmin(), superadmin: isSuper() });
   const sidebar = h('nav', { class: 'sidebar', id: 'menu-principal', 'aria-label': 'Menú principal' },
     // Sin teclado (lector en el celular) no hay Escape: el menú abierto se cierra con este botón.
     h('button', { class: 'icon-button nav-close', type: 'button', 'aria-label': 'Cerrar el menú', onclick: () => closeNav(true) }, icon('x', 20)),
     h('div', { class: 'brand' }, brandBlock()),
     switcher,
     h('div', { class: 'nav-list' },
-      isAdmin() ? item('#/agentes', 'bot', 'Agentes', 'agentes') : null,
-      item('#/conversations', 'chat', 'Conversaciones', 'conversations'),
-      item('#/contacts', 'contacts', 'Contactos', 'contacts'),
-      item('#/agenda', 'calendar', 'Calendarios', 'agenda'),
-      item('#/pipeline', 'pipeline', 'Oportunidades', 'pipeline'),
-      state.meta.zernio_enabled ? item('#/comentarios', 'comments', 'Comentarios', 'comentarios') : null,
-      isAdmin() && state.meta.zernio_enabled ? item('#/publicaciones', 'megaphone', 'Publicaciones', 'publicaciones') : null,
-      mods.anuncios ? item('#/anuncios', 'chart', 'Anuncios', 'anuncios') : null,
-      mods.contenido ? item('#/contenido', 'image', 'Contenido', 'contenido') : null,
-      mods.publicidad ? item('#/publicidad', 'video', 'Publicidad', 'publicidad') : null,
-      isAdmin() ? item('#/cotizaciones', 'quote', 'Cotizaciones', 'cotizaciones') : null,
-      state.meta.receivables_enabled ? item('#/cobros', 'card', 'Cobros', 'cobros') : null,
-      isAdmin() ? item('#/automation', 'zap', 'Automatización', 'automation') : null,
-      isAdmin() ? item('#/equipo', 'team', 'Equipo', 'equipo') : null,
-      isAdmin() ? item('#/actividad', 'clock', 'Actividad', 'actividad') : null,
-      isAdmin() ? item('#/estadisticas', 'chart', 'Reportes', 'estadisticas') : null),
+      sections.map(({ title, entries }) => h('div', { class: 'nav-section', role: 'group', 'aria-label': title },
+        h('div', { class: 'nav-section-title', 'aria-hidden': 'true' }, title),
+        entries.map(([key, href, iconName, label]) => item(href, iconName, label, key))))),
     h('div', { class: 'spacer' }),
     h('div', { class: 'nav-foot' },
       copilotAvailable() ? h('button', { type: 'button', class: 'nav-item cp-launch', 'data-copilot-launcher': '', 'aria-controls': 'copilot', 'aria-expanded': 'false', title: 'Copiloto (Ctrl + .)', onclick: () => { closeNav(); return toggleCopilot(); } }, icon('wand'), h('span', {}, 'Copiloto')) : null,
