@@ -43,8 +43,3 @@ export function creativeSetup(meta, addon, { superadmin }) {
   }
   return { state: 'ready' };
 }
-
-export const PROFILE_STEP = 'Abre un perfil de negocio (arriba, en «Cuenta maestra») para ver y activar esto en ese negocio.';
-
-/** La cuenta maestra en «Todos los perfiles»: estas pantallas son de un negocio, así que primero hay que abrir uno. */
-export const needsProfile = ({ superadmin, hasProfile }) => !!superadmin && !hasProfile;

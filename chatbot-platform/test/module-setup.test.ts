@@ -1,7 +1,7 @@
 /** Anuncios, Contenido y Publicidad en el menú: la cuenta maestra los ve siempre y cada pantalla dice qué falta. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MOTOR_STEP, ZERNIO_STEP, adsSetupNotice, creativeSetup, needsProfile, setupMenu } from '../public/js/module-setup.js';
+import { MOTOR_STEP, ZERNIO_STEP, adsSetupNotice, creativeSetup, setupMenu } from '../public/js/module-setup.js';
 
 const OFF = { zernio_enabled: false, creative_enabled: false };
 const ON = { zernio_enabled: true, creative_enabled: true };
@@ -39,10 +39,4 @@ test('Contenido sin motor: la cuenta maestra recibe el comando; con motor y sin 
   assert.equal(creativeSetup(ON, { enabled: false }, { superadmin: true }).canEnable, true);
   assert.equal(creativeSetup(ON, { enabled: false }, { superadmin: false }).canEnable, false);
   assert.equal(creativeSetup(ON, { enabled: true }, { superadmin: false }).state, 'ready');
-});
-
-test('la cuenta maestra en «Todos los perfiles» primero abre un perfil; un negocio ya está en el suyo', () => {
-  assert.equal(needsProfile({ superadmin: true, hasProfile: false }), true);
-  assert.equal(needsProfile({ superadmin: true, hasProfile: true }), false);
-  assert.equal(needsProfile({ superadmin: false, hasProfile: false }), false);
 });

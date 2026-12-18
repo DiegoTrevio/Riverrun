@@ -2,7 +2,8 @@ import { ago, api, area, ask, check, confirmAction, field, fill, fmtDate, h, LOC
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { isSuper, withAcct } from './session.js';
-import { PROFILE_STEP, adsSetupNotice, needsProfile } from './module-setup.js';
+import { adsSetupNotice } from './module-setup.js';
+import { needAccount } from './admin.js';
 
 /**
  * Anuncios: las campañas de todas las redes en un solo lugar (Meta, Google, TikTok, LinkedIn…), por Zernio Ads. El
@@ -50,10 +51,8 @@ export async function viewAds(root, params = new URLSearchParams()) {
       isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null);
     return;
   }
-  if (needsProfile({ superadmin: isSuper(), hasProfile: !!state.accountId })) {
-    root.append(h('p', { class: 'banner warn' }, PROFILE_STEP));
-    return;
-  }
+  // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (la pantalla es de un perfil).
+  if (needAccount(root)) return;
   const d = await api('GET', withAcct('/api/ads'));
   if (!root.isConnected) return;
   const code = params.get('anuncios');

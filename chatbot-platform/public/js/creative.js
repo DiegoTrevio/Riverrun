@@ -2,7 +2,8 @@ import { api, confirmAction, dialog, field, fill, fmtDate, h, poll, run, state, 
 import { icon } from './icons.js';
 import { render } from './main.js';
 import { isSuper, withAcct } from './session.js';
-import { PROFILE_STEP, creativeSetup, needsProfile } from './module-setup.js';
+import { creativeSetup } from './module-setup.js';
+import { needAccount } from './admin.js';
 import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
 
 /**
@@ -28,10 +29,8 @@ export async function viewCreative(root, sectionKey, productId) {
     root.append(h('p', { class: 'banner warn' }, motor.notice));
     return;
   }
-  if (needsProfile({ superadmin, hasProfile: !!state.accountId })) {
-    root.append(h('p', { class: 'banner warn' }, PROFILE_STEP));
-    return;
-  }
+  // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (la pantalla es de un perfil).
+  if (needAccount(root)) return;
   const addon = await api('GET', withAcct('/api/creative/addon'));
   if (!root.isConnected) return;
   const setup = creativeSetup(state.meta, addon, { superadmin });
