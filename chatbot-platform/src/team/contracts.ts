@@ -244,6 +244,16 @@ export async function checkPayload(accountId: string, kind: TaskKind, payload: R
     const found = await queryOne(`SELECT 1 FROM creative_products WHERE id = $1 AND account_id = $2`, [productId, accountId]);
     if (!found) return 'Ese producto_id no existe en el catálogo de Contenido de este negocio (usa ver_contenido para ver los productos).';
   }
+  const rawPieces = kind === 'pieza_lista' || kind === 'revision_marca'
+    ? (Array.isArray(payload.pieza_ids) ? payload.pieza_ids : [])
+    : kind === 'variantes' && Array.isArray(payload.variantes)
+      ? (payload.variantes as { pieza_id?: unknown }[]).map((v) => v?.pieza_id)
+      : [];
+  const pieceIds = [...new Set(rawPieces.filter((id): id is string => typeof id === 'string'))];
+  if (pieceIds.length) {
+    const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM creative_assets WHERE id = ANY($1::uuid[]) AND account_id = $2`, [pieceIds, accountId]))?.n ?? 0;
+    if (n !== pieceIds.length) return 'Alguna de esas piezas no existe en Contenido o Publicidad de este negocio (usa ver_contenido o ver_anuncios_whatsapp para ver los ids reales).';
+  }
   // Lo que viene de las reglas también se revisa: la venta, la conversación y el anuncio son de esta cuenta.
   if (kind === 'venta' || kind === 'interesado_sin_cierre') {
     const conv = await queryOne(`SELECT 1 FROM conversations WHERE id = $1 AND account_id = $2`, [payload.conversacion_id, accountId]);

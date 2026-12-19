@@ -231,7 +231,7 @@ function whatsappBox(w) {
     h('p', { class: 'small muted' }, 'Un anuncio en Facebook e Instagram con el botón «Enviar mensaje»: quien lo toca te escribe por WhatsApp y tu bot le contesta. Primero «Revisar» le pregunta a Meta si lo aceptaría, sin publicar ni gastar nada.'),
     w.launch_enabled
       ? h('p', { class: 'small muted' }, `Al publicar, Meta cobra a la tarjeta de tu cuenta publicitaria. Tope por anuncio en esta instalación: ${count(w.max_daily_budget)} al día.`)
-      : h('p', { class: 'banner warn' }, 'Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende con ADS_LAUNCH_ENABLED.'),
+      : h('p', { class: 'banner warn' }, 'Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED).'),
     canBuild
       ? h('div', { class: 'row', style: 'gap:8px' }, h('button', { class: 'primary', onclick: () => fill(formBox, draftForm(w, null, reload)) }, 'Armar anuncio'))
       : h('p', { class: 'small muted' }, 'Para armar uno, conecta arriba los anuncios de Meta con la cuenta que paga tus anuncios.'),

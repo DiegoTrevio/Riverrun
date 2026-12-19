@@ -80,16 +80,37 @@ export async function createThread(accountId: string, userId: string, title = ''
   return (await queryOne<Thread>(`INSERT INTO copilot_threads (account_id, user_id, title) VALUES ($1, $2, $3) RETURNING *`, [accountId, userId, title.slice(0, 120)]))!;
 }
 
+/** ¿Es administrador de esta cuenta (o cuenta maestra)? Solo ellos pueden ver y aprobar hilos del Equipo de agentes. */
+const isTeamAdmin = (user: { role: string; account_id: string | null }, accountId: string) =>
+  user.role === 'superadmin' || (user.role === 'admin' && user.account_id === accountId);
+
 /** Hilo de esa persona en esa cuenta; de otra persona o de otra cuenta no existe. */
 export async function ownThread(id: string, userId: string, accountId: string): Promise<Thread | null> {
   return queryOne<Thread>(`SELECT * FROM copilot_threads WHERE id = $1 AND user_id = $2 AND account_id = $3`, [id, userId, accountId]);
 }
 
-export async function listThreads(userId: string, accountId: string, limit = 30) {
+/** Hilo propio o, si es administrador/cuenta maestra, un hilo del Equipo de agentes de esta cuenta. */
+export async function accessibleThread(id: string, user: { id: string; role: string; account_id: string | null }, accountId: string): Promise<{ thread: Thread; team: boolean } | null> {
+  const row = await queryOne<Thread & { is_team: boolean }>(
+    `SELECT t.*, EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = t.account_id AND ta.thread_id = t.id) AS is_team
+       FROM copilot_threads t
+      WHERE t.id = $1 AND t.account_id = $3
+        AND (t.user_id = $2 OR ($4::boolean AND EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = t.account_id AND ta.thread_id = t.id)))`,
+    [id, user.id, accountId, isTeamAdmin(user, accountId)],
+  );
+  if (!row) return null;
+  const { is_team, ...thread } = row;
+  return { thread, team: is_team };
+}
+
+export async function listThreads(userId: string, accountId: string, limit = 30, includeTeam = false) {
   return query<Thread & { status: TurnStatus | null }>(
     `SELECT t.*, (SELECT status FROM copilot_turns u WHERE u.thread_id = t.id ORDER BY started_at DESC LIMIT 1) AS status
-       FROM copilot_threads t WHERE t.user_id = $1 AND t.account_id = $2 ORDER BY t.updated_at DESC LIMIT $3`,
-    [userId, accountId, limit],
+       FROM copilot_threads t
+      WHERE t.account_id = $2
+        AND (t.user_id = $1 OR ($4::boolean AND EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = t.account_id AND ta.thread_id = t.id)))
+      ORDER BY t.updated_at DESC LIMIT $3`,
+    [userId, accountId, limit, includeTeam],
   );
 }
 
@@ -301,24 +322,43 @@ export async function ownAction(id: string, userId: string, accountId: string): 
   return queryOne<Action>(`SELECT * FROM copilot_actions WHERE id = $1 AND user_id = $2 AND account_id = $3`, [id, userId, accountId]);
 }
 
+/** Acción propia o, si es administrador/cuenta maestra, una acción en el hilo de un agente del Equipo de esta cuenta. */
+export async function accessibleAction(id: string, user: { id: string; role: string; account_id: string | null }, accountId: string): Promise<{ action: Action; team: boolean } | null> {
+  const row = await queryOne<Action & { is_team: boolean }>(
+    `SELECT a.*, EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = a.account_id AND ta.thread_id = a.thread_id) AS is_team
+       FROM copilot_actions a
+      WHERE a.id = $1 AND a.account_id = $3
+        AND (a.user_id = $2 OR ($4::boolean AND EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = a.account_id AND ta.thread_id = a.thread_id)))`,
+    [id, user.id, accountId, isTeamAdmin(user, accountId)],
+  );
+  if (!row) return null;
+  const { is_team, ...action } = row;
+  return { action, team: is_team };
+}
+
 /**
- * Toma una propuesta para ejecutarla: una sola vez, solo quien la pidió, sin caducar y con la misma huella que se
- * mostró. Devuelve la acción ya en `executing`, o `null` si alguna condición no se cumple.
+ * Toma una propuesta para ejecutarla: una sola vez, solo quien la pidió (o un administrador/cuenta maestra en hilos del
+ * Equipo), sin caducar y con la misma huella que se mostró. Devuelve la acción ya en `executing`, o `null` si alguna
+ * condición no se cumple.
  */
-export async function claimProposal(id: string, userId: string, seenHash: string): Promise<Action | null> {
+export async function claimProposal(id: string, userId: string, seenHash: string, allowTeamAdmin = false): Promise<Action | null> {
   return queryOne<Action>(
     `UPDATE copilot_actions SET status = 'executing', confirmed_at = now(), updated_at = now(), lease_until = now() + make_interval(secs => $4)
-      WHERE id = $1 AND user_id = $2 AND status = 'proposed' AND expires_at > now() AND args_hash = $3 RETURNING *`,
-    [id, userId, seenHash, LEASE_SECONDS],
+      WHERE id = $1
+        AND (user_id = $2 OR ($5::boolean AND EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = copilot_actions.account_id AND ta.thread_id = copilot_actions.thread_id)))
+        AND status = 'proposed' AND expires_at > now() AND args_hash = $3 RETURNING *`,
+    [id, userId, seenHash, LEASE_SECONDS, allowTeamAdmin],
   );
 }
 
 /** Toma una acción hecha para deshacerla (una sola vez a la vez). */
-export async function claimUndo(id: string, userId: string): Promise<Action | null> {
+export async function claimUndo(id: string, userId: string, allowTeamAdmin = false): Promise<Action | null> {
   return queryOne<Action>(
     `UPDATE copilot_actions SET status = 'undoing', updated_at = now(), lease_until = now() + make_interval(secs => $3)
-      WHERE id = $1 AND user_id = $2 AND status = 'done' AND undo IS NOT NULL AND undo_until > now() RETURNING *`,
-    [id, userId, LEASE_SECONDS],
+      WHERE id = $1
+        AND (user_id = $2 OR ($4::boolean AND EXISTS (SELECT 1 FROM team_agents ta WHERE ta.account_id = copilot_actions.account_id AND ta.thread_id = copilot_actions.thread_id)))
+        AND status = 'done' AND undo IS NOT NULL AND undo_until > now() RETURNING *`,
+    [id, userId, LEASE_SECONDS, allowTeamAdmin],
   );
 }
 

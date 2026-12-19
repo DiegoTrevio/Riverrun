@@ -47,12 +47,14 @@ function build() {
   el.shoot = h('button', { type: 'button', class: 'icon-button cp-camera', 'aria-label': 'Tomar foto', title: 'Tomar foto', onclick: () => el.camera.click() }, icon('camera', 18));
   el.form = h('form', { class: 'cp-composer', onsubmit: (e) => { e.preventDefault(); return send(); } },
     el.chips, el.input, h('div', { class: 'cp-composer-bar' }, el.file, el.camera, el.attach, el.shoot, h('span', { class: 'help cp-hint' }, 'Enter envía · Mayús+Enter, otro renglón'), el.why, el.stop, el.send));
+  el.listBtn = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Conversaciones anteriores', title: 'Conversaciones anteriores', onclick: showThreads }, icon('list', 18));
+  el.newBtn = h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Nueva conversación con el Copiloto', title: 'Nueva conversación', onclick: newThread }, icon('plus', 18));
   el.root = h('aside', { id: 'copilot', class: 'copilot', 'aria-labelledby': 'copilot-title', hidden: true, onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeCopilot(); } } },
     h('header', { class: 'cp-head' },
       h('h2', { id: 'copilot-title' }, icon('wand', 18), 'Copiloto'),
       h('div', { class: 'cp-head-actions' },
-        h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Conversaciones anteriores', title: 'Conversaciones anteriores', onclick: showThreads }, icon('list', 18)),
-        h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Nueva conversación con el Copiloto', title: 'Nueva conversación', onclick: newThread }, icon('plus', 18)),
+        el.listBtn,
+        el.newBtn,
         h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Cerrar el Copiloto', title: 'Cerrar (Esc)', onclick: () => closeCopilot() }, icon('x', 18)))),
     el.refresh, el.body, el.status, el.form);
   document.body.append(el.root);
@@ -62,7 +64,7 @@ function onShortcut(e) {
   if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); toggleCopilot(); }
 }
 
-function mount() {
+function mount({ restoreOpen = true } = {}) {
   if (s.mounted) return;
   build();
   s.mounted = true;
@@ -73,7 +75,7 @@ function mount() {
   dock.addEventListener('change', layout);
   phone.addEventListener('change', layout);
   window.addEventListener('sessionended', unmount);
-  if (saved.open && saved.accountId === s.accountId) openCopilot(false);
+  if (restoreOpen && saved.open && saved.accountId === s.accountId) openCopilot(false);
 }
 
 function unmount() {
@@ -90,8 +92,14 @@ function unmount() {
 
 /** Lo llama el panel después de cada vista: monta o quita el Copiloto y actualiza la página abierta. */
 export function syncCopilot() {
-  if (!copilotAvailable()) { unmount(); return; }
+  if (!copilotAvailable()) {
+    if (!s.open || s.accountId !== state.accountId) unmount();
+    return;
+  }
   mount();
+  if (el.form) el.form.hidden = false;
+  if (el.listBtn) el.listBtn.hidden = false;
+  if (el.newBtn) el.newBtn.hidden = false;
   // El superadmin cambió de cuenta: los hilos son de cada cuenta.
   if (s.accountId !== state.accountId) { s.accountId = state.accountId; resetThread(); save(); if (s.open) render(); }
   const hash = location.hash || '#/';
@@ -134,16 +142,25 @@ function syncPaused() {
 async function openCopilot(focus = true) {
   s.open = true;
   el.root.hidden = false;
+  const fullCopilot = copilotAvailable();
+  el.form.hidden = !fullCopilot;
+  el.listBtn.hidden = !fullCopilot;
+  el.newBtn.hidden = !fullCopilot;
   layout(); syncLaunchers(); save(); syncPaused();
   if (s.view === 'threads') await showThreads();
   else if (s.threadId) await loadThread(s.threadId);
   else render();
-  if (focus) el.input.focus();
+  if (focus && !el.form.hidden) el.input.focus();
 }
 
 /** Abre el Copiloto en una conversación (p. ej. la de un agente del Equipo, con sus propuestas para aprobar). */
 export async function openCopilotThread(id) {
-  if (!s.mounted || !id) return false;
+  if (!id) return false;
+  if (!s.mounted) {
+    if (!isAdmin()) return false;
+    mount({ restoreOpen: false });
+    s.accountId = state.accountId;
+  }
   s.view = 'chat';
   s.threadId = id;
   await openCopilot(false);

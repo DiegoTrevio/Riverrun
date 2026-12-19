@@ -268,7 +268,7 @@ function ownerBody(kind: TaskKind, p: Record<string, unknown>): string {
     if (Array.isArray(p[key]) && (p[key] as unknown[]).length) lines.push((p[key] as string[]).map((x) => `• ${x}`).join('\n'));
   }
   if (typeof p.sugerencia === 'string') lines.push(`Sugerencia: ${p.sugerencia}`);
-  if (kind === 'campana_lista') lines.push('Revísala y apruébala en Anuncios: no se lanza ni gasta hasta que la apruebes.');
+  if (kind === 'campana_lista') lines.push('Revísala en Equipo (si hay propuestas pendientes en el Copiloto) y en Anuncios: no se lanza ni gasta hasta que la apruebes.');
   return lines.join('\n\n').slice(0, 2000) || 'Revisa el equipo en el panel.';
 }
 
@@ -390,12 +390,16 @@ export async function cancelTask(accountId: string, id: string): Promise<TaskRow
 /** Al terminar todas sus partes, la tarea que esperaba vuelve a la bandeja de su agente para que junte los resultados. */
 async function wakeParent(task: TaskRow): Promise<void> {
   if (!task.parent_id) return;
-  await query(
+  const parent = await queryOne<{ account_id: string; to_agent: string }>(
     `UPDATE team_tasks p SET status = 'open', updated_at = now()
       WHERE p.id = $1 AND p.status = 'waiting'
-        AND NOT EXISTS (SELECT 1 FROM team_tasks c WHERE c.parent_id = p.id AND c.status NOT IN ('done', 'failed', 'cancelled', 'expired'))`,
+        AND NOT EXISTS (SELECT 1 FROM team_tasks c WHERE c.parent_id = p.id AND c.status NOT IN ('done', 'failed', 'cancelled', 'expired'))
+      RETURNING p.account_id, p.to_agent`,
     [task.parent_id],
   );
+  if (parent && isRole(parent.to_agent) && taskSentListener) {
+    try { taskSentListener(parent.account_id, parent.to_agent); } catch { /* nunca tumba la entrega */ }
+  }
 }
 
 /**
