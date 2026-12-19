@@ -9,9 +9,13 @@ import { config } from '../config.js';
 import { queryOne } from '../db.js';
 import { ipLimitKey, limited } from '../identity/rate-limit.js';
 import { logEvent } from '../logs.js';
-import { stepUp } from '../identity/step-up.js';
+import { assertRecentMfa, stepUp } from '../identity/step-up.js';
 import { judgeOverview, runJudge, saveJudgeSettings } from '../ads/judge.js';
 import { MetaSalesError, metaSalesOverview, prepareMeta, runMetaSales, saveMetaSalesSettings } from '../ads/meta-sales.js';
+import {
+  callMetaMcpTool, connectMetaMcpToken, disconnectMetaMcp, finishMetaMcpOAuth, inspectMetaMcpTool, listMetaMcpTools,
+  META_MCP_NONCE_COOKIE, metaMcpOverview, startMetaMcpOAuth, syncMetaMcp, updateMetaMcpSettings, uploadAssetToMetaMcp,
+} from '../ads/meta-mcp.js';
 import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
@@ -221,7 +225,130 @@ export async function adsRoutes(api: FastifyInstance) {
     zernioOn();
     return setDraftRunning(accountId, idParam(req), true);
   });
+
+  /* ---------------- Meta Ads MCP oficial (https://mcp.facebook.com/ads) ---------------- */
+
+  api.get('/api/ads/meta-mcp', admins, async (req: any) => metaMcpOverview(await accountOf(req)));
+
+  api.post('/api/ads/meta-mcp/token', admins, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    if (await limited(`meta-mcp-connect:${accountId}`, 15, 60 * 60_000)) throw new HttpError(429, 'Demasiados intentos de conexión; espera un poco.');
+    const b = parse(metaMcpTokenSchema, req.body ?? {});
+    return connectMetaMcpToken(accountId, req.user.id, b);
+  });
+
+  api.post('/api/ads/meta-mcp/oauth/start', admins, async (req: any, reply) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    if (await limited(`meta-mcp-oauth:${accountId}`, 15, 60 * 60_000)) throw new HttpError(429, 'Demasiados intentos de autorización; espera un poco.');
+    const b = parse(z.object({
+      account_id: z.string().uuid().optional(),
+      read_only: z.boolean().optional(),
+      server_url: z.string().trim().max(300).optional(),
+    }), req.body ?? {});
+    const { url, nonce } = await startMetaMcpOAuth(accountId, req.user.id, { read_only: b.read_only, server_url: b.server_url });
+    reply.setCookie(META_MCP_NONCE_COOKIE, nonce, { httpOnly: true, sameSite: 'lax', secure: config.secureCookies, path: '/meta', maxAge: 30 * 60 });
+    return { url };
+  });
+
+  api.put('/api/ads/meta-mcp/settings', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const b = parse(metaMcpSettingsSchema, req.body ?? {});
+    if (b.allow_activate === true) assertRecentMfa(req);
+    return updateMetaMcpSettings(accountId, b);
+  });
+
+  api.post('/api/ads/meta-mcp/sync', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    if (await limited(`meta-mcp-sync:${accountId}`, 6, 60_000)) throw new HttpError(429, 'Espera un minuto antes de volver a actualizar herramientas.');
+    return syncMetaMcp(accountId);
+  });
+
+  api.post('/api/ads/meta-mcp/disconnect', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    await disconnectMetaMcp(accountId);
+    return { ok: true };
+  });
+
+  /** Catálogo de herramientas descubiertas en el servidor Meta Ads MCP de la cuenta (solo lectura). */
+  api.get('/api/ads/meta-mcp/tools', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const q = parse(z.object({
+      category: z.string().trim().max(40).optional(),
+      search: z.string().trim().max(120).optional(),
+      tool: z.string().trim().max(120).optional(),
+    }), req.query ?? {});
+    return listMetaMcpTools(accountId, q);
+  });
+
+  /** Ejecuta una herramienta de solo lectura de Meta Ads MCP (GET puro: compatible con llaves MCP solo consulta). */
+  api.get('/api/ads/meta-mcp/read', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    if (await limited(`meta-mcp-read:${accountId}`, 60, 60_000)) throw new HttpError(429, 'Demasiadas consultas a Meta Ads MCP en este minuto; espera un poco.');
+    const q = parse(z.object({
+      tool: z.string().trim().min(2).max(120),
+      args: z.string().max(16_000).optional(),
+    }), req.query ?? {});
+    let args: Record<string, unknown> = {};
+    if (q.args && q.args.trim()) {
+      try {
+        const parsed = JSON.parse(q.args);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('object');
+        args = parsed as Record<string, unknown>;
+      } catch {
+        throw new HttpError(400, 'Los argumentos de la consulta deben ser un objeto JSON válido.');
+      }
+    }
+    return callMetaMcpTool(accountId, req.user.id, { tool: q.tool, args, readOnlyOnly: true });
+  });
+
+  /** Ejecuta una herramienta de escritura/creación/edición/activación/borrado en Meta Ads MCP. */
+  api.post('/api/ads/meta-mcp/call', admins, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    if (await limited(`meta-mcp-call:${accountId}`, 40, 60_000)) throw new HttpError(429, 'Demasiadas llamadas de cambio a Meta Ads MCP en este minuto; espera un poco.');
+    const b = parse(z.object({
+      account_id: z.string().uuid().optional(),
+      tool: z.string().trim().min(2).max(120),
+      args: z.record(z.string(), z.unknown()).default({}),
+    }), req.body ?? {});
+    const info = await inspectMetaMcpTool(accountId, b.tool, b.args);
+    if (info.risk === 'spend' || info.risk === 'delete') assertRecentMfa(req);
+    return callMetaMcpTool(accountId, req.user.id, { tool: b.tool, args: b.args });
+  });
+
+  /** Sube una foto o video de Riverrun (creative_assets) a la cuenta publicitaria de Meta para usarla en anuncios. */
+  api.post('/api/ads/meta-mcp/upload-asset', admins, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    if (await limited(`meta-mcp-upload:${accountId}`, 30, 60 * 60_000)) throw new HttpError(429, 'Subiste muchas piezas a Meta en la última hora; espera un poco.');
+    const b = parse(z.object({
+      account_id: z.string().uuid().optional(),
+      asset_id: z.string().uuid(),
+      ad_account_id: z.string().trim().max(40).optional(),
+      title: z.string().trim().max(120).optional(),
+    }), req.body ?? {});
+    return uploadAssetToMetaMcp(accountId, req.user.id, { asset_id: b.asset_id, ad_account_id: b.ad_account_id, title: b.title });
+  });
 }
+
+const metaMcpTokenSchema = z.object({
+  account_id: z.string().uuid().optional(),
+  access_token: z.string().trim().min(16, 'Pega un Access Token válido de Meta').max(4096),
+  server_url: z.string().trim().max(300).optional(),
+  default_ad_account_id: z.string().trim().max(40).optional(),
+  allow_writes: z.boolean().optional(),
+  allow_activate: z.boolean().optional(),
+}).transform(({ account_id: _a, ...rest }) => rest);
+
+const metaMcpSettingsSchema = z.object({
+  account_id: z.string().uuid().optional(),
+  allow_writes: z.boolean().optional(),
+  allow_activate: z.boolean().optional(),
+  default_ad_account_id: z.string().trim().max(40).optional(),
+  server_url: z.string().trim().max(300).optional(),
+}).transform(({ account_id: _a, ...rest }) => rest);
 
 const metaSalesSchema = z.object({
   account_id: z.string().uuid().optional(),
@@ -268,5 +395,16 @@ export async function adsPublicRoutes(app: FastifyInstance) {
       return reply.code(403).send('forbidden');
     }
     return reply.redirect(`${config.publicBaseUrl}/#/anuncios?anuncios=${code}`);
+  });
+
+  /** Retorno OAuth 2.0 de Facebook para Meta Ads MCP oficial. */
+  app.get('/meta/ads-mcp/callback', async (req: any, reply) => {
+    if (await limited(ipLimitKey('meta-mcp-callback', req.ip), 60, 60_000)) return reply.code(429).send('Demasiadas visitas; intenta de nuevo en un minuto.');
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const nonce = String(req.cookies?.[META_MCP_NONCE_COOKIE] ?? '');
+    reply.clearCookie(META_MCP_NONCE_COOKIE, { path: '/meta' });
+    if (q.error || !q.code || !q.state) return reply.redirect(`${config.publicBaseUrl}/#/anuncios?meta_mcp=cancelado`);
+    const r = await finishMetaMcpOAuth(String(q.state), String(q.code), nonce);
+    return reply.redirect(`${config.publicBaseUrl}/#/anuncios?meta_mcp=${r.code}`);
   });
 }

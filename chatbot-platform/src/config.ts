@@ -190,6 +190,15 @@ export const config = {
     maxDailyBudget: positiveOr(Number(env('ADS_MAX_DAILY_BUDGET', '1000')), 1000),
   },
   /**
+   * Meta Ads MCP oficial (https://mcp.facebook.com/ads): conecta cada negocio directo con el servidor MCP remoto de
+   * Meta Ads para leer reportes, crear/editar campañas, creativos, audiencias, catálogos, píxeles y experimentos.
+   */
+  metaAdsMcp: {
+    enabled: env('META_ADS_MCP_ENABLED', 'true') === 'true',
+    defaultUrl: env('META_ADS_MCP_URL', 'https://mcp.facebook.com/ads').replace(/\/$/, ''),
+    timeoutMs: positiveOr(Number(env('META_ADS_MCP_TIMEOUT_MS', '30000')), 30_000),
+  },
+  /**
    * Conexión MCP (`/mcp`): asistentes de IA externos como Grok Bot usan las herramientas de lectura del Copiloto con una
    * llave por persona (docs/mcp.md). `MCP_ENABLED=false` la apaga para todas las cuentas.
    */

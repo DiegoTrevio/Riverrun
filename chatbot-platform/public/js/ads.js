@@ -43,17 +43,36 @@ const moneyByCurrency = (m) => {
   return entries.length ? entries.map(([c, v]) => money(v, c)).join(' · ') : '—';
 };
 
+const META_MCP_RETURN = {
+  ok: 'Listo: Meta Ads MCP quedó conectado y ya descubrió las herramientas de tu cuenta.',
+  cancelado: 'No se terminó la autorización de Meta Ads MCP. Puedes intentarlo de nuevo cuando quieras.',
+  navegador: 'La autorización no se abrió desde este navegador. Vuelve a pulsar «Conectar con Facebook».',
+  vencido: 'La sesión de autorización venció. Vuelve a pulsar «Conectar con Facebook».',
+  fallo: 'No se pudo completar la conexión con Meta Ads MCP. Revisa los permisos de la app o intenta con un token.',
+};
+
 export async function viewAds(root, params = new URLSearchParams()) {
   root.append(h('h1', {}, 'Anuncios'));
+  const mcpCode = params.get('meta_mcp');
+  if (META_MCP_RETURN[mcpCode]) {
+    root.append(h('p', { class: `banner ${mcpCode === 'ok' ? '' : 'warn'}`, role: mcpCode === 'ok' ? 'status' : 'alert' }, META_MCP_RETURN[mcpCode]));
+  }
   const notice = adsSetupNotice(state.meta, { superadmin: isSuper() });
   if (notice) {
     root.append(h('p', { class: 'banner warn' }, notice),
       isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null);
+    if (!state.meta?.meta_mcp_enabled) return;
+    if (needAccount(root)) return;
+    const mcp = await api('GET', withAcct('/api/ads/meta-mcp'));
+    if (root.isConnected && mcp?.enabled) root.append(metaMcpBox(mcp));
     return;
   }
   // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (la pantalla es de un perfil).
   if (needAccount(root)) return;
-  const d = await api('GET', withAcct('/api/ads'));
+  const [d, mcp] = await Promise.all([
+    api('GET', withAcct('/api/ads')),
+    state.meta?.meta_mcp_enabled ? api('GET', withAcct('/api/ads/meta-mcp')).catch(() => null) : Promise.resolve(null),
+  ]);
   if (!root.isConnected) return;
   const code = params.get('anuncios');
   root.append(
@@ -63,6 +82,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
   // Mientras alguna red trae sus cifras, la página se vuelve a pedir sola.
   if (d.connections.some((c) => c.syncing)) poll(async () => { const n = await api('GET', withAcct('/api/ads')); if (!n.connections.some((c) => c.syncing)) render(); }, 5000, root);
 
+  if (mcp?.enabled) root.append(metaMcpBox(mcp));
   root.append(connectBox(d));
   if (!d.connections.length) {
     root.append(h('div', { class: 'card empty' },
@@ -490,6 +510,114 @@ function metaSalesBox(initial) {
             h('td', {}, h('span', { class: `badge ${color}` }, label), x.test ? h('span', { class: 'small muted' }, ' · de prueba') : null,
               x.last_error && x.status !== 'enviada' ? h('div', { class: 'small muted' }, x.last_error) : null));
         })))) : h('p', { class: 'muted' }, m.settings.enabled ? 'Todavía no hay ventas de chats que llegaron por anuncios desde que lo encendiste.' : 'Enciéndelo para empezar a mandar tus ventas.'));
+  };
+  draw(initial);
+  return section;
+}
+
+const MCP_STATUS = { active: ['green', 'Conectada'], expired: ['red', 'Token vencido'], error: ['orange', 'Con problemas'] };
+
+/** Conexión directa al servidor oficial de Meta Ads MCP (https://mcp.facebook.com/ads). */
+function metaMcpBox(initial) {
+  const section = h('section', { class: 'card', 'aria-labelledby': 'ads-meta-mcp-title' });
+  const draw = (m) => {
+    const conn = m.connection;
+    if (!conn) {
+      const form = { access_token: '', default_ad_account_id: '', server_url: m.default_url || 'https://mcp.facebook.com/ads', allow_writes: true };
+      const startOAuth = async () => {
+        const r = await run(() => api('POST', withAcct('/api/ads/meta-mcp/oauth/start'), { read_only: false }));
+        if (r?.url) location.href = r.url;
+      };
+      const connectToken = async () => {
+        if (!form.access_token.trim()) { toast('Pega el Access Token de Meta para conectar.'); return; }
+        const r = await run(() => api('POST', withAcct('/api/ads/meta-mcp/token'), {
+          access_token: form.access_token.trim(),
+          default_ad_account_id: form.default_ad_account_id.trim() || undefined,
+          server_url: form.server_url.trim() || undefined,
+          allow_writes: !!form.allow_writes,
+        }));
+        if (!r) return;
+        toast(`Meta Ads MCP conectado (${count(r.connection?.tools_count || 0)} herramientas)`);
+        draw(r);
+      };
+      fill(section,
+        h('h2', { id: 'ads-meta-mcp-title' }, 'Meta Ads MCP (oficial)'),
+        h('p', { class: 'small muted' }, 'Conecta tu cuenta publicitaria directo con el servidor oficial de Meta Ads MCP para que el Copiloto y el Equipo de agentes usen todas las herramientas de Meta Ads: campañas, conjuntos, anuncios, creativos, audiencias, catálogos, píxeles, pruebas A/B y reportes.'),
+        m.oauth_available ? h('div', { class: 'row', style: 'gap:8px;margin:8px 0;flex-wrap:wrap' },
+          h('button', { class: 'primary', onclick: startOAuth }, 'Conectar con Facebook (Meta MCP)')) : null,
+        h('details', { open: !m.oauth_available },
+          h('summary', { class: 'small muted', style: 'cursor:pointer;margin:6px 0' }, 'Conectar con Access Token de Meta (User o Employee System User)'),
+          field('Access Token de Meta', text(form, 'access_token', { type: 'password', autocomplete: 'off', placeholder: 'EAA…' }), 'Debe incluir ads_mcp_management y ads_read (y ads_management para crear borradores o editar).'),
+          field('Cuenta publicitaria por defecto (opcional)', text(form, 'default_ad_account_id', { maxlength: 40, placeholder: 'act_123456789' }), 'Si tu token tiene acceso a varias cuentas, aquí eliges la principal.'),
+          check(form, 'allow_writes', 'Permitir borradores y cambios por agentes (gasto y borrados siempre piden tu aprobación)'),
+          h('div', { class: 'row', style: 'gap:8px;margin-top:8px' },
+            h('button', { class: 'primary', onclick: connectToken }, 'Conectar Meta Ads MCP'))));
+      return;
+    }
+
+    const s = {
+      default_ad_account_id: conn.default_ad_account_id || '',
+      allow_writes: !!conn.allow_writes,
+      allow_activate: !!conn.allow_activate,
+    };
+    const [badgeColor, badgeLabel] = MCP_STATUS[conn.status] || ['', conn.status];
+    const save = async () => {
+      const r = await run(() => api('PUT', withAcct('/api/ads/meta-mcp/settings'), {
+        default_ad_account_id: s.default_ad_account_id.trim(),
+        allow_writes: !!s.allow_writes,
+        allow_activate: !!s.allow_writes && !!s.allow_activate,
+      }));
+      if (!r) return;
+      toast('Ajustes de Meta Ads MCP guardados');
+      draw(r);
+    };
+    const sync = async () => {
+      const r = await run(() => api('POST', withAcct('/api/ads/meta-mcp/sync')));
+      if (!r) return;
+      toast(`Herramientas actualizadas: ${count(r.connection?.tools_count || 0)}`);
+      draw(r);
+    };
+    const disconnect = async () => {
+      if (!(await confirmAction({ title: 'Desconectar Meta Ads MCP', message: 'El Copiloto y el Equipo dejarán de acceder al servidor MCP de Meta en este perfil. Puedes volver a conectarlo cuando quieras.', confirmLabel: 'Desconectar' }))) return;
+      const r = await run(() => api('POST', withAcct('/api/ads/meta-mcp/disconnect')));
+      if (!r) return;
+      toast('Meta Ads MCP desconectado');
+      draw({ ...m, connected: false, connection: null, categories: [], recent_calls: [] });
+    };
+    const acctControl = conn.ad_accounts?.length
+      ? (() => {
+        const sel = h('select', { 'aria-label': 'Cuenta publicitaria por defecto de Meta MCP', onchange: () => { s.default_ad_account_id = sel.value; } },
+          h('option', { value: '' }, 'Elegir al momento'),
+          conn.ad_accounts.map((a) => h('option', { value: a.id, selected: a.id === s.default_ad_account_id }, `${a.name || a.id} (${a.id}${a.currency ? ` · ${a.currency}` : ''})`)));
+        return sel;
+      })()
+      : text(s, 'default_ad_account_id', { maxlength: 40, placeholder: 'act_123456789' });
+
+    fill(section,
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' },
+        h('h2', { id: 'ads-meta-mcp-title', style: 'margin:0' }, 'Meta Ads MCP (oficial)'),
+        h('span', { class: `badge ${badgeColor}` }, badgeLabel)),
+      h('p', { class: 'small muted' }, `${conn.server_url} · ${conn.auth_mode === 'oauth' ? 'OAuth de Facebook' : 'Access Token'} · ${count(conn.tools_count)} herramientas (${count(conn.read_tools_count)} consulta · ${count(conn.write_tools_count)} cambio)${conn.tools_synced_at ? ` · actualizado ${ago(conn.tools_synced_at)}` : ''}`),
+      conn.last_error ? h('p', { class: 'banner warn' }, conn.last_error) : null,
+      m.categories?.length ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:6px 0' },
+        m.categories.map((c) => h('span', { class: 'badge' }, `${c.label}: ${count(c.total)}`))) : null,
+      field('Cuenta publicitaria por defecto', acctControl, conn.ad_accounts?.length ? `${count(conn.ad_accounts.length)} cuenta(s) detectada(s) en Meta Ads MCP.` : 'Identificador de cuenta publicitaria (act_…).'),
+      check(s, 'allow_writes', 'Permitir borradores y cambios por agentes (campañas en pausa, conjuntos, anuncios, creativos, audiencias, catálogos y píxeles)'),
+      check(s, 'allow_activate', 'Permitir proponer activación de gasto y promocionar publicaciones (siempre requiere tu confirmación en el panel)'),
+      h('div', { class: 'row', style: 'gap:8px;margin:10px 0;flex-wrap:wrap' },
+        h('button', { class: 'primary', onclick: save }, 'Guardar ajustes MCP'),
+        h('button', { onclick: sync }, 'Actualizar herramientas'),
+        h('button', { class: 'danger', onclick: disconnect }, 'Desconectar Meta MCP')),
+      m.recent_calls?.length ? h('details', {},
+        h('summary', { class: 'small muted', style: 'cursor:pointer' }, `Últimas llamadas a Meta Ads MCP (${count(m.recent_calls.length)})`),
+        h('div', { class: 'table-scroll', style: 'margin-top:6px' }, h('table', {},
+          h('caption', { class: 'sr-only' }, 'Últimas llamadas a Meta Ads MCP'),
+          h('thead', {}, h('tr', {}, ['Herramienta', 'Tipo', 'Estado', 'Cuándo'].map((t) => h('th', { scope: 'col' }, t)))),
+          h('tbody', {}, m.recent_calls.map((x) => h('tr', {},
+            h('td', {}, x.tool_name),
+            h('td', {}, x.risk),
+            h('td', {}, h('span', { class: `badge ${x.ok ? 'green' : 'red'}` }, x.ok ? 'OK' : 'Error'), x.error ? h('div', { class: 'small muted' }, x.error) : null),
+            h('td', {}, fmtDate(x.created_at)))))))) : null);
   };
   draw(initial);
   return section;

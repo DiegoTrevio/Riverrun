@@ -29,6 +29,7 @@ import * as store from '../store/index.js';
 import { insertAiRun } from '../store/index.js';
 import { localParts } from '../automation/time.js';
 import type { User } from '../types.js';
+import { classifyMetaMcpTool } from '../ads/meta-mcp.js';
 import { teamAccess } from './access.js';
 import { CATALOG, COMMON_RULES, type Role } from './catalog.js';
 import { CONTRACTS } from './contracts.js';
@@ -51,9 +52,9 @@ export interface RunOutcome {
 }
 
 /** Pasos con el modelo por turno (cada paso puede pedir varias herramientas). */
-export const MAX_STEPS = 8;
+export const MAX_STEPS = 12;
 /** Herramientas por turno. */
-export const MAX_TOOL_CALLS = 16;
+export const MAX_TOOL_CALLS = 24;
 /** Lo más que gasta un solo turno, aunque al agente le quede más del mes. */
 export const RUN_MAX_USD = 1;
 /** Lo que espera una propuesta de un agente a que el dueño la apruebe. */
@@ -115,7 +116,8 @@ async function threadFor(accountId: string, role: Role, user: User, current: str
 
 /**
  * Lo que siempre aprueba el dueño, en cualquier nivel del agente: lo de ALWAYS_APPROVE y además publicar (salvo dejarlo
- * en borrador), publicar o reanudar un flujo, lanzar o crear campañas de mensajes, y cambiar una cotización.
+ * en borrador), publicar o reanudar un flujo, lanzar o crear campañas de mensajes, cambiar una cotización, y cualquier
+ * llamada a Meta Ads MCP que edite entidades vivas, active gasto o borre (solo los borradores en pausa son reversibles).
  * Ninguna lección ni ningún nivel lo cambia (etapa 3).
  */
 export function ownerOnly(tool: string, args?: unknown): boolean {
@@ -123,6 +125,10 @@ export function ownerOnly(tool: string, args?: unknown): boolean {
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
   if (tool === 'publicar') return a.modo !== 'borrador';
   if (tool === 'pausar_o_reanudar_flujo') return a.pausar !== true;
+  if (tool === 'meta_mcp_ejecutar') {
+    const risk = classifyMetaMcpTool({ name: String(a.herramienta ?? '') }, (a.argumentos && typeof a.argumentos === 'object' ? a.argumentos : {}) as Record<string, unknown>);
+    return risk !== 'draft';
+  }
   return ['publicar_flujo', 'crear_campana', 'editar_cotizacion'].includes(tool);
 }
 
