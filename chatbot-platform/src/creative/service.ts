@@ -146,7 +146,7 @@ export async function deleteProduct(accountId: string, id: string): Promise<void
       // Lo que el motor no tiene (o un motor apagado) no impide borrar lo de Riverrun; una falla del motor sí.
       if (!(e instanceof MotorError) || !['not_found', 'motor_not_configured'].includes(e.code)) throw e;
     }
-    const used = (await client.query<{ id: string }>(`SELECT DISTINCT job_id AS id FROM creative_assets WHERE product_id = $1`, [p.id])).rows;
+    const used = (await client.query<{ id: string }>(`SELECT DISTINCT job_id AS id FROM creative_assets WHERE product_id = $1 AND job_id IS NOT NULL`, [p.id])).rows;
     await client.query(`DELETE FROM creative_products WHERE id = $1 AND account_id = $2`, [p.id, accountId]);
     return used;
   }).catch((e: unknown) => {

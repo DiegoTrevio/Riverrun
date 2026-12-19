@@ -53,8 +53,8 @@ export async function recordSales(accountId: string, since: Date): Promise<SaleR
        LEFT JOIN LATERAL (
          SELECT platform_ad_id, headline FROM ad_referrals r
           WHERE r.account_id = $1 AND r.conversation_id = w.conversation_id
-            AND r.first_at <= w.won_at AND r.first_at >= w.won_at - make_interval(days => $4)
-          ORDER BY r.first_at DESC LIMIT 1
+            AND r.first_at <= w.won_at AND r.last_at >= w.won_at - make_interval(days => $4)
+          ORDER BY r.last_at DESC LIMIT 1
        ) r ON true
        LEFT JOIN LATERAL (
          SELECT id, name FROM ad_whatsapp_drafts d
@@ -79,7 +79,7 @@ export async function staleLeads(accountId: string, limit = LEADS_PER_RUN): Prom
             floor(extract(epoch FROM now() - pc.stage_entered_at) / 86400)::int AS days,
             greatest(pc.value, 0)::text AS value, upper(left(coalesce(p.currency, ''), 3)) AS currency,
             (SELECT r.platform_ad_id FROM ad_referrals r WHERE r.account_id = $1 AND r.conversation_id = pc.conversation_id
-              ORDER BY r.first_at DESC LIMIT 1) AS platform_ad_id
+              ORDER BY r.last_at DESC LIMIT 1) AS platform_ad_id
        FROM pipeline_cards pc
        JOIN pipelines p ON p.id = pc.pipeline_id AND p.account_id = pc.account_id
        JOIN LATERAL (

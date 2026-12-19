@@ -421,7 +421,7 @@ export const verAnunciosWhatsapp = defineTool({
         publicar_encendido: w.launch_enabled,
         tope_diario: w.max_daily_budget,
         cuentas_publicitarias: w.ad_accounts.map((a: any) => ({ conexion_id: a.connection_id, cuenta_id: a.platform_id, nombre: a.name, moneda: a.currency })),
-        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform })),
+        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform, ...(a.name ? { nombre: a.name } : {}) })),
         anuncios: w.drafts.slice(0, 30).map(adOut),
         nota: 'Publicar (gasta cada día) lo hace la persona en Anuncios, escribiendo el presupuesto y con su código.',
       },
@@ -432,7 +432,7 @@ export const verAnunciosWhatsapp = defineTool({
 const AdDraft = z.object({
   conexion_id: Id.describe('conexion_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
   cuenta_id: z.string().min(1).max(120).describe('cuenta_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
-  pieza_id: Id.describe('Id de una foto o un video del motor creativo (piezas de ver_anuncios_whatsapp)'),
+  pieza_id: Id.describe('Id de una foto o un video disponible en ver_anuncios_whatsapp (del motor creativo o subido a mano en Anuncios)'),
   nombre: z.string().min(1).max(120).describe('Nombre interno'),
   titulo: z.string().min(1).max(60),
   texto: z.string().min(1).max(1000),

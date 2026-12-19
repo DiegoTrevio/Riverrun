@@ -12,7 +12,7 @@ import { logEvent } from '../logs.js';
 import { stepUp } from '../identity/step-up.js';
 import { judgeOverview, runJudge, saveJudgeSettings } from '../ads/judge.js';
 import { MetaSalesError, metaSalesOverview, prepareMeta, runMetaSales, saveMetaSalesSettings } from '../ads/meta-sales.js';
-import { checkDraft, createDraft, deleteDraft, launchDraft, setDraftRunning, updateDraft, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
+import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
 
@@ -79,6 +79,32 @@ export async function adsRoutes(api: FastifyInstance) {
   /* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
 
   api.get('/api/ads/whatsapp', admins, async (req: any) => whatsappAdsOverview(await accountOf(req)));
+
+  /** Subir una foto (JPG, PNG, WEBP) o video MP4 directo para anuncios a WhatsApp (no requiere motor creativo). */
+  api.post('/api/ads/whatsapp/assets', admins, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await targetAccount(req.user, parse(accountQuery, { account_id: req.query?.account_id }).account_id);
+    if (!req.isMultipart?.()) throw new HttpError(400, 'Sube una foto o un video');
+    if (await limited(`ads-wa-asset:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Subiste muchos archivos en la última hora; espera un poco.');
+    let file: { buffer: Buffer; name: string } | null = null;
+    let productId: string | null = null;
+    for await (const part of req.parts({ limits: { fileSize: AD_VIDEO_MAX_BYTES } })) {
+      if (part.type === 'file') {
+        const buffer: Buffer = await part.toBuffer();
+        if (part.file.truncated) throw new HttpError(400, `El archivo supera ${Math.round(AD_VIDEO_MAX_BYTES / 1024 / 1024)} MB`);
+        file = { buffer, name: String(part.filename ?? 'pieza') };
+      } else if (part.fieldname === 'product_id' && typeof part.value === 'string' && part.value.trim()) {
+        productId = parse(z.string().uuid(), part.value.trim());
+      }
+    }
+    if (!file) throw new HttpError(400, 'Sube una foto o un video');
+    return uploadAdAsset(accountId, { buffer: file.buffer, filename: file.name, productId });
+  });
+
+  api.delete('/api/ads/whatsapp/assets/:id', admins, async (req: any) => {
+    await deleteAdAsset(await accountOf(req), idParam(req));
+    return { ok: true };
+  });
 
   api.post('/api/ads/whatsapp', admins, async (req: any) => {
     assertVerified(req.user);

@@ -249,7 +249,7 @@ export async function adResults(accountId: string): Promise<AdResult[]> {
        FROM ad_whatsapp_drafts d
        JOIN ad_referrals r ON r.account_id = d.account_id AND r.platform_ad_id = d.platform_ad_id
       WHERE d.account_id = $1 AND d.id = ANY($2::uuid[]) AND d.platform_ad_id <> '' AND d.launched_at IS NOT NULL
-        AND r.first_at >= greatest(d.launched_at, now() - make_interval(days => $3))
+        AND r.last_at >= greatest(d.launched_at, now() - make_interval(days => $3))
       GROUP BY d.id`, [accountId, ids, AD_WINDOW_DAYS]);
   // Ventas: tarjetas de esas conversaciones que entraron a una columna «ganado» después de que el anuncio trajo el chat.
   const sales = await query<{ draft_id: string; sales: number; value: string; other: number }>(
@@ -261,7 +261,7 @@ export async function adResults(accountId: string): Promise<AdResult[]> {
        JOIN pipeline_cards pc ON pc.conversation_id = r.conversation_id AND pc.account_id = d.account_id AND pc.stage_entered_at >= r.first_at
        JOIN pipelines p ON p.id = pc.pipeline_id AND p.account_id = d.account_id
       WHERE d.account_id = $1 AND d.id = ANY($2::uuid[]) AND d.platform_ad_id <> '' AND d.launched_at IS NOT NULL
-        AND r.first_at >= greatest(d.launched_at, now() - make_interval(days => $3))
+        AND r.last_at >= greatest(d.launched_at, now() - make_interval(days => $3))
         AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.stages) = 'array' THEN p.stages ELSE '[]'::jsonb END) s
                      WHERE s->>'id' = pc.stage_id AND s->>'kind' = 'won')
       GROUP BY d.id`, [accountId, ids, AD_WINDOW_DAYS]);

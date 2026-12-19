@@ -430,3 +430,136 @@ test('channels/meta extrae atribución de anuncio (referral) en mensajes y postb
   assert.equal(igParsed.messages.length, 1);
   assert.deepEqual(igParsed.messages[0].ad, { adId: '2385000333' });
 });
+
+t('subida manual de fotos y videos en Anuncios funciona sin motor creativo y sirve para armar y revisar anuncios', async () => {
+  const manualAcc = await h.addAccount({ name: 'Sin motor creativo', admin: { email: 'sinmotor@fix.mx', name: 'SinMotor', password: 'Fx-518-Qa-719-Vx' } });
+  await pool.query('UPDATE users SET email_verified_at = now()');
+  await pool.query(`UPDATE accounts SET creative_enabled = false WHERE id = $1`, [manualAcc.id]);
+  const owner = await h.loginAs('sinmotor@fix.mx', 'Fx-518-Qa-719-Vx');
+
+  const upload = (name: string, bytes: Buffer, mime: string) => {
+    const boundary = '----RiverrunManualTest123';
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${mime}\r\n\r\n`),
+      bytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    return h.app.inject({
+      method: 'POST', url: '/api/ads/whatsapp/assets', payload: body,
+      headers: { cookie: owner.cookie, 'content-type': `multipart/form-data; boundary=${boundary}` },
+    });
+  };
+
+  // Archivo no válido (SVG/HTML) -> 400
+  const bad = await upload('malo.svg', Buffer.from('<svg><script>alert(1)</script></svg>'), 'image/svg+xml');
+  assert.equal(bad.statusCode, 400, bad.body);
+
+  // Foto PNG y video MP4 válidos -> 200
+  const upImg = await upload('promo-manual.png', PNG, 'image/png');
+  assert.equal(upImg.statusCode, 200, upImg.body);
+  const img = upImg.json();
+  assert.equal(img.kind, 'image');
+  assert.equal(img.manual, true);
+  assert.equal(img.name, 'promo-manual.png');
+
+  const MP4 = Buffer.concat([Buffer.from('0000001866747970', 'hex'), Buffer.from('mp42'), Buffer.alloc(16)]);
+  const upVid = await upload('reel-manual.mp4', MP4, 'video/mp4');
+  assert.equal(upVid.statusCode, 200, upVid.body);
+  const vid = upVid.json();
+  assert.equal(vid.kind, 'video');
+  assert.equal(vid.manual, true);
+
+  // Visible en Anuncios y en /api/advertising/assets (pero NO en /api/creative/assets).
+  const wa = await owner('GET', '/api/ads/whatsapp');
+  assert.equal(wa.statusCode, 200, wa.body);
+  assert.equal(wa.json().assets.length, 2);
+  assert.ok(wa.json().assets.some((a: any) => a.id === img.id && a.name === 'promo-manual.png' && a.manual === true));
+
+  const pubAssets = await owner('GET', '/api/advertising/assets');
+  assert.equal(pubAssets.statusCode, 200, pubAssets.body);
+  assert.equal(pubAssets.json().length, 2);
+  const fileRes = await owner('GET', `/api/advertising/assets/${img.id}/file`);
+  assert.equal(fileRes.statusCode, 200);
+  const creAssets = await owner('GET', '/api/creative/assets');
+  assert.equal(creAssets.statusCode, 200);
+  assert.equal(creAssets.json().length, 0, 'las piezas manuales de anuncios no contaminan Contenido');
+
+  // Con la foto subida a mano, se arma y revisa un borrador de anuncio a WhatsApp con Meta.
+  zer.accounts.set('z_meta_manual', { _id: 'z_meta_manual', platform: 'metaads', profileId: 'p', username: 'manual', displayName: 'Manual MX', isActive: true });
+  const connId = (await pool.query(
+    `INSERT INTO ad_connections (account_id, zernio_account_id, network, platform, display_name) VALUES ($1, 'z_meta_manual', 'meta', 'metaads', 'Manual MX') RETURNING id`,
+    [manualAcc.id],
+  )).rows[0].id as string;
+  await pool.query(`INSERT INTO ad_accounts (connection_id, account_id, platform_id, name, currency) VALUES ($1, $2, 'act_manual', 'Manual Ads', 'MXN')`, [connId, manualAcc.id]);
+
+  const draftRes = await owner('POST', '/api/ads/whatsapp', {
+    connection_id: connId, ad_account_id: 'act_manual', asset_id: img.id, name: 'Anuncio foto propia',
+    headline: 'Promo directa', body: 'Escríbenos por WhatsApp hoy mismo.', daily_budget: 120, countries: ['MX'], age_min: 18, age_max: 65,
+  });
+  assert.equal(draftRes.statusCode, 200, draftRes.body);
+  const checkRes = await owner('POST', `/api/ads/whatsapp/${draftRes.json().id}/check`, {});
+  assert.equal(checkRes.statusCode, 200, checkRes.body);
+  assert.equal(checkRes.json().status, 'checked');
+
+  // También pasa validación de contratos del Equipo (pieza_lista).
+  const tk = await ts.sendTask({
+    accountId: manualAcc.id, from: 'contenido', to: 'campana', kind: 'pieza_lista', title: 'Pieza manual aprobada',
+    payload: { que: 'Foto manual', texto: 'Escríbenos por WhatsApp hoy mismo.', pieza_ids: [img.id] },
+  });
+  assert.ok(tk.id);
+
+  // Si está en un anuncio publicado no se puede borrar (409); una pieza sin anuncio publicado sí se borra (200).
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'launched' WHERE id = $1`, [draftRes.json().id]);
+  assert.equal((await owner('DELETE', `/api/ads/whatsapp/assets/${img.id}`)).statusCode, 409);
+  assert.equal((await owner('DELETE', `/api/ads/whatsapp/assets/${vid.id}`)).statusCode, 200);
+});
+
+t('atribución de clics repetidos (last_at): recordSales y adResults cuentan ventas de clientes que volvieron a tocar el anuncio', async () => {
+  const { recordSales } = await import('../src/team/sales.js');
+  const { adResults } = await import('../src/ads/judge.js');
+
+  const acc = await h.addAccount({ name: 'Recurrente Ads' });
+  const bot = (await h.authed('POST', '/api/chatbots', { account_id: acc.id, name: 'Bot Rec', active: true })).json();
+  const ch = (await h.authed('POST', '/api/channels', { account_id: acc.id, type: 'whatsapp', name: 'WA Rec', chatbot_id: bot.id, config: { instance: 'wa-rec' } })).json();
+  const contactId = (await pool.query(`INSERT INTO contacts (account_id, channel_id, external_id, phone, name) VALUES ($1, $2, '5215512340001@s.whatsapp.net', '5215512340001', 'Rec') RETURNING id`, [acc.id, ch.id])).rows[0].id as string;
+  const convId = (await pool.query(`INSERT INTO conversations (account_id, channel_id, chatbot_id, contact_id) VALUES ($1, $2, $3, $4) RETURNING id`, [acc.id, ch.id, bot.id, contactId])).rows[0].id as string;
+
+  const connId = (await pool.query(
+    `INSERT INTO ad_connections (account_id, zernio_account_id, network, platform, display_name, status, synced_at)
+     VALUES ($1, 'z_meta_rec', 'meta', 'metaads', 'Rec MX', 'active', now()) RETURNING id`,
+    [acc.id],
+  )).rows[0].id as string;
+  const draftId = (await pool.query(
+    `INSERT INTO ad_whatsapp_drafts (account_id, connection_id, ad_account_id, name, headline, body, daily_budget, currency, status, platform_campaign_id, platform_ad_id, launched_at)
+     VALUES ($1, $2, 'act_rec', 'Anuncio Rec', 'Hola', 'Texto', 100, 'MXN', 'launched', 'camp_rec', 'ad_rec_999', now() - interval '10 days') RETURNING id`,
+    [acc.id, connId],
+  )).rows[0].id as string;
+
+  // El cliente tocó el anuncio por primera vez hace 45 días (fuera de ventana de 30 días), pero lo volvió a tocar hace 1 hora.
+  await pool.query(
+    `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, headline, first_at, last_at, hits)
+     VALUES ($1, $2, $3, 'ad_rec_999', 'Anuncio Rec', now() - interval '45 days', now() - interval '1 hour', 2)`,
+    [acc.id, convId, contactId],
+  );
+
+  const pipeId = (await pool.query(
+    `INSERT INTO pipelines (account_id, name, currency, stages)
+     VALUES ($1, 'Ventas', 'MXN', '[{"id":"new","name":"Nuevo","kind":"open"},{"id":"won","name":"Ganado","kind":"won"}]'::jsonb) RETURNING id`,
+    [acc.id],
+  )).rows[0].id as string;
+  await pool.query(
+    `INSERT INTO pipeline_cards (account_id, pipeline_id, stage_id, conversation_id, value, stage_entered_at)
+     VALUES ($1, $2, 'won', $3, 2500, now())`,
+    [acc.id, pipeId, convId],
+  );
+
+  const sales = await recordSales(acc.id, new Date(Date.now() - 86400_000));
+  assert.equal(sales.length, 1);
+  assert.equal(sales[0].platform_ad_id, 'ad_rec_999', 'recordSales atribuye por last_at');
+  assert.equal(sales[0].draft_id, draftId);
+
+  const results = await adResults(acc.id);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].metrics.chats, 1, 'adResults cuenta el chat recurrente por last_at');
+  assert.equal(results[0].metrics.sales, 1, 'adResults cuenta la venta recurrente por last_at');
+});

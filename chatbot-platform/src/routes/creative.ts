@@ -95,7 +95,7 @@ function serve(req: FastifyRequest, reply: FastifyReply, relPath: string, mime: 
   return sendRanged(req, reply, abs);
 }
 
-interface AssetRow { id: string; account_id: string; job_id: string; product_id: string | null; kind: string; platform: string; format: string; file_path: string; sha256: string; bytes: string; meta: Record<string, unknown>; created_at: Date }
+interface AssetRow { id: string; account_id: string; job_id: string | null; product_id: string | null; kind: string; platform: string; format: string; file_path: string; sha256: string; bytes: string; meta: Record<string, unknown>; created_at: Date }
 const PREFIX: Record<Section, string> = { creative: '/api/creative', advertising: '/api/advertising' };
 const publicAsset = (section: Section) => (a: AssetRow) => ({ id: a.id, job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `${PREFIX[section]}/assets/${a.id}/file` });
 
@@ -159,15 +159,15 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
     return publicJob(await cancelJob(accountId, id));
   });
 
-  /* Piezas: solo las de los trabajos de este apartado. */
+  /* Piezas: las de los trabajos de este apartado (y en Publicidad, las subidas a mano para anuncios). */
   api.get(`${base}/assets`, async (req: any) => {
     const accountId = await accountOf(req);
     const q = parse(z.object({ product_id: z.string().uuid().optional(), job_id: z.string().uuid().optional(), platform: z.string().max(40).optional(), kind: z.enum(['image', 'video', 'zip', 'csv', 'json']).optional() }),
       { product_id: req.query.product_id, job_id: req.query.job_id, platform: req.query.platform, kind: req.query.kind });
     const rows = await query<AssetRow>(
-      `SELECT a.* FROM creative_assets a JOIN creative_jobs j ON j.id = a.job_id
+      `SELECT a.* FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
        WHERE a.account_id = $1 AND ($2::uuid IS NULL OR a.product_id = $2) AND ($3::uuid IS NULL OR a.job_id = $3) AND ($4::text IS NULL OR a.platform = $4) AND ($5::text IS NULL OR a.kind = $5)
-         AND (j.kind = ANY($6::text[])) = $7
+         AND (($7::boolean AND a.job_id IS NULL) OR (j.id IS NOT NULL AND (j.kind = ANY($6::text[])) = $7))
        ORDER BY a.created_at DESC LIMIT 500`,
       [accountId, q.product_id ?? null, q.job_id ?? null, q.platform ?? null, q.kind ?? null, [...AD_KINDS], ads],
     );
@@ -176,11 +176,11 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
 
   api.get(`${base}/assets/:id/file`, async (req: any, reply) => {
     const accountId = await accountOf(req);
-    const a = await queryOne<AssetRow & { job_kind: string }>(
-      `SELECT a.*, j.kind AS job_kind FROM creative_assets a JOIN creative_jobs j ON j.id = a.job_id WHERE a.id = $1 AND a.account_id = $2`,
+    const a = await queryOne<AssetRow & { job_kind: string | null }>(
+      `SELECT a.*, j.kind AS job_kind FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id WHERE a.id = $1 AND a.account_id = $2`,
       [parse(Id, req.params).id, accountId],
     );
-    if (!a || sectionOf(a.job_kind) !== section) throw notFound('Pieza no encontrada');
+    if (!a || (a.job_kind ? sectionOf(a.job_kind) !== section : section !== 'advertising')) throw notFound('Pieza no encontrada');
     const download = req.query.download === '1' || !['image', 'video'].includes(a.kind);
     return serve(req, reply, a.file_path, assetMime(a.file_path), download ? `${a.format || a.kind}-${a.id.slice(0, 8)}${a.file_path.slice(a.file_path.lastIndexOf('.'))}` : undefined);
   });
