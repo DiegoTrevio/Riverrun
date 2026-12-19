@@ -78,6 +78,7 @@ function fillParams(url: string): string | null {
     [/^\/api\/team\/levels\/:id/, 'team_level'],
     [/^\/api\/social-accounts\/:id/, 'social'],
     [/^\/api\/ads\/connections\/:id/, 'ad_connection'],
+    [/^\/api\/ads\/whatsapp\/assets\/:id/, 'ad_manual_asset'],
     [/^\/api\/ads\/whatsapp\/:id/, 'ad_whatsapp'],
     [/^\/api\/wa-templates\/:id/, 'wa_template'],
     [/^\/api\/booking-links\/:id/, 'booking_link'],
@@ -198,6 +199,7 @@ before(async () => {
   B.creative_product = (await pool.query(`INSERT INTO creative_products (account_id, title, photos) VALUES ($1, $2, $3) RETURNING id`, [B.account, `Producto ${MARK}`, JSON.stringify([{ id: B.creative_photo, name: '01-b.jpg', file_path: 'b/foto.jpg', sha256: 'a'.repeat(64), mime: 'image/jpeg', size: 10 }])])).rows[0].id;
   B.creative_job = (await pool.query(`INSERT INTO creative_jobs (account_id, product_id, kind, status, idempotency_key, settled_at) VALUES ($1, $2, 'imagenes', 'done', 'llave-de-b-0001', now()) RETURNING id`, [B.account, B.creative_product])).rows[0].id;
   B.creative_asset = (await pool.query(`INSERT INTO creative_assets (account_id, job_id, product_id, kind, motor_output_id, file_path, sha256, bytes, meta) VALUES ($1, $2, $3, 'image', 'out-b', 'b/pieza.png', $4, 10, $5) RETURNING id`, [B.account, B.creative_job, B.creative_product, 'b'.repeat(64), JSON.stringify({ copy: { headline: `Pieza ${MARK}` } })])).rows[0].id;
+  B.ad_manual_asset = (await pool.query(`INSERT INTO creative_assets (account_id, job_id, kind, platform, format, motor_output_id, file_path, sha256, bytes, meta) VALUES ($1, NULL, 'image', 'manual', 'png', 'manual-b', 'b/manual.png', $2, 10, $3) RETURNING id`, [B.account, 'c'.repeat(64), JSON.stringify({ original_name: `manual-${MARK}.png`, source: 'manual' })])).rows[0].id;
   B.calculator = (await ok200(adminB('POST', '/api/quote-calculators', { name: `Calculadora ${MARK}`, definition: { inputs: [{ key: 'n', label: 'Cantidad', type: 'number' }], lines: [{ family: 'x', qty: 'n' }] } }))).id;
   const { createQuote, insertTemplate } = await import('../src/store/quotes.js');
   const { exampleTemplate } = await import('../src/quotes/template.js');
