@@ -309,6 +309,10 @@ services:
       # Anuncio a WhatsApp: publicar (gasta) apagado salvo ADS_LAUNCH_ENABLED=true; tope diario por anuncio
       ADS_LAUNCH_ENABLED: ${ADS_LAUNCH_ENABLED:-}
       ADS_MAX_DAILY_BUDGET: ${ADS_MAX_DAILY_BUDGET:-}
+      # Meta Ads MCP oficial (https://mcp.facebook.com/ads)
+      META_ADS_MCP_ENABLED: ${META_ADS_MCP_ENABLED:-}
+      META_ADS_MCP_URL: ${META_ADS_MCP_URL:-}
+      META_ADS_MCP_TIMEOUT_MS: ${META_ADS_MCP_TIMEOUT_MS:-}
       # PDF de las cotizaciones
       # IN-6: los PDF de cotizaciones los hace el contenedor `pdf` (LibreOffice aparte, sin estos secretos ni internet).
       # QUOTE_PDF_BACKEND=soffice vuelve a LibreOffice dentro del backend.
