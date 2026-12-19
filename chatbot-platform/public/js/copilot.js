@@ -492,7 +492,7 @@ function timeline() {
 
 function render() {
   if (!s.mounted || !s.open || s.view === 'threads') return;
-  el.form.hidden = false;
+  el.form.hidden = !copilotAvailable();
   const focusKey = el.root.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
   const log = el.body.querySelector('.cp-log');
   const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
