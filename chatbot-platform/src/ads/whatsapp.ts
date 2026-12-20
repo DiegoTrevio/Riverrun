@@ -116,7 +116,7 @@ export async function whatsappAdsOverview(accountId: string) {
     query<{ connection_id: string; platform_id: string; name: string; currency: string; display_name: string; username: string }>(
       `SELECT a.connection_id, a.platform_id, a.name, a.currency, c.display_name, c.username
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
-        WHERE a.account_id = $1 AND c.network = 'meta' AND c.status = 'active'
+        WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
     query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string }>(
       `SELECT id, kind, format, platform, coalesce(meta->>'original_name', '') AS name, (job_id IS NULL) AS manual, created_at
@@ -208,7 +208,7 @@ export async function deleteAdAsset(accountId: string, id: string): Promise<void
 async function resolveInput(accountId: string, input: AdDraftInput): Promise<{ currency: string }> {
   const acct = await queryOne<{ currency: string }>(
     `SELECT a.currency FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
-      WHERE a.connection_id = $1 AND a.account_id = $2 AND a.platform_id = $3 AND c.network = 'meta'`,
+      WHERE a.connection_id = $1 AND a.account_id = $2 AND a.platform_id = $3 AND c.network = 'meta' AND c.platform <> 'meta_mcp'`,
     [input.connection_id, accountId, input.ad_account_id]);
   if (!acct) throw new HttpError(400, 'Elige una cuenta publicitaria de Meta conectada en Anuncios.');
   if (input.asset_id) {
@@ -413,11 +413,31 @@ export async function setDraftRunning(accountId: string, id: string, running: bo
   const d = await getDraft(accountId, id);
   if (!d.platform_campaign_id || !['launched', 'paused'].includes(d.status)) throw new HttpError(409, 'Este anuncio no está publicado.');
   if (running && !(await adsLaunchSettings()).enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
-  try {
-    await clientForAccount(accountId).call<any>('PUT', `/ads/campaigns/${encodeURIComponent(d.platform_campaign_id)}/status`,
-      { status: running ? 'active' : 'paused', platform: 'facebook' });
-  } catch (e) {
-    viaZernioErr(e);
+  const conn = await queryOne<{ platform: string }>(`SELECT platform FROM ad_connections WHERE id = $1 AND account_id = $2`, [d.connection_id, accountId]);
+  if (conn?.platform === 'meta_mcp') {
+    const { callMetaMcpTool, inspectMetaMcpTool } = await import('./meta-mcp.js');
+    let tool = 'ads_update_entity';
+    let args: Record<string, unknown> = { entity_id: d.platform_campaign_id, entity_type: 'campaign', status: running ? 'ACTIVE' : 'PAUSED' };
+    if (running) {
+      const actInfo = await inspectMetaMcpTool(accountId, 'ads_activate_entity');
+      if (actInfo.tool) {
+        tool = 'ads_activate_entity';
+        args = { entity_id: d.platform_campaign_id, entity_type: 'campaign' };
+      }
+    }
+    const res = await callMetaMcpTool(accountId, null, { tool, args });
+    if (res.is_error) {
+      throw new HttpError(502, running
+        ? `Meta Ads MCP no pudo reanudar la campaña: ${res.text.slice(0, 220)}`
+        : `Meta Ads MCP no pudo pausar la campaña: ${res.text.slice(0, 220)}`);
+    }
+  } else {
+    try {
+      await clientForAccount(accountId).call<any>('PUT', `/ads/campaigns/${encodeURIComponent(d.platform_campaign_id)}/status`,
+        { status: running ? 'active' : 'paused', platform: 'facebook' });
+    } catch (e) {
+      viaZernioErr(e);
+    }
   }
   const row = await queryOne<AdDraftRow>(
     `UPDATE ad_whatsapp_drafts SET status = $3, updated_at = now() WHERE id = $1 AND account_id = $2 RETURNING ${COLUMNS}`,

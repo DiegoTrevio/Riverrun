@@ -100,7 +100,7 @@ test('catálogo: los roles de solo consulta no tienen herramientas que cambian c
   assert.match(CATALOG.inventario_precios.ficha, /avisar_al_vendedor/);
   assert.doesNotMatch(CATALOG.inventario_precios.ficha, /no hace falta avisarle/);
   assert.match(CATALOG.jefe.mondayRoutine ?? '', /reporte/);
-  assert.ok(!CATALOG.revisor_marca.tools.some((t) => COPILOT.get(t) && !['ver_inventario', 'ver_contenido', 'ver_anuncios_whatsapp', 'ver_publicaciones', 'contexto_cuenta'].includes(t)));
+  assert.ok(!CATALOG.revisor_marca.tools.some((t) => COPILOT.get(t) && !['ver_inventario', 'ver_contenido', 'ver_anuncios_whatsapp', 'ver_publicaciones', 'contexto_cuenta', 'meta_mcp_catalogo', 'meta_mcp_consultar'].includes(t)));
   // Ningún agente tiene herramientas para mandar mensajes a clientes ni cobrar.
   for (const def of Object.values(CATALOG)) {
     for (const t of ['enviar_mensaje', 'enviar_foto', 'crear_cobro', 'lanzar_campana', 'borrar_agente']) assert.ok(!def.tools.includes(t), `${def.role}: ${t}`);

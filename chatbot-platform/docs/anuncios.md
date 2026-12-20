@@ -93,15 +93,32 @@ Cuando un chat que llegó por un anuncio a WhatsApp termina en venta, Riverrun s
 
 Rutas (administradores): `GET /api/ads/meta-sales`, `PUT /api/ads/meta-sales`, `POST /api/ads/meta-sales/prepare` y `POST /api/ads/meta-sales/run`. Migración `152_meta_sales.sql`. Código: `src/ads/meta-sales.ts`. Pruebas: `test/meta-sales.test.ts`.
 
+## Meta Ads MCP oficial (directo con Meta, sin Zernio)
+
+Riverrun también se conecta de forma nativa al servidor oficial **Meta Ads MCP** (`https://mcp.facebook.com/ads`, protocolo Streamable HTTP JSON-RPC 2.0), de modo que el panel, el Copiloto, los asistentes externos (`/mcp`) y los 9 agentes del Equipo pueden usar todas las herramientas de la cuenta publicitaria de Meta —reportes, campañas, conjuntos, creativos, anuncios, audiencias, catálogos, píxeles/datasets, experimentos A/B y diagnóstico— **con o sin Zernio**.
+
+- **Activación**: `META_ADS_MCP_ENABLED=true` (encendido por omisión; `META_ADS_MCP_URL` y `META_ADS_MCP_TIMEOUT_MS` opcionales).
+- **Conexión** (*Anuncios → Meta Ads MCP oficial*):
+  1. **OAuth 2.0** con Facebook Login for Business (si `META_APP_ID`, `META_APP_SECRET` y `PUBLIC_BASE_URL=https://…` están configurados; retorno `/meta/ads-mcp/callback`), o
+  2. **Access Token directo** (User Access Token o Employee System User Token con `ads_mcp_management`). El token se guarda cifrado con AES-256-GCM en `meta_mcp_connections` (migración `156_meta_ads_mcp.sql`).
+- **Seguridad y permisos por perfil**:
+  - Por omisión entra en **solo lectura** (`allow_writes = false`, `allow_activate = false`).
+  - Con «Permitir borradores y cambios» encendido (`allow_writes = true`), toda creación de campaña/conjunto/anuncio nace en **`PAUSED`** y toda modificación, borrado o carga de listas exige confirmación humana.
+  - Activar gasto real (`ads_activate_entity`, `ads_boost_ig_post` o `status: ACTIVE`) requiere además «Permitir proponer activación de gasto» (`allow_activate = true`) y confirmación con verificación en dos pasos (`step-up` MFA).
+- **Sincronización y Auditor sin Zernio**: al conectar, con *Actualizar* y cada hora (`queueDueAdSyncs`), `syncMetaMcpSnapshot` vuelca cuentas publicitarias, campañas (30 días), gasto diario, alertas (`ads_get_errors` y campañas rechazadas) y seguimiento en `ad_connections` (`platform = 'meta_mcp'`), `ad_accounts`, `ad_campaigns`, `ad_daily` y `ad_whatsapp_drafts`. Así, `#/anuncios` muestra KPIs, alertas y campañas, y el **Revisor de campañas** (`src/ads/judge.ts`) evalúa gasto vs. chats (`ad_referrals`) y ventas del embudo —pudiendo pausar directo vía Meta Ads MCP (`ads_update_entity`) si la pausa automática está encendida.
+- **Subida directa de piezas**: `POST /api/ads/meta-mcp/upload-asset` (`meta_mcp_subir_pieza`) sube fotos o videos de `creative_assets` directo a Graph API (`/adimages`, `/advideos`) devolviendo `image_hash` o `video_id`.
+
+Rutas (administradores): `GET /api/ads/meta-mcp`, `POST /api/ads/meta-mcp/token`, `POST /api/ads/meta-mcp/oauth/start`, `PUT /api/ads/meta-mcp/settings`, `POST /api/ads/meta-mcp/sync`, `POST /api/ads/meta-mcp/disconnect`, `GET /api/ads/meta-mcp/tools`, `GET /api/ads/meta-mcp/read`, `POST /api/ads/meta-mcp/call` y `POST /api/ads/meta-mcp/upload-asset`.
+
 ## Costo
 
-Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Zernio (sumando todos los negocios). **Sin tarjeta registrada en Zernio, la sincronización se detiene al llegar a 500**; el panel lo dice con un aviso. Cada conexión de anuncios también cuenta como cuenta conectada en Zernio; hoy no cuenta contra el límite de redes del plan.
+Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Zernio (sumando todos los negocios). **Sin tarjeta registrada en Zernio, la sincronización se detiene al llegar a 500**; el panel lo dice con un aviso. Cada conexión de anuncios también cuenta como cuenta conectada en Zernio; hoy no cuenta contra el límite de redes del plan. Con **Meta Ads MCP oficial**, Riverrun se conecta directo a Meta sin intermediario ni costo de Zernio.
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas) y 152 (ventas a Meta, apagado). Para ver basta con la llave de Zernio en *Sistema → Redes sociales*; para publicar anuncios a WhatsApp, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
+`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas), 152 (ventas a Meta, apagado), 155 (subida manual de fotos/videos) y 156 (Meta Ads MCP oficial). Para ver anuncios por Zernio basta con la llave en *Sistema → Redes sociales*; para usar **Meta Ads MCP** basta con conectar tu cuenta en *Anuncios → Meta Ads MCP oficial*; para publicar anuncios a WhatsApp, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
 
-Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts` y `npm run test:ads:ux`.
+Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/meta-mcp-client.ts` y `src/ads/meta-mcp.ts` (Meta Ads MCP oficial y sincronización directa), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts`, `test/meta-mcp.unit.test.ts`, `test/meta-mcp.test.ts` y `npm run test:ads:ux`.
 
 ## Actividad
 

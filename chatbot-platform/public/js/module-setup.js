@@ -11,7 +11,7 @@ export const MOTOR_STEP = 'En la consola del servidor, dentro de la carpeta de R
 
 /** Entradas del menú: `{ anuncios, contenido, publicidad }` en true si se muestran. */
 export function setupMenu(meta, { admin, superadmin }) {
-  const ads = !!admin && (!!meta?.zernio_enabled || !!superadmin);
+  const ads = !!admin && (!!meta?.zernio_enabled || !!meta?.meta_mcp_enabled || !!superadmin);
   const creative = !!admin && (!!meta?.creative_enabled || !!superadmin);
   return { anuncios: ads, contenido: creative, publicidad: creative };
 }

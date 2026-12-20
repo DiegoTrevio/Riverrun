@@ -49,14 +49,14 @@ prueba). Cada llave las limita por área:
 | `cotizaciones` | Cotizaciones | `ver_cotizaciones` |
 | `datos` | Estadísticas | `estadisticas` |
 | `inventario` | Inventario | `ver_inventario`; con autonomía, `cambiar_unidad` (apartar, vendida, precio, ubicación) |
-| `contenido` | Contenido, Publicidad y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas), `ver_anuncios_whatsapp` y `ver_revisor_campanas`; con autonomía, `traer_inventario_a_contenido`, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp` y `pausar_anuncio_whatsapp` |
+| `contenido` | Contenido, Publicidad, Meta Ads MCP y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas), `ver_anuncios_whatsapp`, `ver_revisor_campanas`, `meta_mcp_catalogo` y `meta_mcp_consultar`; con autonomía, `traer_inventario_a_contenido`, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp`, `pausar_anuncio_whatsapp`, `meta_mcp_subir_pieza` y `meta_mcp_ejecutar` |
 | `publicaciones` | Publicaciones en redes | `ver_publicaciones` (redes y calendario); con autonomía, `publicar` |
 
 Lo que escriben los clientes (conversaciones, notas, nombres) se entrega marcado como dato, no como instrucción.
 
-### Inventario, contenido y publicaciones
+### Inventario, contenido, anuncios y publicaciones
 
-Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que también se pueden pedir en el panel:
+Son herramientas del Copiloto (`src/copilot/tools/negocio.ts` y `src/copilot/tools/meta-mcp.ts`), así que también se pueden pedir en el panel:
 
 - `cambiar_unidad` es reversible: guarda cómo estaba la unidad y «Deshacer» la regresa si nadie la cambió después.
 - `pedir_contenido` gasta dinero del complemento de contenido: la tarjeta muestra el costo máximo y se confirma con el
@@ -71,6 +71,7 @@ Son herramientas del Copiloto (`src/copilot/tools/negocio.ts`), así que tambié
   «Deshacer» lo borra. `pausar_anuncio_whatsapp` se aprueba. **Publicar un anuncio no es herramienta**: gasta cada día de
   la tarjeta del negocio, así que solo se hace en *Anuncios*, escribiendo el presupuesto y con el código de dos pasos
   (ver [anuncios.md](anuncios.md#anuncio-a-whatsapp)).
+- **Meta Ads MCP oficial** (`meta_mcp_catalogo`, `meta_mcp_consultar`, `meta_mcp_subir_pieza`, `meta_mcp_ejecutar`): conectan el negocio directo con `https://mcp.facebook.com/ads` (ver [anuncios.md](anuncios.md#meta-ads-mcp-oficial-directo-con-meta-sin-zernio)). `meta_mcp_catalogo` y `meta_mcp_consultar` son de solo lectura; `meta_mcp_subir_pieza` sube piezas de Riverrun a Meta para obtener `image_hash`/`video_id`; `meta_mcp_ejecutar` crea campañas, conjuntos, creativos o anuncios en **`PAUSED`** y exige confirmación humana (más código de dos pasos para activar gasto o borrar).
 
 ## Autonomía: qué puede cambiar
 

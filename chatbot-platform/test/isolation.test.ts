@@ -111,7 +111,7 @@ function fillParams(url: string): string | null {
 }
 
 /** Lo que nunca debe aparecer en una respuesta del panel. */
-const FORBIDDEN = [/password_hash/, /key_hash/, /refresh_token/, /token_hash/, /"qr_code"/, /"pairing_code"/, /llave-global-de-pruebas/, /TG-SECRETO-123/, /APP-SECRETO-456/, /PAGE-SECRETO-789/];
+const FORBIDDEN = [/password_hash/, /key_hash/, /refresh_token/, /token_hash/, /access_token_enc/, /"qr_code"/, /"pairing_code"/, /llave-global-de-pruebas/, /TG-SECRETO-123/, /APP-SECRETO-456/, /PAGE-SECRETO-789/];
 
 before(async () => {
   if (!ok) return;

@@ -37,7 +37,8 @@ async function signals(accountId: string): Promise<Signals> {
          WHERE account_id = $1 AND connection_state = 'open'
            AND (type = 'whatsapp' OR (type = 'zernio' AND config->>'platform' = 'whatsapp'))
        ) AS whatsapp,
-       EXISTS (SELECT 1 FROM ad_connections WHERE account_id = $1 AND status = 'active') AS ads,
+       (EXISTS (SELECT 1 FROM ad_connections WHERE account_id = $1 AND status = 'active')
+         OR EXISTS (SELECT 1 FROM meta_mcp_connections WHERE account_id = $1 AND status = 'active')) AS ads,
        EXISTS (SELECT 1 FROM price_items WHERE account_id = $1 AND active) AS prices,
        COALESCE((SELECT creative_enabled FROM accounts WHERE id = $1), false) AS creative`,
     [accountId],

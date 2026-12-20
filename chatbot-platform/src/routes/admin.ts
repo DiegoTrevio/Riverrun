@@ -225,6 +225,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     require_email: config.signup.requireEmail,
     billing_enabled: await billingEnabled(),
     zernio_enabled: zernioEnabled(),
+    meta_mcp_enabled: config.metaAdsMcp.enabled,
     // Contenido y Publicidad (motor creativo): el menú los muestra solo si el servicio está configurado.
     creative_enabled: motorConfigured(),
     receivables_enabled: config.receivables.enabled,
