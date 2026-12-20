@@ -20,7 +20,7 @@ import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { decryptSecret, encryptSecret } from '../secret.js';
-import { recordAdEvent } from './ads.js';
+import { AD_WINDOW_DAYS, queueAdSync, recordAdEvent, toAlert, writeSnapshot, type AdSnapshot } from './ads.js';
 import { clearMetaMcpSession, fetchMetaMcpTools, invokeMetaMcpTool, MetaMcpError, normalizeMetaMcpUrl, type RemoteMcpTool } from './meta-mcp-client.js';
 import { AD_VIDEO_MAX_BYTES } from './whatsapp.js';
 
@@ -355,6 +355,7 @@ export async function connectMetaMcpToken(accountId: string, userId: string | nu
     [accountId, serverUrl, encryptSecret(token), [], defaultAct, JSON.stringify(discovered.adAccounts), JSON.stringify(discovered.tools), allowWrites, allowActivate, userId],
   );
   await logEvent({ level: 'info', source: 'channel', message: `Meta Ads MCP conectado por token (${discovered.tools.length} herramientas descubiertas)`, accountId }).catch(() => undefined);
+  await syncMetaMcpSnapshot(accountId).catch(() => false);
   return metaMcpOverview(accountId);
 }
 
@@ -445,6 +446,7 @@ export async function finishMetaMcpOAuth(state: string, code: string, nonce: str
       [session.account_id, session.server_url, encryptSecret(token), expiresAt, scopes, defaultAct, JSON.stringify(discovered.adAccounts), JSON.stringify(discovered.tools), !session.read_only, session.created_by, session.read_only],
     );
     await logEvent({ level: 'info', source: 'channel', message: `Meta Ads MCP conectado por OAuth (${discovered.tools.length} herramientas)`, accountId: session.account_id }).catch(() => undefined);
+    await syncMetaMcpSnapshot(session.account_id).catch(() => false);
     return { code: 'ok', accountId: session.account_id };
   } catch (e: any) {
     await logEvent({ level: 'error', source: 'channel', message: `Meta Ads MCP: falló OAuth: ${String(e?.message ?? e).slice(0, 240)}`, accountId: session.account_id }).catch(() => undefined);
@@ -466,6 +468,7 @@ export async function syncMetaMcp(accountId: string) {
         WHERE account_id = $1`,
       [accountId, JSON.stringify(discovered.adAccounts), JSON.stringify(discovered.tools), defaultAct],
     );
+    await syncMetaMcpSnapshot(accountId).catch(() => false);
     return metaMcpOverview(accountId);
   } catch (e: any) {
     const status = e instanceof MetaMcpError && e.code === 'auth' ? 'expired' : 'error';
@@ -501,6 +504,7 @@ export async function disconnectMetaMcp(accountId: string) {
     if (token) clearMetaMcpSession(row.server_url, token);
   }
   await query(`DELETE FROM meta_mcp_connections WHERE account_id = $1`, [accountId]);
+  await query(`DELETE FROM ad_connections WHERE account_id = $1 AND platform = 'meta_mcp'`, [accountId]);
   await logEvent({ level: 'warn', source: 'admin', message: 'Meta Ads MCP desconectado', accountId }).catch(() => undefined);
 }
 
@@ -712,6 +716,11 @@ export async function callMetaMcpTool(accountId: string, userId: string | null, 
         after: risk,
         userId,
       }).catch(() => undefined);
+      const mirror = await queryOne<{ id: string }>(
+        `SELECT id FROM ad_connections WHERE account_id = $1 AND platform = 'meta_mcp' LIMIT 1`,
+        [accountId],
+      ).catch(() => null);
+      if (mirror) await queueAdSync(accountId, mirror.id, 15_000).catch(() => undefined);
     }
     return {
       tool: toolName,
@@ -825,3 +834,451 @@ export async function uploadAssetToMetaMcp(accountId: string, userId: string | n
   if (!hash) throw new HttpError(502, 'Meta no devolvió el image_hash de la foto subida.');
   return { kind: 'image', asset_id: asset.id, ad_account_id: actId, image_hash: hash, ...(first?.url ? { url: String(first.url) } : {}) };
 }
+
+/* ------------------------------ Sincronización a tablas de Anuncios y Auditor (sin Zernio) ------------------------------ */
+
+const ZERO_DECIMAL_CURRENCIES = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'HUF', 'IDR', 'ISK', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'TWD', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
+const utcDay = (offsetDays: number) => new Date(Date.now() + offsetDays * 86400_000).toISOString().slice(0, 10);
+const finiteNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
+const safeStr = (v: unknown, max = 300) => [...String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ')].slice(0, max).join('');
+
+function unwrapList(res: { structured?: unknown; text?: string }, keys: string[]): any[] {
+  let root: any = res.structured;
+  if (root === undefined && res.text) {
+    try { root = JSON.parse(res.text); } catch { root = undefined; }
+  }
+  if (Array.isArray(root)) return root;
+  if (!root || typeof root !== 'object') return [];
+  for (const k of keys) {
+    if (Array.isArray(root[k])) return root[k];
+  }
+  return [];
+}
+
+function normalizeMetaStatus(raw: unknown): string {
+  const s = String(raw ?? '').trim().toUpperCase();
+  if (!s) return 'paused';
+  if (s === 'ACTIVE' || s === 'IN_PROCESS') return 'active';
+  if (s === 'PAUSED' || s === 'CAMPAIGN_PAUSED' || s === 'ADSET_PAUSED' || s === 'AD_PAUSED') return 'paused';
+  if (s.includes('REJECT') || s.includes('DISAPPROVED') || s === 'WITH_ISSUES') return 'rejected';
+  if (s === 'PENDING_REVIEW' || s === 'PREAPPROVED') return 'pending_review';
+  if (s === 'COMPLETED') return 'completed';
+  if (s === 'ARCHIVED' || s === 'DELETED' || s === 'CANCELLED') return 'cancelled';
+  return s.toLowerCase().slice(0, 30);
+}
+
+function parseMetaBudget(item: any, currency: string): { amount: number; type: 'daily' | 'lifetime' } | null {
+  const cur = currency.toUpperCase();
+  const divisor = ZERO_DECIMAL_CURRENCIES.has(cur) ? 1 : 100;
+  const parseMinorOrMajor = (raw: unknown): number | null => {
+    if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+      const n = Number(raw.trim());
+      return Number.isFinite(n) && n > 0 ? Math.round((n / divisor) * 100) / 100 : null;
+    }
+    const n = finiteNum(raw);
+    return n !== null && n > 0 ? Math.round(n * 100) / 100 : null;
+  };
+  if (item?.budget && typeof item.budget === 'object') {
+    const amt = finiteNum(item.budget.amount);
+    if (amt !== null && amt > 0) return { amount: amt, type: item.budget.type === 'lifetime' ? 'lifetime' : 'daily' };
+  }
+  const daily = parseMinorOrMajor(item?.daily_budget_amount ?? item?.daily_budget);
+  if (daily !== null) return { amount: daily, type: 'daily' };
+  const life = parseMinorOrMajor(item?.lifetime_budget_amount ?? item?.lifetime_budget);
+  if (life !== null) return { amount: life, type: 'lifetime' };
+  return null;
+}
+
+function extractMetaMetrics(item: any): Record<string, number> {
+  const src = (Array.isArray(item?.insights?.data) && item.insights.data[0])
+    || (item?.insights && typeof item.insights === 'object' && !Array.isArray(item.insights) ? item.insights : null)
+    || (item?.metrics && typeof item.metrics === 'object' ? item.metrics : null)
+    || item;
+  const out: Record<string, number> = {};
+  const set = (key: string, val: unknown) => {
+    const n = finiteNum(val);
+    if (n !== null && n >= 0) out[key] = Math.round(n * 10000) / 10000;
+  };
+  set('spend', src?.spend);
+  set('impressions', src?.impressions);
+  set('reach', src?.reach);
+  set('clicks', src?.clicks);
+  set('ctr', src?.ctr);
+  set('cpc', src?.cpc);
+  set('cpm', src?.cpm);
+  set('conversions', src?.conversions);
+  set('costPerConversion', src?.costPerConversion ?? src?.cost_per_conversion);
+  set('roas', src?.roas ?? src?.purchase_roas?.[0]?.value);
+  if (out.conversions === undefined && Array.isArray(src?.actions)) {
+    let total = 0;
+    for (const a of src.actions) {
+      const t = String(a?.action_type ?? '');
+      if (/messaging_conversation_started|onsite_conversion\.messaging|purchase|lead/.test(t)) {
+        total += finiteNum(a?.value) ?? 0;
+      }
+    }
+    if (total > 0) out.conversions = Math.round(total * 100) / 100;
+  }
+  return out;
+}
+
+/**
+ * Sincroniza cuentas publicitarias, campañas (30 días), gasto diario, alertas y seguimiento del Auditor de campañas
+ * directamente desde Meta Ads MCP hacia `ad_connections` (`platform = 'meta_mcp'`), `ad_accounts`, `ad_campaigns`,
+ * `ad_daily` y `ad_whatsapp_drafts`. Permite operar `#/anuncios` y `src/ads/judge.ts` al 100% sin Zernio.
+ */
+export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
+  if (!metaMcpEnabled()) return false;
+  const row = await getConnection(accountId);
+  if (!row) {
+    await query(`DELETE FROM ad_connections WHERE account_id = $1 AND platform = 'meta_mcp'`, [accountId]).catch(() => undefined);
+    return false;
+  }
+  const zernioId = `meta-mcp:${accountId}`;
+  const conn = await queryOne<{ id: string; account_id: string }>(
+    `INSERT INTO ad_connections (account_id, zernio_account_id, profile_id, network, platform, username, display_name, status, connected_by, sync_started_at)
+     VALUES ($1, $2, '', 'meta', 'meta_mcp', '', 'Meta Ads MCP', 'active', $3, now())
+     ON CONFLICT (zernio_account_id) DO UPDATE SET display_name = 'Meta Ads MCP', sync_started_at = now(), updated_at = now()
+     WHERE ad_connections.account_id = $1
+     RETURNING id, account_id`,
+    [accountId, zernioId, row.connected_by],
+  );
+  if (!conn) return false;
+
+  const token = decryptSecret(row.access_token_enc);
+  if (!token) {
+    await query(
+      `UPDATE ad_connections SET status = 'needs_reconnect', sync_error = $2, sync_started_at = NULL, updated_at = now() WHERE id = $1`,
+      [conn.id, 'No se pudo descifrar el token de Meta Ads MCP; vuelve a conectarlo en Anuncios.'],
+    ).catch(() => undefined);
+    return false;
+  }
+
+  const tools = Array.isArray(row.tools_cache) ? row.tools_cache : [];
+  const hasTool = (name: string) => !tools.length || tools.some((t) => t.name === name);
+  const from = utcDay(-(AD_WINDOW_DAYS - 1));
+  const to = utcDay(0);
+
+  try {
+    let accounts: DiscoveredAdAccount[] = Array.isArray(row.ad_accounts) ? [...row.ad_accounts] : [];
+    if (!accounts.length && hasTool('ads_get_ad_accounts')) {
+      const r = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_accounts', {}).catch(() => null);
+      if (r && !r.isError) {
+        accounts = parseDiscoveredAdAccounts(r);
+        if (accounts.length) {
+          await query(`UPDATE meta_mcp_connections SET ad_accounts = $2::jsonb, updated_at = now() WHERE account_id = $1`, [accountId, JSON.stringify(accounts)]).catch(() => undefined);
+        }
+      }
+    }
+    if (!accounts.length && row.default_ad_account_id) {
+      accounts = [{ id: row.default_ad_account_id, name: row.default_ad_account_id, currency: '', status: 'active' }];
+    }
+    if (row.default_ad_account_id && !accounts.some((a) => a.id === row.default_ad_account_id)) {
+      accounts.unshift({ id: row.default_ad_account_id, name: row.default_ad_account_id, currency: '', status: 'active' });
+    }
+    // Priorizar la cuenta publicitaria por defecto y acotar el número de cuentas por corrida.
+    accounts.sort((a, b) => (a.id === row.default_ad_account_id ? -1 : b.id === row.default_ad_account_id ? 1 : 0));
+    const targetAccounts = accounts.slice(0, 10);
+
+    const campaigns: any[] = [];
+    const byDayKey = new Map<string, AdSnapshot['days'][number]>();
+    const alerts: ReturnType<typeof toAlert>[] = [];
+    const adIdsByCampaign = new Map<string, string[]>();
+    const createdAtByCampaign = new Map<string, string>();
+    let complete = true;
+
+    const addDailyRow = (adAccountId: string, day: string, currency: string, spend: number, impressions: number, clicks: number, conversions: number) => {
+      const k = `${adAccountId}|${day}`;
+      const cur = byDayKey.get(k) ?? { ad_account_id: adAccountId, day, currency, spend: 0, impressions: 0, clicks: 0, conversions: 0 };
+      cur.spend = Math.round((cur.spend + Math.max(0, spend)) * 100) / 100;
+      cur.impressions += Math.max(0, Math.trunc(impressions));
+      cur.clicks += Math.max(0, Math.trunc(clicks));
+      cur.conversions = Math.round((cur.conversions + Math.max(0, conversions)) * 100) / 100;
+      if (!cur.currency && currency) cur.currency = currency;
+      byDayKey.set(k, cur);
+    };
+
+    for (const acct of targetAccounts) {
+      const acctCurrency = safeStr(acct.currency, 8).toUpperCase();
+      let acctHasDaily = false;
+      let acctSpendSum = 0;
+      let acctImpSum = 0;
+      let acctClickSum = 0;
+      let acctConvSum = 0;
+      let acctObservedCurrency = acctCurrency;
+
+      // 1. Anuncios de la cuenta (para `ad_count` y `platform_ad_id` que conecta con `ad_referrals` y el Auditor).
+      if (hasTool('ads_get_ad_entities')) {
+        const adsRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', {
+          ad_account_id: acct.id,
+          entity_type: 'ad',
+          limit: 100,
+        }).catch(() => null);
+        if (adsRes && !adsRes.isError) {
+          for (const ad of unwrapList(adsRes, ['data', 'ads', 'entities', 'items'])) {
+            const adId = safeStr(ad?.id ?? ad?.ad_id ?? ad?.platformAdId, 120);
+            const campId = safeStr(ad?.campaign_id ?? ad?.campaign?.id ?? ad?.platformCampaignId, 120);
+            if (!adId || !campId) continue;
+            const list = adIdsByCampaign.get(campId) ?? [];
+            if (!list.includes(adId)) list.push(adId);
+            adIdsByCampaign.set(campId, list);
+          }
+        }
+      }
+
+      // 2. Campañas y métricas del periodo (30 días).
+      if (hasTool('ads_get_ad_entities')) {
+        const campRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', {
+          ad_account_id: acct.id,
+          entity_type: 'campaign',
+          date_preset: 'last_30d',
+          time_range: { since: from, until: to },
+          limit: 100,
+        });
+        if (campRes.isError) {
+          complete = false;
+        } else {
+          const items = unwrapList(campRes, ['data', 'campaigns', 'entities', 'items']);
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            const id = safeStr(item.id ?? item.campaign_id ?? item.platformCampaignId, 120);
+            if (!id) continue;
+            const currency = safeStr(item.currency || acctCurrency, 8).toUpperCase();
+            if (!acctObservedCurrency && currency) acctObservedCurrency = currency;
+            const effectiveStatus = safeStr(item.effective_status ?? item.review_status ?? '', 30);
+            const status = normalizeMetaStatus(item.effective_status ?? item.status);
+            const reviewStatus = /REJECT|DISAPPROVED|WITH_ISSUES/i.test(effectiveStatus) ? 'rejected' : effectiveStatus.toLowerCase();
+            const budget = parseMetaBudget(item, currency);
+            const metrics = extractMetaMetrics(item);
+            const knownAds = adIdsByCampaign.get(id) ?? [];
+            const inlineAdId = safeStr(item.platform_ad_id ?? item.ad_id ?? item.ads?.data?.[0]?.id, 120);
+            if (inlineAdId && !knownAds.includes(inlineAdId)) {
+              knownAds.unshift(inlineAdId);
+              adIdsByCampaign.set(id, knownAds);
+            }
+            const adCount = finiteNum(item.ad_count ?? item.adCount) ?? (knownAds.length || (Array.isArray(item.ads?.data) ? item.ads.data.length : 0));
+            const createdRaw = safeStr(item.created_time ?? item.start_time ?? item.created_at, 40);
+            if (createdRaw && !Number.isNaN(Date.parse(createdRaw))) createdAtByCampaign.set(id, createdRaw);
+
+            campaigns.push({
+              platformCampaignId: id,
+              platformAdAccountId: acct.id,
+              platformAdAccountName: acct.name || acct.id,
+              campaignName: safeStr(item.name ?? item.campaign_name ?? item.campaignName ?? id, 300),
+              status,
+              reviewStatus,
+              goal: safeStr(item.objective ?? item.goal, 40),
+              budget,
+              currency,
+              adCount,
+              metrics,
+            });
+
+            acctSpendSum += metrics.spend ?? 0;
+            acctImpSum += metrics.impressions ?? 0;
+            acctClickSum += metrics.clicks ?? 0;
+            acctConvSum += metrics.conversions ?? 0;
+
+            if (status === 'rejected' || reviewStatus === 'rejected') {
+              alerts.push(toAlert({
+                id: `meta-mcp:rejected:${id}`,
+                kind: 'ad_rejected',
+                severity: 'error',
+                entity: { level: 'campaign', name: safeStr(item.name ?? id, 200) },
+                detectedAt: new Date().toISOString(),
+                fix: { url: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${encodeURIComponent(acct.id.replace(/^act_/, ''))}` },
+              }));
+            }
+
+            // Si Meta incluyó desglose diario dentro de la campaña, acumularlo.
+            const dailyList = Array.isArray(item.daily) ? item.daily : (Array.isArray(item.insights?.data) && item.insights.data.length > 1 ? item.insights.data : []);
+            for (const d of dailyList) {
+              const day = /^\d{4}-\d{2}-\d{2}/.test(String(d?.date_start ?? d?.date ?? d?.day ?? ''))
+                ? String(d.date_start ?? d.date ?? d.day).slice(0, 10) : '';
+              if (!day || day < from || day > to) continue;
+              acctHasDaily = true;
+              addDailyRow(acct.id, day, currency, finiteNum(d?.spend) ?? 0, finiteNum(d?.impressions) ?? 0, finiteNum(d?.clicks) ?? 0, finiteNum(d?.conversions) ?? 0);
+            }
+          }
+        }
+      }
+
+      // 3. Tendencia diaria oficial (`ads_insights_performance_trend`), si está disponible en la cuenta.
+      if (!acctHasDaily && hasTool('ads_insights_performance_trend')) {
+        const trendRes = await invokeMetaMcpTool(row.server_url, token, 'ads_insights_performance_trend', {
+          ad_account_id: acct.id,
+          date_preset: 'last_30d',
+          time_range: { since: from, until: to },
+        }).catch(() => null);
+        if (trendRes && !trendRes.isError) {
+          for (const d of unwrapList(trendRes, ['data', 'rows', 'trend', 'daily', 'items'])) {
+            const rawDay = String(d?.date_start ?? d?.date ?? d?.day ?? '');
+            const day = /^\d{4}-\d{2}-\d{2}/.test(rawDay) ? rawDay.slice(0, 10) : '';
+            if (!day || day < from || day > to) continue;
+            acctHasDaily = true;
+            addDailyRow(
+              acct.id,
+              day,
+              safeStr(d?.currency || acctObservedCurrency, 8).toUpperCase(),
+              finiteNum(d?.spend) ?? 0,
+              finiteNum(d?.impressions) ?? 0,
+              finiteNum(d?.clicks) ?? 0,
+              finiteNum(d?.conversions) ?? 0,
+            );
+          }
+        }
+      }
+
+      // Respaldo: si no hubo serie diaria desglosada, registrar el acumulado del periodo en el día actual para los KPIs.
+      if (!acctHasDaily && (acctSpendSum > 0 || acctImpSum > 0 || acctClickSum > 0)) {
+        addDailyRow(acct.id, to, acctObservedCurrency, acctSpendSum, acctImpSum, acctClickSum, acctConvSum);
+      }
+
+      // 4. Diagnóstico de errores de entrega (`ads_get_errors`), mejor esfuerzo.
+      if (hasTool('ads_get_errors')) {
+        const errRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_errors', { ad_account_id: acct.id }).catch(() => null);
+        if (errRes && !errRes.isError) {
+          for (const er of unwrapList(errRes, ['data', 'errors', 'issues', 'items']).slice(0, 20)) {
+            const msg = safeStr(er?.message ?? er?.error_user_msg ?? er?.title ?? er?.description, 200);
+            const rawKind = String(er?.kind ?? er?.type ?? er?.code ?? '').toLowerCase();
+            const kind = /reject|disapprov/.test(rawKind + msg) ? 'ad_rejected'
+              : /payment|billing|spend_limit/.test(rawKind + msg) ? 'payment'
+              : /budget/.test(rawKind + msg) ? 'budget_limited'
+              : 'delivery_issue';
+            const eid = safeStr(er?.id ?? er?.entity_id ?? msg, 100);
+            if (!eid) continue;
+            alerts.push(toAlert({
+              id: `meta-mcp:err:${acct.id}:${eid}`,
+              kind,
+              severity: kind === 'payment' || kind === 'ad_rejected' ? 'error' : 'warning',
+              entity: { level: safeStr(er?.level ?? 'account', 20), name: safeStr(er?.entity_name ?? er?.name ?? msg ?? acct.name, 200) },
+              detectedAt: safeStr(er?.detected_at ?? er?.created_time, 40) || new Date().toISOString(),
+              fix: { url: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${encodeURIComponent(acct.id.replace(/^act_/, ''))}` },
+            }));
+          }
+        }
+      }
+    }
+
+    const dedupAlerts = [...new Map(alerts.filter((a) => a.id).map((a) => [a.id, a])).values()].slice(0, 50);
+    const snap: AdSnapshot = {
+      accounts: targetAccounts.map((a) => ({
+        id: safeStr(a.id, 120),
+        name: safeStr(a.name || a.id, 200),
+        currency: safeStr(a.currency, 8).toUpperCase(),
+        status: safeStr(a.status || 'active', 40),
+      })),
+      campaigns,
+      complete,
+      days: [...byDayKey.values()],
+      alerts: dedupAlerts,
+      from,
+    };
+
+    const saved = await writeSnapshot(conn, snap);
+    if (!saved) return false;
+
+    // 5. Espejo para el Revisor de campañas (`src/ads/judge.ts`): enlaza campañas activas/pausadas de Meta MCP con `ad_referrals`.
+    await syncMetaMcpTrackedDrafts(accountId, conn.id, campaigns, adIdsByCampaign, createdAtByCampaign);
+
+    await query(
+      `UPDATE meta_mcp_connections SET status = 'active', last_error = '', updated_at = now() WHERE account_id = $1`,
+      [accountId],
+    ).catch(() => undefined);
+    return true;
+  } catch (e: any) {
+    const authErr = e instanceof MetaMcpError && e.code === 'auth';
+    const msg = safeStr(e?.message ?? e, 300);
+    await query(
+      `UPDATE ad_connections SET status = $2, sync_error = $3, synced_at = now(), sync_started_at = NULL, updated_at = now() WHERE id = $1`,
+      [conn.id, authErr ? 'needs_reconnect' : 'error', msg],
+    ).catch(() => undefined);
+    if (authErr) {
+      await query(
+        `UPDATE meta_mcp_connections SET status = 'expired', last_error = $2, updated_at = now() WHERE account_id = $1`,
+        [accountId, msg],
+      ).catch(() => undefined);
+    }
+    await logEvent({ level: 'warn', source: 'channel', message: `Meta Ads MCP: error al sincronizar campañas: ${msg}`, accountId }).catch(() => undefined);
+    return false;
+  }
+}
+
+/**
+ * Mantiene registros de seguimiento en `ad_whatsapp_drafts` para las campañas sincronizadas desde Meta Ads MCP,
+ * de modo que el Auditor (`src/ads/judge.ts`) evalúe gasto real vs. chats (`ad_referrals`) y ventas del embudo,
+ * y pueda pausar vía Meta Ads MCP sin depender de Zernio.
+ */
+async function syncMetaMcpTrackedDrafts(
+  accountId: string,
+  connectionId: string,
+  campaigns: any[],
+  adIdsByCampaign: Map<string, string[]>,
+  createdAtByCampaign: Map<string, string>,
+): Promise<void> {
+  const referrals = await query<{ platform_ad_id: string }>(
+    `SELECT DISTINCT platform_ad_id FROM ad_referrals WHERE account_id = $1 AND platform_ad_id <> ''`,
+    [accountId],
+  );
+  const referralSet = new Set(referrals.map((r) => r.platform_ad_id));
+  const seenCampaignIds: string[] = [];
+
+  for (const c of campaigns.slice(0, 50)) {
+    const campId = safeStr(c.platformCampaignId, 120);
+    const adAccountId = safeStr(c.platformAdAccountId, 120);
+    if (!campId || !adAccountId) continue;
+    const mappedStatus = c.status === 'active' ? 'launched' : c.status === 'paused' ? 'paused' : null;
+    if (!mappedStatus) continue;
+    seenCampaignIds.push(campId);
+
+    const adIds = adIdsByCampaign.get(campId) ?? [];
+    const matchedAdId = adIds.find((id) => referralSet.has(id)) ?? adIds[0] ?? '';
+    const name = safeStr(c.campaignName || campId, 120) || campId;
+    const headline = safeStr(name, 60);
+    const budgetAmt = Number(c.budget?.amount) > 0 ? Number(c.budget.amount) : 1;
+    const currency = safeStr(c.currency, 8).toUpperCase();
+    const launchedAt = createdAtByCampaign.get(campId) ?? null;
+
+    const existing = await queryOne<{ id: string; platform_ad_id: string }>(
+      `SELECT id, platform_ad_id FROM ad_whatsapp_drafts
+        WHERE account_id = $1 AND connection_id = $2 AND platform_campaign_id = $3
+        LIMIT 1`,
+      [accountId, connectionId, campId],
+    );
+    if (existing) {
+      await query(
+        `UPDATE ad_whatsapp_drafts
+            SET name = $2, headline = $3, status = $4, daily_budget = $5, currency = $6,
+                platform_ad_id = CASE WHEN $7 <> '' THEN $7 ELSE platform_ad_id END,
+                launched_at = COALESCE(launched_at, $8::timestamptz, now()),
+                updated_at = now()
+          WHERE id = $1`,
+        [existing.id, name, headline, mappedStatus, budgetAmt, currency, matchedAdId, launchedAt],
+      );
+    } else {
+      await query(
+        `INSERT INTO ad_whatsapp_drafts (
+           account_id, connection_id, ad_account_id, name, headline, body, daily_budget, currency,
+           status, platform_campaign_id, platform_ad_id, launched_at
+         ) VALUES ($1, $2, $3, $4, $5, 'Sincronizada desde Meta Ads MCP', $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now()))`,
+        [accountId, connectionId, adAccountId, name, headline, budgetAmt, currency, mappedStatus, campId, matchedAdId, launchedAt],
+      );
+    }
+  }
+
+  // Si una campaña seguida desapareció o pasó a archivada/terminada, marcar su seguimiento como pausado para no juzgarla más.
+  if (seenCampaignIds.length) {
+    await query(
+      `UPDATE ad_whatsapp_drafts SET status = 'paused', updated_at = now()
+        WHERE account_id = $1 AND connection_id = $2 AND status = 'launched' AND platform_campaign_id <> ALL($3::text[])`,
+      [accountId, connectionId, seenCampaignIds],
+    );
+  } else {
+    await query(
+      `UPDATE ad_whatsapp_drafts SET status = 'paused', updated_at = now()
+        WHERE account_id = $1 AND connection_id = $2 AND status = 'launched'`,
+      [accountId, connectionId],
+    );
+  }
+}
+

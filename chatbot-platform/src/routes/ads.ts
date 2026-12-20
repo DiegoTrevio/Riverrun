@@ -14,7 +14,7 @@ import { judgeOverview, runJudge, saveJudgeSettings } from '../ads/judge.js';
 import { MetaSalesError, metaSalesOverview, prepareMeta, runMetaSales, saveMetaSalesSettings } from '../ads/meta-sales.js';
 import {
   callMetaMcpTool, connectMetaMcpToken, disconnectMetaMcp, finishMetaMcpOAuth, inspectMetaMcpTool, listMetaMcpTools,
-  META_MCP_NONCE_COOKIE, metaMcpOverview, startMetaMcpOAuth, syncMetaMcp, updateMetaMcpSettings, uploadAssetToMetaMcp,
+  META_MCP_NONCE_COOKIE, metaMcpEnabled, metaMcpOverview, startMetaMcpOAuth, syncMetaMcp, updateMetaMcpSettings, uploadAssetToMetaMcp,
 } from '../ads/meta-mcp.js';
 import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { assertVerified } from './onboarding.js';
@@ -64,10 +64,13 @@ export async function adsRoutes(api: FastifyInstance) {
   /** «Actualizar»: trae de nuevo las cifras de una red (como máximo unas veces por minuto). */
   api.post('/api/ads/connections/:id/sync', admins, async (req: any) => {
     const accountId = await accountOf(req);
-    zernioOn();
     const id = idParam(req);
-    const own = await queryOne(`SELECT 1 FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
-    if (!own) throw new HttpError(404, 'Conexión de anuncios no encontrada');
+    const own = await queryOne<{ platform: string }>(`SELECT platform FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
+    if (!own) {
+      if (!zernioEnabled() && !metaMcpEnabled()) zernioOn();
+      throw new HttpError(404, 'Conexión de anuncios no encontrada');
+    }
+    if (own.platform !== 'meta_mcp') zernioOn();
     if (await limited(`ads-sync:${id}`, 3, 60_000)) throw new HttpError(429, 'Espera un minuto antes de volver a actualizar.');
     await queueAdSync(accountId, id, 0);
     return { ok: true };
@@ -75,8 +78,14 @@ export async function adsRoutes(api: FastifyInstance) {
 
   api.post('/api/ads/connections/:id/disconnect', admins, async (req: any) => {
     const accountId = await accountOf(req);
-    zernioOn();
-    await disconnectAdConnection(accountId, idParam(req), req.user?.id ?? null);
+    const id = idParam(req);
+    const own = await queryOne<{ platform: string }>(`SELECT platform FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
+    if (!own) {
+      if (!zernioEnabled() && !metaMcpEnabled()) zernioOn();
+      throw new HttpError(404, 'Conexión de anuncios no encontrada');
+    }
+    if (own.platform !== 'meta_mcp') zernioOn();
+    await disconnectAdConnection(accountId, id, req.user?.id ?? null);
     return { ok: true };
   });
 
@@ -152,8 +161,13 @@ export async function adsRoutes(api: FastifyInstance) {
 
   api.post('/api/ads/whatsapp/:id/pause', admins, async (req: any) => {
     const accountId = await accountOf(req);
-    zernioOn();
-    return setDraftRunning(accountId, idParam(req), false);
+    const id = idParam(req);
+    const draftConn = await queryOne<{ platform: string }>(
+      `SELECT c.platform FROM ad_whatsapp_drafts d JOIN ad_connections c ON c.id = d.connection_id WHERE d.id = $1 AND d.account_id = $2`,
+      [id, accountId],
+    );
+    if (draftConn ? draftConn.platform !== 'meta_mcp' : !metaMcpEnabled()) zernioOn();
+    return setDraftRunning(accountId, id, false);
   });
 
   /* ---------------- Revisor de campañas ---------------- */
@@ -222,8 +236,13 @@ export async function adsRoutes(api: FastifyInstance) {
   /** Reanudar vuelve a gastar: lo mismo que lanzar (código reciente). */
   api.post('/api/ads/whatsapp/:id/resume', { ...admins, ...stepUp }, async (req: any) => {
     const accountId = await accountOf(req);
-    zernioOn();
-    return setDraftRunning(accountId, idParam(req), true);
+    const id = idParam(req);
+    const draftConn = await queryOne<{ platform: string }>(
+      `SELECT c.platform FROM ad_whatsapp_drafts d JOIN ad_connections c ON c.id = d.connection_id WHERE d.id = $1 AND d.account_id = $2`,
+      [id, accountId],
+    );
+    if (draftConn ? draftConn.platform !== 'meta_mcp' : !metaMcpEnabled()) zernioOn();
+    return setDraftRunning(accountId, id, true);
   });
 
   /* ---------------- Meta Ads MCP oficial (https://mcp.facebook.com/ads) ---------------- */

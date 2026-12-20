@@ -14,6 +14,7 @@
  *    presupuesto y con el código de verificación; ni el Copiloto ni los asistentes externos lo publican.
  */
 import { createHash } from 'node:crypto';
+import { metaMcpEnabled } from '../../ads/meta-mcp.js';
 import { zernioEnabled } from '../../channels/zernio.js';
 import { config } from '../../config.js';
 import { sectionOf } from '../../creative/jobs.js';
@@ -505,7 +506,7 @@ export const pausarAnuncioWhatsapp = defineTool({
   schema: z.object({ anuncio_id: Id }),
   label: () => 'Preparando la pausa del anuncio…',
   risk: () => ({ level: 'confirm', reasons: ['El anuncio deja de mostrarse en Facebook e Instagram.'] }),
-  available: zernioEnabled,
+  available: () => zernioEnabled() || metaMcpEnabled(),
   async preview(a, ctx) {
     const w = await ctx.call.get<any>('/api/ads/whatsapp');
     const d = w.drafts.find((x: any) => x.id === a.anuncio_id);
@@ -531,7 +532,7 @@ export const verRevisorCampanas = defineTool({
   schema: z.object({}),
   label: () => 'Revisando el revisor de campañas…',
   risk: () => 'read',
-  available: zernioEnabled,
+  available: () => zernioEnabled() || metaMcpEnabled(),
   async execute(_a, ctx) {
     const j = await ctx.call.get<any>('/api/ads/judge');
     return {

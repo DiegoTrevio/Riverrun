@@ -58,13 +58,9 @@ export async function viewAds(root, params = new URLSearchParams()) {
     root.append(h('p', { class: `banner ${mcpCode === 'ok' ? '' : 'warn'}`, role: mcpCode === 'ok' ? 'status' : 'alert' }, META_MCP_RETURN[mcpCode]));
   }
   const notice = adsSetupNotice(state.meta, { superadmin: isSuper() });
-  if (notice) {
+  if (notice && !state.meta?.meta_mcp_enabled) {
     root.append(h('p', { class: 'banner warn' }, notice),
       isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null);
-    if (!state.meta?.meta_mcp_enabled) return;
-    if (needAccount(root)) return;
-    const mcp = await api('GET', withAcct('/api/ads/meta-mcp'));
-    if (root.isConnected && mcp?.enabled) root.append(metaMcpBox(mcp));
     return;
   }
   // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (la pantalla es de un perfil).
@@ -74,6 +70,12 @@ export async function viewAds(root, params = new URLSearchParams()) {
     state.meta?.meta_mcp_enabled ? api('GET', withAcct('/api/ads/meta-mcp')).catch(() => null) : Promise.resolve(null),
   ]);
   if (!root.isConnected) return;
+  if (notice && !mcp?.connected && !d.connections.length) {
+    root.append(h('p', { class: 'banner warn' }, notice),
+      isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null);
+    if (mcp?.enabled) root.append(metaMcpBox(mcp));
+    return;
+  }
   const code = params.get('anuncios');
   root.append(
     h('p', { class: 'muted' }, `Las campañas de todas tus redes en un solo lugar. Las cifras son de los últimos ${d.window_days} días y se actualizan cada hora.`),
@@ -83,11 +85,13 @@ export async function viewAds(root, params = new URLSearchParams()) {
   if (d.connections.some((c) => c.syncing)) poll(async () => { const n = await api('GET', withAcct('/api/ads')); if (!n.connections.some((c) => c.syncing)) render(); }, 5000, root);
 
   if (mcp?.enabled) root.append(metaMcpBox(mcp));
-  root.append(connectBox(d));
+  if (d.enabled) root.append(connectBox(d));
   if (!d.connections.length) {
-    root.append(h('div', { class: 'card empty' },
-      h('p', {}, 'Todavía no conectas tus anuncios. Elige una red arriba y autoriza con la cuenta con la que pagas tus anuncios.'),
-      h('p', { class: 'small muted' }, 'Meta, LinkedIn y Pinterest usan la autorización de la red que ya conectaste en Redes sociales; si falta algún permiso, te lo pedirá.')));
+    if (d.enabled) {
+      root.append(h('div', { class: 'card empty' },
+        h('p', {}, 'Todavía no conectas tus anuncios. Elige una red arriba y autoriza con la cuenta con la que pagas tus anuncios.'),
+        h('p', { class: 'small muted' }, 'Meta, LinkedIn y Pinterest usan la autorización de la red que ya conectaste en Redes sociales; si falta algún permiso, te lo pedirá.')));
+    }
     return;
   }
   const active = d.campaigns.filter((c) => c.status === 'active').length;
@@ -101,15 +105,18 @@ export async function viewAds(root, params = new URLSearchParams()) {
     alertsBox(d.alerts),
     connectionsBox(d.connections),
     campaignsBox(d.campaigns, d.campaigns_total));
-  const wa = await api('GET', withAcct('/api/ads/whatsapp'));
+  const wa = d.enabled ? await api('GET', withAcct('/api/ads/whatsapp')) : null;
   if (!root.isConnected) return;
-  root.append(whatsappBox(wa));
-  // El revisor de campañas: con anuncios de Meta conectados (para poner las metas antes de publicar) o con anuncios publicados.
-  if (wa.ad_accounts.length || wa.drafts.some((x) => x.status === 'launched' || x.status === 'paused')) {
+  if (wa) root.append(whatsappBox(wa));
+  const hasMetaJudge = Boolean(mcp?.connected || wa?.ad_accounts?.length || wa?.drafts?.some((x) => x.status === 'launched' || x.status === 'paused'));
+  // El revisor de campañas: con Meta conectado (Zernio o Meta Ads MCP) o con anuncios publicados.
+  if (hasMetaJudge) {
     const jd = await api('GET', withAcct('/api/ads/judge'));
     if (root.isConnected) root.append(judgeBox(jd));
-    const ms = await api('GET', withAcct('/api/ads/meta-sales'));
-    if (root.isConnected) root.append(metaSalesBox(ms));
+    if (d.enabled && (wa?.ad_accounts?.length || wa?.drafts?.some((x) => x.status === 'launched' || x.status === 'paused'))) {
+      const ms = await api('GET', withAcct('/api/ads/meta-sales'));
+      if (root.isConnected) root.append(metaSalesBox(ms));
+    }
   }
 }
 

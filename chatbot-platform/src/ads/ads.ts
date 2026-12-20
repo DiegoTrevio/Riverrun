@@ -152,9 +152,15 @@ export async function saveAdConnection(accountId: string, net: AdNetwork, zernio
 
 /** Desconecta los anuncios de una red: primero en Zernio (si falla, no se toca nada) y luego aquí, con sus cifras. */
 export async function disconnectAdConnection(accountId: string, id: string, userId: string | null = null) {
-  const row = await queryOne<{ zernio_account_id: string; network: string; display_name: string; username: string }>(
-    `SELECT zernio_account_id, network, display_name, username FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
+  const row = await queryOne<{ zernio_account_id: string; network: string; platform: string; display_name: string; username: string }>(
+    `SELECT zernio_account_id, network, platform, display_name, username FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
   if (!row) throw new HttpError(404, 'Conexión de anuncios no encontrada');
+  if (row.platform === 'meta_mcp') {
+    const { disconnectMetaMcp } = await import('./meta-mcp.js');
+    await disconnectMetaMcp(accountId);
+    await recordAdEventSafe({ accountId, connectionId: null, network: row.network, kind: 'disconnected', name: row.display_name || 'Meta Ads MCP', userId });
+    return;
+  }
   await disconnectAccount(clientFor(), row.zernio_account_id).catch((e) => {
     if (e instanceof ZernioError && e.status === 404) return;
     throw new HttpError(502, `No se pudo desconectar en Zernio; inténtalo de nuevo en unos minutos (${e?.message ?? e})`);
@@ -282,7 +288,7 @@ class ShapeError extends Error {
 const int = (v: unknown, max = Number.MAX_SAFE_INTEGER) => Math.min(Math.max(Math.trunc(num(v) ?? 0), 0), max);
 const INT32 = 2 ** 31 - 1;
 
-interface AdSnapshot {
+export interface AdSnapshot {
   accounts: { id: string; name: string; currency: string; status: string }[];
   campaigns: any[];
   complete: boolean;
@@ -316,7 +322,7 @@ async function fetchSnapshot(client: ZernioClient, zid: string): Promise<AdSnaps
 }
 
 /** Escribe la foto en una sola transacción: o queda toda, o nada. Si la conexión ya no existe (se desconectó), no escribe. */
-async function writeSnapshot(conn: { id: string; account_id: string }, snap: AdSnapshot): Promise<boolean> {
+export async function writeSnapshot(conn: { id: string; account_id: string }, snap: AdSnapshot): Promise<boolean> {
   let events: AdEventInput[] = [];
   const saved = await withTransaction(async (db) => {
     // Bloquea la conexión: dos sincronizaciones de la misma conexión escriben una después de la otra.
@@ -369,14 +375,22 @@ async function writeSnapshot(conn: { id: string; account_id: string }, snap: AdS
 }
 
 /**
- * Trae de Zernio las cuentas publicitarias, campañas (30 días), gasto diario y problemas de una conexión y los guarda de
- * una vez. Una conexión que Zernio ya no tiene en el perfil del negocio queda «por reconectar».
+ * Trae de Zernio (o de Meta Ads MCP cuando `platform = 'meta_mcp'`) las cuentas publicitarias, campañas (30 días),
+ * gasto diario y problemas de una conexión y los guarda de una vez.
  */
 export async function syncAdConnection(connectionId: string, client: ZernioClient = clientFor(null, 'background')): Promise<void> {
-  if (!zernioEnabled()) return;
-  const conn = await queryOne<{ id: string; account_id: string; zernio_account_id: string; profile_id: string }>(
-    `UPDATE ad_connections SET sync_started_at = now() WHERE id = $1 RETURNING id, account_id, zernio_account_id, profile_id`, [connectionId]);
+  const conn = await queryOne<{ id: string; account_id: string; zernio_account_id: string; profile_id: string; platform: string }>(
+    `UPDATE ad_connections SET sync_started_at = now() WHERE id = $1 RETURNING id, account_id, zernio_account_id, profile_id, platform`, [connectionId]);
   if (!conn) return;
+  if (conn.platform === 'meta_mcp') {
+    const { syncMetaMcpSnapshot } = await import('./meta-mcp.js');
+    await syncMetaMcpSnapshot(conn.account_id);
+    return;
+  }
+  if (!zernioEnabled()) {
+    await query(`UPDATE ad_connections SET sync_started_at = NULL WHERE id = $1`, [conn.id]).catch(() => undefined);
+    return;
+  }
   try {
     await writeSnapshot(conn, await fetchSnapshot(client, conn.zernio_account_id));
   } catch (e: any) {
@@ -399,13 +413,17 @@ export async function syncAdConnection(connectionId: string, client: ZernioClien
   }
 }
 
-/** Cada hora: programa la sincronización de las conexiones que tocan (todas, repartidas en las vueltas). */
+/** Cada hora: programa la sincronización de las conexiones que tocan (Zernio y Meta Ads MCP). */
 export async function queueDueAdSyncs(limit = 200): Promise<number> {
-  if (!zernioEnabled()) return 0;
+  const zernio = zernioEnabled();
+  const metaMcp = config.metaAdsMcp.enabled;
+  if (!zernio && !metaMcp) return 0;
   const rows = await query<{ id: string; account_id: string }>(
     `SELECT c.id, c.account_id FROM ad_connections c JOIN accounts a ON a.id = c.account_id
-      WHERE a.active AND c.status <> 'needs_reconnect' AND (c.synced_at IS NULL OR c.synced_at < now() - make_interval(secs => $1))
-      ORDER BY c.synced_at NULLS FIRST LIMIT $2`, [SYNC_EVERY_MS / 1000 - 300, limit]);
+      WHERE a.active AND c.status <> 'needs_reconnect'
+        AND (($3 AND c.platform <> 'meta_mcp') OR ($4 AND c.platform = 'meta_mcp'))
+        AND (c.synced_at IS NULL OR c.synced_at < now() - make_interval(secs => $1))
+      ORDER BY c.synced_at NULLS FIRST LIMIT $2`, [SYNC_EVERY_MS / 1000 - 300, limit, zernio, metaMcp]);
   for (const [i, r] of rows.entries()) await queueAdSync(r.account_id, r.id, i * 2000);
   return rows.length;
 }

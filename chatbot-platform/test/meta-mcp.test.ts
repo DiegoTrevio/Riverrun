@@ -17,6 +17,8 @@ import { after, before, test } from 'node:test';
 import { createHarness, dbAvailable, pool } from './harness.js';
 
 const { COPILOT_TOOLS } = await import('../src/copilot/tools/index.js');
+const { queueDueAdSyncs, syncAdConnection } = await import('../src/ads/ads.js');
+const { syncMetaMcpSnapshot } = await import('../src/ads/meta-mcp.js');
 const { config } = await import('../src/config.js');
 const { runAgent } = await import('../src/team/runner.js');
 const { teamSetup } = await import('../src/team/setup.js');
@@ -38,6 +40,18 @@ const MOCK_TOOLS_PAGE_1 = [
   {
     name: 'ads_get_ad_account_pages',
     description: 'List Facebook Pages linked to an ad account.',
+    inputSchema: { type: 'object', properties: { ad_account_id: { type: 'string' } }, required: ['ad_account_id'] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'ads_get_ad_entities',
+    description: 'List campaigns, ad sets or ads with insights.',
+    inputSchema: { type: 'object', properties: { ad_account_id: { type: 'string' }, entity_type: { type: 'string' } }, required: ['ad_account_id'] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'ads_get_errors',
+    description: 'List delivery or billing errors on an ad account.',
     inputSchema: { type: 'object', properties: { ad_account_id: { type: 'string' } }, required: ['ad_account_id'] },
     annotations: { readOnlyHint: true },
   },
@@ -195,8 +209,48 @@ before(async () => {
           payload = { data: [{ id: 'act_123456', name: 'Cuenta Demo MX', currency: 'MXN', account_status: 1 }] };
         } else if (tool === 'ads_get_ad_account_pages') {
           payload = { data: [{ id: 'page_555', name: 'Tienda Demo' }] };
+        } else if (tool === 'ads_get_ad_entities' && args.entity_type === 'ad') {
+          payload = { data: [{ id: 'ad_901', campaign_id: 'cmp_901', name: 'Anuncio WhatsApp Caro' }] };
+        } else if (tool === 'ads_get_ad_entities') {
+          const fiveDaysAgo = new Date(Date.now() - 5 * 86400_000).toISOString();
+          payload = {
+            data: [
+              {
+                id: 'cmp_901',
+                name: 'Campaña WhatsApp Demo',
+                status: 'ACTIVE',
+                effective_status: 'ACTIVE',
+                objective: 'OUTCOME_ENGAGEMENT',
+                daily_budget: '30000',
+                currency: 'MXN',
+                created_time: fiveDaysAgo,
+                insights: { data: [{ spend: '900', impressions: '5000', clicks: '120', conversions: '2' }] },
+              },
+              {
+                id: 'cmp_902',
+                name: 'Campaña Rechazada Demo',
+                status: 'PAUSED',
+                effective_status: 'DISAPPROVED',
+                objective: 'OUTCOME_SALES',
+                daily_budget: '15000',
+                currency: 'MXN',
+                insights: { data: [{ spend: '0', impressions: '0', clicks: '0' }] },
+              },
+            ],
+          };
+        } else if (tool === 'ads_get_errors') {
+          payload = {
+            data: [{ id: 'err_bill_1', kind: 'payment', entity_name: 'Cuenta Demo MX', message: 'Método de pago por vencer' }],
+          };
         } else if (tool === 'ads_insights_performance_trend') {
-          payload = { ad_account_id: args.ad_account_id, ctr: 2.8, cpc: 4.5, roas: 4.2 };
+          const today = new Date().toISOString().slice(0, 10);
+          payload = {
+            ad_account_id: args.ad_account_id,
+            ctr: 2.8,
+            cpc: 4.5,
+            roas: 4.2,
+            rows: [{ date_start: today, spend: 900, impressions: 5000, clicks: 120, conversions: 2, currency: 'MXN' }],
+          };
         } else if (tool === 'ads_create_campaign') {
           payload = { id: 'cmp_701', status: args.status || 'PAUSED', name: args.name };
         } else if (tool === 'ads_create_ad_set') {
@@ -205,6 +259,8 @@ before(async () => {
           payload = { id: 'crt_703', image_hash: args.image_hash };
         } else if (tool === 'ads_create_ad') {
           payload = { id: 'ad_704', status: args.status || 'PAUSED', name: args.name };
+        } else if (tool === 'ads_update_entity') {
+          payload = { id: args.entity_id, status: args.status || 'PAUSED' };
         } else if (tool === 'ads_activate_entity') {
           payload = { id: args.entity_id, status: 'ACTIVE' };
         }
@@ -470,3 +526,107 @@ t('E2E Equipo de agentes: Campaña sube pieza, arma campaña/conjunto/creativo/a
   assert.equal(recordedCalls.at(-1)?.tool, 'ads_activate_entity');
   assert.equal(recordedCalls.at(-1)?.args.entity_id, 'cmp_701');
 });
+
+t('100% sin Zernio: sincroniza KPIs, campañas, alertas y el Auditor de campañas pausa automáticamente vía Meta Ads MCP', async () => {
+  const prevZernio = process.env.ZERNIO_API_KEY;
+  delete process.env.ZERNIO_API_KEY;
+  try {
+    // Confirmar que Zernio está completamente apagado en esta prueba.
+    const ovBefore = (await ownerA('GET', '/api/ads')).json();
+    assert.equal(ovBefore.enabled, false);
+
+    // Sincronización directa de snapshot Meta Ads MCP → ad_connections/ad_accounts/ad_campaigns/ad_daily/ad_whatsapp_drafts
+    const synced = await syncMetaMcpSnapshot(h.accountId);
+    assert.equal(synced, true);
+
+    const ov = (await ownerA('GET', '/api/ads')).json();
+    assert.equal(ov.connections.length, 1);
+    assert.equal(ov.connections[0].name, 'Meta Ads MCP');
+    assert.equal(ov.connections[0].status, 'active');
+    assert.equal(ov.spend.month.MXN, 900);
+    assert.equal(ov.campaigns_total, 2);
+    const camp901 = ov.campaigns.find((c: any) => c.name === 'Campaña WhatsApp Demo');
+    assert.ok(camp901, 'la campaña sincronizada aparece en /api/ads');
+    assert.equal(camp901.status, 'active');
+    assert.equal(camp901.budget.amount, 300);
+    assert.equal(camp901.ads, 1);
+    assert.ok(ov.alerts.length >= 2, 'debe incluir alerta de campaña rechazada y error de pago de ads_get_errors');
+
+    // El botón «Actualizar» (/api/ads/connections/:id/sync) y el cron horario (`queueDueAdSyncs` + `syncAdConnection`) funcionan sin Zernio.
+    const connId = ov.connections[0].id;
+    const manualSync = await ownerA('POST', `/api/ads/connections/${connId}/sync`);
+    assert.equal(manualSync.statusCode, 200, manualSync.body);
+    await pool.query(`UPDATE ad_connections SET synced_at = now() - interval '2 hours' WHERE id = $1`, [connId]);
+    const queued = await queueDueAdSyncs();
+    assert.ok(queued >= 1, 'queueDueAdSyncs programa conexiones meta_mcp sin Zernio');
+    await syncAdConnection(connId);
+
+    // Crear 2 conversaciones reales llegadas desde el anuncio ad_901 (gasto 900 MXN / 2 chats = 450 MXN/chat vs meta 100 MXN/chat).
+    const bot = (await ownerA('POST', '/api/chatbots', { name: 'Bot Meta MCP', active: true })).json();
+    const ch = (await ownerA('POST', '/api/channels', { type: 'whatsapp', name: 'WA Meta MCP', chatbot_id: bot.id, config: { instance: 'wa-meta-mcp' } })).json();
+    for (let i = 1; i <= 2; i++) {
+      const contact = (await pool.query(
+        `INSERT INTO contacts (account_id, channel_id, external_id, phone, name) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [h.accountId, ch.id, `521550000000${i}@s.whatsapp.net`, `521550000000${i}`, `Lead ${i}`],
+      )).rows[0];
+      const conv = (await pool.query(
+        `INSERT INTO conversations (account_id, channel_id, chatbot_id, contact_id) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [h.accountId, ch.id, bot.id, contact.id],
+      )).rows[0];
+      await pool.query(
+        `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, headline) VALUES ($1, $2, $3, 'ad_901', 'Promo DM 250')`,
+        [h.accountId, conv.id, contact.id],
+      );
+    }
+
+    // Configurar metas del Auditor con pausa automática encendida y correr revisión sin Zernio.
+    const setJudge = await ownerA('PUT', '/api/ads/judge/settings', {
+      enabled: true,
+      auto_pause: true,
+      target_cost_per_chat: 100,
+      min_days: 3,
+      min_impressions: 1000,
+    });
+    assert.equal(setJudge.statusCode, 200, setJudge.body);
+
+    const callsBeforeJudge = recordedCalls.length;
+    const judgeRun = await ownerA('POST', '/api/ads/judge/run');
+    assert.equal(judgeRun.statusCode, 200, judgeRun.body);
+    const jr = judgeRun.json();
+    assert.equal(jr.ran, true);
+    assert.equal(jr.judged, 1);
+    assert.equal(jr.paused, 1, 'el Auditor debe pausar automáticamente vía Meta Ads MCP');
+
+    // Verificar llamada real a Meta Ads MCP: ads_update_entity con status = PAUSED sobre cmp_901.
+    const pauseCall = recordedCalls.slice(callsBeforeJudge).find((c) => c.tool === 'ads_update_entity');
+    assert.ok(pauseCall, 'debió llamar ads_update_entity en Meta Ads MCP');
+    assert.equal(pauseCall.args.entity_id, 'cmp_901');
+    assert.equal(pauseCall.args.status, 'PAUSED');
+
+    // El borrador espejo quedó pausado y registrado en ad_judgments; /mcp expone ver_revisor_campanas sin Zernio.
+    assert.equal(jr.overview.results[0].status, 'paused');
+    assert.equal(jr.overview.results[0].chats, 2);
+    assert.equal(jr.overview.judgments[0].rule, 'chat_caro');
+    assert.equal(jr.overview.judgments[0].action, 'paused');
+
+    const mk = await ownerA('POST', '/api/mcp-keys', { name: 'Auditor MCP', areas: ['contenido'], days: 7, autonomy: 'read' });
+    const mcpKey = mk.json().key;
+    const mcpTools = (await h.app.inject({
+      method: 'POST',
+      url: '/mcp',
+      payload: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${mcpKey}` },
+    })).json().result.tools.map((x: any) => x.name);
+    assert.ok(mcpTools.includes('ver_revisor_campanas'), 'ver_revisor_campanas debe estar disponible en /mcp sin Zernio');
+
+    // Desconectar Meta Ads MCP limpia tanto meta_mcp_connections como el espejo en ad_connections.
+    const disc = await ownerA('POST', '/api/ads/meta-mcp/disconnect');
+    assert.equal(disc.statusCode, 200, disc.body);
+    const afterDisc = (await ownerA('GET', '/api/ads')).json();
+    assert.equal(afterDisc.connections.length, 0);
+    assert.equal(afterDisc.campaigns_total, 0);
+  } finally {
+    if (prevZernio !== undefined) process.env.ZERNIO_API_KEY = prevZernio;
+  }
+});
+
