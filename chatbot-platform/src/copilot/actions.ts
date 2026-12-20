@@ -74,7 +74,8 @@ export async function confirmAction(deps: RunnerDeps, o: {
   // El código se revisa después de lo anterior (un código revisado ya no sirve otra vez) y antes de tomar la propuesta.
   const withCode = action.risk === 'code';
   if (withCode) await checkCode(user, o.sessionId, o.code);
-  const claimed = await cs.claimProposal(action.id, user.id, o.seenHash);
+  const allowTeamAdmin = user.role === 'superadmin' || (user.role === 'admin' && user.account_id === action.account_id);
+  const claimed = await cs.claimProposal(action.id, user.id, o.seenHash, allowTeamAdmin);
   if (!claimed) throw new HttpError(409, 'Esta propuesta ya se resolvió');
   const parsed = def.schema.safeParse(claimed.args);
   if (!parsed.success) {
@@ -133,7 +134,8 @@ export async function undoAction(deps: RunnerDeps, o: { action: cs.Action; user:
   if (action.status !== 'done' || !action.undo) throw new HttpError(409, 'Esta acción no se puede deshacer');
   if (action.undo_until && new Date(action.undo_until).getTime() < Date.now()) throw new HttpError(410, 'Ya pasó el tiempo para deshacer esta acción');
   const def = toolFor(deps, action, user);
-  const claimed = await cs.claimUndo(action.id, user.id);
+  const allowTeamAdmin = user.role === 'superadmin' || (user.role === 'admin' && user.account_id === action.account_id);
+  const claimed = await cs.claimUndo(action.id, user.id, allowTeamAdmin);
   if (!claimed) throw new HttpError(409, 'Esta acción ya se está deshaciendo o ya se deshizo');
   const ctx = await ctxFor(deps, claimed, user, o.cookie, o.ip);
   const recipe = claimed.undo!;

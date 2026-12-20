@@ -1,3 +1,4 @@
+import { needAccount } from './admin.js';
 import { ago, api, area, confirmAction, dialog, fill, h, lines, LOCALE, poll, run, select, text } from './core.js';
 import { render } from './main.js';
 import { isOwner, withAcct } from './session.js';
@@ -14,7 +15,7 @@ const AUTONOMY = { read: 'Solo mira y avisa', approve: 'Propone y tú apruebas',
 const AUTONOMY_ORDER = ['read', 'approve', 'reversible'];
 const KIND = {
   objetivo: 'Meta', plan: 'Parte del plan', brief_creativo: 'Encargo de contenido', revision_marca: 'Revisión de marca', pieza_lista: 'Pieza lista',
-  variantes: 'Variantes a probar', ganadora: 'Variante ganadora', campana_lista: 'Campaña lista', resultados_anuncios: 'Resultados de anuncios',
+  pieza_terminada: 'Pieza terminada', variantes: 'Variantes a probar', ganadora: 'Variante ganadora', campana_lista: 'Campaña lista', resultados_anuncios: 'Resultados de anuncios',
   venta: 'Venta con su anuncio', interesado_sin_cierre: 'Interesado sin cierre', calificacion_chats: 'Calificación de chats', hallazgo: 'Hallazgo',
   reporte: 'Reporte', aviso: 'Aviso',
 };
@@ -77,7 +78,12 @@ function scheduleText(s) {
 const who = (d, key) => (key === 'owner' ? 'Tú' : key === 'sistema' ? 'Riverrun' : d.agents.find((a) => a.role === key)?.title || d.retired_roles?.[key] || key);
 
 export async function viewTeam(root) {
+  const header = h('div', { class: 'row between' }, h('h1', {}, 'Equipo de agentes'), h('button', { onclick: () => render() }, 'Actualizar'));
+  root.append(header);
+  // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (el equipo es de un perfil).
+  if (needAccount(root)) return;
   const data = await api('GET', withAcct('/api/team'));
+  if (!root.isConnected) return;
   const tasksBox = h('div', {});
   const runsBox = h('div', {});
   const setupBox = h('div', {});
@@ -88,7 +94,6 @@ export async function viewTeam(root) {
   api('GET', withAcct('/api/team/setup')).then((s) => fill(setupBox, setupCard(s))).catch(() => undefined);
   const paint = (d) => { fill(approvalsBox, approvalsCard(d)); fill(tasksBox, tasksCard(d)); fill(runsBox, runsCard(d)); };
   root.append(
-    h('div', { class: 'row between' }, h('h1', {}, 'Equipo de agentes'), h('button', { onclick: () => render() }, 'Actualizar')),
     h('p', { class: 'help' }, 'Cada agente trabaja solo en lo suyo y se pasan el trabajo por tareas. Nada llega a tus clientes ni gasta dinero sin tu aprobación: lo que propongan queda en el Copiloto, en la conversación del agente.'),
     addonCard(data),
     setupBox,

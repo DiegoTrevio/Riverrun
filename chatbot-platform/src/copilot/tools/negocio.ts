@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto';
 import { zernioEnabled } from '../../channels/zernio.js';
 import { config } from '../../config.js';
+import { sectionOf } from '../../creative/jobs.js';
 import { CREATIVE_KINDS } from '../../creative/motor-client.js';
 import { z } from 'zod';
 import { path, ToolError } from '../executor.js';
@@ -193,7 +194,7 @@ export const CONTENT_OPTIONS_GUIDE = [
   'estilo_visual: realista | animacion_3d | caricatura | ilustracion | plastilina | anime. Uno para todo el trabajo; si el pedido dice «animado», «caricatura» o «que no sea realista», pásalo así. Sin él: lo que diga el brief, o realista.',
   'comercial → calidad: borrador (probar, barato) | economico | final (redes) | realista | realista_hd | realista_kling (tu producto real en cada toma; solo con estilo realista) | cine. Para probar una idea, borrador; para entregar, final o realista.',
   'video_guion / video_presentador → guion {titulo, escenas: [{visual, voz}] (máx. 6), cierre}, formato vertical|cuadrado|retrato|horizontal, duracion 4-30 s, idioma es|en|pt|fr; video_presentador además presentador (sofia, mateo, valeria o un personaje).',
-  'imagenes, variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio), conceptos (cantidad 1-8), video_anuncio (objetivo, duracion 6-60).',
+  'imagenes (solo), variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio), conceptos (cantidad 1-8), video_anuncio (objetivo, duracion 6-60).',
 ].join(' ');
 
 const ContentRequest = z.object({
@@ -204,6 +205,8 @@ const ContentRequest = z.object({
 });
 type ContentRequestT = z.infer<typeof ContentRequest>;
 const jobBody = (a: ContentRequestT) => ({ kind: a.tipo, ...(a.producto_id ? { product_id: a.producto_id } : {}), options: a.opciones });
+
+const contentSection = (tipo: string): 'contenido' | 'publicidad' => (sectionOf(tipo) === 'advertising' ? 'publicidad' : 'contenido');
 
 export const pedirContenido = defineTool({
   name: 'pedir_contenido',
@@ -221,24 +224,41 @@ export const pedirContenido = defineTool({
   grants: ['POST /api/creative/jobs', 'POST /api/advertising/jobs'],
   grantOnConfirm: true,
   async preview(a, ctx) {
-    const est = await ctx.call.send<any>('POST', `${BASE[a.apartado]}/estimate`, jobBody(a));
-    const worst = Number(est?.worst_usd ?? est?.estimate_usd ?? 0);
+    const sec = contentSection(a.tipo);
+    const est = await ctx.call.send<any>('POST', `${BASE[sec]}/estimate`, jobBody(a));
+    if (est?.blocked?.message) {
+      throw new ToolError(est.blocked.code === 'invalid' ? 'datos_invalidos' : 'conflicto', est.blocked.message);
+    }
+    const worst = Number(est?.worst_usd ?? est?.usd ?? est?.estimate_usd ?? 0);
+    const estUsd = Number(est?.usd ?? est?.estimate_usd ?? worst);
+    const where = sec === 'publicidad' ? 'Publicidad' : 'Contenido';
     return {
-      title: `Pedir ${a.tipo} en ${a.apartado === 'publicidad' ? 'Publicidad' : 'Contenido'} (hasta ${worst.toFixed(2)} USD)`,
-      lines: [`Costo estimado: ${Number(est?.estimate_usd ?? worst).toFixed(2)} USD; como máximo ${worst.toFixed(2)} USD.`, ...Object.entries(a.opciones).slice(0, 8).map(([k, v]) => `${k}: ${typeof v === 'string' ? v.slice(0, 120) : JSON.stringify(v).slice(0, 120)}`)],
+      title: worst === 0
+        ? `Pedir ${a.tipo} en ${where} (sin costo)`
+        : `Pedir ${a.tipo} en ${where} (hasta ${worst.toFixed(2)} USD)`,
+      lines: [
+        worst === 0
+          ? 'Sin costo (trabajo gratuito o ya generado).'
+          : `Costo estimado: ${estUsd.toFixed(2)} USD; como máximo ${worst.toFixed(2)} USD.`,
+        ...Object.entries(a.opciones).slice(0, 8).map(([k, v]) => `${k}: ${typeof v === 'string' ? v.slice(0, 120) : JSON.stringify(v).slice(0, 120)}`),
+      ],
       meta: { worst_usd: worst },
     };
   },
   async execute(a, ctx) {
-    const seen = Number(ctx.proposal?.meta?.worst_usd ?? 0);
-    if (!(seen > 0)) throw new ToolError('sin_permiso', 'El costo se confirma en la tarjeta antes de pedirlo.');
-    const job = await ctx.call.send<any>('POST', `${BASE[a.apartado]}/jobs`, {
+    const rawSeen = ctx.proposal?.meta?.worst_usd;
+    const seen = typeof rawSeen === 'number' ? rawSeen : Number(rawSeen);
+    if (rawSeen === undefined || rawSeen === null || !Number.isFinite(seen) || seen < 0) {
+      throw new ToolError('sin_permiso', 'El costo se confirma en la tarjeta antes de pedirlo.');
+    }
+    const sec = contentSection(a.tipo);
+    const job = await ctx.call.send<any>('POST', `${BASE[sec]}/jobs`, {
       ...jobBody(a), confirm_usd: seen, // Mismo pedido confirmado dos veces = un solo trabajo; otro pedido del mismo turno no choca.
       idempotency_key: `cp-${createHash('sha256').update(`${ctx.turnId}:${stableJson(a)}`).digest('hex').slice(0, 40)}`,
     });
     return {
       title: `Pedí ${a.tipo}: el motor ya está trabajando`,
-      links: [links.content(a.apartado)],
+      links: [links.content(sec)],
       data: { trabajo_id: job.id, estado: job.status, estimado_usd: job.estimate_usd, maximo_usd: job.worst_usd },
     };
   },
@@ -401,7 +421,7 @@ export const verAnunciosWhatsapp = defineTool({
         publicar_encendido: w.launch_enabled,
         tope_diario: w.max_daily_budget,
         cuentas_publicitarias: w.ad_accounts.map((a: any) => ({ conexion_id: a.connection_id, cuenta_id: a.platform_id, nombre: a.name, moneda: a.currency })),
-        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform })),
+        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform, ...(a.name ? { nombre: a.name } : {}) })),
         anuncios: w.drafts.slice(0, 30).map(adOut),
         nota: 'Publicar (gasta cada día) lo hace la persona en Anuncios, escribiendo el presupuesto y con su código.',
       },
@@ -412,7 +432,7 @@ export const verAnunciosWhatsapp = defineTool({
 const AdDraft = z.object({
   conexion_id: Id.describe('conexion_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
   cuenta_id: z.string().min(1).max(120).describe('cuenta_id de la cuenta publicitaria (ver_anuncios_whatsapp)'),
-  pieza_id: Id.describe('Id de una foto o un video del motor creativo (piezas de ver_anuncios_whatsapp)'),
+  pieza_id: Id.describe('Id de una foto o un video disponible en ver_anuncios_whatsapp (del motor creativo o subido a mano en Anuncios)'),
   nombre: z.string().min(1).max(120).describe('Nombre interno'),
   titulo: z.string().min(1).max(60),
   texto: z.string().min(1).max(1000),
@@ -433,6 +453,28 @@ export const prepararAnuncioWhatsapp = defineTool({
   label: () => 'Armando un anuncio a WhatsApp…',
   risk: () => 'reversible',
   available: zernioEnabled,
+  async preview(a, ctx) {
+    let acctName = a.cuenta_id;
+    let currency = '';
+    try {
+      const w = await ctx.call.get<any>('/api/ads/whatsapp');
+      const acct = w?.ad_accounts?.find((x: any) => x.connection_id === a.conexion_id && x.platform_id === a.cuenta_id);
+      if (acct) { acctName = acct.name || a.cuenta_id; currency = acct.currency || ''; }
+    } catch { /* sin bloquear la tarjeta si aún no responde */ }
+    const budget = currency ? `${a.presupuesto_diario} ${currency}/día` : `${a.presupuesto_diario}/día`;
+    return {
+      title: `Armar anuncio a WhatsApp «${a.nombre}»`,
+      lines: [
+        `Cuenta publicitaria: ${acctName}`,
+        `Título: ${a.titulo}`,
+        `Presupuesto diario: ${budget} · Países: ${a.paises.map((c) => c.toUpperCase()).join(', ')} · Edad: ${a.edad_min}–${a.edad_max}`,
+        ...(a.bienvenida ? [`Bienvenida en WhatsApp: ${a.bienvenida}`] : []),
+        ...(a.texto_escrito ? [`Texto prellenado: ${a.texto_escrito}`] : []),
+        'Solo guarda el borrador y pide a Meta revisarlo: no publica ni gasta.',
+      ],
+      quote: a.texto,
+    };
+  },
   async execute(a, ctx) {
     const d = await ctx.call.send<any>('POST', '/api/ads/whatsapp', {
       connection_id: a.conexion_id, ad_account_id: a.cuenta_id, asset_id: a.pieza_id, name: a.nombre, headline: a.titulo, body: a.texto,

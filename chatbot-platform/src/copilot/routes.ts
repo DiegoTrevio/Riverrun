@@ -32,8 +32,8 @@ const Id = z.string().regex(UUID, 'Id inválido');
 /** Un mensaje que es solo un código (6 dígitos, o uno de recuperación con letras, números y guiones). */
 const CODE_SHAPE = /^\s*(\d{3}\s?\d{3}|[a-z0-9]{4,5}(-[a-z0-9]{4,5}){1,3})\s*$/i;
 
-/** Cuenta en la que trabaja esta petición, si tiene el Copiloto encendido. */
-async function copilotAccount(req: FastifyRequest): Promise<string> {
+/** Cuenta en la que trabaja esta petición, si tiene el Copiloto encendido (o solo hilos del Equipo si `allowTeamOnly`). */
+async function copilotAccount(req: FastifyRequest, o: { allowTeamOnly?: boolean } = {}): Promise<{ accountId: string; teamOnly: boolean }> {
   if (!config.copilot.enabled) throw new HttpError(404, 'El Copiloto no está disponible');
   const user = req.user;
   const requested = (req.query as any)?.account_id ?? (req.body as any)?.account_id;
@@ -41,8 +41,11 @@ async function copilotAccount(req: FastifyRequest): Promise<string> {
   if (!accountId || !UUID.test(String(accountId))) throw new HttpError(400, 'Elige la cuenta en la que quieres usar el Copiloto');
   const account = await store.getAccount(String(accountId));
   if (!account || !account.active) throw notFound('Cuenta no encontrada');
-  if (!account.copilot_enabled) throw new HttpError(403, 'El Copiloto no está activado en esta cuenta');
-  return account.id;
+  if (!account.copilot_enabled) {
+    if (o.allowTeamOnly) return { accountId: account.id, teamOnly: true };
+    throw new HttpError(403, 'El Copiloto no está activado en esta cuenta');
+  }
+  return { accountId: account.id, teamOnly: false };
 }
 
 function sessionCookie(req: FastifyRequest): string {
@@ -94,26 +97,42 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   };
   const ownThread = async (req: any) => {
     personOnly(req);
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     const thread = await cs.ownThread(parse(Id, req.params.id), req.user.id, accountId);
     if (!thread) throw notFound('Conversación no encontrada');
     return thread;
   };
+  const viewThread = async (req: any) => {
+    personOnly(req);
+    const { accountId, teamOnly } = await copilotAccount(req, { allowTeamOnly: true });
+    const found = await cs.accessibleThread(parse(Id, req.params.id), req.user, accountId);
+    if (!found) {
+      if (teamOnly) throw new HttpError(403, 'El Copiloto no está activado en esta cuenta');
+      throw notFound('Conversación no encontrada');
+    }
+    if (teamOnly && !found.team) throw new HttpError(403, 'El Copiloto no está activado en esta cuenta');
+    return found.thread;
+  };
   const ownAction = async (req: any) => {
     personOnly(req);
-    const accountId = await copilotAccount(req);
-    const action = await cs.ownAction(parse(Id, req.params.id), req.user.id, accountId);
-    if (!action) throw notFound('Acción no encontrada');
-    return action;
+    const { accountId, teamOnly } = await copilotAccount(req, { allowTeamOnly: true });
+    const found = await cs.accessibleAction(parse(Id, req.params.id), req.user, accountId);
+    if (!found) {
+      if (teamOnly) throw new HttpError(403, 'El Copiloto no está activado en esta cuenta');
+      throw notFound('Acción no encontrada');
+    }
+    if (teamOnly && !found.team) throw new HttpError(403, 'El Copiloto no está activado en esta cuenta');
+    return found.action;
   };
 
   api.get('/api/copilot/threads', async (req: any) => {
-    const accountId = await copilotAccount(req);
-    return (await cs.listThreads(req.user.id, accountId)).map((t) => ({ id: t.id, title: t.title || 'Conversación sin título', updated_at: t.updated_at, status: t.status }));
+    const { accountId } = await copilotAccount(req);
+    const includeTeam = req.user.role === 'superadmin' || (req.user.role === 'admin' && req.user.account_id === accountId);
+    return (await cs.listThreads(req.user.id, accountId, 30, includeTeam)).map((t) => ({ id: t.id, title: t.title || 'Conversación sin título', updated_at: t.updated_at, status: t.status }));
   });
 
   api.post('/api/copilot/threads', async (req: any) => {
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     const b = parse(z.object({ title: z.string().trim().max(120).default('') }), req.body ?? {});
     const t = await cs.createThread(accountId, req.user.id, b.title);
     return { id: t.id, title: t.title };
@@ -134,7 +153,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.get('/api/copilot/threads/:id', async (req: any) => {
-    const thread = await ownThread(req);
+    const thread = await viewThread(req);
     await cs.sweepStale(thread.id);
     const [messages, actions, turn, files] = await Promise.all([cs.threadMessages(thread.id, 300), cs.threadActions(thread.id), cs.currentTurn(thread.id), threadFiles(thread.id)]);
     return {
@@ -148,7 +167,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.get('/api/copilot/threads/:id/updates', async (req: any) => {
-    const thread = await ownThread(req);
+    const thread = await viewThread(req);
     const after = parse(z.coerce.number().int().min(0).default(0), req.query?.after_rev ?? 0);
     await cs.sweepStale(thread.id);
     const u = await cs.updatesSince(thread.id, after);
@@ -205,7 +224,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
 
   api.post('/api/copilot/turns/:id/stop', async (req: any) => {
     personOnly(req);
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     const turn = await cs.getTurn(parse(Id, req.params.id));
     if (!turn || turn.user_id !== req.user.id || turn.account_id !== accountId) throw notFound('Pedido no encontrado');
     await cs.requestStop(turn.id);
@@ -214,7 +233,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
 
   api.post('/api/copilot/turns/:id/undo-all', async (req: any) => {
     personOnly(req);
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     const turn = await cs.getTurn(parse(Id, req.params.id));
     if (!turn || turn.user_id !== req.user.id || turn.account_id !== accountId) throw notFound('Pedido no encontrado');
     if (turn.status === 'running') throw new HttpError(409, 'Espera a que termine el pedido');
@@ -259,7 +278,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
 
   /** Ver un archivo adjunto propio (siempre como descarga y sin adivinar el tipo). */
   api.get('/api/copilot/files/:id', async (req: any, reply) => {
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     const f = await getOwnFile(parse(Id, req.params.id), req.user.id, accountId);
     if (!f || new Date(f.expires_at).getTime() < Date.now()) throw notFound('Archivo no encontrado');
     const name = f.name.replace(/[^\w .()-]/g, '_').slice(0, 120) || 'archivo';
@@ -268,7 +287,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
   });
 
   api.delete('/api/copilot/files/:id', async (req: any) => {
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     const f = await getOwnFile(parse(Id, req.params.id), req.user.id, accountId);
     if (!f) throw notFound('Archivo no encontrado');
     await deleteFile(f.id);
@@ -277,7 +296,7 @@ export async function copilotRoutes(api: FastifyInstance, deps: RunnerDeps) {
 
   /** Etiquetas de la cuenta con cuántos contactos tiene cada una (un agente, solo de sus contactos). */
   api.get('/api/copilot/data/tags', async (req: any) => {
-    const accountId = await copilotAccount(req);
+    const { accountId } = await copilotAccount(req);
     return query<{ tag: string; contacts: number }>(
       `SELECT t AS tag, count(DISTINCT ct.id)::int AS contacts FROM contacts ct CROSS JOIN LATERAL jsonb_array_elements_text(ct.tags) t
         WHERE ct.account_id = $1 AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM conversations c WHERE c.contact_id = ct.id AND c.assigned_user_id = $2))

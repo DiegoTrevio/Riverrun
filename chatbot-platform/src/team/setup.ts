@@ -32,7 +32,11 @@ async function signals(accountId: string): Promise<Signals> {
     `SELECT
        EXISTS (SELECT 1 FROM ad_judge_settings WHERE account_id = $1 AND (target_cost_per_chat IS NOT NULL OR target_cost_per_sale IS NOT NULL)) AS ad_targets,
        EXISTS (SELECT 1 FROM creative_brand b, jsonb_each(b.confirmed) e WHERE b.account_id = $1 AND e.key LIKE 'voice.%' AND e.value = 'true'::jsonb) AS brand,
-       EXISTS (SELECT 1 FROM channels WHERE account_id = $1 AND type = 'whatsapp' AND connection_state = 'open') AS whatsapp,
+       EXISTS (
+         SELECT 1 FROM channels
+         WHERE account_id = $1 AND connection_state = 'open'
+           AND (type = 'whatsapp' OR (type = 'zernio' AND config->>'platform' = 'whatsapp'))
+       ) AS whatsapp,
        EXISTS (SELECT 1 FROM ad_connections WHERE account_id = $1 AND status = 'active') AS ads,
        EXISTS (SELECT 1 FROM price_items WHERE account_id = $1 AND active) AS prices,
        COALESCE((SELECT creative_enabled FROM accounts WHERE id = $1), false) AS creative`,

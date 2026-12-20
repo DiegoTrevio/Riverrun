@@ -1,8 +1,12 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { HttpError } from '../access.js';
 import { ATTACHMENT_MAX_BYTES, attachmentAbsolutePath } from '../attachments.js';
+import { assertUploadAllowed } from '../billing/limits.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
 import { clientForAccount, ZernioError } from '../channels/zernio.js';
+import { identifyPhoto, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { uploadMedia } from '../social/posts.js';
@@ -11,11 +15,12 @@ import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js'
 
 /**
  * Anuncios que abren WhatsApp (Click-to-WhatsApp de Meta) por Zernio Ads: `POST /v1/ads/messaging` con el preset
- * `click_to_whatsapp`. El negocio arma un borrador con una foto o un video del motor creativo, «Revisar» lo manda a Meta en modo de solo
- * revisión (`validateOnly`: no crea nada ni gasta) y «Lanzar» lo crea de verdad. Lanzar gasta dinero del negocio, así que
- * exige, en este orden: la instalación con `ADS_LAUNCH_ENABLED=true`, un administrador con su código reciente (la ruta),
- * la versión revisada sin cambios, el presupuesto escrito de nuevo y no más que `ADS_MAX_DAILY_BUDGET`. La creación lleva
- * Idempotency-Key (borrador + versión): repetir un lanzamiento que quedó en duda no crea un segundo anuncio.
+ * `click_to_whatsapp`. El negocio arma un borrador con una foto o un video (del motor creativo o subido a mano), «Revisar»
+ * lo manda a Meta en modo de solo revisión (`validateOnly`: no crea nada ni gasta) y «Lanzar» lo crea de verdad. Lanzar
+ * gasta dinero del negocio, así que exige, en este orden: la instalación con `ADS_LAUNCH_ENABLED=true`, un administrador
+ * con su código reciente (la ruta), la versión revisada sin cambios, el presupuesto escrito de nuevo y no más que
+ * `ADS_MAX_DAILY_BUDGET`. La creación lleva Idempotency-Key (borrador + versión): repetir un lanzamiento que quedó en duda
+ * no crea un segundo anuncio.
  */
 
 export const AD_DRAFT_STATUSES = ['draft', 'checked', 'launching', 'launched', 'paused', 'failed'] as const;
@@ -104,7 +109,7 @@ const publicDraft = (d: AdDraftRow) => ({
   ready_to_launch: d.status === 'checked' && d.checked_version === d.version,
 });
 
-/** La pantalla: los borradores y lo que se puede elegir (cuentas publicitarias de Meta y fotos y videos del motor creativo). */
+/** La pantalla: los borradores y lo que se puede elegir (cuentas publicitarias de Meta y fotos y videos disponibles). */
 export async function whatsappAdsOverview(accountId: string) {
   const [drafts, adAccounts, assets] = await Promise.all([
     query<AdDraftRow>(`SELECT ${COLUMNS} FROM ad_whatsapp_drafts WHERE account_id = $1 ORDER BY created_at DESC LIMIT 100`, [accountId]),
@@ -113,8 +118,9 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; created_at: string }>(
-      `SELECT id, kind, format, platform, created_at FROM creative_assets WHERE account_id = $1 AND kind IN ('image', 'video') ORDER BY created_at DESC LIMIT 60`, [accountId]),
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string }>(
+      `SELECT id, kind, format, platform, coalesce(meta->>'original_name', '') AS name, (job_id IS NULL) AS manual, created_at
+         FROM creative_assets WHERE account_id = $1 AND kind IN ('image', 'video') ORDER BY created_at DESC LIMIT 60`, [accountId]),
   ]);
   const launch = await adsLaunchSettings();
   return {
@@ -124,6 +130,76 @@ export async function whatsappAdsOverview(accountId: string) {
     ad_accounts: adAccounts,
     assets,
   };
+}
+
+/** Valida una foto (JPG, PNG, WEBP) o video MP4 por su firma real y su límite de tamaño para anuncios a WhatsApp. */
+export function identifyAdMedia(buffer: Buffer): { kind: 'image' | 'video'; ext: string; mime: string } {
+  if (!buffer.length) throw new HttpError(400, 'El archivo está vacío.');
+  const photo = identifyPhoto(buffer, false);
+  if (photo) {
+    if (buffer.length > ATTACHMENT_MAX_BYTES) {
+      throw new HttpError(400, `La foto supera ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB`);
+    }
+    return { kind: 'image', ext: photo.ext, mime: photo.mime };
+  }
+  const vid = referenceVideoType(buffer);
+  if (vid && vid.ext === '.mp4') {
+    if (buffer.length > AD_VIDEO_MAX_BYTES) {
+      throw new HttpError(400, `El video supera ${Math.round(AD_VIDEO_MAX_BYTES / 1024 / 1024)} MB`);
+    }
+    return { kind: 'video', ext: '.mp4', mime: 'video/mp4' };
+  }
+  throw new HttpError(400, 'Formato no válido o archivo dañado: usa una foto JPG, PNG o WEBP, o un video MP4.');
+}
+
+/**
+ * Sube una foto o video directo en Anuncios (sin depender del motor creativo): queda en `creative_assets` con
+ * `job_id = NULL`, visible en Anuncios, en Publicidad y para los agentes del Equipo.
+ */
+export async function uploadAdAsset(accountId: string, o: { buffer: Buffer; filename?: string; productId?: string | null }) {
+  const media = identifyAdMedia(o.buffer);
+  await assertUploadAllowed(accountId, o.buffer.length);
+  const productId = o.productId || null;
+  if (productId) {
+    const prod = await queryOne(`SELECT 1 FROM creative_products WHERE id = $1 AND account_id = $2`, [productId, accountId]);
+    if (!prod) throw new HttpError(400, 'Ese producto no existe en Contenido.');
+  }
+  const id = crypto.randomUUID();
+  const sha256 = crypto.createHash('sha256').update(o.buffer).digest('hex');
+  const name = clip(path.basename(String(o.filename ?? '')).trim(), 120);
+  const rel = path.posix.join(accountId, 'creative', 'manual', `${id}${media.ext}`);
+  await writeNew(rel, o.buffer);
+  try {
+    const row = await queryOne<{ id: string; kind: string; format: string; platform: string; created_at: string }>(
+      `INSERT INTO creative_assets (id, account_id, job_id, product_id, kind, platform, format, motor_output_id, motor_path, file_path, sha256, bytes, meta)
+       VALUES ($1, $2, NULL, $3, $4, 'manual', $5, $6, '', $7, $8, $9, $10)
+       RETURNING id, kind, format, platform, created_at`,
+      [id, accountId, productId, media.kind, media.ext.slice(1), `manual-${id}`, rel, sha256, o.buffer.length, JSON.stringify({ original_name: name, source: 'manual' })],
+    );
+    return {
+      id: row!.id, kind: row!.kind, format: row!.format, platform: row!.platform, name, manual: true,
+      bytes: o.buffer.length, created_at: row!.created_at, url: `/api/advertising/assets/${row!.id}/file`,
+    };
+  } catch (e) {
+    await removeRel(rel);
+    throw e;
+  }
+}
+
+/** Borra una pieza subida a mano (nunca una del motor ni una usada por un anuncio publicado). */
+export async function deleteAdAsset(accountId: string, id: string): Promise<void> {
+  const row = await queryOne<{ id: string; file_path: string }>(
+    `SELECT id, file_path FROM creative_assets WHERE id = $1 AND account_id = $2 AND job_id IS NULL`,
+    [id, accountId],
+  );
+  if (!row) throw new HttpError(404, 'Pieza no encontrada');
+  const active = await queryOne(
+    `SELECT 1 FROM ad_whatsapp_drafts WHERE account_id = $1 AND asset_id = $2 AND status IN ('launching', 'launched', 'paused') LIMIT 1`,
+    [accountId, id],
+  );
+  if (active) throw new HttpError(409, 'Esa pieza está en un anuncio publicado; no se puede borrar.');
+  await query(`DELETE FROM creative_assets WHERE id = $1 AND account_id = $2 AND job_id IS NULL`, [id, accountId]);
+  await removeRel(row.file_path);
 }
 
 /* ------------------------------ Armar ------------------------------ */

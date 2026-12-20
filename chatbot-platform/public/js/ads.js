@@ -231,7 +231,7 @@ function whatsappBox(w) {
     h('p', { class: 'small muted' }, 'Un anuncio en Facebook e Instagram con el botón «Enviar mensaje»: quien lo toca te escribe por WhatsApp y tu bot le contesta. Primero «Revisar» le pregunta a Meta si lo aceptaría, sin publicar ni gastar nada.'),
     w.launch_enabled
       ? h('p', { class: 'small muted' }, `Al publicar, Meta cobra a la tarjeta de tu cuenta publicitaria. Tope por anuncio en esta instalación: ${count(w.max_daily_budget)} al día.`)
-      : h('p', { class: 'banner warn' }, 'Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende con ADS_LAUNCH_ENABLED.'),
+      : h('p', { class: 'banner warn' }, 'Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED).'),
     canBuild
       ? h('div', { class: 'row', style: 'gap:8px' }, h('button', { class: 'primary', onclick: () => fill(formBox, draftForm(w, null, reload)) }, 'Armar anuncio'))
       : h('p', { class: 'small muted' }, 'Para armar uno, conecta arriba los anuncios de Meta con la cuenta que paga tus anuncios.'),
@@ -288,9 +288,33 @@ function draftForm(w, draft, reload) {
   const accountPick = h('select', { onchange: (e) => (d.account = e.target.value) },
     w.ad_accounts.map((a) => h('option', { value: `${a.connection_id}|${a.platform_id}`, selected: d.account === `${a.connection_id}|${a.platform_id}` },
       `${a.name || a.platform_id} (${a.currency || '—'}) · ${a.display_name || a.username || 'Meta'}`)));
-  const assetPick = h('select', { onchange: (e) => (d.asset_id = e.target.value) },
+  const assetLabel = (a, i) => (a.kind === 'video'
+    ? (a.name ? `Video · ${a.name} · ${ago(a.created_at)}` : `Video ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`)
+    : (a.name ? `Foto · ${a.name} · ${ago(a.created_at)}` : `Foto ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`)).trim();
+  const assetPick = h('select', { onchange: (e) => (d.asset_id = e.target.value) });
+  const fillAssets = () => fill(assetPick,
     h('option', { value: '' }, 'Sin foto ni video'),
-    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, (a.kind === 'video' ? `Video ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}` : `Foto ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`).trim())));
+    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, assetLabel(a, i))));
+  fillAssets();
+  const fileInput = h('input', {
+    type: 'file', hidden: true, accept: 'image/jpeg,image/png,image/webp,video/mp4',
+    onchange: async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('file', file);
+      const uploaded = await run(() => api('POST', withAcct('/api/ads/whatsapp/assets'), fd, true), 'Pieza subida');
+      if (!uploaded) return;
+      w.assets.unshift(uploaded);
+      d.asset_id = uploaded.id;
+      fillAssets();
+    },
+  });
+  const assetRow = h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' },
+    assetPick,
+    fileInput,
+    h('button', { type: 'button', onclick: () => fileInput.click() }, 'Subir foto o video'));
   const save = async () => {
     const [connection_id, ad_account_id] = d.account.split('|');
     const body = {
@@ -304,7 +328,7 @@ function draftForm(w, draft, reload) {
   return h('div', { class: 'card', style: 'margin:12px 0' },
     h('h3', {}, draft ? 'Editar anuncio' : 'Nuevo anuncio a WhatsApp'),
     field('Cuenta publicitaria de Meta', accountPick),
-    field('Foto o video', assetPick, 'Salen de Contenido y Publicidad (lo que hace el motor con tus productos). Un video de anuncio puede pesar hasta 100 MB.'),
+    field('Foto o video', assetRow, 'Elige una pieza de Contenido y Publicidad o sube una foto (JPG, PNG, WEBP) o un video MP4 de hasta 100 MB.'),
     field('Nombre interno', text(d, 'name', { maxlength: 120 }), 'Solo lo ves tú.'),
     field('Título', text(d, 'headline', { maxlength: 60 })),
     field('Texto del anuncio', area(d, 'body', { maxlength: 1000 })),

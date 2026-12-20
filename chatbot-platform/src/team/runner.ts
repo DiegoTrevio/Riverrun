@@ -72,10 +72,14 @@ export const ALWAYS_APPROVE = new Set([
   'lanzar_campana', 'pedir_contenido', 'pausar_anuncio_whatsapp', 'editar_lista_de_precios', 'cambiar_unidad', 'decidir_cotizacion',
 ]);
 
-/** Quién actúa por el equipo: el dueño de la cuenta si es administrador activo; si no, el primer administrador activo. */
+/** Quién actúa por el equipo: el dueño de la cuenta si es administrador activo; si la cuenta aún no tiene uno, la cuenta maestra. */
 async function actingUser(accountId: string): Promise<(User & { password_hash: string }) | null> {
   const [id] = await ts.ownerIds(accountId);
-  return id ? store.getSessionUser(id) : null;
+  if (id) return store.getSessionUser(id);
+  const superadmin = await queryOne<{ id: string }>(
+    `SELECT id FROM users WHERE role = 'superadmin' AND active ORDER BY created_at, id LIMIT 1`,
+  );
+  return superadmin ? store.getSessionUser(superadmin.id) : null;
 }
 
 /**
@@ -98,11 +102,11 @@ async function teamCookie(user: User & { password_hash: string }): Promise<strin
   return `${cookieName('cp_session')}=${createSession(user.id, user.password_hash, session.id, expires.getTime())}`;
 }
 
-/** Conversación del Copiloto del agente (dueño de la cuenta): ahí quedan sus propuestas y lo que hizo. */
+/** Conversación del Copiloto del agente: ahí quedan sus propuestas y lo que hizo (visible para los administradores y la cuenta maestra). */
 async function threadFor(accountId: string, role: Role, user: User, current: string | null): Promise<cs.Thread> {
   if (current) {
-    const own = await cs.ownThread(current, user.id, accountId);
-    if (own) return own;
+    const existing = await queryOne<cs.Thread>(`SELECT * FROM copilot_threads WHERE id = $1 AND account_id = $2`, [current, accountId]);
+    if (existing) return existing;
   }
   const thread = await cs.createThread(accountId, user.id, `Equipo: ${CATALOG[role].title}`);
   await ts.setAgentThread(accountId, role, thread.id);
@@ -321,7 +325,7 @@ async function runModel(deps: TeamDeps, o: {
       [thread.id, accountId, user.id, `team:${role}`],
     ))!;
     await cs.addMessage({ thread_id: thread.id, turn_id: turn.id, role: 'event', content: task ? `${def.title} tomó la tarea «${task.title}»` : `${def.title}: revisión de horario` });
-    const caller = (actionId?: string) => makeCaller({ inject: deps.inject, cookie, accountId, superadmin: false, actionId, userAgent: `riverrun-team:${role}` });
+    const caller = (actionId?: string) => makeCaller({ inject: deps.inject, cookie, accountId, superadmin: user.role === 'superadmin', actionId, userAgent: `riverrun-team:${role}` });
     const ctx: Ctx = {
       user, accountId, timezone: account.timezone, page: {}, threadId: thread.id, turnId: turn.id, scope: new Set(),
       // Como una llave MCP: con `reversible`, lo reversible se aplica mientras el agente no haya leído texto de clientes.

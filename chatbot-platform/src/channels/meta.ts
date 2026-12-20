@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { fromMetaReferral } from '../ads/referral.js';
 import { config } from '../config.js';
 import { fetchPublic } from '../knowledge-import.js';
 import { toPlainText } from '../engine/text.js';
@@ -188,17 +189,21 @@ function parseEvent(ev: any): InboundMessage | null {
     };
     // Respuesta rápida tocada: el texto es su etiqueta y el identificador viene aparte (solo del cliente, no de un eco).
     const payload = !fromMe && typeof m.quick_reply?.payload === 'string' ? { payload: m.quick_reply.payload } : {};
-    if (typeof m.text === 'string' && m.text) return { ...base, type: 'text', text: m.text, ...payload };
+    // Clic en anuncio de Facebook/Instagram (Click-to-Messenger / Click-to-Instagram Direct).
+    const ad = !fromMe ? fromMetaReferral(ev.referral ?? m.referral) : null;
+    const extra = { ...payload, ...(ad ? { ad } : {}) };
+    if (typeof m.text === 'string' && m.text) return { ...base, type: 'text', text: m.text, ...extra };
     const att = m.attachments?.[0];
     // Eco de un mensaje con botones (plantilla): su texto, para reconocerlo como propio.
     if (att?.type === 'template' && typeof att.payload?.text === 'string' && att.payload.text) return { ...base, type: 'text', text: att.payload.text };
     if (att) {
       const type = ATTACHMENT_TYPES[att.type] ?? 'other';
-      return { ...base, type, text: '', media: att.payload?.url ? { url: att.payload.url } : undefined };
+      return { ...base, type, text: '', media: att.payload?.url ? { url: att.payload.url } : undefined, ...(ad ? { ad } : {}) };
     }
     return null;
   }
   if (ev.postback) {
+    const ad = fromMetaReferral(ev.postback.referral ?? ev.referral);
     return {
       messageId: String(ev.postback.mid ?? `pb-${ev.timestamp}`),
       externalId: String(ev.sender?.id),
@@ -208,6 +213,7 @@ function parseEvent(ev: any): InboundMessage | null {
       type: 'text',
       text: ev.postback.title || ev.postback.payload || '',
       ...(typeof ev.postback.payload === 'string' && ev.postback.payload ? { payload: ev.postback.payload } : {}),
+      ...(ad ? { ad } : {}),
       timestamp,
     };
   }
