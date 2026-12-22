@@ -83,6 +83,21 @@ const PATHS = {
   layout: '<rect x="4" y="3" width="7" height="6" rx="1"/><rect x="13" y="15" width="7" height="6" rx="1"/><path d="M7.5 9v4.5a1.5 1.5 0 0 0 1.5 1.5h4"/>',
   wand: '<path d="M4 20 14.5 9.5"/><path d="m13 7 2 2"/><path d="M17.5 3.5v3M16 5h3M19.5 10.5v2M18.5 11.5h2M10.5 3v2M9.5 4h2"/>',
   upload: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 14v4.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V14"/>',
+  /* Anuncios, métricas y roles del Equipo de agentes */
+  'trending-up': '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2"/>',
+  sparkles: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v3M17.5 4.5h3M5 17v3M3.5 18.5h3"/>',
+  'shield-check': '<path d="M12 3l7 3v5.5c0 4.6-3 8.2-7 9.5-4-1.3-7-4.9-7-9.5V6z"/><path d="m9 12.2 2 2 4.2-4.2"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M16 12.5h5M5 6V5a1.5 1.5 0 0 1 1.5-1.5H18"/><circle cx="16.5" cy="12.5" r=".7"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9"/><path d="M3 4.5V9h4.5"/><path d="M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M21 19.5V15h-4.5"/>',
+  award: '<circle cx="12" cy="8.5" r="5"/><path d="M8.5 13 7 21l5-2.5L17 21l-1.5-8"/>',
+  cpu: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 4v3M14.5 4v3M9.5 17v3M14.5 17v3M4 9.5h3M4 14.5h3M17 9.5h3M17 14.5h3"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.4-4.4"/>',
+  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v2"/><path d="M3 12.5h18"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+  'bar-chart': '<path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6.5" rx=".8"/><rect x="10.5" y="7" width="3" height="10.5" rx=".8"/><rect x="15.5" y="4" width="3" height="13.5" rx=".8"/>',
+  'mouse-pointer': '<path d="m5 4 5.5 15 2.3-5.2L18 11.5z"/><path d="m13 13 5 5"/>',
 };
 
 /** Ícono de línea decorativo (el texto de al lado dice qué es). */

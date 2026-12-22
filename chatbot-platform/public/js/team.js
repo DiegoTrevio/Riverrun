@@ -1,15 +1,17 @@
 import { needAccount } from './admin.js';
 import { ago, api, area, confirmAction, dialog, fill, h, lines, LOCALE, poll, run, select, text } from './core.js';
+import { icon } from './icons.js';
 import { render } from './main.js';
 import { isOwner, withAcct } from './session.js';
 
 /* ------------------------------ Equipo de agentes ------------------------------ */
-// Trece agentes con su propia bandeja, memoria, herramientas, tope y horario. Aquí se encienden, se ajustan, se les da
-// una meta y se ve qué se pasaron entre ellos. Lo que cambia algo de verdad queda en el Copiloto para que lo apruebes,
-// y lo que espera tu aprobación te llega en un solo resumen al día (salvo lo urgente).
+// Trece agentes con su propia bandeja, memoria, herramientas, tope y horario.
+// Nada llega a tus clientes ni gasta dinero sin tu aprobación: lo que propongan queda en el Copiloto.
 
 const STATUS = { open: 'En su bandeja', claimed: 'Trabajando', waiting: 'Esperando a otro agente', done: 'Terminada', failed: 'No se pudo', cancelled: 'Cancelada', expired: 'Caducó' };
+const STATUS_TONE = { open: 'accent', claimed: 'accent', waiting: 'warn', done: 'ok', failed: 'danger', cancelled: '', expired: '' };
 const RUN_STATUS = { running: 'En curso', ok: 'Terminó', error: 'Falló', skipped: 'No corrió' };
+const RUN_TONE = { running: 'accent', ok: 'ok', error: 'danger', skipped: '' };
 const TRIGGER = { horario: 'Por horario', tarea: 'Por una tarea', manual: 'Lo corriste tú' };
 const AUTONOMY = { read: 'Solo mira y avisa', approve: 'Propone y tú apruebas', reversible: 'Hace lo que se puede deshacer' };
 const AUTONOMY_ORDER = ['read', 'approve', 'reversible'];
@@ -22,14 +24,37 @@ const KIND = {
 const DAYS = [['mon', 'Lunes'], ['tue', 'Martes'], ['wed', 'Miércoles'], ['thu', 'Jueves'], ['fri', 'Viernes'], ['sat', 'Sábado'], ['sun', 'Domingo']];
 const CANAL = [['anuncio_whatsapp', 'Anuncio a WhatsApp'], ['redes', 'Redes sociales'], ['catalogo', 'Catálogo'], ['otro', 'Otro']];
 const OPEN = new Set(['open', 'claimed', 'waiting']);
-// El Copiloto se carga solo cuando hace falta (como en el menú).
+
+const ROLE_META = {
+  jefe: { ico: 'briefcase', cat: 'direccion', catLabel: 'Dirección' },
+  estratega: { ico: 'trending-up', cat: 'direccion', catLabel: 'Dirección' },
+  entrenador: { ico: 'award', cat: 'direccion', catLabel: 'Dirección' },
+  campana: { ico: 'megaphone', cat: 'publicidad', catLabel: 'Publicidad' },
+  auditor: { ico: 'target', cat: 'publicidad', catLabel: 'Publicidad' },
+  probador: { ico: 'test', cat: 'publicidad', catLabel: 'Publicidad' },
+  contenido: { ico: 'sparkles', cat: 'contenido', catLabel: 'Contenido' },
+  revisor_marca: { ico: 'shield-check', cat: 'contenido', catLabel: 'Contenido' },
+  organico: { ico: 'calendar', cat: 'contenido', catLabel: 'Contenido' },
+  vendedor: { ico: 'whatsapp', cat: 'ventas', catLabel: 'Ventas y chats' },
+  seguimiento: { ico: 'clock', cat: 'ventas', catLabel: 'Ventas y chats' },
+  calidad_chats: { ico: 'chat', cat: 'ventas', catLabel: 'Ventas y chats' },
+  inventario_precios: { ico: 'tag', cat: 'ventas', catLabel: 'Ventas y chats' },
+};
+const CATEGORIES = [
+  ['all', 'Todos'],
+  ['active', 'Activos'],
+  ['publicidad', 'Publicidad'],
+  ['contenido', 'Contenido'],
+  ['ventas', 'Ventas y chats'],
+  ['direccion', 'Dirección'],
+];
+
 const openThread = (id) => import('./copilot.js').then((m) => m.openCopilotThread(id)).catch(() => false);
 const usd = (n) => `US$${Number(n || 0).toFixed(2)}`;
 const cents = (n, currency) => `$${new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format((n || 0) / 100)} ${currency}`;
 const hourLabel = (n) => `${String(n).padStart(2, '0')}:00`;
 const pct = (n) => `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(n)} %`;
 
-// Calificación (src/team/measure.ts): cómo se midió cada decisión y lo que significan sus cifras.
 const OUTCOME = { acierto: 'Acierto', error: 'Error', neutral: 'Neutral' };
 const EVAL_STATUS = { passed: 'Pasó', failed: 'Falló', error: 'No se pudo correr' };
 const MEASURE_RULE = {
@@ -68,52 +93,165 @@ const evidenceText = (e) => Object.entries(e || {})
   .map(([k, v]) => `${EVIDENCE[k]}: ${v === true ? 'sí' : v === false ? 'no' : v}`).join(' · ');
 
 function scheduleText(s) {
-  if (!s || s.kind === 'off') return 'Solo cuando le llega una tarea';
+  if (!s || s.kind === 'off') return 'Solo con tareas';
   if (s.kind === 'hourly') return 'Cada hora';
-  if (s.kind === 'daily') return `Diario a las ${hourLabel(s.hour)}`;
-  return `Cada ${(DAYS.find(([k]) => k === s.day)?.[1] || s.day).toLowerCase()} a las ${hourLabel(s.hour)}`;
+  if (s.kind === 'daily') return `Diario ${hourLabel(s.hour)}`;
+  return `${DAYS.find(([k]) => k === s.day)?.[1] || s.day} ${hourLabel(s.hour)}`;
 }
 
-// Un agente que ya no existe (p. ej. el Reporte semanal, que ahora hace el Jefe) sigue con su nombre en el historial.
 const who = (d, key) => (key === 'owner' ? 'Tú' : key === 'sistema' ? 'Riverrun' : d.agents.find((a) => a.role === key)?.title || d.retired_roles?.[key] || key);
 
-export async function viewTeam(root) {
-  const header = h('div', { class: 'row between' }, h('h1', {}, 'Equipo de agentes'), h('button', { onclick: () => render() }, 'Actualizar'));
-  root.append(header);
-  // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (el equipo es de un perfil).
-  if (needAccount(root)) return;
-  const data = await api('GET', withAcct('/api/team'));
-  if (!root.isConnected) return;
-  const tasksBox = h('div', {});
-  const runsBox = h('div', {});
-  const setupBox = h('div', {});
-  const approvalsBox = h('div', {});
-  // El resumen del día lleva aquí (#/equipo?aprobar=1): la tarjeta de lo que espera tu aprobación queda a la vista.
-  const focusApprovals = new URLSearchParams(location.hash.split('?')[1] || '').has('aprobar');
-  // «Primeros pasos» se carga aparte: si falla, el resto de la página sigue.
-  api('GET', withAcct('/api/team/setup')).then((s) => fill(setupBox, setupCard(s))).catch(() => undefined);
-  const paint = (d) => { fill(approvalsBox, approvalsCard(d)); fill(tasksBox, tasksCard(d)); fill(runsBox, runsCard(d)); };
-  root.append(
-    h('p', { class: 'help' }, 'Cada agente trabaja solo en lo suyo y se pasan el trabajo por tareas. Nada llega a tus clientes ni gasta dinero sin tu aprobación: lo que propongan queda en el Copiloto, en la conversación del agente.'),
-    addonCard(data),
-    setupBox,
-    approvalsBox,
-    spendCard(data),
-    goalCard(data),
-    h('h2', {}, 'Agentes'),
-    h('div', { class: 'grid' }, data.agents.map((a) => agentCard(a))),
-    tasksBox,
-    runsBox,
-  );
-  paint(data);
-  if (focusApprovals) approvalsBox.scrollIntoView({ block: 'start' });
-  poll(async () => paint(await api('GET', withAcct('/api/team'))), 15000, root);
+/** Estado ligero recordado entre refrescos dentro de #/equipo. */
+let savedTeamTab = '';
+let savedAgentFilter = 'all';
+
+function countPendingApprovals(d) {
+  const proposals = (d.approvals?.proposals || []).reduce((n, p) => n + p.count, 0);
+  const lessons = (d.agents || []).reduce((n, a) => n + (a.lessons?.proposed?.length || 0), 0);
+  const levels = (d.agents || []).filter((a) => a.level?.pending).length;
+  const notices = (d.agents || []).reduce((n, a) => n + (a.notices?.proposed?.length || 0), 0);
+  return { proposals, lessons, levels, notices, total: proposals + lessons + levels + notices };
 }
 
-/**
- * Lo que espera tu aprobación: las propuestas de cada agente (se aprueban en su conversación del Copiloto, una por una)
- * y lo que va en el resumen del día. Nada se aprueba solo.
- */
+export async function viewTeam(root) {
+  if (needAccount(root)) {
+    root.prepend(h('h1', {}, 'Equipo de agentes'));
+    return;
+  }
+  const data = await api('GET', withAcct('/api/team'));
+  if (!root.isConnected) return;
+
+  const focusApprovals = new URLSearchParams(location.hash.split('?')[1] || '').has('aprobar');
+  const activeAgents = data.agents.filter((a) => a.enabled).length;
+  const runningAgents = data.agents.filter((a) => a.running).length;
+  const pending = countPendingApprovals(data);
+  const openTasks = data.tasks.filter((t) => OPEN.has(t.status)).length;
+
+  const findingNodes = [
+    h('strong', {}, `${activeAgents} de ${data.agents.length} agentes encendidos`),
+    runningAgents ? ` · ${runningAgents} trabajando ahora` : '',
+    ` · ${usd(data.spend.month_usd)} este mes`,
+    pending.total ? ` · ${pending.total} por aprobar` : ' · sin aprobaciones pendientes',
+  ];
+
+  root.append(
+    h('div', { class: 'page-head' },
+      h('div', {},
+        h('h1', {}, 'Equipo de agentes'),
+        h('p', { class: 'finding' }, ...findingNodes)),
+      h('div', { class: 'row' },
+        h('button', { onclick: () => render() }, icon('refresh', 15), 'Actualizar'))),
+  );
+
+  let latest = data;
+  const setupBox = h('div', {});
+  api('GET', withAcct('/api/team/setup')).then((s) => fill(setupBox, setupCard(s))).catch(() => undefined);
+
+  const tabBar = h('div', { class: 'view-tabs', role: 'tablist', 'aria-label': 'Secciones del equipo' });
+  const panelHost = h('div', { role: 'tabpanel' });
+
+  const tabs = [
+    { id: 'agentes', label: 'Agentes', ico: 'team', pill: `${activeAgents}/${data.agents.length}`, tone: activeAgents ? 'ok' : '' },
+    { id: 'aprobaciones', label: 'Aprobaciones', ico: 'shield-check', pill: pending.total ? String(pending.total) : null, tone: pending.total ? 'warn' : '' },
+    { id: 'actividad', label: 'Tareas y turnos', ico: 'list', pill: openTasks ? String(openTasks) : null, tone: '' },
+    { id: 'plan', label: 'Plan y gasto', ico: 'wallet', pill: null, tone: '' },
+  ];
+
+  let currentTab = focusApprovals ? 'aprobaciones' : (tabs.some((t) => t.id === savedTeamTab) ? savedTeamTab : 'agentes');
+  savedTeamTab = currentTab;
+
+  const approvalsSlot = h('div', {});
+  const tasksSlot = h('div', {});
+  const runsSlot = h('div', {});
+
+  const switchTab = (tabId) => {
+    currentTab = tabId;
+    savedTeamTab = tabId;
+    panelHost.id = `team-panel-${tabId}`;
+    panelHost.setAttribute('aria-labelledby', `team-tab-${tabId}`);
+    for (const btn of tabBar.querySelectorAll('[role="tab"]')) {
+      btn.setAttribute('aria-selected', btn.dataset.tab === tabId ? 'true' : 'false');
+    }
+    if (tabId === 'agentes') {
+      fill(panelHost,
+        setupBox,
+        pending.proposals > 0 ? urgentApprovalsStrip(latest, () => switchTab('aprobaciones')) : null,
+        goalCard(latest),
+        agentsBrowser(latest));
+    } else if (tabId === 'aprobaciones') {
+      fill(approvalsSlot, approvalsCard(latest));
+      fill(panelHost, approvalsSlot);
+    } else if (tabId === 'actividad') {
+      fill(tasksSlot, tasksCard(latest));
+      fill(runsSlot, runsCard(latest));
+      fill(panelHost, tasksSlot, runsSlot);
+    } else if (tabId === 'plan') {
+      fill(panelHost, addonCard(latest), spendCard(latest));
+    }
+  };
+
+  root.append(summaryStrip(data, pending, switchTab));
+
+  for (const t of tabs) {
+    tabBar.append(h('button', {
+      type: 'button', role: 'tab', id: `team-tab-${t.id}`, class: 'view-tab', 'data-tab': t.id,
+      'aria-selected': t.id === currentTab ? 'true' : 'false',
+      'aria-controls': `team-panel-${t.id}`,
+      onclick: () => switchTab(t.id),
+    }, icon(t.ico, 16), t.label, t.pill ? h('span', { class: `tab-pill ${t.tone || ''}` }, t.pill) : null));
+  }
+  root.append(tabBar, panelHost);
+  switchTab(currentTab);
+
+  poll(async () => {
+    latest = await api('GET', withAcct('/api/team'));
+    if (!root.isConnected) return;
+    if (currentTab === 'aprobaciones') fill(approvalsSlot, approvalsCard(latest));
+    if (currentTab === 'actividad') { fill(tasksSlot, tasksCard(latest)); fill(runsSlot, runsCard(latest)); }
+  }, 15000, root);
+}
+
+/** Franja superior ejecutiva: agentes activos, aprobaciones, gasto IA y estado del complemento. */
+function summaryStrip(data, pending, switchTab) {
+  const activeAgents = data.agents.filter((a) => a.enabled).length;
+  const sp = data.spend;
+  const cap = sp.allowance_usd ?? sp.platform_cap_usd;
+  const pctUsed = cap && cap > 0 ? Math.min(100, Math.round((sp.month_usd / cap) * 100)) : 0;
+  const barTone = pctUsed >= 90 ? 'danger' : pctUsed >= 70 ? 'warn' : 'ok';
+
+  return h('div', { class: 'team-summary-grid' },
+    h('div', { class: 'card team-summary-tile' },
+      h('span', { class: 'label' }, 'Agentes encendidos', icon('team', 15)),
+      h('span', { class: 'val' }, `${activeAgents} / ${data.agents.length}`),
+      h('div', { class: 'team-dot-bar', 'aria-hidden': 'true' },
+        data.agents.map((a) => h('span', { class: a.running ? 'run' : a.enabled ? 'on' : '', title: a.title }))),
+      h('span', { class: 'sub' }, activeAgents ? 'Trabajan con tareas y horarios' : 'Enciende tus recomendados abajo')),
+    h('div', { class: `card team-summary-tile${pending.total ? ' has-pending' : ''}` },
+      h('span', { class: 'label' }, 'Por aprobar', icon('shield-check', 15)),
+      h('span', { class: 'val' }, String(pending.total)),
+      h('span', { class: 'sub' }, pending.total ? 'Nada gasta ni se publica sin ti' : 'Todo al día'),
+      pending.total ? h('button', { class: 'small', style: 'align-self:flex-start;margin-top:4px', onclick: () => switchTab('aprobaciones') }, 'Ver pendientes') : null),
+    h('div', { class: 'card team-summary-tile' },
+      h('span', { class: 'label' }, 'Gasto IA del mes', icon('wallet', 15)),
+      h('span', { class: 'val' }, usd(sp.month_usd)),
+      cap ? h('div', { class: 'mini-bar' }, h('span', { class: `mini-bar-fill ${barTone}`, style: `width:${pctUsed}%` })) : null,
+      h('span', { class: 'sub' }, sp.allowance_usd != null ? `de ${usd(sp.allowance_usd)} del complemento` : cap ? `tope de cuenta: ${usd(cap)}` : 'sin tope asignado')),
+    h('div', { class: 'card team-summary-tile' },
+      h('span', { class: 'label' }, 'Complemento', icon('sparkles', 15)),
+      h('span', { class: 'val', style: 'font-size:20px;margin-top:4px' }, data.addon.on ? 'Encendido' : data.access.allowed ? 'Disponible' : 'Apagado'),
+      h('span', { class: 'sub' }, data.access.reason === 'trial' ? 'Incluido en prueba' : data.access.allowed ? 'Equipo listo para operar' : 'Actívalo en Plan y gasto'),
+      h('button', { class: 'small ghost', style: 'align-self:flex-start;margin-top:2px;padding-left:0', onclick: () => switchTab('plan') }, 'Administrar plan')));
+}
+
+/** Aviso compacto arriba de los agentes si hay propuestas listas en el Copiloto. */
+function urgentApprovalsStrip(d, openTab) {
+  const total = (d.approvals?.proposals || []).reduce((n, p) => n + p.count, 0);
+  if (!total) return null;
+  return h('div', { class: 'banner warn', style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px' },
+    h('span', {}, icon('shield-check', 15), ' ', h('strong', {}, `${total} ${total === 1 ? 'propuesta espera' : 'propuestas esperan'} tu aprobación`), ' en el Copiloto antes de ejecutarse.'),
+    h('button', { class: 'small', onclick: openTab }, 'Revisar aprobaciones'));
+}
+
 function approvalsCard(d) {
   const a = d.approvals;
   if (!a) return null;
@@ -122,36 +260,36 @@ function approvalsCard(d) {
     if (!await openThread(p.thread_id)) await dialog(p.title, h('p', {}, 'Abre el Copiloto y busca la conversación «Equipo: ', p.title, '» para revisar sus propuestas.'), 'Entendido');
   };
   return h('div', { class: 'card', id: 'equipo-aprobar' },
-    h('h2', { style: 'margin-top:0' }, 'Esperan tu aprobación'),
-    h('p', { class: 'help' }, a.digest
-      ? 'Te llega un solo resumen al día, en el turno del Jefe. En el momento solo te avisamos lo urgente: una campaña pausada por gastar de más, un problema de pago o de precio, un agente detenido por su presupuesto o un agente que bajó de nivel. Nada se aprueba solo.'
+    h('div', { class: 'row between', style: 'margin-bottom:6px' },
+      h('h2', { class: 'with-icon', style: 'margin:0' }, icon('shield-check', 18), 'Esperan tu aprobación'),
+      h('span', { class: `badge ${total ? 'warn' : 'ok'}` }, total ? `${total} pendientes` : 'Sin pendientes')),
+    h('p', { class: 'small muted' }, a.digest
+      ? 'Te llega un solo resumen al día, en el turno del Jefe. En el momento solo te avisamos lo urgente. Nada se aprueba solo.'
       : 'Con el Jefe encendido te llega un solo resumen al día; sin él, cada aviso te llega en el momento. Nada se aprueba solo.'),
     total
-      ? h('ul', {}, a.proposals.map((p) => h('li', { class: 'row between' },
-        h('span', {}, p.title, ': ', p.count === 1 ? '1 propuesta' : `${p.count} propuestas`),
-        h('button', { class: 'small', onclick: () => open(p) }, 'Abrir en el Copiloto'))))
+      ? h('ul', { class: 'ads-alert-list' }, a.proposals.map((p) => h('li', { class: 'ads-alert-item' },
+        h('span', {}, h('strong', {}, p.title), ': ', p.count === 1 ? '1 propuesta' : `${p.count} propuestas`),
+        h('button', { class: 'small primary', onclick: () => open(p) }, 'Abrir en el Copiloto'))))
       : h('p', { class: 'muted' }, 'Ninguna propuesta espera tu aprobación.'),
     learningLine(d),
     a.queued.length
-      ? h('div', {}, h('h3', {}, 'Para tu próximo resumen'),
+      ? h('div', { style: 'margin-top:14px' }, h('h3', {}, 'Para tu próximo resumen'),
         h('ul', { translate: 'no' }, a.queued.map((q) => h('li', {}, h('strong', {}, KIND[q.kind] || q.kind), ' · ', who(d, q.source), ': ', q.title, ' ', h('span', { class: 'small muted' }, ago(q.created_at))))))
       : null);
 }
 
-/** Lecciones y subidas de nivel que propone el Entrenador: se deciden en la tarjeta de cada agente. */
 function learningLine(d) {
   const lessons = d.agents.filter((a) => a.lessons?.proposed.length).map((a) => `${a.title} (${a.lessons.proposed.length})`);
   const levels = d.agents.filter((a) => a.level?.pending).map((a) => a.title);
   const notices = d.agents.reduce((n, a) => n + (a.notices?.proposed.length ?? 0), 0);
   if (!lessons.length && !levels.length && !notices) return null;
-  return h('p', {},
+  return h('p', { style: 'margin-top:12px' },
     lessons.length ? `Lecciones que propone el Entrenador: ${lessons.join(', ')}. ` : '',
     levels.length ? `Subidas de nivel que propone: ${levels.join(', ')}. ` : '',
     notices ? `Avisos para el Vendedor que esperan tu aprobación: ${notices}. ` : '',
     h('span', { class: 'muted' }, 'Las decides en la tarjeta de cada agente.'));
 }
 
-/** El complemento: encendido o no, su precio y el total mensual exacto antes de confirmar (como cambiar de plan). */
 function addonCard(data) {
   const a = data.addon;
   const access = data.access;
@@ -182,7 +320,7 @@ function addonCard(data) {
       : a.available && !isOwner() ? h('p', { class: 'small muted' }, 'Solo el dueño de la cuenta puede encenderlo o apagarlo.') : null);
 }
 
-/** «Primeros pasos»: qué falta y los agentes que conviene encender primero. */
+/** «Primeros pasos»: lista visual estilo checklist con barra de progreso. */
 function setupCard(s) {
   const turnOn = async () => {
     const r = await run(() => api('POST', withAcct('/api/team/recommended'), {}));
@@ -195,49 +333,100 @@ function setupCard(s) {
     render();
   };
   const pending = s.recommended.some((r) => !r.enabled);
+  const doneCount = s.items.filter((i) => i.done).length;
+  const totalCount = s.items.length;
+  const allRequiredDone = s.items.every((i) => i.done || i.optional) && !pending;
   const state = (r) => (r.enabled ? ' (encendido)' : r.ready ? '' : ' (le faltan datos)');
-  return h('div', { class: 'card' },
-    h('h2', { style: 'margin-top:0' }, 'Primeros pasos'),
-    h('ul', {}, s.items.map((i) => h('li', {},
-      h('span', { class: i.done ? 'badge ok' : 'badge' }, i.done ? 'Listo' : i.optional ? 'Opcional' : 'Falta'), ' ',
-      h('strong', {}, i.label), ' ', h('span', { class: 'small muted' }, i.hint), ' ',
-      !i.done && i.href && i.href !== '#/equipo' ? h('a', { href: i.href }, i.action) : null))),
-    h('p', { class: 'small' }, 'Recomendados para empezar: ', s.recommended.map((r) => `${r.title}${state(r)}`).join(', '), '.'),
-    pending && s.access.allowed ? h('div', { class: 'row' }, h('button', { class: 'primary', onclick: turnOn }, 'Encender los recomendados')) : null);
+
+  const body = h('div', {},
+    h('p', { class: 'muted small', style: 'margin:8px 0 4px' }, `${doneCount} de ${totalCount} pasos listos`),
+    h('progress', { max: Math.max(1, totalCount), value: doneCount, 'aria-label': `${doneCount} de ${totalCount} pasos listos` }),
+    h('ol', { class: 'checklist-items' }, s.items.map((i) => h('li', { class: i.done ? 'done' : '' },
+      h('span', { class: 'check', 'aria-hidden': 'true' }, i.done ? icon('check', 14) : ''),
+      h('div', {},
+        h('strong', {}, i.label), i.optional ? h('span', { class: 'muted small' }, ' (opcional)') : null,
+        h('p', { class: 'muted small' }, i.hint)),
+      !i.done && i.href && i.href !== '#/equipo' ? h('a', { class: 'btn small', href: i.href }, i.action) : null))),
+    h('p', { class: 'small muted', style: 'margin:14px 0 8px' }, 'Recomendados para empezar: ', s.recommended.map((r) => `${r.title}${state(r)}`).join(', '), '.'),
+    pending && s.access.allowed ? h('div', { class: 'row' }, h('button', { class: 'primary', onclick: turnOn }, icon('zap', 15), 'Encender los recomendados')) : null);
+
+  return h('details', { class: 'card checklist', open: !allRequiredDone },
+    h('summary', { class: 'row between', style: 'list-style:none' },
+      h('span', { class: 'with-icon' }, icon('check', 16), 'Primeros pasos'),
+      h('span', { class: `badge ${allRequiredDone ? 'ok' : ''}` }, `${doneCount}/${totalCount}`)),
+    body);
 }
 
-/** Lo que gastó el equipo en IA este mes, contra la IA que suma el complemento, y por agente. */
+/** Gasto de IA del mes con barras horizontales visuales por agente. */
 function spendCard(data) {
   const sp = data.spend;
   const title = (role) => data.agents.find((a) => a.role === role)?.title || role;
+  const maxUsd = Math.max(...(sp.by_agent || []).map((r) => Number(r.usd) || 0), 0.01);
   return h('div', { class: 'card' },
     h('h2', { style: 'margin-top:0' }, 'Gasto de IA del equipo este mes'),
     h('p', {}, sp.allowance_usd != null ? `${usd(sp.month_usd)} de ${usd(sp.allowance_usd)} que suma el complemento.` : `${usd(sp.month_usd)} este mes.`,
       sp.platform_cap_usd != null ? h('span', { class: 'small muted' }, ` Tope de IA de toda la cuenta: ${usd(sp.platform_cap_usd)} al mes.`) : null),
     sp.by_agent.length
-      ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Agente'), h('th', {}, 'Gasto'))),
-        h('tbody', {}, sp.by_agent.map((r) => h('tr', {}, h('td', {}, title(r.role)), h('td', {}, usd(r.usd))))))
+      ? h('div', { class: 'stats-hbars' }, sp.by_agent.map((r) => {
+        const w = Math.max(4, Math.round(((Number(r.usd) || 0) / maxUsd) * 100));
+        return h('div', { class: 'stats-hbar-row' },
+          h('span', { class: 'stats-hbar-name' }, title(r.role)),
+          h('div', { class: 'stats-hbar-track' }, h('div', { class: 'mini-bar', style: 'margin:0;height:10px' }, h('span', { class: 'mini-bar-fill', style: `width:${w}%` }))),
+          h('strong', { class: 'stats-hbar-total num' }, usd(r.usd)));
+      }))
       : h('p', { class: 'small muted' }, 'Todavía no gasta nada este mes.'));
 }
+
+const GOAL_PRESETS = [
+  { label: 'Lanzar campaña de ventas', kind: 'objetivo', title: 'Campaña de ventas del mes', objetivo: 'Armar una campaña en Meta Ads dirigida a WhatsApp para nuestro producto estrella, crear borradores en pausa y presentarme el plan para aprobarlo.' },
+  { label: 'Revisar anuncios caros', kind: 'objetivo', title: 'Optimizar campañas activas', objetivo: 'Revisar el costo por chat y resultados de todas nuestras campañas activas, identificar cuáles están gastando de más y proponer mejoras.' },
+  { label: 'Crear pieza publicitaria', kind: 'brief_creativo', title: 'Anuncio para WhatsApp', mensaje: 'Promoción especial de la semana con atención inmediata por WhatsApp', publico: 'Clientes interesados en nuestra ciudad', canal: 'anuncio_whatsapp' },
+  { label: 'Revisar texto de anuncio', kind: 'revision_marca', title: 'Revisión de copy de anuncio', que: 'Texto de anuncio para Facebook e Instagram', texto: '' },
+];
 
 function goalCard(data) {
   const kinds = data.owner_kinds.filter((k) => k.to.length);
   const f = { kind: kinds[0]?.kind || 'objetivo', to: kinds[0]?.to[0] || 'jefe', title: '', objetivo: '', pasos: [], mensaje: '', publico: '', canal: 'anuncio_whatsapp', producto: '', que: '', texto: '' };
   const fields = h('div', {});
   const toBox = h('div', {});
-  const about = h('p', { class: 'small muted' });
+  const about = h('p', { class: 'small muted', style: 'margin:0 0 12px' });
+  const kindSel = select(f, 'kind', kinds.map((k) => [k.kind, KIND[k.kind] || k.kind]), () => draw());
+  const titleInput = text(f, 'title', { maxlength: 200, placeholder: 'Ventas de diciembre' });
+
   const draw = () => {
-    const kind = kinds.find((k) => k.kind === f.kind);
+    const kind = kinds.find((k) => k.kind === f.kind) || kinds[0];
+    if (!kind) return;
+    f.kind = kind.kind;
+    kindSel.value = f.kind;
     if (!kind.to.includes(f.to)) f.to = kind.to[0];
     about.textContent = kind.about;
     fill(toBox, labeled('Para', select(f, 'to', kind.to.map((r) => [r, who(data, r)]))));
     fill(fields,
       f.kind === 'objetivo' ? labeled('¿Qué quieres lograr?', area(f, 'objetivo', { placeholder: 'Vender 10 motos 150cc este mes' })) : null,
       f.kind === 'plan' ? [labeled('Qué lograr', area(f, 'objetivo')), labeled('Pasos (uno por renglón)', lines(f, 'pasos'))] : null,
-      f.kind === 'brief_creativo' ? [labeled('Producto', text(f, 'producto', { placeholder: 'Moto 150cc' })), labeled('Mensaje principal', area(f, 'mensaje')), labeled('Para quién', text(f, 'publico')), labeled('Dónde se usará', select(f, 'canal', CANAL))] : null,
+      f.kind === 'brief_creativo' ? h('div', { class: 'team-goal-row2' },
+        labeled('Producto', text(f, 'producto', { placeholder: 'Moto 150cc' })),
+        labeled('Para quién', text(f, 'publico')),
+        labeled('Dónde se usará', select(f, 'canal', CANAL)),
+        labeled('Mensaje principal', area(f, 'mensaje'))) : null,
       f.kind === 'revision_marca' ? [labeled('Qué es', text(f, 'que', { placeholder: 'Texto de un anuncio' })), labeled('Texto a revisar', area(f, 'texto'))] : null,
     );
   };
+
+  const applyPreset = (p) => {
+    if (!kinds.some((k) => k.kind === p.kind)) return;
+    f.kind = p.kind;
+    f.title = p.title || '';
+    titleInput.value = f.title;
+    if (p.objetivo !== undefined) f.objetivo = p.objetivo;
+    if (p.mensaje !== undefined) f.mensaje = p.mensaje;
+    if (p.publico !== undefined) f.publico = p.publico;
+    if (p.canal !== undefined) f.canal = p.canal;
+    if (p.que !== undefined) f.que = p.que;
+    if (p.texto !== undefined) f.texto = p.texto;
+    draw();
+  };
+
   const payload = () => {
     if (f.kind === 'objetivo') return { objetivo: f.objetivo };
     if (f.kind === 'plan') return { objetivo: f.objetivo, pasos: f.pasos };
@@ -252,12 +441,66 @@ function goalCard(data) {
     }
   };
   draw();
-  return h('div', { class: 'card' },
-    h('h2', { style: 'margin-top:0' }, 'Dar trabajo al equipo'),
-    labeled('Tipo', select(f, 'kind', kinds.map((k) => [k.kind, KIND[k.kind] || k.kind]), draw)), about, toBox,
-    labeled('Título', text(f, 'title', { maxlength: 200, placeholder: 'Ventas de diciembre' })),
+  const availablePresets = GOAL_PRESETS.filter((p) => kinds.some((k) => k.kind === p.kind));
+  return h('div', { class: 'card team-goal-card' },
+    h('h2', { class: 'with-icon', style: 'margin:0 0 4px' }, icon('sparkles', 18), 'Dar trabajo al equipo'),
+    h('p', { class: 'small muted', style: 'margin:0' }, 'Elige un atajo o escribe tu meta; los agentes se coordinan y te piden aprobación antes de gastar o publicar.'),
+    availablePresets.length ? h('div', { class: 'team-goal-presets' },
+      availablePresets.map((p) => h('button', { type: 'button', class: 'chip', onclick: () => applyPreset(p) }, p.label))) : null,
+    h('div', { class: 'team-goal-row2' },
+      labeled('Tipo', kindSel),
+      toBox),
+    about,
+    labeled('Título', titleInput),
     fields,
-    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, 'Enviar tarea')));
+    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, icon('send', 15), 'Enviar tarea')));
+}
+
+/** Buscador y filtros por categoría sobre la rejilla visual de los 13 agentes. */
+function agentsBrowser(data) {
+  const host = h('section', { 'aria-labelledby': 'team-agents-title' });
+  const grid = h('div', { class: 'team-agent-grid' });
+  let filterCat = savedAgentFilter;
+  let query = '';
+
+  const pillsBar = h('div', { class: 'team-filter-pills', role: 'group', 'aria-label': 'Filtrar agentes por área' });
+  const searchInput = h('input', {
+    type: 'search', 'aria-label': 'Buscar agente', placeholder: 'Buscar agente…',
+    oninput: (e) => { query = e.target.value; drawGrid(); },
+  });
+
+  const matchCat = (a, cat) => {
+    if (cat === 'all') return true;
+    if (cat === 'active') return a.enabled;
+    return (ROLE_META[a.role]?.cat || 'direccion') === cat;
+  };
+
+  const drawPills = () => fill(pillsBar, CATEGORIES.map(([id, label]) => {
+    const n = data.agents.filter((a) => matchCat(a, id)).length;
+    return h('button', {
+      type: 'button', class: 'filter-pill', 'aria-pressed': filterCat === id ? 'true' : 'false',
+      onclick: () => { filterCat = id; savedAgentFilter = id; drawPills(); drawGrid(); },
+    }, `${label} (${n})`);
+  }));
+
+  const drawGrid = () => {
+    const needle = query.trim().toLowerCase();
+    const list = data.agents.filter((a) => matchCat(a, filterCat)
+      && (!needle || a.title.toLowerCase().includes(needle) || (a.summary || '').toLowerCase().includes(needle)));
+    fill(grid, list.length
+      ? list.map((a) => agentCard(a))
+      : h('div', { class: 'card', style: 'grid-column:1 / -1' }, h('p', { class: 'muted', style: 'margin:0' }, 'No hay agentes que coincidan con ese filtro.')));
+  };
+
+  drawPills();
+  drawGrid();
+  host.append(
+    h('div', { class: 'team-filter-bar' },
+      h('h2', { id: 'team-agents-title', style: 'margin:0' }, 'Agentes'),
+      h('div', { class: 'ads-camp-search' }, icon('search', 15), searchInput)),
+    h('div', { style: 'margin-bottom:14px' }, pillsBar),
+    grid);
+  return host;
 }
 
 const labeled = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
@@ -283,35 +526,63 @@ function agentCard(a) {
   const save = (patch) => run(() => api('PUT', withAcct(`/api/team/agents/${a.role}`), patch), 'Agente guardado');
   const toggle = async () => { if (await save({ enabled: !a.enabled })) render(); };
   const last = a.last_run;
-  return h('div', { class: 'card' },
-    h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, a.title),
-      h('span', { class: a.running ? 'badge accent' : a.enabled ? 'badge ok' : 'badge' }, a.running ? 'Trabajando' : a.enabled ? 'Encendido' : 'Apagado')),
-    h('p', { class: 'small' }, a.summary),
-    a.role === 'entrenador' ? h('p', { class: 'small muted' }, 'Mide cada día las decisiones de los agentes, calcula su calificación de 30 días y te propone lecciones y subidas de nivel con evidencia. No activa nada: tú decides.') : null,
-    scoreLine(a),
+  const meta = ROLE_META[a.role] || { ico: 'bot', catLabel: 'Equipo' };
+  const spentPct = a.kind === 'ia' && a.monthly_budget_usd > 0 ? Math.min(100, Math.round((a.spent_month_usd / a.monthly_budget_usd) * 100)) : 0;
+  const barTone = spentPct >= 90 ? 'danger' : spentPct >= 70 ? 'warn' : '';
+
+  const scoreChip = a.score?.enough
+    ? h('span', { class: `team-chip ${a.score.rate >= 75 ? 'ok' : a.score.rate >= 50 ? 'warn' : ''}` }, icon('award', 12), `${pct(a.score.rate)} aciertos`)
+    : null;
+
+  return h('article', { class: `card team-agent-card${a.running ? ' is-running' : a.enabled ? ' is-on' : ''}` },
+    h('div', { class: 'team-agent-head' },
+      h('div', { class: 'team-agent-id' },
+        h('span', { class: 'team-role-ico', 'aria-hidden': 'true' }, icon(meta.ico, 19)),
+        h('div', { class: 'team-agent-name' },
+          h('h3', {}, a.title),
+          h('span', { class: 'team-agent-cat' }, meta.catLabel))),
+      h('span', { class: a.running ? 'badge accent' : a.enabled ? 'badge ok' : 'badge' },
+        a.running ? h('span', { class: 'status-dot live', style: 'margin-right:5px', 'aria-hidden': 'true' }) : null,
+        a.running ? 'Trabajando' : a.enabled ? 'Encendido' : 'Apagado')),
+    h('p', { class: 'team-agent-summary' }, a.summary),
+    a.role === 'entrenador' ? h('p', { class: 'small muted', style: 'margin:0' }, 'Mide cada día las decisiones, calcula la calificación de 30 días y propone lecciones o subidas de nivel. Tú siempre decides.') : null,
+    h('div', { class: 'team-agent-chips' },
+      h('span', { class: 'team-chip' }, icon('clock', 12), scheduleText(a.schedule)),
+      a.kind === 'ia' ? h('span', { class: 'team-chip' }, icon('shield-check', 12), AUTONOMY[a.autonomy]) : h('span', { class: 'team-chip ok' }, 'Reglas fijas · $0 IA'),
+      a.open_tasks > 0 ? h('span', { class: 'team-chip warn' }, `${a.open_tasks} pendientes`) : null,
+      scoreChip),
+    a.kind === 'ia'
+      ? h('div', { class: 'team-agent-budget' },
+        h('div', { class: 'team-agent-budget-row' },
+          h('span', {}, 'Presupuesto IA del mes'),
+          h('strong', {}, `${usd(a.spent_month_usd)} / ${usd(a.monthly_budget_usd)}`)),
+        h('div', { class: 'mini-bar' }, h('span', { class: `mini-bar-fill ${barTone}`, style: `width:${spentPct}%` })))
+      : null,
+    last ? h('div', { class: 'team-agent-last' },
+      h('strong', {}, `Último turno (${ago(last.started_at)}): `),
+      h('span', { translate: 'no' }, last.summary || last.error || RUN_STATUS[last.status] || last.status)) : null,
     evalLine(a),
     levelBlock(a),
     lessonsBlock(a),
     noticesBlock(a),
-    h('p', { class: 'small muted' },
-      a.kind === 'reglas' ? 'Vigila con reglas fijas: no usa IA ni gasta.' : `Gastado este mes: ${usd(a.spent_month_usd)} de ${usd(a.monthly_budget_usd)}.`,
-      ' ', `Tareas pendientes: ${a.open_tasks}.`, ' ', scheduleText(a.schedule), '.'),
-    last ? h('p', { class: 'small muted' }, `Último turno (${ago(last.started_at)}): `, h('span', { translate: 'no' }, last.summary || last.error || RUN_STATUS[last.status] || last.status)) : null,
-    a.kind === 'ia'
-      ? h('div', {},
-        labeled('Qué puede hacer', select(f, 'autonomy', allowed.map((k) => [k, AUTONOMY[k]]))),
-        h('div', { class: 'field' }, h('span', {}, 'Cuándo trabaja'), scheduleEditor(f)),
-        labeled('Tope al mes (USD)', h('input', { type: 'number', min: 0, max: 10000, step: 1, value: f.monthly_budget_usd, oninput: (e) => (f.monthly_budget_usd = Number(e.target.value)) })))
-      : h('div', { class: 'field' }, h('span', {}, 'Cuándo vigila'), scheduleEditor(f)),
-    h('div', { class: 'row' },
-      h('button', { class: a.enabled ? '' : 'primary', onclick: toggle }, a.enabled ? 'Apagar' : 'Encender'),
-      h('button', { onclick: () => save(a.kind === 'ia' ? { autonomy: f.autonomy, schedule: f.schedule, monthly_budget_usd: f.monthly_budget_usd } : { schedule: f.schedule }) }, 'Guardar'),
-      a.enabled ? h('button', { onclick: async () => { const r = await run(() => api('POST', withAcct(`/api/team/agents/${a.role}/run`), {})); if (r) { await dialog(a.title, h('p', {}, r.started ? 'Empezó a trabajar; actualiza en un momento para ver lo que hizo.' : r.account_busy ? 'Ya hay otros agentes de tu cuenta trabajando a la vez; inténtalo cuando termine alguno.' : 'Ya está trabajando; espera a que termine.'), 'Entendido'); render(); } } }, 'Trabajar ahora') : null,
-      a.kind === 'ia' ? h('button', { onclick: () => showNotes(a) }, 'Memoria') : null,
-      h('button', { onclick: () => showDecisions(a, 1) }, 'Ver decisiones')));
+    h('details', { class: 'team-agent-config' },
+      h('summary', {}, icon('settings', 14), 'Configurar horario y límites'),
+      h('div', { class: 'team-agent-config-body' },
+        a.kind === 'ia'
+          ? [
+            labeled('Qué puede hacer', select(f, 'autonomy', allowed.map((k) => [k, AUTONOMY[k]]))),
+            h('div', { class: 'field' }, h('span', {}, 'Cuándo trabaja'), scheduleEditor(f)),
+            labeled('Tope al mes (USD)', h('input', { type: 'number', min: 0, max: 10000, step: 1, value: f.monthly_budget_usd, oninput: (e) => (f.monthly_budget_usd = Number(e.target.value)) })),
+          ]
+          : h('div', { class: 'field' }, h('span', {}, 'Cuándo vigila'), scheduleEditor(f)),
+        h('button', { class: 'small primary', onclick: () => save(a.kind === 'ia' ? { autonomy: f.autonomy, schedule: f.schedule, monthly_budget_usd: f.monthly_budget_usd } : { schedule: f.schedule }) }, 'Guardar'))),
+    h('div', { class: 'team-agent-foot' },
+      h('button', { class: `small ${a.enabled ? '' : 'primary'}`, onclick: toggle }, a.enabled ? 'Apagar' : 'Encender'),
+      a.enabled ? h('button', { class: 'small', onclick: async () => { const r = await run(() => api('POST', withAcct(`/api/team/agents/${a.role}/run`), {})); if (r) { await dialog(a.title, h('p', {}, r.started ? 'Empezó a trabajar; actualiza en un momento para ver lo que hizo.' : r.account_busy ? 'Ya hay otros agentes de tu cuenta trabajando a la vez; inténtalo cuando termine alguno.' : 'Ya está trabajando; espera a que termine.'), 'Entendido'); render(); } } }, icon('play', 13), 'Trabajar ahora') : null,
+      a.kind === 'ia' ? h('button', { class: 'small ghost', onclick: () => showNotes(a) }, 'Memoria') : null,
+      h('button', { class: 'small ghost', onclick: () => showDecisions(a, 1) }, 'Ver decisiones')));
 }
 
-// Lecciones y niveles (src/team/lessons.ts y src/team/levels.ts): el Entrenador propone, tú decides.
 const LEVEL_BY = { dueno: 'Tú', sistema: 'Riverrun' };
 const lessonEvidence = (l) => {
   const e = l.evidence || {};
@@ -319,7 +590,6 @@ const lessonEvidence = (l) => {
 };
 const levelEvidence = (e) => (e && e.porcentaje != null ? `${pct(e.porcentaje)} de aciertos en ${e.medidas} decisiones medidas (${e.dias} días)${e.ultima_prueba ? `; última prueba: ${e.ultima_prueba.pasaron} de ${e.ultima_prueba.de}` : ''}.` : '');
 
-/** Su nivel: la propuesta del Entrenador para subirlo (la apruebas o la rechazas) y los últimos cambios con quién y por qué. */
 function levelBlock(a) {
   const l = a.level;
   if (!l || (!l.pending && !l.history.length)) return null;
@@ -329,17 +599,16 @@ function levelBlock(a) {
     if (r) render();
   };
   return h('div', { class: 'small' },
-    l.pending ? h('div', { class: 'card' },
-      h('p', { style: 'margin-top:0' }, h('strong', {}, 'El Entrenador propone subirlo de nivel: '), `de «${AUTONOMY[l.pending.from]}» a «${AUTONOMY[l.pending.to]}».`),
-      h('p', { class: 'muted' }, levelEvidence(l.pending.evidence), ' No cambia nada hasta que lo apruebes.'),
+    l.pending ? h('div', { class: 'team-agent-proposal' },
+      h('p', { style: 'margin:0 0 6px' }, h('strong', {}, 'El Entrenador propone subirlo de nivel: '), `de «${AUTONOMY[l.pending.from]}» a «${AUTONOMY[l.pending.to]}».`),
+      h('p', { class: 'muted', style: 'margin:0 0 8px' }, levelEvidence(l.pending.evidence), ' No cambia nada hasta que lo apruebes.'),
       h('div', { class: 'row' },
         h('button', { class: 'small primary', onclick: () => decide(true) }, 'Aprobar subida de nivel'),
         h('button', { class: 'small', onclick: () => decide(false) }, 'Rechazar subida de nivel'))) : null,
-    l.history.length ? h('details', {}, h('summary', {}, 'Cambios de nivel'),
+    l.history.length ? h('details', { style: 'margin-top:6px' }, h('summary', {}, 'Cambios de nivel'),
       h('ul', {}, l.history.map((x) => h('li', {}, `${ago(x.changed_at)}: de «${AUTONOMY[x.from]}» a «${AUTONOMY[x.to]}» (${LEVEL_BY[x.by] || x.by}). `, h('span', { class: 'muted' }, x.reason))))) : null);
 }
 
-/** Sus lecciones: las activas (las puedes retirar) y las que propone el Entrenador con su evidencia (las apruebas o rechazas). */
 function lessonsBlock(a) {
   const ls = a.lessons;
   if (!ls || (!ls.active.length && !ls.proposed.length && !ls.retired.length)) return null;
@@ -350,31 +619,27 @@ function lessonsBlock(a) {
     if (r) render();
   };
   return h('div', { class: 'small' },
-    h('p', { style: 'margin-bottom:0' }, h('strong', {}, `Lecciones activas: ${ls.active.length} de ${ls.max_active}.`),
-      ' ', h('span', { class: 'muted' }, 'Solo de tu negocio. Nunca cambian sus reglas ni lo que apruebas tú.')),
-    ls.active.length ? h('ul', {}, ls.active.map((l) => h('li', { class: 'row between' },
-      h('span', { translate: 'no' }, l.text),
-      h('button', { class: 'small', onclick: () => act(l, 'retire') }, 'Retirar lección')))) : null,
-    ls.proposed.length ? h('div', {}, h('p', { style: 'margin-bottom:0' }, h('strong', {}, 'Lecciones que propone el Entrenador')),
-      ls.proposed.map((l) => h('div', { class: 'card' },
-        h('p', { style: 'margin-top:0', translate: 'no' }, l.text),
-        h('p', { class: 'muted' }, lessonEvidence(l)),
-        ls.active.length >= ls.max_active ? h('p', { class: 'muted' }, `Ya tiene ${ls.max_active} activas: retira una para aprobar esta.`) : null,
+    ls.active.length ? h('details', {},
+      h('summary', {}, `Lecciones activas (${ls.active.length}/${ls.max_active})`),
+      h('ul', {}, ls.active.map((l) => h('li', { class: 'row between', style: 'margin:6px 0' },
+        h('span', { translate: 'no' }, l.text),
+        h('button', { class: 'small', onclick: () => act(l, 'retire') }, 'Retirar lección'))))) : null,
+    ls.proposed.length ? h('div', { style: 'margin-top:6px' },
+      ls.proposed.map((l) => h('div', { class: 'team-agent-proposal', style: 'margin-top:6px' },
+        h('p', { style: 'margin:0 0 4px' }, h('strong', {}, 'Lección propuesta: '), h('span', { translate: 'no' }, l.text)),
+        h('p', { class: 'muted', style: 'margin:0 0 8px' }, lessonEvidence(l)),
+        ls.active.length >= ls.max_active ? h('p', { class: 'muted', style: 'margin:0 0 6px' }, `Ya tiene ${ls.max_active} activas: retira una para aprobar esta.`) : null,
         h('div', { class: 'row' },
           h('button', { class: 'small primary', onclick: () => act(l, 'approve') }, 'Aprobar lección'),
           h('button', { class: 'small', onclick: () => act(l, 'reject') }, 'Rechazar lección'))))) : null,
-    ls.retired.length ? h('details', {}, h('summary', {}, 'Lecciones retiradas'),
+    ls.retired.length ? h('details', { style: 'margin-top:6px' }, h('summary', {}, 'Lecciones retiradas'),
       h('ul', {}, ls.retired.map((l) => h('li', {}, h('span', { translate: 'no' }, l.text), ' ',
         h('span', { class: 'muted' }, l.retired_by_system ? `Se retiró sola: ${l.retire_reason}` : 'La retiraste tú.'))))) : null);
 }
 
-/**
- * Avisos al Vendedor (src/team/seller-notices.ts): lo que proponen Calidad de chats e Inventario y precios para que el
- * Vendedor lo tenga presente al contestar. No llega al Vendedor hasta que lo apruebas; los activos los puedes retirar.
- */
 function noticesBlock(a) {
   const ns = a.notices;
-  if (!ns) return null;
+  if (!ns || (!ns.active.length && !ns.proposed.length && !ns.past.length)) return null;
   const act = async (n, action) => {
     if (action === 'retire' && !await confirmAction('¿Retirar este aviso? El Vendedor deja de usarlo desde su siguiente respuesta.')) return;
     const done = { approve: 'Aviso aprobado', reject: 'Aviso rechazado', retire: 'Aviso retirado' }[action];
@@ -383,48 +648,34 @@ function noticesBlock(a) {
   };
   const basis = (n) => [n.from_title, n.chats ? `${n.chats} chats como prueba` : '', n.pieces ? `${n.pieces} pieza(s) del inventario` : '', n.ad ? 'solo para los chats de un anuncio' : ''].filter(Boolean).join(' · ');
   return h('div', { class: 'small' },
-    h('p', { style: 'margin-bottom:0' }, h('strong', {}, `Avisos del equipo: ${ns.active.length} de ${ns.max_active}.`),
-      ' ', h('span', { class: 'muted' }, 'Los tiene presentes al contestar. Nunca cambian sus reglas, tus precios ni cuándo pasa con una persona. Si un chat llegó por un anuncio de una pieza apartada o vendida, ya no la ofrece.')),
-    ns.active.length ? h('ul', {}, ns.active.map((n) => h('li', { class: 'row between' },
-      h('span', {}, h('span', { translate: 'no' }, n.text), ' ', h('span', { class: 'muted' }, basis(n), n.expires_at ? ` · hasta ${new Date(n.expires_at).toLocaleDateString()}` : '')),
-      h('button', { class: 'small', onclick: () => act(n, 'retire') }, 'Retirar aviso')))) : null,
-    ns.proposed.length ? h('div', {}, h('p', { style: 'margin-bottom:0' }, h('strong', {}, 'Avisos que esperan tu aprobación')),
-      ns.proposed.map((n) => h('div', { class: 'card' },
-        h('p', { style: 'margin-top:0', translate: 'no' }, n.text),
-        h('p', { class: 'muted' }, basis(n), n.kind === 'inventario' ? '. Dura 14 días desde que lo apruebas.' : '.'),
-        ns.active.length >= ns.max_active ? h('p', { class: 'muted' }, `Ya hay ${ns.max_active} activos: retira uno para aprobar este.`) : null,
+    ns.active.length ? h('details', {},
+      h('summary', {}, `Avisos del equipo (${ns.active.length}/${ns.max_active})`),
+      h('ul', {}, ns.active.map((n) => h('li', { class: 'row between', style: 'margin:6px 0' },
+        h('span', {}, h('span', { translate: 'no' }, n.text), ' ', h('span', { class: 'muted' }, basis(n), n.expires_at ? ` · hasta ${new Date(n.expires_at).toLocaleDateString()}` : '')),
+        h('button', { class: 'small', onclick: () => act(n, 'retire') }, 'Retirar aviso'))))) : null,
+    ns.proposed.length ? h('div', { style: 'margin-top:6px' },
+      ns.proposed.map((n) => h('div', { class: 'team-agent-proposal', style: 'margin-top:6px' },
+        h('p', { style: 'margin:0 0 4px' }, h('strong', {}, 'Aviso pendiente: '), h('span', { translate: 'no' }, n.text)),
+        h('p', { class: 'muted', style: 'margin:0 0 8px' }, basis(n), n.kind === 'inventario' ? '. Dura 14 días desde que lo apruebas.' : '.'),
+        ns.active.length >= ns.max_active ? h('p', { class: 'muted', style: 'margin:0 0 6px' }, `Ya hay ${ns.max_active} activos: retira uno para aprobar este.`) : null,
         h('div', { class: 'row' },
           h('button', { class: 'small primary', onclick: () => act(n, 'approve') }, 'Aprobar aviso'),
           h('button', { class: 'small', onclick: () => act(n, 'reject') }, 'Rechazar aviso'))))) : null,
-    ns.past.length ? h('details', {}, h('summary', {}, 'Avisos anteriores'),
+    ns.past.length ? h('details', { style: 'margin-top:6px' }, h('summary', {}, 'Avisos anteriores'),
       h('ul', {}, ns.past.map((n) => h('li', {}, h('span', { translate: 'no' }, n.text), ' ',
         h('span', { class: 'muted' }, n.status === 'rechazado' ? 'Lo rechazaste.' : n.retire_reason || 'Retirado.'))))) : null);
 }
 
-/** Su calificación de 30 días: porcentaje de aciertos con sus cuentas, o «sin datos suficientes» (nunca un número inventado). */
-function scoreLine(a) {
-  const s = a.score;
-  if (!s) return null;
-  const measured = s.aciertos + s.errores;
-  return h('p', { class: 'small' },
-    h('strong', {}, s.enough ? `Calificación: ${pct(s.rate)} de aciertos` : 'Calificación: sin datos suficientes'),
-    ' ', h('span', { class: 'muted' }, s.enough
-      ? `en ${s.days} días (${s.aciertos} aciertos y ${s.errores} errores; ${s.neutrales} neutrales, ${s.pendientes} sin medir).`
-      : `(${measured} de ${s.min_measured} decisiones medidas en ${s.days} días; ${s.pendientes} sin medir).`));
-}
-
-/** Sus pruebas fijas: la última que corrió el Entrenador, o si hay una pendiente (al cambiarle el modelo). */
 function evalLine(a) {
   const e = a.evals;
-  if (!e) return null;
+  if (!e || (!e.last && !e.pending)) return null;
   const l = e.last;
-  return h('p', { class: 'small muted' },
-    l ? `Pruebas (${ago(l.finished_at)}): ${EVAL_STATUS[l.status] || l.status}, ${l.passed} de ${l.total}.` : `Pruebas: todavía no se corren (${e.cases} casos).`,
+  return h('p', { class: 'small muted', style: 'margin:0' },
+    l ? `Pruebas (${ago(l.finished_at)}): ${EVAL_STATUS[l.status] || l.status}, ${l.passed} de ${l.total}.` : '',
     l && l.failed.length ? h('span', { translate: 'no' }, ` ${l.failed.map((f) => [f.caso, ...(f.fallas || []), f.error].filter(Boolean).join(': ')).join(' · ')}`) : null,
     e.pending ? ' Pruebas pendientes: las corre el Entrenador en su siguiente turno.' : null);
 }
 
-/** Las decisiones del agente con su resultado y sus cifras, de 20 en 20. */
 async function showDecisions(a, page) {
   const r = await api('GET', withAcct(`/api/team/agents/${a.role}/decisions?page=${page}&limit=20`));
   const more = r.page * r.limit < r.total;
@@ -466,14 +717,14 @@ function tasksCard(d) {
   return h('div', { class: 'card' },
     h('h2', { style: 'margin-top:0' }, 'Tareas entre agentes'),
     d.tasks.length
-      ? h('table', {},
+      ? h('div', { class: 'table-scroll' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Tarea'), h('th', {}, 'De'), h('th', {}, 'Para'), h('th', {}, 'Estado'), h('th', {}, 'Resultado'), h('th', {}, 'Acciones'))),
         h('tbody', {}, d.tasks.map((t) => h('tr', {},
-          h('td', {}, h('div', { translate: 'no' }, t.title), h('div', { class: 'small muted' }, KIND[t.kind] || t.kind, ' · ', ago(t.created_at))),
+          h('td', {}, h('div', { translate: 'no' }, h('strong', {}, t.title)), h('div', { class: 'small muted' }, KIND[t.kind] || t.kind, ' · ', ago(t.created_at))),
           h('td', {}, who(d, t.from)), h('td', {}, who(d, t.to)),
-          h('td', {}, STATUS[t.status] || t.status, t.attempts > 1 ? h('div', { class: 'small muted' }, `Intento ${t.attempts} de ${t.max_attempts}`) : null),
+          h('td', {}, h('span', { class: `badge ${STATUS_TONE[t.status] || ''}` }, STATUS[t.status] || t.status), t.attempts > 1 ? h('div', { class: 'small muted' }, `Intento ${t.attempts} de ${t.max_attempts}`) : null),
           h('td', { class: 'small', translate: 'no' }, resultText(t)),
-          h('td', {}, OPEN.has(t.status) ? h('button', { class: 'small', onclick: () => cancel(t) }, 'Cancelar') : null)))))
+          h('td', {}, OPEN.has(t.status) ? h('button', { class: 'small', onclick: () => cancel(t) }, 'Cancelar') : null))))))
       : h('p', { class: 'muted' }, 'Todavía no hay tareas. Dale una meta al Jefe para empezar.'));
 }
 
@@ -481,12 +732,13 @@ function runsCard(d) {
   return h('div', { class: 'card' },
     h('h2', { style: 'margin-top:0' }, 'Turnos recientes'),
     d.runs.length
-      ? h('table', {},
+      ? h('div', { class: 'table-scroll' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Agente'), h('th', {}, 'Por qué'), h('th', {}, 'Cómo terminó'), h('th', { class: 'num' }, 'Costo'), h('th', {}, 'Qué hizo'))),
         h('tbody', {}, d.runs.map((r) => h('tr', {},
-          h('td', {}, who(d, r.role), h('div', { class: 'small muted' }, ago(r.started_at))),
-          h('td', {}, TRIGGER[r.trigger] || r.trigger), h('td', {}, RUN_STATUS[r.status] || r.status),
+          h('td', {}, h('strong', {}, who(d, r.role)), h('div', { class: 'small muted' }, ago(r.started_at))),
+          h('td', {}, TRIGGER[r.trigger] || r.trigger),
+          h('td', {}, h('span', { class: `badge ${RUN_TONE[r.status] || ''}` }, RUN_STATUS[r.status] || r.status)),
           h('td', { class: 'num' }, usd(r.cost_usd)),
-          h('td', { class: 'small', translate: 'no' }, r.summary || r.error)))))
+          h('td', { class: 'small', translate: 'no' }, r.summary || r.error))))))
       : h('p', { class: 'muted' }, 'Ningún agente ha trabajado todavía.'));
 }
