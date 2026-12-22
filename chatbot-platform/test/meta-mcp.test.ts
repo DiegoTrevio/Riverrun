@@ -46,7 +46,16 @@ const MOCK_TOOLS_PAGE_1 = [
   {
     name: 'ads_get_ad_entities',
     description: 'List campaigns, ad sets or ads with insights.',
-    inputSchema: { type: 'object', properties: { ad_account_id: { type: 'string' }, entity_type: { type: 'string' } }, required: ['ad_account_id'] },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ad_account_id: { type: 'string' },
+        level: { type: 'string', enum: ['CAMPAIGN', 'ADSET', 'AD'] },
+        time_range: { type: 'object' },
+        limit: { type: 'number' },
+      },
+      required: ['ad_account_id', 'level'],
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -58,7 +67,7 @@ const MOCK_TOOLS_PAGE_1 = [
   {
     name: 'ads_insights_performance_trend',
     description: 'Get CPC, CPM, ROAS, CTR trends.',
-    inputSchema: { type: 'object', properties: { ad_account_id: { type: 'string' } }, required: ['ad_account_id'] },
+    inputSchema: { type: 'object', properties: { ad_account_id: { type: 'string' }, time_range: { type: 'object' } }, required: ['ad_account_id'] },
     annotations: { readOnlyHint: true },
   },
   {
@@ -176,7 +185,7 @@ before(async () => {
         res.end(JSON.stringify({
           jsonrpc: '2.0',
           id: rpc.id,
-          result: { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'meta-ads-mcp-mock', version: '1.0' } },
+          result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'meta-ads-mcp-mock', version: '1.0' } },
         }));
         return;
       }
@@ -189,6 +198,11 @@ before(async () => {
         forceNextSessionExpire = false;
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { message: 'The Mcp-Session-Id is unknown or has expired.' } }));
+        return;
+      }
+      if (req.headers['mcp-protocol-version'] !== '2025-06-18') {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: `Unexpected Mcp-Protocol-Version: ${req.headers['mcp-protocol-version']}` } }));
         return;
       }
       if (rpc.method === 'tools/list') {
@@ -204,12 +218,24 @@ before(async () => {
         const tool = String(rpc.params?.name || '');
         const args = (rpc.params?.arguments || {}) as Record<string, unknown>;
         recordedCalls.push({ tool, args, token: auth.slice(7) });
+        const schemaDef = [...MOCK_TOOLS_PAGE_1, ...MOCK_TOOLS_PAGE_2].find((t) => t.name === tool);
+        const allowedKeys = Object.keys((schemaDef?.inputSchema as any)?.properties ?? {});
+        const unknown = Object.keys(args).filter((k) => !allowedKeys.includes(k));
+        if (unknown.length) {
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': sid || currentSessionId });
+          res.end(JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: { isError: true, content: [{ type: 'text', text: `Unknown argument(s): ${unknown.join(', ')}` }] },
+          }));
+          return;
+        }
         let payload: unknown = { ok: true, tool, args };
         if (tool === 'ads_get_ad_accounts') {
-          payload = { data: [{ id: 'act_123456', name: 'Cuenta Demo MX', currency: 'MXN', account_status: 1 }] };
+          payload = { data: [{ ad_account_id: '123456', account_name: 'Cuenta Demo MX', currency: 'MXN', account_status: 1, is_ads_mcp_enabled: true, is_queryable: true }] };
         } else if (tool === 'ads_get_ad_account_pages') {
           payload = { data: [{ id: 'page_555', name: 'Tienda Demo' }] };
-        } else if (tool === 'ads_get_ad_entities' && args.entity_type === 'ad') {
+        } else if (tool === 'ads_get_ad_entities' && String(args.level).toUpperCase() === 'AD') {
           payload = { data: [{ id: 'ad_901', campaign_id: 'cmp_901', name: 'Anuncio WhatsApp Caro' }] };
         } else if (tool === 'ads_get_ad_entities') {
           const fiveDaysAgo = new Date(Date.now() - 5 * 86400_000).toISOString();
@@ -421,7 +447,7 @@ t('servidor /mcp expone meta_mcp_catalogo y meta_mcp_consultar en solo lectura',
 
   const call = (await rpc('tools/call', { name: 'meta_mcp_consultar', arguments: { herramienta: 'ads_get_ad_accounts' } })).json().result;
   assert.equal(call.isError, false);
-  assert.match(call.content[0].text, /act_123456/);
+  assert.match(call.content[0].text, /123456/);
 });
 
 t('E2E Equipo de agentes: Campaña sube pieza, arma campaña/conjunto/creativo/anuncio PAUSED y propone activar gasto para aprobación del dueño', async () => {

@@ -45,15 +45,16 @@ export class MetaMcpError extends Error {
   }
 }
 
-/** Caché en memoria de sesiones `Mcp-Session-Id` por `(url + hash del token)` para no reinicializar en cada llamada. */
-const sessionCache = new Map<string, { id: string; usedAt: number }>();
+/** Caché en memoria de sesiones `Mcp-Session-Id` y `protocolVersion` negociado por `(url + hash del token)`. */
+interface CachedSession { id: string | null; protocolVersion: string; usedAt: number }
+const sessionCache = new Map<string, CachedSession>();
 const SESSION_TTL_MS = 20 * 60_000;
 
 function cacheKey(url: string, token: string): string {
   return crypto.createHash('sha256').update(`${url}\0${token}`).digest('hex');
 }
 
-function getCachedSession(url: string, token: string): string | null {
+function getCachedSession(url: string, token: string): CachedSession | null {
   const key = cacheKey(url, token);
   const entry = sessionCache.get(key);
   if (!entry) return null;
@@ -62,17 +63,16 @@ function getCachedSession(url: string, token: string): string | null {
     return null;
   }
   entry.usedAt = Date.now();
-  return entry.id;
+  return entry;
 }
 
-function setCachedSession(url: string, token: string, id: string | null) {
+function setCachedSession(url: string, token: string, id: string | null, protocolVersion: string) {
   const key = cacheKey(url, token);
-  if (!id) { sessionCache.delete(key); return; }
   if (sessionCache.size > 500) {
     const oldest = [...sessionCache.entries()].sort((a, b) => a[1].usedAt - b[1].usedAt).slice(0, 100);
     for (const [k] of oldest) sessionCache.delete(k);
   }
-  sessionCache.set(key, { id, usedAt: Date.now() });
+  sessionCache.set(key, { id, protocolVersion, usedAt: Date.now() });
 }
 
 export function clearMetaMcpSession(url: string, token: string) {
@@ -159,7 +159,7 @@ function classifyHttpOrRpcError(status: number, message: string): MetaMcpError {
 let rpcSeq = 1;
 
 async function postJsonRpc(o: {
-  url: string; token: string; sessionId?: string | null; method: string; params?: Record<string, unknown>; notification?: boolean; timeoutMs?: number;
+  url: string; token: string; sessionId?: string | null; protocolVersion?: string; method: string; params?: Record<string, unknown>; notification?: boolean; timeoutMs?: number;
 }): Promise<{ data: any; sessionId: string | null; status: number }> {
   const id = o.notification ? undefined : rpcSeq++;
   const payload = o.notification
@@ -169,7 +169,7 @@ async function postJsonRpc(o: {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
     authorization: `Bearer ${o.token}`,
-    'mcp-protocol-version': PROTOCOL_VERSION,
+    'mcp-protocol-version': o.protocolVersion || PROTOCOL_VERSION,
   };
   if (o.sessionId) headers['mcp-session-id'] = o.sessionId;
 
@@ -213,8 +213,8 @@ async function postJsonRpc(o: {
   return { data: parsed?.result ?? parsed, sessionId: nextSession, status: res.status };
 }
 
-/** Inicializa una sesión MCP nueva contra el servidor remoto y guarda el `Mcp-Session-Id` si el servidor usa sesiones. */
-async function ensureSession(url: string, token: string, forceNew = false): Promise<string | null> {
+/** Inicializa una sesión MCP nueva contra el servidor remoto y guarda el `Mcp-Session-Id` y `protocolVersion` negociado. */
+async function ensureSession(url: string, token: string, forceNew = false): Promise<CachedSession> {
   if (!forceNew) {
     const cached = getCachedSession(url, token);
     if (cached) return cached;
@@ -232,16 +232,19 @@ async function ensureSession(url: string, token: string, forceNew = false): Prom
     },
   });
   const sid = init.sessionId;
-  if (sid) setCachedSession(url, token, sid);
+  const negotiated = typeof init.data?.protocolVersion === 'string' && init.data.protocolVersion.trim()
+    ? init.data.protocolVersion.trim()
+    : PROTOCOL_VERSION;
+  setCachedSession(url, token, sid, negotiated);
   // Notificación estándar del protocolo MCP (algunos servidores responden 202 o 200; un error no crítico no corta).
-  await postJsonRpc({ url, token, sessionId: sid, method: 'notifications/initialized', notification: true }).catch(() => undefined);
-  return sid;
+  await postJsonRpc({ url, token, sessionId: sid, protocolVersion: negotiated, method: 'notifications/initialized', notification: true }).catch(() => undefined);
+  return { id: sid, protocolVersion: negotiated, usedAt: Date.now() };
 }
 
-async function withSession<T>(url: string, token: string, fn: (sid: string | null) => Promise<T>): Promise<T> {
-  const sid = await ensureSession(url, token, false);
+async function withSession<T>(url: string, token: string, fn: (sess: CachedSession) => Promise<T>): Promise<T> {
+  const sess = await ensureSession(url, token, false);
   try {
-    return await fn(sid);
+    return await fn(sess);
   } catch (e) {
     if (e instanceof MetaMcpError && e.code === 'session_expired') {
       const fresh = await ensureSession(url, token, true);
@@ -254,12 +257,12 @@ async function withSession<T>(url: string, token: string, fn: (sid: string | nul
 /** Descubre todas las herramientas publicadas por el servidor Meta Ads MCP (siguiendo `nextCursor`). */
 export async function fetchMetaMcpTools(rawUrl: string, token: string): Promise<RemoteMcpTool[]> {
   const url = normalizeMetaMcpUrl(rawUrl);
-  return withSession(url, token, async (sid) => {
+  return withSession(url, token, async (sess) => {
     const out: RemoteMcpTool[] = [];
     const seen = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const r = await postJsonRpc({ url, token, sessionId: sid, method: 'tools/list', params: cursor ? { cursor } : {} });
+      const r = await postJsonRpc({ url, token, sessionId: sess.id, protocolVersion: sess.protocolVersion, method: 'tools/list', params: cursor ? { cursor } : {} });
       const items = Array.isArray(r.data?.tools) ? r.data.tools : [];
       for (const t of items) {
         const name = String(t?.name ?? '').trim();
@@ -283,8 +286,8 @@ export async function fetchMetaMcpTools(rawUrl: string, token: string): Promise<
 /** Ejecuta una herramienta en el servidor Meta Ads MCP y normaliza su contenido de texto y JSON estructurado. */
 export async function invokeMetaMcpTool(rawUrl: string, token: string, name: string, args: Record<string, unknown> = {}): Promise<RemoteMcpCallResult> {
   const url = normalizeMetaMcpUrl(rawUrl);
-  return withSession(url, token, async (sid) => {
-    const r = await postJsonRpc({ url, token, sessionId: sid, method: 'tools/call', params: { name, arguments: args } });
+  return withSession(url, token, async (sess) => {
+    const r = await postJsonRpc({ url, token, sessionId: sess.id, protocolVersion: sess.protocolVersion, method: 'tools/call', params: { name, arguments: args } });
     const result = r.data ?? {};
     const blocks = Array.isArray(result.content) ? result.content : [];
     const parts: string[] = [];

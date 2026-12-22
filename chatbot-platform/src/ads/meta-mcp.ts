@@ -36,10 +36,7 @@ export const META_MCP_FULL_SCOPES = [
   'catalog_management',
   'business_management',
   'pages_show_list',
-  'pages_manage_ads',
   'instagram_basic',
-  'instagram_branded_content_ads_brand',
-  'facebook_branded_content_ads_brand',
 ] as const;
 
 export const META_MCP_READ_SCOPES = [
@@ -216,9 +213,13 @@ export function classifyMetaMcpTool(
   args?: Record<string, unknown>,
 ): MetaMcpRisk {
   const n = tool.name.toLowerCase();
-  const statusArg = typeof args?.status === 'string' ? args.status.trim().toUpperCase() : '';
-  const nestedStatus = typeof (args?.fields as any)?.status === 'string' ? String((args?.fields as any).status).trim().toUpperCase() : '';
-  const activating = statusArg === 'ACTIVE' || nestedStatus === 'ACTIVE';
+  const statusCandidates = [
+    args?.status,
+    (args?.fields as any)?.status,
+    (args?.updates as any)?.status,
+    (args?.params as any)?.status,
+  ];
+  const activating = statusCandidates.some((v) => typeof v === 'string' && v.trim().toUpperCase() === 'ACTIVE');
 
   if (DELETE_OR_SENSITIVE_TOOLS.has(n) || /(?:^|_)delete(?:_|$)|(?:^|_)remove(?:_|$)/.test(n) || tool.annotations?.destructiveHint === true) {
     return 'delete';
@@ -268,25 +269,29 @@ function decryptToken(row: ConnectionRow): string {
 
 /** Intenta extraer cuentas publicitarias (`act_…`) del resultado JSON de `ads_get_ad_accounts`. */
 export function parseDiscoveredAdAccounts(result: { structured?: unknown; text?: string }): DiscoveredAdAccount[] {
-  const root = result.structured;
+  let root: any = result.structured;
+  if (root === undefined && result.text) {
+    try { root = JSON.parse(result.text); } catch { root = undefined; }
+  }
   const rawList: any[] = Array.isArray(root)
     ? root
-    : Array.isArray((root as any)?.data) ? (root as any).data
-    : Array.isArray((root as any)?.ad_accounts) ? (root as any).ad_accounts
-    : Array.isArray((root as any)?.accounts) ? (root as any).accounts
+    : Array.isArray(root?.data) ? root.data
+    : Array.isArray(root?.ad_accounts) ? root.ad_accounts
+    : Array.isArray(root?.accounts) ? root.accounts
     : [];
   const out: DiscoveredAdAccount[] = [];
   const seen = new Set<string>();
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
-    const rawId = String(item.id ?? item.account_id ?? '').trim();
+    if (item.is_ads_mcp_enabled === false || item.is_queryable === false) continue;
+    const rawId = String(item.id ?? item.ad_account_id ?? item.account_id ?? '').trim();
     if (!rawId) continue;
     const id = rawId.startsWith('act_') ? rawId : /^\d+$/.test(rawId) ? `act_${rawId}` : rawId;
     if (seen.has(id)) continue;
     seen.add(id);
     out.push({
       id,
-      name: String(item.name ?? item.business_name ?? id).slice(0, 120),
+      name: String(item.name ?? item.account_name ?? item.business_name ?? id).slice(0, 120),
       currency: String(item.currency ?? '').slice(0, 8),
       status: String(item.account_status ?? item.status ?? 'active').slice(0, 40),
     });
@@ -922,6 +927,120 @@ function extractMetaMetrics(item: any): Record<string, number> {
   return out;
 }
 
+/** Adapta un valor a las opciones `enum` del esquema real si existen (respetando mayúsculas/minúsculas). */
+function matchSchemaEnum(prop: any, preferred: string): string {
+  const list = Array.isArray(prop?.enum) ? prop.enum.filter((x: unknown) => typeof x === 'string') : [];
+  if (!list.length) return preferred;
+  const exact = list.find((v: string) => v === preferred);
+  if (exact) return exact;
+  const low = preferred.toLowerCase();
+  const ci = list.find((v: string) => v.toLowerCase() === low);
+  return ci ?? list[0];
+}
+
+/** Formatea `act_123` según lo que pida el esquema real (con `act_` o solo dígitos si indica numérico). */
+function formatAdAccountForSchema(prop: any, actId: string): string {
+  const desc = String(prop?.description ?? '').toLowerCase();
+  const pat = String(prop?.pattern ?? '');
+  const numericOnly = pat === '^\\d+$' || pat === '^[0-9]+$' || /numeric|without.*act_|digits only|solo d[ií]gitos/.test(desc);
+  if (numericOnly) return actId.replace(/^act_/, '');
+  return actId.startsWith('act_') ? actId : /^\d+$/.test(actId) ? `act_${actId}` : actId;
+}
+
+/**
+ * Construye argumentos 100% compatibles con el `inputSchema` real de `ads_get_ad_entities` descubierto del servidor
+ * Meta Ads MCP (`level` vs `entity_type`, `time_range` vs `date_preset`, `ad_account_id` numérico o `act_…`), evitando
+ * enviar parámetros desconocidos que el servidor oficial rechaza con `Unknown argument(s)`.
+ */
+export function buildMetaMcpEntityQueryArgs(
+  tool: Pick<RemoteMcpTool, 'inputSchema'> | null | undefined,
+  o: { adAccountId: string; level: 'campaign' | 'ad'; from?: string; until?: string; limit?: number },
+): Record<string, unknown> {
+  const props: Record<string, any> = (tool?.inputSchema as any)?.properties && typeof (tool?.inputSchema as any).properties === 'object'
+    ? (tool?.inputSchema as any).properties : {};
+  const keys = Object.keys(props);
+  if (!keys.length) {
+    return { ad_account_id: o.adAccountId, level: o.level };
+  }
+  const args: Record<string, unknown> = {};
+  const acctKey = ['ad_account_id', 'account_id', 'act_id'].find((k) => k in props);
+  if (acctKey) args[acctKey] = formatAdAccountForSchema(props[acctKey], o.adAccountId);
+
+  const levelKey = ['level', 'entity_type', 'entity_level', 'object_type'].find((k) => k in props);
+  if (levelKey) args[levelKey] = matchSchemaEnum(props[levelKey], o.level);
+
+  if (o.from && o.until) {
+    if ('time_range' in props) args.time_range = { since: o.from, until: o.until };
+    else if ('date_preset' in props) args.date_preset = matchSchemaEnum(props.date_preset, 'last_30d');
+    else if ('since' in props && 'until' in props) { args.since = o.from; args.until = o.until; }
+  }
+  if (o.limit && 'limit' in props) args.limit = o.limit;
+  const required: string[] = Array.isArray((tool?.inputSchema as any)?.required) ? (tool?.inputSchema as any).required : [];
+  if ('fields' in props && required.includes('fields')) {
+    args.fields = o.level === 'campaign'
+      ? ['id', 'name', 'status', 'effective_status', 'objective', 'daily_budget', 'lifetime_budget', 'created_time', 'spend', 'impressions', 'clicks', 'conversions']
+      : ['id', 'campaign_id', 'name', 'status'];
+  }
+  return args;
+}
+
+/** Construye argumentos guiados por `inputSchema` para herramientas de cuenta (`ads_insights_performance_trend`, `ads_get_errors`). */
+export function buildMetaMcpAccountArgs(
+  tool: Pick<RemoteMcpTool, 'inputSchema'> | null | undefined,
+  o: { adAccountId: string; from?: string; until?: string },
+): Record<string, unknown> {
+  const props: Record<string, any> = (tool?.inputSchema as any)?.properties && typeof (tool?.inputSchema as any).properties === 'object'
+    ? (tool?.inputSchema as any).properties : {};
+  const keys = Object.keys(props);
+  if (!keys.length) return { ad_account_id: o.adAccountId };
+  const args: Record<string, unknown> = {};
+  const acctKey = ['ad_account_id', 'account_id', 'act_id'].find((k) => k in props);
+  if (acctKey) args[acctKey] = formatAdAccountForSchema(props[acctKey], o.adAccountId);
+  if (o.from && o.until) {
+    if ('time_range' in props) args.time_range = { since: o.from, until: o.until };
+    else if ('date_preset' in props) args.date_preset = matchSchemaEnum(props.date_preset, 'last_30d');
+    else if ('since' in props && 'until' in props) { args.since = o.from; args.until = o.until; }
+  }
+  return args;
+}
+
+/**
+ * Construye argumentos guiados por `inputSchema` para `ads_update_entity` o `ads_activate_entity`
+ * (soportando `entity_id`/`id`, `status` directo o anidado en `updates`/`fields`/`params`, y `ad_account_id` solo si el esquema lo pide).
+ */
+export function buildMetaMcpStatusArgs(
+  tool: Pick<RemoteMcpTool, 'name' | 'inputSchema'> | null | undefined,
+  o: { entityId: string; entityType: 'campaign' | 'adset' | 'ad'; adAccountId?: string; status?: 'PAUSED' | 'ACTIVE' },
+): Record<string, unknown> {
+  const props: Record<string, any> = (tool?.inputSchema as any)?.properties && typeof (tool?.inputSchema as any).properties === 'object'
+    ? (tool?.inputSchema as any).properties : {};
+  const keys = Object.keys(props);
+  if (!keys.length) {
+    return o.status
+      ? { entity_id: o.entityId, status: o.status }
+      : { entity_id: o.entityId };
+  }
+  const args: Record<string, unknown> = {};
+  const idKey = ['entity_id', 'id', 'campaign_id', 'object_id'].find((k) => k in props);
+  args[idKey ?? 'entity_id'] = o.entityId;
+
+  if (o.adAccountId) {
+    const acctKey = ['ad_account_id', 'account_id', 'act_id'].find((k) => k in props);
+    if (acctKey) args[acctKey] = formatAdAccountForSchema(props[acctKey], o.adAccountId);
+  }
+  const typeKey = ['entity_type', 'level', 'object_type'].find((k) => k in props);
+  if (typeKey) args[typeKey] = matchSchemaEnum(props[typeKey], o.entityType);
+
+  if (o.status) {
+    if ('status' in props) args.status = matchSchemaEnum(props.status, o.status);
+    else if ('updates' in props) args.updates = { status: o.status };
+    else if ('fields' in props) args.fields = { status: o.status };
+    else if ('params' in props) args.params = { status: o.status };
+    else args.status = o.status;
+  }
+  return args;
+}
+
 /**
  * Sincroniza cuentas publicitarias, campañas (30 días), gasto diario, alertas y seguimiento del Auditor de campañas
  * directamente desde Meta Ads MCP hacia `ad_connections` (`platform = 'meta_mcp'`), `ad_accounts`, `ad_campaigns`,
@@ -955,7 +1074,8 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
   }
 
   const tools = Array.isArray(row.tools_cache) ? row.tools_cache : [];
-  const hasTool = (name: string) => !tools.length || tools.some((t) => t.name === name);
+  const toolOf = (name: string) => tools.find((t) => t.name === name) ?? null;
+  const hasTool = (name: string) => !tools.length || Boolean(toolOf(name));
   const from = utcDay(-(AD_WINDOW_DAYS - 1));
   const to = utcDay(0);
 
@@ -998,6 +1118,10 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
       byDayKey.set(k, cur);
     };
 
+    const entitiesTool = toolOf('ads_get_ad_entities');
+    const trendTool = toolOf('ads_insights_performance_trend');
+    const errorsTool = toolOf('ads_get_errors');
+
     for (const acct of targetAccounts) {
       const acctCurrency = safeStr(acct.currency, 8).toUpperCase();
       let acctHasDaily = false;
@@ -1009,11 +1133,8 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
 
       // 1. Anuncios de la cuenta (para `ad_count` y `platform_ad_id` que conecta con `ad_referrals` y el Auditor).
       if (hasTool('ads_get_ad_entities')) {
-        const adsRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', {
-          ad_account_id: acct.id,
-          entity_type: 'ad',
-          limit: 100,
-        }).catch(() => null);
+        const adsArgs = buildMetaMcpEntityQueryArgs(entitiesTool, { adAccountId: acct.id, level: 'ad', limit: 100 });
+        const adsRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', adsArgs).catch(() => null);
         if (adsRes && !adsRes.isError) {
           for (const ad of unwrapList(adsRes, ['data', 'ads', 'entities', 'items'])) {
             const adId = safeStr(ad?.id ?? ad?.ad_id ?? ad?.platformAdId, 120);
@@ -1028,13 +1149,8 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
 
       // 2. Campañas y métricas del periodo (30 días).
       if (hasTool('ads_get_ad_entities')) {
-        const campRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', {
-          ad_account_id: acct.id,
-          entity_type: 'campaign',
-          date_preset: 'last_30d',
-          time_range: { since: from, until: to },
-          limit: 100,
-        });
+        const campArgs = buildMetaMcpEntityQueryArgs(entitiesTool, { adAccountId: acct.id, level: 'campaign', from, until: to, limit: 100 });
+        const campRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', campArgs);
         if (campRes.isError) {
           complete = false;
         } else {
@@ -1105,11 +1221,8 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
 
       // 3. Tendencia diaria oficial (`ads_insights_performance_trend`), si está disponible en la cuenta.
       if (!acctHasDaily && hasTool('ads_insights_performance_trend')) {
-        const trendRes = await invokeMetaMcpTool(row.server_url, token, 'ads_insights_performance_trend', {
-          ad_account_id: acct.id,
-          date_preset: 'last_30d',
-          time_range: { since: from, until: to },
-        }).catch(() => null);
+        const trendArgs = buildMetaMcpAccountArgs(trendTool, { adAccountId: acct.id, from, until: to });
+        const trendRes = await invokeMetaMcpTool(row.server_url, token, 'ads_insights_performance_trend', trendArgs).catch(() => null);
         if (trendRes && !trendRes.isError) {
           for (const d of unwrapList(trendRes, ['data', 'rows', 'trend', 'daily', 'items'])) {
             const rawDay = String(d?.date_start ?? d?.date ?? d?.day ?? '');
@@ -1136,7 +1249,8 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
 
       // 4. Diagnóstico de errores de entrega (`ads_get_errors`), mejor esfuerzo.
       if (hasTool('ads_get_errors')) {
-        const errRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_errors', { ad_account_id: acct.id }).catch(() => null);
+        const errArgs = buildMetaMcpAccountArgs(errorsTool, { adAccountId: acct.id });
+        const errRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_errors', errArgs).catch(() => null);
         if (errRes && !errRes.isError) {
           for (const er of unwrapList(errRes, ['data', 'errors', 'issues', 'items']).slice(0, 20)) {
             const msg = safeStr(er?.message ?? er?.error_user_msg ?? er?.title ?? er?.description, 200);

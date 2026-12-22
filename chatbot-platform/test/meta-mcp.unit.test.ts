@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeMetaMcpUrl, parseMcpResponseBody } from '../src/ads/meta-mcp-client.js';
 import {
-  categorizeMetaMcpTool, classifyMetaMcpTool, parseDiscoveredAdAccounts, sanitizeMetaMcpArgs,
+  buildMetaMcpAccountArgs, buildMetaMcpEntityQueryArgs, buildMetaMcpStatusArgs, categorizeMetaMcpTool,
+  classifyMetaMcpTool, META_MCP_FULL_SCOPES, parseDiscoveredAdAccounts, sanitizeMetaMcpArgs,
 } from '../src/ads/meta-mcp.js';
 import { ownerOnly } from '../src/team/runner.js';
 
@@ -56,10 +57,12 @@ test('classifyMetaMcpTool y categorizeMetaMcpTool: cubren todas las categorías 
   }
   // Si intentan crear directamente en ACTIVE → sube a spend (nunca bypass!)
   assert.equal(classifyMetaMcpTool({ name: 'ads_create_campaign' }, { name: 'Demo', status: 'ACTIVE' }), 'spend');
-  // Edición de entidad: editar presupuesto/pausa = write; activar = spend
+  // Edición de entidad: editar presupuesto/pausa = write; activar (en cualquier estructura) = spend
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', status: 'PAUSED' }), 'write');
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', status: 'ACTIVE' }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: { status: 'ACTIVE' } }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', updates: { status: 'ACTIVE' } }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', params: { status: 'ACTIVE' } }), 'spend');
   // Activación y boost = spend
   assert.equal(classifyMetaMcpTool({ name: 'ads_activate_entity' }, { entity_id: '1' }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_boost_ig_post' }, { media_id: '1' }), 'spend');
@@ -95,18 +98,70 @@ test('sanitizeMetaMcpArgs y ownerOnly: creaciones en borrador nacen PAUSED y gas
   assert.equal(ownerOnly('meta_mcp_ejecutar', { herramienta: 'ads_delete_custom_audience', argumentos: { audience_id: '1' } }), true);
 });
 
-test('parseDiscoveredAdAccounts: normaliza cuentas con o sin prefijo act_', () => {
+test('parseDiscoveredAdAccounts: normaliza cuentas con id, ad_account_id, account_id, texto JSON y filtra no consultables', () => {
   const out = parseDiscoveredAdAccounts({
-    structured: {
+    text: JSON.stringify({
       data: [
         { id: 'act_111', name: 'Tienda MX', currency: 'MXN', account_status: 1 },
-        { account_id: '222', business_name: 'Tienda US', currency: 'USD', status: 'ACTIVE' },
+        { ad_account_id: '222', account_name: 'Tienda US', currency: 'USD', is_ads_mcp_enabled: true, is_queryable: true },
+        { ad_account_id: '333', name: 'No habilitada', is_ads_mcp_enabled: false },
+        { account_id: '444', name: 'No consultable', is_queryable: false },
         { id: 'act_111', name: 'Duplicada' },
       ],
-    },
+    }),
   });
   assert.deepEqual(out, [
     { id: 'act_111', name: 'Tienda MX', currency: 'MXN', status: '1' },
-    { id: 'act_222', name: 'Tienda US', currency: 'USD', status: 'ACTIVE' },
+    { id: 'act_222', name: 'Tienda US', currency: 'USD', status: 'active' },
+  ]);
+});
+
+test('constructores guiados por inputSchema: solo emiten parámetros válidos del servidor Meta Ads MCP real', () => {
+  // Esquema estilo Meta real: level enum mayúsculas, ad_account_id numérico, time_range (sin entity_type ni date_preset)
+  const realEntitiesTool = {
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ad_account_id: { type: 'string', description: 'Numeric ad account ID without act_ prefix' },
+        level: { type: 'string', enum: ['CAMPAIGN', 'ADSET', 'AD'] },
+        time_range: { type: 'object' },
+        limit: { type: 'number' },
+      },
+      required: ['ad_account_id', 'level'],
+    },
+  };
+  assert.deepEqual(
+    buildMetaMcpEntityQueryArgs(realEntitiesTool, { adAccountId: 'act_123456', level: 'campaign', from: '2026-11-22', until: '2026-12-22', limit: 100 }),
+    { ad_account_id: '123456', level: 'CAMPAIGN', time_range: { since: '2026-11-22', until: '2026-12-22' }, limit: 100 },
+  );
+
+  // Esquema con updates anidado (sin status en raíz ni entity_type)
+  const updateWithNested = {
+    name: 'ads_update_entity',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_id: { type: 'string' },
+        updates: { type: 'object' },
+      },
+      required: ['entity_id', 'updates'],
+    },
+  };
+  assert.deepEqual(
+    buildMetaMcpStatusArgs(updateWithNested, { entityId: 'cmp_901', entityType: 'campaign', adAccountId: 'act_123456', status: 'PAUSED' }),
+    { entity_id: 'cmp_901', updates: { status: 'PAUSED' } },
+  );
+
+  // Account args con date_preset solamente
+  assert.deepEqual(
+    buildMetaMcpAccountArgs({ inputSchema: { properties: { account_id: { type: 'string' }, date_preset: { type: 'string', enum: ['LAST_30D', 'LAST_7D'] } } } }, {
+      adAccountId: 'act_999', from: '2026-11-22', until: '2026-12-22',
+    }),
+    { account_id: 'act_999', date_preset: 'LAST_30D' },
+  );
+
+  // Scopes OAuth oficiales: exactamente los 7 scopes estándar sin permisos extra de Branded Content
+  assert.deepEqual([...META_MCP_FULL_SCOPES], [
+    'ads_mcp_management', 'ads_read', 'ads_management', 'catalog_management', 'business_management', 'pages_show_list', 'instagram_basic',
   ]);
 });
