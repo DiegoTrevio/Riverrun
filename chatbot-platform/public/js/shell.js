@@ -1,10 +1,10 @@
 import { brand, brandMark, productMark, resetBrand } from './brand.js';
-import { api, h, inBackground, invalidateReads, run, state, LOCALE } from './core.js';
+import { api, fill, h, inBackground, invalidateReads, run, state, LOCALE } from './core.js';
 import { icon } from './icons.js';
 import { LANGS, currentLang, helpUrl, setLang } from './i18n.js';
 import { render } from './main.js';
 import { accountPicker, masterBanner } from './account-switch.js';
-import { ROLE_LABEL, copilotAvailable, isAdmin, isSuper, isOwner } from './session.js';
+import { ROLE_LABEL, copilotAvailable, isAdmin, isSuper, isOwner, withAcct } from './session.js';
 import { navSections } from './nav-sections.js';
 
 /** Abre o cierra el Copiloto (su módulo se carga solo si la cuenta lo tiene). */
@@ -12,6 +12,41 @@ const toggleCopilot = () => import('./copilot.js').then((m) => m.toggleCopilot()
 
 /** Avisos sin leer: en el menú lateral y en la barra del teléfono (solo es una cola cuando hay algo que ver). */
 const bells = [h('span', { class: 'count', hidden: true }), h('span', { class: 'count', hidden: true })];
+/** Contadores en vivo del menú lateral (aprobaciones en Equipo y alertas en Anuncios). */
+const navBadges = {
+  equipo: h('span', { class: 'count warn', hidden: true }),
+  anuncios: h('span', { class: 'count', hidden: true }),
+};
+let lastNavSync = { key: '', at: 0 };
+
+function setBadge(el, n) {
+  el.textContent = n > 99 ? '99+' : String(n || '');
+  el.hidden = !(n > 0);
+}
+
+async function refreshNavBadges(force = false) {
+  if (!state.me || !isAdmin()) { setBadge(navBadges.equipo, 0); setBadge(navBadges.anuncios, 0); return; }
+  const acctKey = isSuper() ? (state.accountId || '') : (state.me.account?.id || '');
+  if (!acctKey) { setBadge(navBadges.equipo, 0); setBadge(navBadges.anuncios, 0); return; }
+  const now = Date.now();
+  if (!force && lastNavSync.key === acctKey && now - lastNavSync.at < 45000) return;
+  lastNavSync = { key: acctKey, at: now };
+  inBackground(() => api('GET', withAcct('/api/team'))).then((t) => {
+    if (!t) return;
+    const proposals = (t.approvals?.proposals || []).reduce((n, p) => n + (p.count || 0), 0);
+    const lessons = (t.agents || []).reduce((n, a) => n + (a.lessons?.proposed?.length || 0), 0);
+    const levels = (t.agents || []).filter((a) => a.level?.pending).length;
+    const notices = (t.agents || []).reduce((n, a) => n + (a.notices?.proposed?.length || 0), 0);
+    setBadge(navBadges.equipo, proposals + lessons + levels + notices);
+  }).catch(() => setBadge(navBadges.equipo, 0));
+  if (state.meta?.zernio_enabled || state.meta?.meta_mcp_enabled) {
+    inBackground(() => api('GET', withAcct('/api/ads'))).then((d) => {
+      setBadge(navBadges.anuncios, Array.isArray(d?.alerts) ? d.alerts.length : 0);
+    }).catch(() => setBadge(navBadges.anuncios, 0));
+  } else {
+    setBadge(navBadges.anuncios, 0);
+  }
+}
 
 export async function refreshBell() {
   try {
@@ -27,7 +62,7 @@ export async function refreshBell() {
 const productName = () => (brand.name === 'Panel de Chatbots' ? 'Riverrun' : brand.name);
 const brandBlock = () => (brand.logo ? brandMark(28) : [productMark(), h('span', { class: 'brand-name' }, productName())]);
 
-setInterval(() => { if (state.me && !document.hidden) refreshBell(); }, 20000);
+setInterval(() => { if (state.me && !document.hidden) { refreshBell(); void refreshNavBadges(); } }, 20000);
 
 /** Rutas que pertenecen a cada opción del menú lateral. */
 const SECTIONS = {
@@ -119,12 +154,13 @@ function closeNavOnDesktop() { if (desktop.matches) closeNav(); }
 
 export function shell(active, content) {
   refreshBell();
+  void refreshNavBadges();
   const page = isAdmin() ? settingsPage(active) : null;
   const section = page ? 'ajustes' : Object.keys(SECTIONS).find((k) => SECTIONS[k].includes(active)) ?? active;
   const { user, account } = state.me;
   // En la página actual el hash no cambia y no se vuelve a dibujar: el foco regresa al botón del menú.
   const item = (href, iconName, label, key) => h('a', { href, class: `nav-item${section === key ? ' active' : ''}`, 'aria-current': section === key ? 'page' : null, onclick: () => closeNav(location.hash === href) },
-    icon(iconName), h('span', {}, label));
+    icon(iconName), h('span', {}, label), navBadges[key] || null);
 
   const switcher = isSuper()
     ? accountPicker()
@@ -173,6 +209,8 @@ export function shell(active, content) {
     h('button', { class: 'icon-button nav-close', type: 'button', 'aria-label': 'Cerrar el menú', onclick: () => closeNav(true) }, icon('x', 20)),
     h('div', { class: 'brand' }, brandBlock()),
     switcher,
+    h('button', { type: 'button', class: 'quick-jump-btn', 'aria-label': 'Ir rápido a una sección (Ctrl+K)', onclick: () => openQuickJump() },
+      icon('search', 15), h('span', {}, 'Ir rápido…'), h('kbd', { translate: 'no' }, 'Ctrl K')),
     h('div', { class: 'nav-list' },
       sections.map(({ title, entries }) => h('div', { class: 'nav-section', role: 'group', 'aria-label': title },
         h('div', { class: 'nav-section-title', 'aria-hidden': 'true' }, title),
@@ -299,3 +337,99 @@ export function needsOnboarding() {
   const acc = state.me?.account;
   return !isSuper() && isAdmin() && acc && acc.signup_source === 'signup' && !acc.onboarding?.done && !acc.onboarding?.whatsapp;
 }
+
+/** Paleta de navegación rápida (Ctrl+K / Cmd+K): salta a cualquier pantalla o abre el Copiloto. */
+let cmdOverlay = null;
+function closeQuickJump(returnFocus = false) {
+  if (!cmdOverlay) return;
+  const trigger = cmdOverlay._trigger;
+  document.removeEventListener('keydown', cmdOverlay._esc);
+  cmdOverlay.remove();
+  cmdOverlay = null;
+  if (returnFocus) trigger?.focus?.();
+}
+
+function openQuickJump() {
+  if (!state.me) return;
+  if (cmdOverlay) { closeQuickJump(true); return; }
+  const trigger = document.activeElement;
+  const sections = navSections(state.meta, { admin: isAdmin(), superadmin: isSuper() });
+  const entries = [];
+  for (const sec of sections) {
+    for (const [, href, ico, label] of sec.entries) entries.push({ group: sec.title, label, ico, run: () => { location.hash = href; } });
+  }
+  if (isAdmin()) {
+    for (const [gTitle, links] of settingsGroups()) {
+      for (const [href, label] of links.filter(Boolean)) entries.push({ group: `Ajustes · ${gTitle}`, label, ico: 'settings', run: () => { location.hash = href; } });
+    }
+  }
+  if (copilotAvailable()) {
+    entries.push({ group: 'Acciones rápidas', label: 'Abrir Copiloto', ico: 'wand', hint: 'Ctrl + .', run: () => { void toggleCopilot(); } });
+  }
+  entries.push({ group: 'Acciones rápidas', label: 'Notificaciones', ico: 'bell', run: () => { location.hash = '#/notifications'; } });
+
+  let query = '';
+  let activeIdx = 0;
+  let shown = entries;
+  const listEl = h('ul', { class: 'cmd-list', 'aria-label': 'Resultados de navegación rápida' });
+  const close = () => closeQuickJump(true);
+  const exec = (entry) => { if (!entry) return; closeQuickJump(false); closeNav(); entry.run(); };
+
+  const drawList = () => {
+    const q = query.trim().toLowerCase();
+    shown = q ? entries.filter((e) => e.label.toLowerCase().includes(q) || e.group.toLowerCase().includes(q)) : entries;
+    if (activeIdx >= shown.length) activeIdx = Math.max(0, shown.length - 1);
+    if (!shown.length) {
+      fill(listEl, h('li', { class: 'small muted', style: 'padding:14px 12px' }, 'No hay secciones con ese nombre.'));
+      return;
+    }
+    const nodes = [];
+    let lastGroup = '';
+    shown.forEach((e, idx) => {
+      if (e.group !== lastGroup) {
+        lastGroup = e.group;
+        nodes.push(h('li', { class: 'cmd-group' }, e.group));
+      }
+      nodes.push(h('li', {},
+        h('button', {
+          type: 'button', class: `cmd-item${idx === activeIdx ? ' is-active' : ''}`,
+          onclick: () => exec(e),
+        }, icon(e.ico, 16), h('span', {}, e.label), e.hint ? h('span', { class: 'cmd-hint' }, e.hint) : null)));
+    });
+    fill(listEl, nodes);
+  };
+
+  const search = h('input', {
+    type: 'search', placeholder: 'Ir a Anuncios, Equipo, Conversaciones, Ajustes…', 'aria-label': 'Ir rápido a una pantalla',
+    oninput: (e) => { query = e.target.value; activeIdx = 0; drawList(); },
+    onkeydown: (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); activeIdx = shown.length ? (activeIdx + 1) % shown.length : 0; drawList(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); activeIdx = shown.length ? (activeIdx - 1 + shown.length) % shown.length : 0; drawList(); }
+      else if (e.key === 'Enter' && shown[activeIdx]) { e.preventDefault(); exec(shown[activeIdx]); }
+    },
+  });
+
+  const panel = h('div', { class: 'cmd-palette' },
+    h('div', { class: 'cmd-head' }, icon('search', 18), search, h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Cerrar navegación rápida', onclick: close }, icon('x', 18))),
+    listEl,
+    h('div', { class: 'cmd-foot' }, h('span', {}, '↑↓ navegar · Enter abrir'), h('span', {}, 'Esc cerrar')));
+
+  const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  cmdOverlay = h('div', {
+    class: 'cmd-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Navegación rápida',
+    onclick: (e) => { if (e.target === cmdOverlay) close(); },
+  }, panel);
+  cmdOverlay._trigger = trigger;
+  cmdOverlay._esc = esc;
+  drawList();
+  document.addEventListener('keydown', esc);
+  document.body.append(cmdOverlay);
+  search.focus();
+}
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && state.me) {
+    e.preventDefault();
+    openQuickJump();
+  }
+});

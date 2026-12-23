@@ -167,6 +167,20 @@ export async function openCopilotThread(id) {
   return true;
 }
 
+/** Abre el Copiloto en una nueva conversación con un pedido ya escrito y listo para enviar. */
+export async function openCopilotWithPrompt(promptText) {
+  if (!copilotAvailable()) return false;
+  if (!s.mounted) mount({ restoreOpen: false });
+  resetThread();
+  s.view = 'chat';
+  await openCopilot(true);
+  if (el.input && promptText) {
+    el.input.value = promptText;
+    el.input.focus();
+  }
+  return true;
+}
+
 function closeCopilot(returnFocus = true) {
   if (!s.mounted) return;
   s.open = false;
@@ -425,6 +439,10 @@ function examples() {
   if (hash.startsWith('#/contact/')) return ['Etiqueta a este contacto como VIP', 'Déjame un pendiente para llamarle mañana', '¿Qué citas y cotizaciones tiene?'];
   if (hash.startsWith('#/conversation/')) return ['¿De qué trata esta conversación?', 'Asígnamela', 'Prepárale un mensaje para confirmar su cita'];
   if (!isAdmin()) return ['¿Qué conversaciones tengo sin responder?', 'Busca a Ana y dime sus pendientes'];
+  if (hash.startsWith('#/anuncios')) return ['Audita mis campañas activas y dime cuál está gastando de más', 'Crea un borrador en pausa de anuncio a WhatsApp en Meta Ads', 'Resume gasto, clics y resultados de los últimos 7 días'];
+  if (hash.startsWith('#/equipo')) return ['Resume qué hicieron hoy los agentes del equipo', '¿Qué propuestas están esperando mi aprobación?', 'Pídele al Jefe una campaña de ventas para este mes'];
+  if (hash.startsWith('#/contenido') || hash.startsWith('#/publicidad')) return ['Propón 3 ángulos de anuncio para mi producto principal', '¿Qué piezas recientes tengo listas para usar en anuncios?'];
+  if (hash.startsWith('#/publicaciones')) return ['Propón 3 publicaciones para esta semana con tono cercano', '¿Qué publicaciones tengo programadas los próximos días?'];
   if (hash.startsWith('#/bot/')) return ['Agrega a las instrucciones que no damos precios por mensaje', 'Haz que salude por su nombre'];
   if (hash.startsWith('#/automation')) return ['Crea un flujo que pida nombre y correo a quien escribe por primera vez', 'Pausa el flujo de bienvenida'];
   return ['¿Quién me escribió hoy y sigue sin respuesta?', 'Etiqueta como «frío» a los contactos sin actividad en 30 días', '¿Cuántas citas tengo esta semana?'];

@@ -127,21 +127,23 @@ function monthGrid(month, items, tz) {
 function card(p, tz) {
   const [color, status] = STATUS[p.status] || ['', p.status];
   const act = async (fn, okMsg) => { if (await run(fn, okMsg)) render(); };
+  const scheduled = (p.status === 'programada' || p.status === 'borrador') && p.scheduled_for;
   return h('div', { class: 'card social-publication' },
-    h('div', { class: 'row between wrap', style: 'gap:8px' },
-      h('strong', {}, `${p.status === 'programada' || p.status === 'borrador' ? (p.scheduled_for ? icon('clock', 14) : '') : ''}${timeLabel(whenOf(p), tz)}`),
+    h('div', { class: 'social-pub-head' },
+      h('strong', { class: 'with-icon' }, scheduled ? icon('clock', 14) : null, timeLabel(whenOf(p), tz)),
       h('span', { class: `badge ${color}` }, status)),
-    h('div', { class: 'row', style: 'gap:10px;margin-top:8px;align-items:flex-start' },
+    h('div', { class: 'social-pub-body' },
       p.media[0] && safeUrl(p.media[0].url) ? (p.media[0].type === 'image'
-        ? h('img', { src: safeUrl(p.media[0].url), alt: '', width: 64, height: 64, loading: 'lazy', style: 'object-fit:cover;border-radius:6px;flex:none', referrerpolicy: 'no-referrer' })
-        : h('span', { class: 'net-icon', style: 'flex:none' }, icon('video', 28))) : null,
-      h('p', { style: 'white-space:pre-wrap;margin:0;overflow-wrap:anywhere;min-width:0' }, p.text ? `${p.text.slice(0, 280)}${p.text.length > 280 ? '…' : ''}` : '(sin texto)')),
-    h('ul', { class: 'plain', style: 'margin:8px 0 0;padding:0;list-style:none' }, p.targets.map((t) => h('li', { class: 'small', style: 'overflow-wrap:anywhere' },
-      TARGET[t.status] ? [h('span', { class: `badge ${TARGET[t.status][0]}` }, TARGET[t.status][1]), ' '] : null, h('span', { class: 'with-icon' }, networkIcon(t.platform, 14), `${label(t.platform)}${t.username ? ` @${t.username}` : ''}`),
-      safeUrl(t.url) ? h('span', {}, ' · ', h('a', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, 'Ver en la red')) : null,
-      t.error ? h('span', { class: 'error' }, ` · ${t.error}`) : null))),
-    p.error ? h('p', { class: 'small error' }, p.error) : null,
-    h('div', { class: 'row wrap', style: 'gap:8px;margin-top:8px' },
+        ? h('img', { class: 'social-pub-thumb', src: safeUrl(p.media[0].url), alt: '', width: 72, height: 72, loading: 'lazy', referrerpolicy: 'no-referrer' })
+        : h('span', { class: 'social-pub-video', 'aria-hidden': 'true' }, icon('video', 26))) : null,
+      h('p', { class: 'social-pub-text' }, p.text ? `${p.text.slice(0, 280)}${p.text.length > 280 ? '…' : ''}` : '(sin texto)')),
+    h('ul', { class: 'social-pub-targets' }, p.targets.map((t) => h('li', { class: 'social-pub-target' },
+      TARGET[t.status] ? h('span', { class: `badge ${TARGET[t.status][0]}` }, TARGET[t.status][1]) : null,
+      h('span', { class: 'with-icon' }, networkIcon(t.platform, 14), `${label(t.platform)}${t.username ? ` @${t.username}` : ''}`),
+      safeUrl(t.url) ? h('a', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, 'Ver en la red') : null,
+      t.error ? h('span', { class: 'error' }, t.error) : null))),
+    p.error ? h('p', { class: 'small error', style: 'margin:8px 0 0' }, p.error) : null,
+    h('div', { class: 'social-pub-foot' },
       p.can.edit ? h('a', { class: 'btn small', href: `#/publicaciones/${p.id}` }, 'Editar') : null,
       p.can.retry ? h('button', { class: 'small', onclick: () => act(() => api('POST', withAcct(`/api/social-publications/${p.id}/retry`)), 'Se volvió a intentar') }, 'Reintentar') : null,
       h('a', { class: 'btn small secondary', href: `#/publicaciones/nueva?copiar=${p.id}` }, 'Duplicar'),
