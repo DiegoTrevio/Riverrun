@@ -664,7 +664,17 @@
     "team.js|button|Retirar aviso|click|0",
     "team.js|button|Aprobar aviso|click|0",
     "team.js|button|Rechazar aviso|click|0",
-    "creative.js|button|Activar Contenido y Publicidad|click|0"
+    "creative.js|button|Activar Contenido y Publicidad|click|0",
+    "ads.js|button|Nuevo anuncio a WhatsApp|click|0",
+    "ads.js|button||click|0",
+    "ads.js|button||click|1",
+    "ads.js|input||change|1",
+    "team.js|button|Ver pendientes|click|0",
+    "team.js|button|Administrar plan|click|0",
+    "team.js|button|Revisar aprobaciones|click|0",
+    "team.js|button||click|2",
+    "team.js|button|… (…)|click|0",
+    "team.js|button||click|3"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1040,6 +1050,16 @@
     "ads.js|select||change|3": "Estado no alcanzado: los controles de Meta Ads MCP requieren conectar un servidor/token de Meta Ads MCP, y el recorrido de botones no lo prepara; test/meta-mcp.test.ts prueba cada acción en el servidor",
     "ads.js|button|Guardar ajustes MCP|click|0": "Estado no alcanzado: los controles de Meta Ads MCP requieren conectar un servidor/token de Meta Ads MCP, y el recorrido de botones no lo prepara; test/meta-mcp.test.ts prueba cada acción en el servidor",
     "ads.js|button|Actualizar herramientas|click|0": "Estado no alcanzado: los controles de Meta Ads MCP requieren conectar un servidor/token de Meta Ads MCP, y el recorrido de botones no lo prepara; test/meta-mcp.test.ts prueba cada acción en el servidor",
-    "ads.js|button|Desconectar Meta MCP|click|0": "Estado no alcanzado: los controles de Meta Ads MCP requieren conectar un servidor/token de Meta Ads MCP, y el recorrido de botones no lo prepara; test/meta-mcp.test.ts prueba cada acción en el servidor"
+    "ads.js|button|Desconectar Meta MCP|click|0": "Estado no alcanzado: los controles de Meta Ads MCP requieren conectar un servidor/token de Meta Ads MCP, y el recorrido de botones no lo prepara; test/meta-mcp.test.ts prueba cada acción en el servidor",
+    "ads.js|button|Nuevo anuncio a WhatsApp|click|0": "Estado no alcanzado: el acceso directo de anuncio a WhatsApp solo aparece con anuncios de Meta conectados; test/ads-whatsapp.test.ts cubre el flujo",
+    "ads.js|button||click|0": "Estado no alcanzado: pestañas internas de Anuncios (Resumen, Meta Ads MCP, WhatsApp, Revisor) solo aparecen con conexiones activas",
+    "ads.js|button||click|1": "Estado no alcanzado: selector de moneda en la gráfica de gasto diario solo aparece con cifras en más de una moneda",
+    "ads.js|input||change|1": "Estado no alcanzado: controles de permisos de Anuncios solo aparecen con Meta/Zernio o Meta Ads MCP conectado",
+    "team.js|button|Ver pendientes|click|0": "Estado no alcanzado: solo aparece cuando hay propuestas del equipo esperando aprobación",
+    "team.js|button|Administrar plan|click|0": "Interfaz: cambia a la pestaña Plan y gasto dentro de Equipo de agentes",
+    "team.js|button|Revisar aprobaciones|click|0": "Estado no alcanzado: solo aparece cuando hay propuestas esperando aprobación en el Copiloto",
+    "team.js|button||click|2": "Interfaz: atajo de meta rápida en Dar trabajo al equipo (rellena el formulario local)",
+    "team.js|button|… (…)|click|0": "Interfaz: filtros visuales por categoría sobre las tarjetas de agentes en Equipo",
+    "team.js|button||click|3": "Otra prueba: test/team.test.ts cubre encender y apagar un agente desde su tarjeta"
   }
 }
