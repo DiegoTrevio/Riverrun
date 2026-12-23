@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { identityLogo, publicIdentity } from '../brand-identity.js';
 import { HttpError, requireRole, targetAccount } from '../access.js';
 import { freeSlots } from '../automation/agenda.js';
 import { activeStaff, staffNames } from '../automation/staff.js';
@@ -204,6 +205,15 @@ export async function bookingPublicRoutes(app: FastifyInstance, service: ChatSer
     return lang === 'en' ? englishPage() : page();
   });
 
+  /** El logo del negocio dueño del enlace (solo con un enlace vigente). */
+  app.get('/api/public/booking/:token/logo', async (req: any, reply) => {
+    if (await limited(ipLimitKey('booking-logo', req.ip), 120, 60_000)) return reply.code(429).send({ error: 'Demasiadas visitas; intenta en un minuto.' });
+    const found = await linkFor(String(req.params.token));
+    const logo = found && (await identityLogo(found.link.account_id));
+    if (!logo) return reply.code(404).send();
+    return reply.header('content-type', logo.mime).header('cache-control', 'public, max-age=3600').header('x-content-type-options', 'nosniff').header('content-security-policy', "default-src 'none'; sandbox").send(logo.data);
+  });
+
   /** Lo que muestra la página: el negocio, la persona del enlace (si es suyo) y los servicios. */
   app.get('/api/public/booking/:token', async (req: any, reply) => {
     if (await limited(ipLimitKey('booking-info', req.ip), 120, 60_000)) return reply.code(429).send({ error: 'Demasiadas visitas; intenta en un minuto.' });
@@ -211,10 +221,13 @@ export async function bookingPublicRoutes(app: FastifyInstance, service: ChatSer
     if (!found) return reply.code(404).send({ error: 'Este enlace para reservar ya no está disponible.' });
     const { link, services } = found;
     const brand = publicBrand(await brandOfAccount(link.account_id));
+    const own = await publicIdentity(link.account_id);
     const settings = await astore.getSettings(link.account_id);
     const person = link.user_id ? (await staffNames([link.user_id])).get(link.user_id) ?? null : null;
     return {
-      business: { name: brand.brand_id ? brand.name : link.account_name, color: brand.color, logo: brand.logo },
+      // Con marca blanca manda la de la agencia; si no, la identidad del propio negocio.
+      business: brand.brand_id ? { name: brand.name, color: brand.color, logo: brand.logo }
+        : { name: link.account_name, color: own.color, logo: own.logo ? `/api/public/booking/${encodeURIComponent(String(req.params.token))}/logo?v=${own.version}` : null },
       turnstile_site_key: captchaEnabled() ? config.signup.turnstile.siteKey : null,
       title: link.name,
       person,

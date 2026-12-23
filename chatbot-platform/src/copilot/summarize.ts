@@ -92,7 +92,7 @@ export function safeLink(href: string): boolean {
   if (!href.startsWith('#/') || href.length > 200) return false;
   const [path, query = ''] = href.slice(2).split('?');
   const parts = path.split('/');
-  const known = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones', 'anuncios', 'panorama']);
+  const known = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones', 'anuncios', 'panorama', 'identidad']);
   if (!known.has(parts[0])) return false;
   if (!parts.every((p) => /^[a-z0-9-]{0,60}$/i.test(p) || UUID.test(p))) return false;
   return /^([a-z_]+=[0-9a-z-]{1,60}(&[a-z_]+=[0-9a-z-]{1,60})*)?$/i.test(query);

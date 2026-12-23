@@ -21,6 +21,7 @@ import { makeCaller, ToolError, type Inject } from '../copilot/executor.js';
 import { allowed, riskInfo, toolSpec, type Ctx, type RiskInfo, type ToolDef } from '../copilot/registry.js';
 import { assessRisk } from '../copilot/risk.js';
 import { accountInfo, genericPreview } from '../copilot/runner.js';
+import { brandVoiceSection } from '../brand-identity.js';
 import { verticalSection } from './verticals.js';
 import { forModel as forModelWith, type ClipLimits } from '../copilot/summarize.js';
 import * as cs from '../copilot/store.js';
@@ -168,6 +169,9 @@ const AUTONOMY_TEXT = {
   reversible: 'Lo que se puede deshacer se aplica al momento; lo demás (y lo que llega a clientes o gasta) queda pendiente de aprobación.',
 };
 
+/** Los que escriben o revisan textos del negocio trabajan con la voz que confirmó el dueño. */
+const BRAND_ROLES: ReadonlySet<Role> = new Set<Role>(['estratega', 'contenido', 'revisor_marca', 'campana', 'organico', 'probador']);
+
 async function systemPrompt(o: { role: Role; agent: ts.AgentRow; accountName: string; timezone: string; businessType?: string }): Promise<AnyMessage> {
   const def = CATALOG[o.role];
   const notes = await ts.listNotes(o.agent.account_id, o.role, 20);
@@ -177,6 +181,7 @@ async function systemPrompt(o: { role: Role; agent: ts.AgentRow; accountName: st
     COMMON_RULES,
     // Lo propio del giro (inmobiliaria, …), debajo de la ficha y de las reglas fijas: no las cambia.
     verticalSection(o.businessType, o.role),
+    BRAND_ROLES.has(o.role) ? await brandVoiceSection(o.agent.account_id) : '',
     `Negocio: ${o.accountName}. Hoy es ${now.date} (${now.day}), ${now.time}, zona ${o.timezone}.`,
     `Tu autonomía: ${AUTONOMY_TEXT[o.agent.autonomy]}`,
     await teamStatus(o.agent.account_id, o.role),

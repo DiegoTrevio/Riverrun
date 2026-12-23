@@ -32,6 +32,12 @@ function until(color: string, toward: string, backgrounds: string[], min: number
 /** Negro o blanco, lo que más contraste con el fondo (texto de un botón). */
 export const inkFor = (bg: string) => (ratio('#ffffff', bg) >= ratio('#101828', bg) ? '#ffffff' : '#101828');
 
+/** El color, oscurecido lo necesario para leerse como texto sobre blanco (documentos). */
+export const onWhite = (color: string) => (HEX.test(color) ? until(color, '#000000', ['#ffffff'], 4.5) : '');
+
+/** Un tono muy claro del color, para fondos de tabla. */
+export const tintOf = (color: string) => '#' + [1, 3, 5].map((i) => Math.round(255 - (255 - parseInt(color.slice(i, i + 2), 16)) * 0.12).toString(16).padStart(2, '0')).join('');
+
 // Fondo y hoja del tema Neutral de Astryx (public/astryx.css), los mismos del panel.
 export const LIGHT = { bg: '#f1f1f1', panel: '#ffffff' };
 export const DARK = { bg: '#1b1b1b', panel: '#262626' };

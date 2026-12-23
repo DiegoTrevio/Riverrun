@@ -74,7 +74,7 @@ export async function render() {
   fill($app, shell(parts[0] || 'home', content));
   try {
     // El maestro con «Todos los perfiles»: lo que es de un perfil pide elegirlo (en vez de un error del servidor).
-    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'anuncios', 'panorama', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia', 'equipo'].includes(parts[0])) await view('admin', 'needAccount', content);
+    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'anuncios', 'panorama', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia', 'equipo', 'identidad'].includes(parts[0])) await view('admin', 'needAccount', content);
     else if (parts[0] === 'agentes' && parts[1] === 'conexion') await view('channels', 'viewChannel', content, parts[2]);
     else if (parts[0] === 'agentes' && parts[1] === 'nuevo') await view('agentwizard', 'viewNewAgent', content, params);
     else if (!parts.length || ['agentes', 'asistentes'].includes(parts[0])) await view('dashboard', 'viewDashboard', content, params, !parts.length);
@@ -88,6 +88,7 @@ export async function render() {
     else if (parts[0] === 'autorizar-ia') await view('ai-authorize', 'viewAuthorizeAi', content, params);
     else if (parts[0] === 'integraciones') await view('integrations', 'viewIntegrations', content, params);
     else if (parts[0] === 'datos-clientes') await view('contact-fields', 'viewContactFields', content);
+    else if (parts[0] === 'identidad') await view('identity', 'viewIdentity', content);
     else if (parts[0] === 'marcas') await view('brandadmin', 'viewBrands', content);
     else if (parts[0] === 'sistema' && parts[1] === 'zernio') await view('zernio-admin', 'viewZernioAdmin', content);
     else if (parts[0] === 'sistema') await view('system', 'viewSystem', content);

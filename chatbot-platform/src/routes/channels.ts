@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { identityColor } from '../brand-identity.js';
 import { botFor, channelFor, HttpError, requireRole, scopeAccount, targetAccount } from '../access.js';
 import { adapterFor, mergeChannelConfig, publicChannel, webhookUrl } from '../channels/index.js';
 import { evolutionFor, newInstanceName, releaseWhatsapp } from '../channels/whatsapp.js';
@@ -120,6 +121,8 @@ export async function channelRoutes(api: FastifyInstance) {
       if (!dmNetworkOf(String(given.platform ?? ''))) throw new HttpError(400, 'Elige la red que quieres conectar');
       if (!zernioKey({ config: given })) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación (falta ZERNIO_API_KEY)');
     }
+    // El chat web nace con el color del negocio (Ajustes → Identidad).
+    if (b.type === 'webchat' && !given.color) given.color = (await identityColor(accountId)) || undefined;
     let cfg: Record<string, unknown>;
     try {
       cfg = mergeChannelConfig(b.type, adapter.initialConfig?.() ?? {}, given);

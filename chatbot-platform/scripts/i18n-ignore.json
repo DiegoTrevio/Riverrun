@@ -152,5 +152,10 @@
  "badge ok",
  "badge warn",
  "viewActivity",
- "viewPanorama"
+ "viewPanorama",
+ "viewIdentity",
+ "Cómo le habla la página al cliente: \"tu\", \"usted\" o \"\" si no queda claro",
+ "Hasta 3 adjetivos que describen cómo escribe la marca",
+ "Hasta 8 palabras o frases cortas propias de la marca, copiadas tal cual del material; sin precios",
+ "El tipo de negocio que mejor corresponde, o \"\" si no queda claro"
 ]

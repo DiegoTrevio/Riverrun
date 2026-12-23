@@ -245,7 +245,7 @@ Internet ──HTTPS──> Caddy (app.tudominio.com)
 1. **Registro** (`/#/registro`, enlazado desde el inicio de sesión): nombre, empresa, tipo de negocio, correo, contraseña y el captcha. Se crea su cuenta con ella como dueña y configura su verificación en dos pasos. Sin cobro en línea, la cuenta entra en **prueba** (`TRIAL_DAYS`, 14 por defecto). Con cobro en línea, la cuenta **espera su tarjeta**: al confirmar el correo la agrega en Mi plan y ahí empieza la prueba, sin cobro hasta que termina (ver [Cobro automático](#cobro-automático-stripe-y-mercado-pago)). Tú recibes un aviso (panel y `SUPERADMIN_EMAIL`).
 2. **Confirmar correo**: le llega un enlace (48 h, un solo uso). Mientras no lo confirme puede configurar y probar todo, pero **no puede conectar WhatsApp** ni otros canales reales.
 3. **Crea tu agente** (`/#/agentes/nuevo`), 3 pantallas (detalle en [docs/agent-creation.md](docs/agent-creation.md)):
-   1. *Tu negocio*: nombre, tipo de negocio y de dónde aprende (su página web, un archivo o lo escribe); al pulsar *Siguiente* la IA lo lee y lo ordena.
+   1. *Tu negocio*: nombre, tipo de negocio y de dónde aprende (su página web, un archivo o lo escribe); al pulsar *Siguiente* la IA lo lee y lo ordena. De su página web se toma también su **identidad**: logo, colores, trato y contacto, que revisa en el paso siguiente y cambia después en **Ajustes → Identidad**.
    2. *Qué hará*: resolver dudas, agendar citas, tomar pedidos o solo tomar datos, ya elegido y ajustado según su **tipo de negocio** (trato, datos que pide, agenda), y **su horario** ya elegido (el que se leyó de su información o el típico de su negocio), que se cambia con un clic. Lo demás va plegado en *Personalizar (opcional)*. *Crear mi agente* lo crea apagado.
    3. *Pruébalo y conéctalo* (`/#/bot/:id/empezar`): el simulador y *Conectar mi WhatsApp* (el QR aparece en la misma pantalla; "Con mi número" queda como alternativa). **Al conectarse por primera vez, el agente se enciende solo** y la pantalla dice "¡Listo! Tu agente ya responde en tu WhatsApp". Ahí mismo, un botón por red social (por Zernio) conecta Instagram, Facebook, TikTok y más al mismo agente.
    `#/empezar` lleva siempre a lo que falta (y los enlaces viejos de Primeros pasos, `#/inicio`, también).
@@ -762,6 +762,8 @@ src/
   ai/models.ts     catálogo de OpenRouter: avisa de modelos configurados que ya no existen
   billing/         cobro automático: Stripe y Mercado Pago (sin SDK), planes y estado de suscripciones
   monitor.ts       salud del sistema, alertas, latido externo y estado para el panel
+  brand-identity.ts     identidad del negocio (logo, colores, tono, contacto) y dónde se aplica
+  site-brand/           leer la identidad de una página web (páginas internas, logo, colores)
   knowledge-import.ts   importar conocimiento desde web, PDF, foto, CSV o texto
   routes/          API del panel (cuentas, usuarios, chatbots, canales, conversaciones, primeros pasos, consumo) y rutas públicas (registro, webhooks, chat web, imágenes)
   templates/       plantillas de chatbot por tipo de negocio (asistente de primeros pasos)
