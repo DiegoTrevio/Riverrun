@@ -1053,6 +1053,12 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 .cr-texts dl { margin: 8px 0; display: grid; gap: 8px; }
 .cr-texts dt { font-size: .75rem; color: var(--muted); }
 .cr-texts dd { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.cr-ideas { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.cr-ideas[hidden] { display: none; }
+.cr-ideas > li { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border, #e5e5e5); border-radius: var(--radius, 8px); }
+.cr-ideas > li > p { margin: 0; overflow-wrap: anywhere; }
+.cr-ideas > li > .row:last-child { margin-top: auto; }
+.cr-ideas ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .cr-jobs { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
 .cr-jobs li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border, #e5e5e5); }
 .cr-jobs progress { width: 100%; }

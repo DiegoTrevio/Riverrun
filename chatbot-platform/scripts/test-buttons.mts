@@ -23,6 +23,7 @@ type Outcome = import('./buttons/crawl.mts').Outcome;
 /** Prueba de npm de cada archivo de evidencia de coverage-probe.mts. */
 const PROBE_TESTS: Record<string, string> = {
   'test-ux': 'test:ux', 'test-semantic-ux': 'test:semantic:ux', 'test-agent-quality-ux': 'test:agent:ux', 'test-contact-budget-ux': 'test:contact:ux',
+  'test-ads-ux': 'test:ads:ux', 'test-creative-ux': 'test:creative:ux', 'test-teach-ux': 'test:teach:ux',
   'test-quotes-ux': 'test:quotes:ux', 'test-billing-ux': 'test:billing:ux', 'test-public-ux': 'test:public:ux',
 };
 
@@ -107,9 +108,9 @@ try {
   const workers = Math.max(1, Number(process.env.BUTTONS_WORKERS || 3));
   // El agente va primero: el recorrido del admin presiona los controles de «Mi equipo» (rol, desactivar) sobre él.
   for (const role of (only === 'areas' ? [] : ['publico', 'agent', 'admin', 'superadmin']) as ('publico' | 'admin' | 'agent' | 'superadmin')[]) {
-    // BUTTONS_ROUTES=agenda,cobros recorre solo esas pantallas (para trabajar en una).
+    // BUTTONS_ROUTES=agenda,cobros recorre solo esas pantallas y sus detalles (para trabajar en una).
     const onlyRoutes = (process.env.BUTTONS_ROUTES || '').split(',').filter(Boolean);
-    const routes = (role === 'publico' ? publico : [...f.routes[role], ...extra[role]]).filter((r) => !onlyRoutes.length || onlyRoutes.includes(r.split('?')[0]));
+    const routes = (role === 'publico' ? publico : [...f.routes[role], ...extra[role]]).filter((r) => !onlyRoutes.length || onlyRoutes.some((o) => `${r.split('?')[0]}/`.startsWith(`${o}/`)));
     // Las pantallas del admin se reparten entre varias pestañas a la vez; los demás roles van en una.
     const lanes = role === 'admin' ? workers : 1;
     const shares = Array.from({ length: lanes }, (_, i) => routes.filter((_, j) => j % lanes === i));

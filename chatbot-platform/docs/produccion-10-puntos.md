@@ -54,7 +54,7 @@ Revisiones completas en [revision-seguridad-2026-11-12.md](revision-seguridad-20
 
 ## 7. Límite de peticiones
 
-Contadores en PostgreSQL (`src/identity/rate-limit.ts`), compartidos por todos los procesos y que sobreviven a un reinicio: inicio de sesión (por conexión y por cuenta), códigos de verificación, registro, reservas, chat web, webhooks rechazados, API v1 (600 por minuto por conexión, 300 por llave y 60 escrituras por minuto) y llamadas a Zernio. El gasto de IA tiene además su tope por cuenta ([contact-workspace-and-ai-budgets.md](contact-workspace-and-ai-budgets.md)). Caddy corta cuerpos de más de 64 MB y conexiones que mandan los encabezados demasiado lento.
+Contadores en PostgreSQL (`src/identity/rate-limit.ts`), compartidos por todos los procesos y que sobreviven a un reinicio: inicio de sesión (por conexión y por cuenta), códigos de verificación, registro, reservas, chat web, webhooks rechazados, API v1 (600 por minuto por conexión, 300 por llave y 60 escrituras por minuto) y llamadas a Zernio. El gasto de IA tiene además su tope por cuenta ([contact-workspace-and-ai-budgets.md](contact-workspace-and-ai-budgets.md)). Caddy corta cuerpos de más de 64 MB (110 MB en las rutas que suben videos de publicaciones y anuncios) y conexiones que mandan los encabezados demasiado lento.
 
 ## 8. Caché y compresión
 

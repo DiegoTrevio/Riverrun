@@ -17,6 +17,7 @@ import {
   META_MCP_NONCE_COOKIE, metaMcpEnabled, metaMcpOverview, startMetaMcpOAuth, syncMetaMcp, updateMetaMcpSettings, uploadAssetToMetaMcp,
 } from '../ads/meta-mcp.js';
 import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
+import { withUploadSlot } from '../upload-slots.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
 
@@ -99,19 +100,21 @@ export async function adsRoutes(api: FastifyInstance) {
     const accountId = await targetAccount(req.user, parse(accountQuery, { account_id: req.query?.account_id }).account_id);
     if (!req.isMultipart?.()) throw new HttpError(400, 'Sube una foto o un video');
     if (await limited(`ads-wa-asset:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Subiste muchos archivos en la última hora; espera un poco.');
-    let file: { buffer: Buffer; name: string } | null = null;
-    let productId: string | null = null;
-    for await (const part of req.parts({ limits: { fileSize: AD_VIDEO_MAX_BYTES } })) {
-      if (part.type === 'file') {
-        const buffer: Buffer = await part.toBuffer();
-        if (part.file.truncated) throw new HttpError(400, `El archivo supera ${Math.round(AD_VIDEO_MAX_BYTES / 1024 / 1024)} MB`);
-        file = { buffer, name: String(part.filename ?? 'pieza') };
-      } else if (part.fieldname === 'product_id' && typeof part.value === 'string' && part.value.trim()) {
-        productId = parse(z.string().uuid(), part.value.trim());
+    return withUploadSlot(accountId, Number(req.headers['content-length']), async () => {
+      let file: { buffer: Buffer; name: string } | null = null;
+      let productId: string | null = null;
+      for await (const part of req.parts({ limits: { fileSize: AD_VIDEO_MAX_BYTES } })) {
+        if (part.type === 'file') {
+          const buffer: Buffer = await part.toBuffer();
+          if (part.file.truncated) throw new HttpError(400, `El archivo supera ${Math.round(AD_VIDEO_MAX_BYTES / 1024 / 1024)} MB`);
+          file = { buffer, name: String(part.filename ?? 'pieza') };
+        } else if (part.fieldname === 'product_id' && typeof part.value === 'string' && part.value.trim()) {
+          productId = parse(z.string().uuid(), part.value.trim());
+        }
       }
-    }
-    if (!file) throw new HttpError(400, 'Sube una foto o un video');
-    return uploadAdAsset(accountId, { buffer: file.buffer, filename: file.name, productId });
+      if (!file) throw new HttpError(400, 'Sube una foto o un video');
+      return uploadAdAsset(accountId, { buffer: file.buffer, filename: file.name, productId });
+    });
   });
 
   api.delete('/api/ads/whatsapp/assets/:id', admins, async (req: any) => {

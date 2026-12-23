@@ -139,6 +139,19 @@ t('con un video: se sube una vez y va a Meta como `video` (sin `imageUrl`); un P
   assert.equal(zer.adsCreated.length, n);
 });
 
+t('un borrador de hace más de una semana vuelve a subir su foto: Zernio ya borró la primera', async () => {
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ name: 'De hace días' }))).json();
+  const sentUrl = async () => {
+    const r = await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
+    assert.equal(r.statusCode, 200, r.body);
+    return [...ext.requests].reverse().find((x) => x.path === '/api/v1/ads/messaging')!.body.imageUrl;
+  };
+  const first = await sentUrl();
+  assert.equal(await sentUrl(), first, 'reciente: la misma');
+  await pool.query(`UPDATE ad_whatsapp_drafts SET media_uploaded_at = now() - interval '8 days' WHERE id = $1`, [d.id]);
+  assert.notEqual(await sentUrl(), first);
+});
+
 t('«Revisar» manda el anuncio a Meta en modo de solo revisión: no crea nada ni gasta, y queda listo en esa versión', async () => {
   const d = (await owner('POST', '/api/ads/whatsapp', draftBody())).json();
   const before = zer.adsCreated.length;

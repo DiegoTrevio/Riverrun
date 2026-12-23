@@ -276,6 +276,64 @@ try {
   await h.fastForward();
   checks.push('Contenido pide fotos de estudio (Product shots) con estilo y fotos con el modelo de Higgsfield que se elija');
 
+  // Ideas de fotos y guiones de video: se ven como tarjetas, se guardan o descartan y abren el formulario ya lleno.
+  const freeJob = async (kind: string) => {
+    fake.estimate = { usd: 0, worst_usd: 0, free: true, items: [], blocked: null };
+    await page.goto(`${base}/#/contenido/${product.id}`);
+    await page.reload();
+    await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption(kind);
+    if (kind === 'video_ideas') await page.getByLabel('Voz', { exact: true }).selectOption('presentador');
+    await page.getByRole('button', { name: 'Crear', exact: true }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+    await createdOnMotor(page);
+    return lastMotorJob();
+  };
+  const ideasJob = await freeJob('ideas');
+  const proposed = { ideas: [
+    { titulo: 'Noche de gala', angulo: 'Elegancia sin esfuerzo', pedido: 'La botella sobre un tocador de mármol con luz cálida' },
+    { titulo: 'Mesa de playa', angulo: 'Frescura', pedido: 'La botella sobre arena clara al atardecer' }] };
+  fake.finish(ideasJob.job_id, { spent: 0, outputs: [{ path: `output/estudio/ideas-${ideasJob.job_id}.json`, kind: 'json', data: Buffer.from(JSON.stringify(proposed)), platform: '', format: 'ideas' }] });
+  await h.fastForward();
+  await page.reload();
+  await page.getByRole('heading', { name: 'Ideas', exact: true }).waitFor();
+  assert.equal(await page.getByText(/Descargar .*JSON/).count(), 0, 'las ideas no se ofrecen como un archivo');
+  await page.getByRole('button', { name: 'Guardar la idea: Noche de gala' }).click();
+  await page.getByText('Guardada', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Descartar la idea: Mesa de playa' }).click();
+  await page.getByText('La botella sobre arena clara al atardecer').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Crear esta foto: Noche de gala' }).click();
+  assert.equal(await page.getByLabel('Tipo de trabajo', { exact: true }).inputValue(), 'variaciones');
+  assert.equal(await page.getByLabel('Qué quieres en este trabajo (opcional)', { exact: true }).inputValue(), 'La botella sobre un tocador de mármol con luz cálida');
+  const scriptsJob = await freeJob('video_ideas');
+  const guiones = [{ titulo: 'Tu firma de noche', angulo: 'Seguridad', escenas: [{ visual: 'Manos abren la caja', voz: 'Hay noches que empiezan aquí.' }, { visual: 'La botella brilla', voz: 'Ámbar que se queda.' }], cierre: 'Escríbenos' }];
+  fake.finish(scriptsJob.job_id, { spent: 0, outputs: [{ path: 'output/estudio-video/guiones/v-9a9b9c9d.json', kind: 'json', data: Buffer.from(JSON.stringify({ guiones })), platform: '', format: 'guiones', copy: { guiones } }] });
+  await h.fastForward();
+  await page.reload();
+  await page.getByRole('heading', { name: 'Guiones de video' }).waitFor();
+  await axeClean(page, 'ideas y guiones');
+  if (process.env.IDEAS_UX_SHOT) await page.locator('section[aria-labelledby=cr-ideas]').screenshot({ path: process.env.IDEAS_UX_SHOT });
+  await page.getByRole('button', { name: 'Hacer este video: Tu firma de noche' }).click();
+  assert.equal(await page.getByLabel('Tipo de trabajo', { exact: true }).inputValue(), 'video_presentador');
+  assert.equal(await page.getByLabel('Lo que se dice en la escena 2', { exact: true }).inputValue(), 'Ámbar que se queda.');
+  fake.estimate = { usd: 1.2, worst_usd: 2, free: false, items: [{ what: 'video', usd: 1.2 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  assert.equal(lastMotorJob().kind, 'video_presentador');
+  assert.deepEqual((lastMotorJob().options as any).guion.escenas, guiones[0].escenas);
+  fake.finish(lastMotorJob().job_id, { spent: 1 });
+  await h.fastForward();
+  checks.push('Las ideas de fotos y los guiones se ven, se guardan o descartan y se vuelven foto o video con el formulario lleno');
+
+  // Navegación rápida: se cierra al cambiar de pantalla (antes se quedaba encima y no dejaba usar nada).
+  await page.goto(`${base}/#/contenido`);
+  await page.getByRole('heading', { name: 'Tus productos' }).waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Navegación rápida' }).waitFor();
+  await page.goBack();
+  await page.getByRole('dialog', { name: 'Navegación rápida' }).waitFor({ state: 'detached' });
+  checks.push('La navegación rápida se cierra al cambiar de pantalla');
+
   // Un pedido que el motor bloquea se explica y no se crea.
   fake.estimate = { usd: 0, worst_usd: 0, free: false, items: [], blocked: { code: 'blocked', message: 'resolucion: este modelo acepta 480p, 720p' } };
   const before = fake.jobs.size;

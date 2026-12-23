@@ -1,8 +1,6 @@
-import crypto from 'node:crypto';
 import { z } from 'zod';
 import { dateStr } from '../dates.js';
 import { HttpError } from '../access.js';
-import { identifyAttachment } from '../attachments.js';
 import * as astore from '../automation/store.js';
 import { zonedToUtc } from '../automation/time.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
@@ -11,8 +9,9 @@ import { query, queryOne, withTransaction } from '../db.js';
 import { unsupportedClaims } from '../engine/claims.js';
 import { FactCorpus } from '../engine/text.js';
 import { logEvent } from '../logs.js';
-import { hmac, safeEqual } from '../secret.js';
 import { assertLive } from './engagement.js';
+import { freshMedia, mediaGone, type PostMedia, validMediaToken } from './media.js';
+import { placeholderIn, unbackedPromises } from './text-checks.js';
 
 /**
  * Publicaciones en las redes (Zernio): el negocio escribe una vez, elige sus cuentas y publica ya o programa. Cada red
@@ -94,6 +93,8 @@ export const PublicationInputSchema = z.object({
   version: z.number().int().optional(),
   /** La persona confirmó los datos que la IA escribió y no están en la información del negocio. */
   facts_confirmed: z.boolean().optional(),
+  /** La publicación de la que se duplicó: sus datos por confirmar siguen pendientes en la copia. */
+  copy_of: z.string().uuid().optional(),
 });
 export type PublicationInput = z.infer<typeof PublicationInputSchema>;
 
@@ -117,6 +118,7 @@ export function validatePublication(input: Pick<PublicationInput, 'text' | 'medi
     const name = `${networkOf(a.platform)?.label ?? a.platform}${a.username ? ` (@${a.username})` : ''}`;
     const text = (t.text ?? '').trim() ? t.text! : input.text;
     const n = graphemes(text.trim());
+    if (a.platform === 'instagram' && input.media.some((m) => /\.webp$/i.test(m.url))) errors.push(`${name}: no acepta fotos WEBP; súbela en JPG o PNG`);
     if (!n && !input.media.length) errors.push(`${name}: escribe el texto o agrega una foto o video`);
     if (n > rule.max) errors.push(`${name}: el texto tiene ${n} caracteres y el máximo es ${rule.max}`);
     else if (rule.warnAbove && n > rule.warnAbove) warnings.push(`${name}: más de ${rule.warnAbove} caracteres solo se publica con una cuenta de pago de la red`);
@@ -126,6 +128,8 @@ export function validatePublication(input: Pick<PublicationInput, 'text' | 'medi
     if (rule.maxMedia !== undefined && input.media.length > rule.maxMedia) errors.push(`${name}: acepta hasta ${rule.maxMedia} archivo${rule.maxMedia === 1 ? '' : 's'}`);
     if (videos > 1 && a.platform !== 'tiktok') errors.push(`${name}: solo un video por publicación`);
     const title = t.options?.title ?? '';
+    const blank = placeholderIn(text) ?? placeholderIn(title);
+    if (blank) errors.push(`${name}: falta completar ${blank}`);
     if (rule.title && graphemes(title) > rule.title) errors.push(`${name}: el título tiene más de ${rule.title} caracteres`);
   }
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
@@ -137,22 +141,6 @@ type AlertTeam = (accountId: string, o: { title: string; body: string; link?: st
 const deps: { alertTeam: AlertTeam } = { alertTeam: async () => undefined };
 export function configurePosts(o: { alertTeam: AlertTeam }) {
   deps.alertTeam = o.alertTeam;
-}
-
-/* ------------------------------ Archivos ------------------------------ */
-
-const mediaToken = (accountId: string, url: string, type: string) => hmac(`social-media:${accountId}:${url}:${type}`);
-
-/** Sube una foto o un video a Zernio (con la extensión de su tipo real) y devuelve su dirección firmada para este negocio. */
-export async function uploadMedia(accountId: string, buffer: Buffer, fileName: string) {
-  const type = identifyAttachment(buffer, fileName);
-  // HEIC y AVIF también empiezan con "ftyp": no son video, y las redes no los aceptan.
-  const brand = buffer.subarray(8, 12).toString('latin1');
-  const okVideo = type?.kind === 'video' && !/^(heic|heix|hevc|mif1|msf1|avif|avis)$/.test(brand);
-  if (!type || !(['image/jpeg', 'image/png', 'image/webp'].includes(type.mime) || okVideo)) throw new HttpError(400, 'Sube una foto (JPG, PNG o WEBP) o un video (MP4)');
-  const url = await clientForAccount(accountId).upload(buffer, `publicacion-${crypto.randomUUID()}${type.ext}`, type.mime);
-  const kind = type.kind as 'image' | 'video';
-  return { url, type: kind, name: fileName.slice(0, 200), size: buffer.length, token: mediaToken(accountId, url, kind) };
 }
 
 /* ------------------------------ Lectura ------------------------------ */
@@ -263,7 +251,7 @@ async function prepare(accountId: string, input: PublicationInput) {
   if (missing.length) throw new HttpError(400, 'Una de las redes elegidas no está conectada o no permite publicaciones');
   if (new Set(input.targets.map((t) => t.social_account_id)).size !== input.targets.length) throw new HttpError(400, 'Elegiste la misma cuenta dos veces');
   for (const m of input.media) {
-    if (!safeEqual(m.token, mediaToken(accountId, m.url, m.type))) throw new HttpError(400, 'Un archivo no se subió desde aquí: vuelve a subirlo');
+    if (!validMediaToken(accountId, m)) throw new HttpError(400, 'Un archivo no se subió desde aquí: vuelve a subirlo');
   }
   const { errors, warnings } = validatePublication(input, accounts);
   // Un borrador puede quedar incompleto; publicar o programar no.
@@ -307,11 +295,11 @@ type Tx = Parameters<Parameters<typeof withTransaction>[0]>[0];
 
 /** Guarda la publicación con sus redes; null si ese formulario ya se había guardado. */
 async function insertPublication(client: Tx, accountId: string, userId: string | null, input: PublicationInput,
-  ready: { accounts: TargetAccount[]; scheduledFor: Date | null; tz: string }, campaign?: { id: string; plan: { visual: string; review: string[] } }): Promise<string | null> {
+  ready: { accounts: TargetAccount[]; scheduledFor: Date | null; tz: string }, o: { campaignId?: string; plan?: { visual?: string; review?: string[] } } = {}): Promise<string | null> {
   const row = await client.query<{ id: string }>(
     `INSERT INTO social_publications (account_id, client_ref, text, media, scheduled_for, timezone, created_by, campaign_id, plan)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (account_id, client_ref) DO NOTHING RETURNING id`,
-    [accountId, input.client_ref ?? null, input.text, JSON.stringify(input.media), ready.scheduledFor, ready.tz, userId, campaign?.id ?? null, JSON.stringify(campaign?.plan ?? {})]);
+    [accountId, input.client_ref ?? null, input.text, JSON.stringify(input.media), ready.scheduledFor, ready.tz, userId, o.campaignId ?? null, JSON.stringify(o.plan ?? {})]);
   if (!row.rows[0]) return null;
   await insertTargets(client, accountId, row.rows[0].id, input, ready.accounts);
   return row.rows[0].id;
@@ -324,7 +312,7 @@ export async function createCampaignDrafts(accountId: string, userId: string | n
   const ready = await Promise.all(inputs.map(async (p) => ({ ...p, ...(await prepare(accountId, p.input)) })));
   return withTransaction(async (client) => {
     const id = await begin(client);
-    for (const r of ready) await insertPublication(client, accountId, userId, r.input, r, { id, plan: r.plan });
+    for (const r of ready) await insertPublication(client, accountId, userId, r.input, r, { campaignId: id, plan: r.plan });
     return id;
   });
 }
@@ -333,9 +321,12 @@ export async function createPublication(accountId: string, userId: string | null
   const input = valid(PublicationInputSchema, raw);
   await assertActiveAccount(accountId);
   if (input.mode !== 'draft') assertLive();
+  const copied = input.copy_of ? await queryOne<{ plan: PublicationRow['plan'] }>(`SELECT plan FROM social_publications WHERE id = $1 AND account_id = $2`, [input.copy_of, accountId]) : null;
+  const facts = pendingFacts(copied?.plan?.review ?? [], input);
+  assertFactsReady(facts, input.mode);
   const { accounts, warnings, scheduledFor, tz } = await prepare(accountId, input);
   const created = await withTransaction(async (client) => {
-    return insertPublication(client, accountId, userId, input, { accounts, scheduledFor, tz });
+    return insertPublication(client, accountId, userId, input, { accounts, scheduledFor, tz }, { plan: facts.length ? { review: facts } : {} });
   });
   if (!created) {
     const existing = (await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE account_id = $1 AND client_ref = $2`, [accountId, input.client_ref]))!;
@@ -355,21 +346,25 @@ const inputTargets = (input: PublicationInput, accounts: TargetAccount[]): BodyT
   return { platform: a.platform, zernio_account_id: a.zernio_account_id, text_override: (t.text ?? '').trim() ? t.text! : null, options: Object.fromEntries(Object.entries(t.options ?? {}).filter(([, v]) => typeof v === 'string' && v.trim())) as Record<string, string> };
 });
 
+/** Datos por confirmar que siguen en los textos: agregar una foto o cambiar otra frase no los da por buenos. */
+function pendingFacts(review: string[], input: PublicationInput): string[] {
+  if (!review.length || input.facts_confirmed) return [];
+  const none = new FactCorpus([]);
+  const texts = [input.text, ...input.targets.flatMap((t) => [t.text ?? '', ...Object.values(t.options ?? {}).map((v) => String(v ?? ''))])].filter((t) => t.trim());
+  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unsupportedClaims(t, []), ...unbackedPromises(t, [])]));
+  return review.filter((r) => present.has(r));
+}
+
+function assertFactsReady(facts: string[], mode: PublicationInput['mode']) {
+  if (facts.length && mode !== 'draft') throw new HttpError(400, `Corrige o confirma los datos que no están en la información de tu negocio: ${facts.join(', ')}`);
+}
+
 /**
  * Cambia una publicación. Si ya está en Zernio (programada, o borrador que estuvo programado), primero se cambia allá
  * (PUT con todo: texto, archivos, redes y hora, o "publicar ya", o pasarla a borrador) y solo si Zernio la acepta se
  * guarda aquí: si falla, la publicación queda como estaba en los dos lados. No se borra para volver a crearla (Zernio
  * borraría también sus archivos).
  */
-/** Datos por confirmar que siguen en los textos: agregar una foto o cambiar otra frase no los da por buenos. */
-function pendingFacts(review: string[], input: PublicationInput): string[] {
-  if (!review.length || input.facts_confirmed) return [];
-  const none = new FactCorpus([]);
-  const texts = [input.text, ...input.targets.flatMap((t) => [t.text ?? '', ...Object.values(t.options ?? {}).map((v) => String(v ?? ''))])].filter((t) => t.trim());
-  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unsupportedClaims(t, [])]));
-  return review.filter((r) => present.has(r));
-}
-
 export async function updatePublication(accountId: string, userId: string | null, id: string, raw: unknown) {
   const input = valid(PublicationInputSchema, raw);
   const { p, targets } = await loadPublication(accountId, id);
@@ -378,11 +373,11 @@ export async function updatePublication(accountId: string, userId: string | null
   await assertActiveAccount(accountId);
   if (input.mode !== 'draft' || p.zernio_post_id) assertLive();
   const facts = pendingFacts(publicView(p, targets).plan.review, input);
-  if (facts.length && input.mode !== 'draft') throw new HttpError(400, `Corrige o confirma los datos que no están en la información de tu negocio: ${facts.join(', ')}`);
+  assertFactsReady(facts, input.mode);
   const { accounts, warnings, scheduledFor, tz } = await prepare(accountId, input);
   // Apartada mientras se cambia: dos cambios a la vez (o un cambio y un envío) no se pisan.
   const claimed = await queryOne<PublicationRow>(
-    `UPDATE social_publications SET busy_until = now() + interval '3 minutes'
+    `UPDATE social_publications SET busy_until = now() + interval '6 minutes'
       WHERE id = $1 AND version = $2 AND status IN ('borrador', 'programada') AND (busy_until IS NULL OR busy_until < now()) RETURNING *`, [p.id, p.version]);
   if (!claimed) throw new HttpError(409, 'Esta publicación se está enviando o alguien más la cambió: recarga la página');
   const saveLocal = () => withTransaction(async (client) => {
@@ -395,7 +390,9 @@ export async function updatePublication(accountId: string, userId: string | null
   try {
     if (claimed.zernio_post_id) {
       const when = input.mode === 'now' ? 'now' : input.mode === 'schedule' ? 'schedule' : 'draft';
-      const body = { ...bodyOf({ ...claimed, text: input.text, media: input.media, scheduled_for: scheduledFor, timezone: tz }, inputTargets(input, accounts), when), isDraft: when === 'draft' };
+      const media = await zcall(() => freshMedia(accountId, p.id, input.media));
+      await keepClaim(p.id);
+      const body = { ...bodyOf({ ...claimed, text: input.text, media, scheduled_for: scheduledFor, timezone: tz }, inputTargets(input, accounts), when), isDraft: when === 'draft' };
       const r = await zcall(() => clientForAccount(accountId).call<any>('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
       await saveLocal();
       await applyPost(p.id, r?.post ?? r, { event: 'update' });
@@ -420,12 +417,15 @@ export async function unschedulePublication(accountId: string, id: string) {
   const { p, targets } = await loadPublication(accountId, id);
   if (p.status !== 'programada' || !publicView(p, targets).can.cancel) throw new HttpError(409, 'Ya no se puede detener: está publicándose o ya salió');
   const claimed = await queryOne<PublicationRow>(
-    `UPDATE social_publications SET busy_until = now() + interval '3 minutes'
+    `UPDATE social_publications SET busy_until = now() + interval '6 minutes'
       WHERE id = $1 AND version = $2 AND status = 'programada' AND (busy_until IS NULL OR busy_until < now()) RETURNING *`, [p.id, p.version]);
   if (!claimed) throw new HttpError(409, 'Esta publicación se está enviando; inténtalo en un momento');
   try {
     if (claimed.zernio_post_id) {
-      const body = { ...bodyOf(claimed, targets, 'draft'), isDraft: true };
+      // Que un archivo no se pueda renovar no impide detener: va con su dirección de siempre.
+      const media = await freshMedia(accountId, p.id, claimed.media ?? []).catch((): PostMedia[] => claimed.media ?? []);
+      await keepClaim(p.id);
+      const body = { ...bodyOf({ ...claimed, media }, targets, 'draft'), isDraft: true };
       await zcall(() => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
     }
     await query(`UPDATE social_publications SET status = 'borrador', version = version + 1, updated_at = now() WHERE id = $1`, [p.id]);
@@ -446,6 +446,7 @@ export async function cancelPublication(accountId: string, id: string) {
   try {
     if (claimed.zernio_post_id) {
       await zcall(() => clientForAccount(accountId).call('DELETE', `/posts/${enc(claimed.zernio_post_id!)}`).catch((e) => { if (!(e instanceof ZernioError && e.status === 404)) throw e; }));
+      await mediaGone(accountId, claimed.media ?? []);
     }
     await query(`UPDATE social_publications SET status = 'cancelada', updated_at = now(), version = version + 1 WHERE id = $1`, [p.id]);
     await query(`UPDATE social_publication_targets SET status = 'cancelada', updated_at = now() WHERE publication_id = $1 AND status IN ('pendiente', 'publicando')`, [p.id]);
@@ -479,6 +480,7 @@ export async function deletePublication(accountId: string, id: string) {
   if (!publicView(p, targets).can.delete) throw new HttpError(409, p.status === 'programada' ? 'Primero cancélala' : 'Espera a que termine de publicarse');
   if (p.status === 'borrador' && p.zernio_post_id) {
     await zcall(() => clientForAccount(accountId).call('DELETE', `/posts/${enc(p.zernio_post_id!)}`).catch((e) => { if (!(e instanceof ZernioError && e.status === 404)) throw e; }));
+    await mediaGone(accountId, p.media ?? []);
   }
   const gone = await query(`DELETE FROM social_publications WHERE id = $1 AND account_id = $2 AND status IN ('borrador', 'publicada', 'parcial', 'fallida', 'cancelada') AND (busy_until IS NULL OR busy_until < now()) RETURNING id`, [p.id, accountId]);
   if (!gone.length) throw new HttpError(409, 'Esta publicación se está enviando; inténtalo en un momento');
@@ -495,7 +497,7 @@ interface BodyTarget { platform: string; zernio_account_id: string; text_overrid
  * Cuerpo de Zernio: texto, archivos, una entrada por cuenta (con su texto y opciones), la hora (o "ya") y en metadata el
  * id de la publicación con su número de envío (así un evento de un envío anterior no se confunde con el actual).
  */
-function bodyOf(p: { id: string; text: string; media: any[]; scheduled_for: string | Date | null; timezone: string; send_seq: number }, targets: BodyTarget[], when: 'now' | 'schedule' | 'draft') {
+function bodyOf(p: { id: string; text: string; media: PostMedia[]; scheduled_for: string | Date | null; timezone: string; send_seq: number }, targets: BodyTarget[], when: 'now' | 'schedule' | 'draft') {
   return {
     content: p.text,
     mediaItems: (p.media ?? []).map((m) => ({ url: m.url, type: m.type })),
@@ -513,15 +515,19 @@ function bodyOf(p: { id: string; text: string; media: any[]; scheduled_for: stri
   };
 }
 
-async function buildBody(pubId: string, now: boolean) {
+/** Volver a subir un video tarda: el apartado se alarga antes de llamar para que nadie más tome la publicación. */
+const keepClaim = (pubId: string) => query(`UPDATE social_publications SET busy_until = now() + interval '3 minutes' WHERE id = $1`, [pubId]);
+
+async function buildBody(pubId: string, now: boolean, resend: boolean) {
   const p = (await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1`, [pubId]))!;
   const targets = await query<TargetRow>(`SELECT * FROM social_publication_targets WHERE publication_id = $1 AND status <> 'cancelada' ORDER BY created_at`, [pubId]);
-  return bodyOf(p, targets, now || !p.scheduled_for ? 'now' : 'schedule');
+  const media = await freshMedia(p.account_id, pubId, p.media ?? [], { resend });
+  return bodyOf({ ...p, media }, targets, now || !p.scheduled_for ? 'now' : 'schedule');
 }
 
 /** ¿La red seguro no recibió la publicación? (un rechazo claro o el límite propio, que no llamó). */
 const surelyNotSent = (e: unknown) =>
-  e instanceof ZernioBusyError || (e instanceof ZernioError && e.status >= 400 && e.status < 500 && !(e.status === 409 && /idempotency/i.test(JSON.stringify(e.data ?? {}))));
+  e instanceof ZernioBusyError || (e instanceof HttpError && e.statusCode < 500) || (e instanceof ZernioError && e.status >= 400 && e.status < 500 && !(e.status === 409 && /idempotency/i.test(JSON.stringify(e.data ?? {}))));
 
 /** Un error de Zernio llega como un aviso claro para el panel. */
 function explain(e: unknown): HttpError | unknown {
@@ -550,20 +556,24 @@ async function zcall<T>(fn: () => Promise<T>): Promise<T> {
  */
 async function send(accountId: string, pubId: string, now: boolean, resend = false) {
   const claimed = await queryOne<PublicationRow>(
-    `UPDATE social_publications SET busy_until = now() + interval '3 minutes', status = 'enviando', error = '',
+    `UPDATE social_publications SET busy_until = now() + interval '6 minutes', status = 'enviando', error = '',
         send_seq = CASE WHEN $2::boolean THEN send_seq ELSE send_seq + 1 END, sent_at = CASE WHEN $2::boolean THEN sent_at ELSE now() END,
         scheduled_for = CASE WHEN $3::boolean THEN NULL ELSE scheduled_for END, updated_at = now()
       WHERE id = $1 AND status = CASE WHEN $2::boolean THEN 'enviando' ELSE 'borrador' END AND zernio_post_id IS NULL AND (busy_until IS NULL OR busy_until < now()) RETURNING *`,
     [pubId, resend, now]);
   if (!claimed) throw new HttpError(409, 'Esta publicación ya se está enviando');
-  await scheduleCheck(pubId, new Date(Date.now() + 5 * 60_000));
+  await scheduleCheck(pubId, new Date(Date.now() + 7 * 60_000));
+  let asked = resend;
   try {
-    const body = await buildBody(pubId, now);
+    const body = await buildBody(pubId, now, resend);
+    await keepClaim(pubId);
+    asked = true;
     const r = await clientForAccount(accountId).call<any>('POST', '/posts', body, { idempotencyKey: `pub-${pubId}-${claimed.send_seq}`, timeoutMs: 120_000, scopedLimits: true });
     await applyPost(pubId, r?.post ?? r, { event: 'create' });
   } catch (e) {
     await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [pubId]);
-    if (surelyNotSent(e)) {
+    // Lo que falló antes de pedirla por primera vez (volver a subir un archivo) seguro no salió.
+    if (!asked || surelyNotSent(e)) {
       const why = String((e as any)?.data?.error?.message ?? (e as any)?.data?.error ?? (e as any)?.message ?? e).slice(0, 500);
       await query(`UPDATE social_publications SET status = 'borrador', error = $2 WHERE id = $1`, [pubId, why]);
       // Lo rechazó la red sin que nadie esté mirando (reenvío de la revisión): se avisa al equipo.

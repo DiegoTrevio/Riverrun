@@ -111,6 +111,8 @@ export async function usageOf(accountId: string, q?: Q): Promise<Usage> {
             ((SELECT coalesce(sum(size_bytes), 0) FROM attachments WHERE account_id = $1)
               + (SELECT coalesce(sum(i.size_bytes), 0) FROM images i JOIN chatbots b ON b.id = i.chatbot_id WHERE b.account_id = $1)
               + (SELECT coalesce(sum(size_bytes), 0) FROM quote_templates WHERE account_id = $1)
+              -- Copias de las fotos y videos de publicaciones (las que comparten el archivo de una pieza las cuenta la pieza).
+              + (SELECT coalesce(sum(size_bytes), 0) FROM social_media_files WHERE account_id = $1 AND asset_id IS NULL)
               -- Contenido (motor creativo): fotos de producto y piezas generadas.
               + (SELECT coalesce(sum(bytes), 0) FROM creative_assets WHERE account_id = $1)
               + (SELECT coalesce(sum((ph->>'size')::bigint), 0) FROM creative_products p, jsonb_array_elements(p.photos) ph WHERE p.account_id = $1))::text AS storage_bytes`,

@@ -150,7 +150,7 @@ cd chatbot-platform
 TEST_DATABASE_URL=postgres://chatbot:chatbot@localhost:5432/chatbot_test npm run test:buttons   # todo (≈ 20 min)
 BUTTONS_ONLY=areas npm run test:buttons                  # solo el pase funcional por área (≈ 1 min)
 BUTTONS_AREA=agenda,global BUTTONS_ONLY=areas npm run test:buttons   # solo esas áreas
-BUTTONS_ONLY=recorrido BUTTONS_ROUTES=agenda,cobros npm run test:buttons   # recorrer solo esas pantallas
+BUTTONS_ONLY=recorrido BUTTONS_ROUTES=agenda,cobros npm run test:buttons   # recorrer solo esas pantallas y sus detalles
 BUTTONS_REPORT_ONLY=1 npm run test:buttons               # escribe el informe sin fallar
 BUTTONS_WRITE_PENDING=1 npm run test:buttons             # regenera sin-presionar.json (conserva los motivos)
 ```

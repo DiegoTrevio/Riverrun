@@ -16,6 +16,13 @@ const STATUS = {
 const TARGET = { pendiente: ['', 'Pendiente'], publicando: ['', 'Publicando'], publicada: ['green', 'Publicada'], fallida: ['red', 'Falló'], cancelada: ['', 'Cancelada'], eliminada: ['', 'Eliminada'] };
 export const networkLabel = (platform) => (state.meta.social_capabilities || []).find((n) => n.id === platform)?.label || platform;
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+/** Si la red ya borró su copia (a los 7 días), se ve la que guarda la app; si tampoco está, no queda una imagen rota. */
+const savedCopy = (url) => (e) => {
+  const img = e.target;
+  if (img.dataset.saved) { img.hidden = true; return; }
+  img.dataset.saved = '1';
+  img.src = withAcct(`/api/social-media/preview?url=${encodeURIComponent(url)}`);
+};
 const graphemes = (t) => {
   try { return [...new Intl.Segmenter('es', { granularity: 'grapheme' }).segment(t)].length; } catch { return [...t].length; }
 };
@@ -137,7 +144,7 @@ export function publicationCard(p, tz, { withDay = false, notes = null } = {}) {
       h('span', { class: `badge ${color}` }, status)),
     h('div', { class: 'social-pub-body' },
       p.media[0] && safeUrl(p.media[0].url) ? (p.media[0].type === 'image'
-        ? h('img', { class: 'social-pub-thumb', src: safeUrl(p.media[0].url), alt: '', width: 72, height: 72, loading: 'lazy', referrerpolicy: 'no-referrer' })
+        ? h('img', { class: 'social-pub-thumb', src: safeUrl(p.media[0].url), alt: '', width: 72, height: 72, loading: 'lazy', referrerpolicy: 'no-referrer', onerror: savedCopy(p.media[0].url) })
         : h('span', { class: 'social-pub-video', 'aria-hidden': 'true' }, icon('video', 26))) : null,
       h('p', { class: 'social-pub-text' }, p.text ? `${p.text.slice(0, 280)}${p.text.length > 280 ? '…' : ''}` : '(sin texto)')),
     h('ul', { class: 'social-pub-targets' }, p.targets.map((t) => h('li', { class: 'social-pub-target' },
@@ -233,11 +240,11 @@ async function compose(root, id, params) {
         r.link ? field('Enlace de destino', h('input', { type: 'url', placeholder: 'https://', value: o.link || '', oninput: (e) => (o.link = e.target.value) })) : null));
   }));
   const drawMedia = () => fill(mediaList, ...m.media.map((x, i) => h('div', { class: 'media-chip row', style: 'gap:6px;align-items:center' },
-    x.type === 'image' && safeUrl(x.url) ? h('img', { src: safeUrl(x.url), alt: '', width: 48, height: 48, style: 'object-fit:cover;border-radius:6px', referrerpolicy: 'no-referrer' }) : h('span', { class: 'net-icon' }, icon('video', 24)),
+    x.type === 'image' && safeUrl(x.url) ? h('img', { src: safeUrl(x.url), alt: '', width: 48, height: 48, style: 'object-fit:cover;border-radius:6px', referrerpolicy: 'no-referrer', onerror: savedCopy(x.url) }) : h('span', { class: 'net-icon' }, icon('video', 24)),
     h('span', { class: 'small', style: 'max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, x.name || (x.type === 'image' ? 'Foto' : 'Video')),
     h('button', { class: 'small secondary', 'aria-label': `Quitar ${x.name || 'archivo'}`, onclick: () => { m.media.splice(i, 1); drawMedia(); drawCounters(); } }, icon('x', 14)))));
 
-  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,video/mp4', multiple: true, onchange: async (e) => {
+  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,video/mp4,video/quicktime,.mov', multiple: true, onchange: async (e) => {
     // Mientras sube no se puede publicar (saldría sin ese archivo).
     m.uploading++;
     save.disabled = true;
@@ -313,9 +320,8 @@ async function compose(root, id, params) {
     const body = {
       client_ref: m.client_ref, mode: m.mode, text: m.text, media: m.media, ...(m.mode === 'schedule' || (m.mode === 'draft' && m.keepDate) ? { date: m.date, time: m.time } : {}),
       targets: chosen().map((a) => ({ social_account_id: a.id, text: (m.custom[a.id] || '').trim() ? m.custom[a.id] : null, options: m.options[a.id] || {} })),
-      ...(editing ? { version: existing.version } : {}), ...(m.facts_confirmed ? { facts_confirmed: true } : {}),
+      ...(editing ? { version: existing.version } : {}), ...(m.facts_confirmed ? { facts_confirmed: true } : {}), ...(copyFrom ? { copy_of: copyFrom } : {}),
     };
-    if (!editing && facts.length && !m.facts_confirmed && m.mode !== 'draft' && m.text === existing.text) return toast('Corrige o confirma los datos que no están en la información de tu negocio', true);
     if (m.uploading) return toast('Espera a que terminen de subir los archivos', true);
     save.disabled = true;
     try {
@@ -340,7 +346,7 @@ async function compose(root, id, params) {
     factsBox,
     field('Texto', textBox, 'Cada red tiene su límite; el contador se pone en rojo si te pasas.'),
     counters,
-    field('Fotos o video', fileInput, 'JPG, PNG, WEBP o MP4 (hasta 16 MB cada uno). Instagram y TikTok necesitan al menos una; YouTube, un video.'),
+    field('Fotos o video', fileInput, 'Fotos JPG, PNG o WEBP (hasta 16 MB) y videos MP4 o MOV (hasta 100 MB). Instagram no acepta WEBP. Instagram y TikTok necesitan al menos un archivo; YouTube, un video.'),
     pieces,
     editing && existing.plan?.visual ? h('p', { class: 'small muted', style: 'margin:0' }, 'Idea para la foto o el video: ', h('span', { translate: 'no' }, existing.plan.visual)) : null,
     mediaList,

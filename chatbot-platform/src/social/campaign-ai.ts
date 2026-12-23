@@ -9,6 +9,7 @@ import { hoursText, selectKnowledge } from '../engine/context.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { FactCorpus } from '../engine/text.js';
 import * as store from '../store/index.js';
+import { cleanPost, openingOf, placeholderIn, spokenDates, unbackedPromises } from './text-checks.js';
 import type { Chatbot } from '../types.js';
 
 /**
@@ -86,6 +87,7 @@ function systemPrompt(bot: Chatbot, networks: string[], knowledge: string, hours
     '- Usa solo la información del negocio y los datos de la campaña. No inventes precios, descuentos, horarios, fechas, teléfonos, enlaces, testimonios, premios ni cifras. Si un dato no está, escribe sin él.',
     '- Cada publicación se entiende sola y dice algo distinto a las demás. La primera línea engancha; la última invita a una sola acción.',
     '- Frases cortas y naturales, sin mayúsculas sostenidas. De cero a tres etiquetas (#) al final.',
+    '- Texto listo para publicar: sin negritas ni títulos con #, sin escribir el número de la publicación y sin espacios por llenar como [enlace] o [precio].',
     '- short_text no es un recorte: es la misma idea escrita para una red de textos cortos.',
     bot.rules.forbidden_topics.length ? `- No hables de: ${bot.rules.forbidden_topics.join(', ')}.` : '',
     ...bot.rules.custom_rules.map((r) => `- ${r}`),
@@ -104,7 +106,24 @@ async function businessFacts(ai: AiProvider, bot: Chatbot, topic: string) {
   return { chosen, hours };
 }
 
-/** Escribe las `n` publicaciones, en su orden. Si la IA no entrega alguna, no se guarda una campaña a medias. */
+/** Las publicaciones que sirven: con texto, sin espacios por llenar y (salvo en el último intento) sin empezar igual que otra. */
+function usable(posts: Written[], kept: Map<number, Written>, o: { last?: boolean } = {}): Map<number, Written> {
+  const out = new Map(kept);
+  for (const raw of posts) {
+    const post = { ...raw, text: cleanPost(raw.text), short_text: cleanPost(raw.short_text), title: cleanPost(raw.title) };
+    if (!post.text || out.has(post.number) || [post.text, post.short_text, post.title].some(placeholderIn)) continue;
+    if (!o.last && [...out.values()].some((x) => openingOf(x.text) === openingOf(post.text))) continue;
+    out.set(post.number, post);
+  }
+  return out;
+}
+
+const longDate = (day: string) => new Intl.DateTimeFormat('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
+
+/**
+ * Escribe las `n` publicaciones, en su orden. Las que salen mal (cortadas, repetidas o con espacios por llenar) se piden
+ * una vez más, solo esas; que dos empiecen parecido ya no detiene la campaña. Si aun así falta alguna, no se guarda a medias.
+ */
 export async function writeCampaign(ai: AiProvider, accountId: string, brief: CampaignBrief, n: number, networks: string[]): Promise<CampaignPost[]> {
   const bot = (await store.listChatbots(accountId)).find((b) => b.active);
   if (!bot) throw new HttpError(409, 'Crea un agente con la información de tu negocio para que la IA pueda escribir la campaña.');
@@ -114,17 +133,23 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
   const data = [
     `Campaña: ${brief.name}`, `Objetivo: ${brief.goal}`,
     brief.offer ? `Oferta o mensaje principal: ${brief.offer}` : 'Sin oferta: no menciones descuentos ni promociones.',
-    `Fechas: del ${brief.starts_on} al ${brief.ends_on}`,
+    `Fechas: del ${longDate(brief.starts_on)} al ${longDate(brief.ends_on)}`,
   ].join('\n');
 
   const angles = anglesFor(n).map((angle, i) => ({ number: i + 1, angle }));
   const provider = accountAi(ai, accountId, bot.id, 'social_campaign');
-  const writeBatch = async (batch: typeof angles): Promise<Written[]> => {
+  const plan = angles.map((a) => `- Publicación ${a.number}: ${a.angle}`).join('\n');
+  const writeBatch = async (batch: typeof angles, written: Written[]): Promise<Written[]> => {
+    const done = written.map((p) => `- ${fit(p.text.split('\n')[0], 120)}`).join('\n');
     const completion = await provider.complete({
       model: bot.ai.model || config.openai.defaultModel, fallback_models: bot.ai.fallback_models, temperature: 0.7, max_tokens: MAX_TOKENS,
       messages: [
         { role: 'system', content: system },
-        { role: 'user', content: `${data}\n\nEscribe estas publicaciones de una campaña de ${n}:\n${batch.map((a) => `${a.number}. ${a.angle}`).join('\n')}` },
+        { role: 'user', content: [
+          data, `Plan completo de la campaña (para no repetir ideas):\n${plan}`,
+          done ? `Ya están escritas y empiezan así; no las repitas:\n${done}` : '',
+          `Escribe solo estas publicaciones de la campaña de ${n}:\n${batch.map((a) => `${a.number}. ${a.angle}`).join('\n')}`,
+        ].filter(Boolean).join('\n\n') },
       ],
       json_schema: { name: 'social_campaign', schema: SCHEMA },
     });
@@ -136,20 +161,25 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
     try {
       return ResultSchema.parse(JSON.parse(completion.content)).posts;
     } catch {
-      // Respuesta cortada o mal formada: abajo se nota que faltan publicaciones y se le dice a la persona.
+      // Respuesta cortada o mal formada: abajo se nota qué publicaciones faltan y se piden otra vez.
       return [];
     }
   };
-  const batches = Array.from({ length: Math.ceil(n / PER_CALL) }, (_, i) => angles.slice(i * PER_CALL, (i + 1) * PER_CALL));
-  const written = new Map((await Promise.all(batches.map(writeBatch))).flat().filter((p) => p.text).map((p) => [p.number, p]));
+  const writeAll = async (wanted: typeof angles, written: Written[]) => {
+    const batches = Array.from({ length: Math.ceil(wanted.length / PER_CALL) }, (_, i) => wanted.slice(i * PER_CALL, (i + 1) * PER_CALL));
+    return (await Promise.all(batches.map((b) => writeBatch(b, written)))).flat();
+  };
+  let written = usable(await writeAll(angles, []), new Map());
+  const missing = angles.filter((a) => !written.has(a.number));
+  if (missing.length) written = usable(await writeAll(missing, [...written.values()]), written, { last: true });
   const posts = angles.map((a) => written.get(a.number)).filter((p): p is Written => !!p);
   if (posts.length !== n) throw new HttpError(502, 'La IA no terminó de escribir la campaña. Inténtalo de nuevo o pide menos publicaciones.');
 
   // Lo que el negocio escribió en la campaña (su oferta y sus fechas) también cuenta como información suya.
-  const sources = [...chosen.map((k) => `${k.title}\n${k.content}`), bot.personality.prompt, bot.name, hours, topic, `${brief.starts_on} ${brief.ends_on}`];
+  const sources = [...chosen.map((k) => `${k.title}\n${k.content}`), bot.personality.prompt, bot.name, hours, topic, ...spokenDates(brief.starts_on), ...spokenDates(brief.ends_on)];
   const trusted = new FactCorpus(sources);
   return posts.map((p) => {
-    const review = [p.text, p.short_text, p.title].filter(Boolean).flatMap((t) => [...trusted.unverified(t, trusted), ...unsupportedClaims(t, sources)]);
+    const review = [p.text, p.short_text, p.title].filter(Boolean).flatMap((t) => [...trusted.unverified(t, trusted), ...unsupportedClaims(t, sources), ...unbackedPromises(t, sources)]);
     return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual: p.visual, review: [...new Set(review)].slice(0, MAX_REVIEW) };
   });
 }

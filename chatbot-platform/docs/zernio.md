@@ -179,8 +179,15 @@ administradores), con lista por día y calendario del mes.
   se pasa (X 280 sin cuenta de pago, Bluesky 300, Threads 500, LinkedIn 3000, Google 1500, Instagram y TikTok 2200…) y
   avisa si falta la foto (Instagram, TikTok, Pinterest) o el video (YouTube). El servidor valida lo mismo antes de
   llamar a Zernio; un borrador puede quedar incompleto.
-- **Archivos:** se suben al servidor, se revisa su tipo real (JPG, PNG, WEBP o MP4) y se pasan a Zernio con la extensión
-  correcta. Cada archivo queda firmado para el negocio: una publicación no puede usar archivos de otro ni direcciones
+- **Archivos:** se suben al servidor, se revisa su tipo real (fotos JPG, PNG o WEBP de hasta 16 MB; videos MP4 o MOV de
+  hasta 100 MB) y se pasan a Zernio con la extensión correcta. Instagram no acepta WEBP: se avisa antes de mandarla.
+  Zernio **borra a los 7 días** lo que se sube y no se publica, así que Riverrun guarda su copia (`src/social/media.ts`,
+  tabla `social_media_files`) y, si ya está por vencer, la vuelve a subir al publicar: un borrador o una campaña de hace
+  semanas sale sin volver a subir nada. Lo que nadie usa se borra a la semana y la copia de lo publicado, a los 90 días.
+  Lo subido a mano cuenta para el almacenamiento; una pieza de Contenido comparte su archivo y no se cuenta dos veces.
+  Una foto usada en dos publicaciones programadas se sube una vez para cada una, así cancelar una no afecta a la otra.
+  Los videos grandes pasan por turnos (uno por negocio, tres en total) para no agotar la memoria (`src/upload-slots.ts`).
+  Cada archivo queda firmado para el negocio: una publicación no puede usar archivos de otro ni direcciones
   inventadas.
 - **Publicar ya o programar** a una hora del horario del negocio (al menos 2 minutos adelante; 20 con YouTube, que sube
   el video antes). TikTok llega a la bandeja de la cuenta (Creator Inbox) y se termina en la app. Zernio acepta 25
@@ -212,8 +219,13 @@ Campañas** (`#/publicaciones/campana`, solo administradores).
   Se guardan como **borradores** repartidos del primer al último día: crear la campaña no manda nada a las redes.
 - **Nada inventado:** la IA usa lo que hay en *Conocimiento* y lo que se escribió en la campaña. Si aparece un precio, una
   fecha o un enlace que no está ahí, la publicación queda marcada y **no se programa** hasta que alguien la corrige o
-  confirma que es cierto (agregarle la foto no la da por buena). La revisión reconoce cifras, enlaces, promociones y
-  servicios; frases vagas («somos los mejores») no las detecta, por eso se leen antes de programar.
+  confirma que es cierto (agregarle la foto no la da por buena). La revisión reconoce cifras, enlaces, promociones,
+  servicios, testimonios, garantías, lugares limitados y reconocimientos (`src/social/text-checks.ts`); las fechas de la
+  campaña sí cuentan como dato. Otras frases vagas no las detecta, por eso se leen antes de programar. Duplicar una
+  publicación marcada no la da por buena.
+- **Textos listos para publicar:** se quitan negritas y «Publicación 3:», y lo que sale cortado, empieza igual que otra o
+  trae un espacio sin llenar («[enlace]») se pide una vez más, solo eso. Ninguna publicación se manda con un espacio sin
+  llenar. Cada red donde el texto general no cabe lleva la versión corta.
 - **Foto o video:** cada publicación trae una idea; al editarla se sube el archivo o se elige una pieza de Contenido o
   Publicidad. La campaña dice qué le falta a cada una (por ejemplo, Instagram pide foto o video).
 - **Programar** manda solo las que están listas; **Detener** regresa a borrador lo que falta por salir,
