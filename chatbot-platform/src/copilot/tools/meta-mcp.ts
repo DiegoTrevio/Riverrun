@@ -32,15 +32,20 @@ const RISK_LABEL: Record<MetaMcpRisk, string> = {
   delete: 'borra o sube datos sensibles en Meta Ads',
 };
 
+/** Lo que más importa al aprobar va primero: a qué se aplica, si se activa y cuánto gasta. */
+const KEY_FIRST = /(?:^|_)(id|status)$|budget|bid|spend_cap|name$/i;
+
+/**
+ * Todos los argumentos que se ejecutarán, sin cortar ninguno: lo que no está en la tarjeta no se puede aprobar.
+ * Los valores muy largos se abrevian a la vista, pero presupuesto, estado e id van siempre primero.
+ */
 const summarizeArgs = (args: Record<string, unknown>): string[] => {
-  const lines: string[] = [];
-  for (const [k, v] of Object.entries(args)) {
-    if (v === undefined || v === null || v === '') continue;
+  const entries = Object.entries(args).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  entries.sort(([a], [b]) => Number(KEY_FIRST.test(b)) - Number(KEY_FIRST.test(a)));
+  return entries.map(([k, v]) => {
     const val = typeof v === 'string' ? v : JSON.stringify(v);
-    lines.push(`${k}: ${val.length > 180 ? `${val.slice(0, 180)}…` : val}`);
-    if (lines.length >= 8) break;
-  }
-  return lines;
+    return `${k}: ${val.length > 400 ? `${val.slice(0, 400)}…` : val}`;
+  });
 };
 
 export const metaMcpCatalogo = defineTool({
