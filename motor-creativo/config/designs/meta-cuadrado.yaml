@@ -14,6 +14,7 @@ background:
 scrim: {side: top, size: 0.48, opacity: 0.55}
 elements:
   - {kind: logo,     box: [0.06, 0.05, 0.24, 0.07],  align: left}
+  - {kind: tag,      field: promo, box: [0.36, 0.055, 0.58, 0.06], size: 0.028, align: right, weight: bold}   # promoción que escribió el negocio (vacía = no sale)
   - {kind: title,    box: [0.06, 0.135, 0.88, 0.15], size: 0.075, align: center, color: text, weight: bold}
   - {kind: price,    box: [0.06, 0.845, 0.4, 0.07],  size: 0.05,  align: left, color: text, weight: bold}
   - {kind: cta,      box: [0.48, 0.845, 0.46, 0.07], size: 0.032, align: right, weight: bold}

@@ -341,6 +341,7 @@ def _video_seconds(opts) -> float | None:
 def _est_video_ad(ws, project, opts, est: Estimate) -> None:
     from . import ads
     from .pipeline import selected_clips
+    from .video_ad import still_images
 
     _video_seconds(opts)
     try:
@@ -348,8 +349,8 @@ def _est_video_ad(ws, project, opts, est: Estimate) -> None:
     except ads.AdsError as exc:
         raise ServiceError("invalid", f"objetivo: {exc}") from exc
     vp = _variant_project(ws, (project.data["motor"]["account_id"], project.dir.name))
-    if not selected_clips(vp):
-        est.blocked = {"code": "invalid", "message": "Todavía no hay tomas de video: genera el comercial primero"}
+    if not selected_clips(vp) and not still_images(vp, project):
+        est.blocked = {"code": "invalid", "message": "Sube al menos una foto del producto para hacer su video de anuncio"}
 
 
 def _comercial_projects(ws: Workspace, project, calidad: str, cine=None) -> list:
@@ -672,7 +673,8 @@ def run_anuncios(ctx: RunContext) -> list[dict]:
         ctx.log(f"▶ Higgsfield: {len(designs)} fondo(s) nuevo(s): {', '.join(designs)}")
         _gen_images(ctx, project, designs, False, None)
     ctx.check_cancel()
-    res = ads.build_ads(project, plats, objective, n, log=ctx.log)
+    res = ads.build_ads(project, plats, objective, n, log=ctx.log, promo=ctx.opts.promocion or "",
+                        fresh=ctx.opts.textos_nuevos)
     outs = []
     for platform, r in res.items():
         rows = ad_copy_rows(Path(r["csv"]))
@@ -689,7 +691,9 @@ def run_video_anuncio(ctx: RunContext) -> list[dict]:
     from .video_ad import make_video_ad
 
     vp = _variant_project(ctx.ws, (ctx.account_id, ctx.product_id))
-    out = make_video_ad(vp, ctx.opts.objetivo or None, _video_seconds(ctx.opts), log=ctx.log)
+    base = ctx.ws.load(ctx.account_id, ctx.product_id)       # its photos are the takes when there is no commercial yet
+    out = make_video_ad(vp, ctx.opts.objetivo or None, _video_seconds(ctx.opts), log=ctx.log,
+                        hook=ctx.opts.gancho, photos_from=base)
     return [describe_file(vp.dir, out, "video", fmt="video-anuncio-9x16")]
 
 

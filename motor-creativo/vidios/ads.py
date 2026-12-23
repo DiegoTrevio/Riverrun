@@ -14,6 +14,8 @@ Output (per project/variant):
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import string
 import zipfile
 from pathlib import Path
@@ -144,9 +146,39 @@ def missing_backgrounds(project: Project, platforms: list[str]) -> list[str]:
 
 
 # ----------------------------------------------------------------------------- copy
-def resolve_ad_copy(project: Project, objective: str, n: int, state=None, client=None, log: Log = print) -> dict:
-    """Copy pack for every platform, cached in state (ads_copy_auto) like copy_auto. Deterministic without Claude."""
+MAX_CACHED_COPIES = 12       # copy packs kept in state (each brief, promotion or price has its own)
+MAX_AVOID = 20               # headlines already used that Claude is asked not to repeat
+
+
+def _flat(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+def business_text(project: Project, copy: dict) -> str:
+    """Everything the business itself says about the product and its offer: what an ad may claim. The brief is not here
+    (it says how the ad should look and for whom, it is not a source of prices or offers)."""
+    product = project.data.get("product") or {}
+    brand = project.data.get("brand") or {}
+    given = {k: v for k, v in (project.data.get("copy") or {}).items() if v}
+    bits = [product.get("title"), product.get("description"), project.vehicle.get("description"), brand.get("name"),
+            json.dumps(brand.get("offer") or {}, ensure_ascii=False), json.dumps(given, ensure_ascii=False)]
+    return " ".join(_flat(b) for b in bits).lower()
+
+
+def _specs_text(copy: dict) -> str:
+    rows = [r for r in copy.get("specs") or [] if isinstance(r, dict)]
+    return "; ".join(f"{_flat(r.get('label'))}: {_flat(r.get('value'))}" for r in rows if r.get("value"))
+
+
+def resolve_ad_copy(project: Project, objective: str, n: int, state=None, client=None, log: Log = print,
+                    promo: str = "", fresh: bool = False) -> dict:
+    """Copy pack for every platform. Deterministic without Claude.
+
+    Cached in state (ads_copy_auto) by everything it is written from (brief, promotion, price, description, voice…):
+    the same request is not written twice, and a new brief or price never reuses the old texts. fresh = write other
+    texts than the ones already made."""
     from . import prompts
+    from .brief import brief_of
     from .images import images_state
 
     state = state if state is not None else images_state(project)
@@ -157,26 +189,39 @@ def resolve_ad_copy(project: Project, objective: str, n: int, state=None, client
     brand = project.data.get("brand") or {}
     cta, detail = cta_for(project, objective)
     lang = base.get("language") or cfg.get("copy_language") or "es"
-    price = " ".join(str(base.get("price") or "").split())
-    fallback = ad_copy.fallback_pack(base, brand.get("name", ""), cta, detail, n, lim, lang, n_google, n_desc)
-    key = f"{objective}-{n}-{lang}"
+    facts = ad_copy.Facts(price=_flat(base.get("price")), price_before=_flat(base.get("price_before")),
+                          promo=_flat(promo), known=f"{business_text(project, base)} {cta} {detail}".lower())
+    product = project.data.get("product") or {}
+    details = ". ".join(x for x in (_flat(product.get("description"))[:900], _specs_text(base)[:300]) if x)
+    fallback = ad_copy.fallback_pack(base, brand.get("name", ""), cta, detail, n, lim, lang, n_google, n_desc, facts,
+                                     _flat(product.get("description")))
+    desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", ""))
+    voice = brand.get("voice") or brand.get("tone")
+    audience = brand.get("audience") or {}
+    audience = _flat(audience.get("who") if isinstance(audience, dict) else audience)[:300]
+    theme = brief_of(project)
+    written_from = [desc, details, voice, audience, theme, cta, detail, brand.get("name", ""), facts.price,
+                    facts.price_before, facts.promo, base.get("title"), base.get("subtitle")]
+    digest = hashlib.sha256(json.dumps(written_from, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+    key = f"{objective}-{n}-{lang}-{digest[:10]}"
     cache = dict(state.data.get("ads_copy_auto") or {})
-    if key in cache:
+    if key in cache and not fresh:
         pack = cache[key]
     else:
-        desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", ""))
+        used = [h for old in cache.values() for h in (old.get("meta") or {}).get("headlines") or []]
         pack, source = ad_copy.write_ad_copy(
-            desc, prompts.noun_of(project), objective, cta, detail, base, brand.get("name", ""),
-            brand.get("voice") or brand.get("tone"), n, lang,
-            (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"), lim, n_google, n_desc, client)
+            desc, prompts.noun_of(project), objective, cta, detail, base, brand.get("name", ""), voice, n, lang,
+            (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"), lim, n_google, n_desc, client,
+            facts, theme, audience, details, list(dict.fromkeys(used))[-MAX_AVOID:] if fresh else None)
         if source == "claude":
+            cache.pop(key, None)                       # the newest goes last, so trimming drops the oldest
             cache[key] = pack
-            state.data["ads_copy_auto"] = cache
+            state.data["ads_copy_auto"] = dict(list(cache.items())[-MAX_CACHED_COPIES:])
             state.save()
         else:
             log("  ⓘ textos de anuncios armados con tu copy (sin ANTHROPIC_API_KEY no escribe Claude)")
     # always re-check against the CURRENT limits and price (the cache may be older than a price change)
-    return ad_copy.enforce(pack, fallback, lim, n, price, n_google, n_desc)
+    return ad_copy.enforce(pack, fallback, lim, n, facts, n_google, n_desc)
 
 
 # ----------------------------------------------------------------------------- files
@@ -240,13 +285,13 @@ def _row_fields(platform: str, pack: dict, i: int) -> dict:
     if platform == "meta":
         m = pack["meta"]
         heads = m["headlines"]
-        for name, value in (("texto_principal", m["primary_text"]), ("encabezado", heads[i % len(heads)]),
+        for name, value in (("texto_principal", m["primary_texts"][i % len(m["primary_texts"])]), ("encabezado", heads[i % len(heads)]),
                             ("descripcion", m["description"])):
             row.update(pair(name, value))
     elif platform == "tiktok":
         t = pack["tiktok"]
         heads = t["headlines"]
-        for name, value in (("texto", t["text"]), ("texto_en_imagen", heads[i % len(heads)])):
+        for name, value in (("texto", t["texts"][i % len(t["texts"])]), ("texto_en_imagen", heads[i % len(heads)])):
             row.update(pair(name, value))
     else:
         g = pack["google"]
@@ -258,6 +303,9 @@ def _row_fields(platform: str, pack: dict, i: int) -> dict:
         for k, d in enumerate(g["descriptions"], 1):
             row.update(pair(f"descripcion_{k}", d))
         row.update(pair("nombre_negocio", g["business_name"]))
+    angle = (pack.get("angles") or [""])[i % max(1, len(pack.get("angles") or [""]))]
+    if angle and platform != "google":                 # Google mixes its titles itself: a version has no single angle
+        row["angulo"] = angle
     return row
 
 
@@ -268,8 +316,10 @@ def headline_for(platform: str, pack: dict, i: int) -> str:
 
 # ----------------------------------------------------------------------------- the pack
 def build_ads(project: Project, platforms: list[str] | None = None, objective: str | None = None,
-              variants: int | None = None, log: Log = print, client=None) -> dict:
-    """Render the ad pack from backgrounds that already exist (free). Returns {platform: {"files", "csv", "zip"}}."""
+              variants: int | None = None, log: Log = print, client=None, promo: str = "", fresh: bool = False) -> dict:
+    """Render the ad pack from backgrounds that already exist (free). Returns {platform: {"files", "csv", "zip"}}.
+
+    promo = the business's current promotion, written on the Meta and TikTok images and in the texts exactly as given."""
     cfg = ads_cfg(project)
     platforms = platforms_of(project, platforms)
     objective = objective_of(project, objective)
@@ -281,7 +331,7 @@ def build_ads(project: Project, platforms: list[str] | None = None, objective: s
     from .images import composite_cfg, images_state
 
     state = images_state(project)
-    pack = resolve_ad_copy(project, objective, n, state, client, log)
+    pack = resolve_ad_copy(project, objective, n, state, client, log, promo, fresh)
     base = resolve_copy(project, state, client)
     brand = brand_of(project)
     cta, detail = cta_for(project, objective)
@@ -318,6 +368,8 @@ def build_ads(project: Project, platforms: list[str] | None = None, objective: s
                 copy = {**base, "title": headline_for(platform, pack, i),
                         "cta": f"{cta} · {detail}" if (detail and mode == "inline") else cta,
                         "cta_detail": detail if mode == "separate" else ""}
+                if promo:
+                    copy["promo"] = _flat(promo)           # templates with a `field: promo` seal draw it
                 if platform == "google":
                     copy["subtitle"] = ""
                 jpg = save(tpl, bg, copy, product, f"{fmt}-{i + 1}")

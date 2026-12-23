@@ -232,11 +232,17 @@ class DisenosOpts(WithBrief):
         return _ids(v, "plantilla")
 
 
+PROMO_MAX = 60
+HOOK_MAX = 60
+
+
 class AnunciosOpts(WithBrief):
     plataformas: Optional[list[str]] = Field(default=None, max_length=5)
     objetivo: Optional[str] = Field(default=None, max_length=30)
     variantes: Optional[int] = Field(default=None, ge=1, le=20)
     sin_generar: bool = False
+    promocion: Optional[str] = Field(default=None, max_length=PROMO_MAX)    # the business's offer, shown word for word
+    textos_nuevos: bool = False      # write other texts than the ones already made (same backgrounds, no cost)
 
     @field_validator("plataformas")
     @classmethod
@@ -287,6 +293,7 @@ class PersonajeOpts(Strict):
 class VideoAnuncioOpts(Strict):
     objetivo: Optional[str] = Field(default=None, max_length=30)
     duracion: Optional[float] = None
+    gancho: Optional[str] = Field(default=None, max_length=HOOK_MAX)   # words on screen in the first seconds, as written
 
 
 class ComercialOpts(WithBrief):

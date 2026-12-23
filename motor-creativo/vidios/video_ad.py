@@ -1,4 +1,5 @@
-"""Vertical 9:16 ad video (~15 s) for Reels / Stories / TikTok from takes that already exist.
+"""Vertical 9:16 ad video (~15 s) for Reels / Stories / TikTok from takes that already exist or, without a
+commercial yet, from the product's photos (each one becomes a short take with a gentle camera move).
 
 Free: never calls Higgsfield or Claude. Body = selected takes in shot order (best tier available or the one asked),
 trimmed so the body fits `duration - end_card_seconds` (the first shot keeps its start: it is the hook), converted to
@@ -9,6 +10,7 @@ gentle push-in. Every text box of the card sits inside the union of the Meta Sto
 
 from __future__ import annotations
 
+import math
 import string
 import tempfile
 from pathlib import Path
@@ -22,6 +24,7 @@ DEFAULTS = {  # used only if settings.yaml has no video_ad section (the YAML is 
     "crossfade": 0.3, "push_in": 1.04, "trim": "center", "min_clip_seconds": 1.5,
     "safe_zones": ["meta_stories", "tiktok"], "audio_fade": 1.2, "loudness_lufs": -14, "template": "cierre-video",
     "size": [1080, 1920], "fps": 30, "crf": 18, "blur_pad": {"blur": 40, "darken": 0.15},
+    "photos": {"max": 5, "min_seconds": 2.0, "max_seconds": 4.0, "zoom": 1.12, "close_up": 1.4, "cover_from": 0.7},
 }
 
 
@@ -228,6 +231,74 @@ def plan_clips(durations: list[float], body_seconds: float, crossfade: float, mi
     return plan, round(timeline, 3)
 
 
+# ============================================================================ photos as takes
+def still_images(project: Project, base: Project | None = None) -> list[Path]:
+    """Photos for an ad without takes: the photos made for this product first, then the ones the business uploaded.
+    base = the product without variant (its photos live there)."""
+    from .images import selected_images
+
+    found: list[Path] = []
+    for p in [project] if base is None or base.output_dir == project.output_dir else [project, base]:
+        found += [f for f in selected_images(p) if f not in found]
+    found += [f for f in project.references if f not in found]
+    return found[: max(1, int(ad_config(project)["photos"]["max"]))]
+
+
+def _still_frame(photo: Path, out: Path, cfg: dict) -> Path:
+    """Photo → W x H. An almost vertical photo fills the frame; any other goes whole over its own blurred background,
+    so the product is never cut."""
+    from PIL import Image, ImageFilter, ImageOps
+
+    from .design import cover
+    from .media import prepare_reference
+
+    ready, _ = prepare_reference(photo, out.parent / "fotos")
+    W, H = cfg["size"]
+    img = ImageOps.exif_transpose(Image.open(ready))                 # phone photos carry their rotation apart
+    if img.mode in ("RGBA", "LA", "P"):                              # a cut-out goes over white, never over black
+        img = img.convert("RGBA")
+        img = Image.alpha_composite(Image.new("RGBA", img.size, (255, 255, 255, 255)), img)
+    img = img.convert("RGB")
+    ratio = (img.width / img.height) / (W / H)                       # 1 = same proportion as the video
+    if min(ratio, 1 / ratio) >= float(cfg["photos"]["cover_from"]):
+        frame = cover(img, (W, H))
+    else:
+        small = cover(img, (W // 4, H // 4)).filter(ImageFilter.GaussianBlur(float(cfg["blur_pad"].get("blur", 40)) / 4))
+        frame = small.resize((W, H), Image.LANCZOS)
+        frame = Image.blend(frame, Image.new("RGB", (W, H)), max(0.0, min(1.0, float(cfg["blur_pad"].get("darken", 0.15)))))
+        scale = min(W / img.width, H / img.height)
+        whole = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.LANCZOS)
+        frame.paste(whole, ((W - whole.width) // 2, (H - whole.height) // 2))
+    frame.save(out)
+    return out
+
+
+def photo_takes(photos: list[Path], body_seconds: float, cfg: dict, folder: Path) -> list[Path]:
+    """Silent takes that together fill the body. With few photos for the time, each one comes back as a close-up
+    instead of staying still too long."""
+    xf = max(0.0, float(cfg["crossfade"]))
+    ph = cfg["photos"]
+    least = max(float(ph["min_seconds"]), float(cfg["min_clip_seconds"]), 2 * xf + 0.1)
+    most = max(float(ph["max_seconds"]), least)
+    fit = max(1, int((body_seconds - xf) / (least - xf) + 1e-6))              # more takes than this would be too short
+    needed = math.ceil((body_seconds - xf) / (most - xf) - 1e-6)              # fewer than this would be too long
+    n = min(fit, max(needed, len(photos)))
+    seconds = (body_seconds + xf * (n - 1)) / n
+    zoom, close = max(1.0, float(ph["zoom"])), max(1.0, float(ph["close_up"]))
+    takes = []
+    for i in range(n):
+        k = i % len(photos)
+        png = folder / f"foto-{k:02d}.png"
+        if not png.exists():
+            _still_frame(photos[k], png, cfg)
+        if (i // len(photos)) % 2:
+            z = (close, close * zoom)
+        else:
+            z = (1.0, zoom) if i % 2 == 0 else (zoom, 1.0)
+        takes.append(_zoom_clip(png, folder / f"toma-{i:02d}.mp4", cfg, seconds, z, (0.5, 0.5)))
+    return takes
+
+
 # ============================================================================ rendering
 def _vertical_filter(fit: str, W: int, H: int, fps: int, cfg: dict) -> str:
     tail = f"setsar=1,fps={fps},format=yuv420p"
@@ -317,17 +388,25 @@ def render_end_card(project: Project, objective: str | None, out_path: Path, fra
 
 
 def _card_clip(png: Path, dst: Path, cfg: dict, anchor: tuple[float, float]):
+    """Closing card with its push-in toward the center of the safe area."""
+    return _zoom_clip(png, dst, cfg, float(cfg["end_card_seconds"]), (1.0, max(1.0, float(cfg["push_in"]))), anchor)
+
+
+def _zoom_clip(png: Path, dst: Path, cfg: dict, seconds: float, zoom: tuple[float, float],
+               anchor: tuple[float, float]) -> Path:
+    """Still image → silent clip whose zoom goes from zoom[0] to zoom[1] around the anchor."""
     W, H = cfg["size"]
     fps = int(cfg["fps"])
-    frames = max(1, round(float(cfg["end_card_seconds"]) * fps))
-    z = max(1.0, float(cfg["push_in"]))
+    frames = max(1, round(seconds * fps))
+    z0, z1 = zoom
     ax, ay = anchor
-    # zoom toward the center of the safe area; 2x upscale first so the slow push-in does not wobble
+    # 2x upscale first so the slow zoom does not wobble
     vf = (f"scale={W * 2}:{H * 2}:flags=lanczos,"
-          f"zoompan=z='1+{z - 1:.5f}*on/{max(1, frames - 1)}':x='{ax:.4f}*(iw-iw/zoom)':y='{ay:.4f}*(ih-ih/zoom)':"
+          f"zoompan=z='{z0:.5f}+({z1 - z0:.5f})*on/{max(1, frames - 1)}':x='{ax:.4f}*(iw-iw/zoom)':y='{ay:.4f}*(ih-ih/zoom)':"
           f"d={frames}:s={W}x{H}:fps={fps},setsar=1,format=yuv420p")
     _run([_bin("ffmpeg"), "-y", "-v", "error", "-i", str(png), "-vf", vf, "-frames:v", str(frames),
           "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-r", str(fps), str(dst)])
+    return dst
 
 
 def _hook_png(project: Project, cfg: dict, out: Path) -> Path | None:
@@ -370,21 +449,36 @@ def output_path(project: Project, objective: str, duration: float) -> Path:
 
 
 def make_video_ad(project: Project, objective: str | None = None, duration: float | None = None,
-                  tier: str | None = None, log=print, out: Path | None = None) -> Path:
-    """Build the 9:16 ad from finished takes. Never calls Higgsfield."""
+                  tier: str | None = None, log=print, out: Path | None = None, hook: str | None = None,
+                  photos_from: Project | None = None) -> Path:
+    """Build the 9:16 ad from finished takes, or from the product's photos when there are none (and no tier was asked).
+    hook = words on screen in the first seconds, exactly as given. Never calls Higgsfield."""
     from .pipeline import selected_clips
 
-    cfg = ad_config(project, duration=duration)
+    cfg = ad_config(project, duration=duration, hook_text=" ".join(hook.split()) if hook and hook.strip() else None)
     objective = objective_name(project, objective)
     total_target = float(cfg["duration"])
     card_s = float(cfg["end_card_seconds"])
     if total_target <= card_s + 1:
         raise ConfigError(f"La duración ({total_target:g} s) debe ser mayor que el cierre ({card_s:g} s) + 1 s")
     clips = selected_clips(project, tier)
+    photos = [] if clips or tier else still_images(project, photos_from)
+    if photos:
+        with tempfile.TemporaryDirectory() as tmp:
+            log(f"  🖼  sin tomas de comercial: el anuncio se arma con {len(photos)} foto(s) del producto")
+            body = total_target - card_s + max(0.0, float(cfg["crossfade"]))
+            takes = photo_takes(photos, body, cfg, Path(tmp))
+            return _render_ad(project, cfg, objective, takes, out, log)
     if not clips:
         where = f" en calidad '{tier}'" if tier else ""
         raise VideoAdError(f"No hay tomas terminadas{where} para el anuncio. Corre primero 'generar' "
                            f"(python -m vidios generar {project.dir.name}).")
+    return _render_ad(project, cfg, objective, clips, out, log)
+
+
+def _render_ad(project: Project, cfg: dict, objective: str, clips: list[Path], out: Path | None, log) -> Path:
+    """Takes → body + hook + closing card + audio."""
+    total_target, card_s = float(cfg["duration"]), float(cfg["end_card_seconds"])
     W, H = cfg["size"]
     fps = int(cfg["fps"])
     xf = max(0.0, float(cfg["crossfade"]))

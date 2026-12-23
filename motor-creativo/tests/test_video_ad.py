@@ -248,8 +248,72 @@ def test_short_footage_is_used_and_reported(project_dir, tmp_path, no_higgsfield
     assert abs(info["duration"] - (2 + 2 - 0.3 + 3 - 0.3)) < 0.3
 
 
+@needs_ffmpeg
+def test_without_a_commercial_the_ad_is_made_from_the_photos(project_dir, tmp_path, no_higgsfield):
+    from PIL import Image
+
+    p = _ad_project(project_dir)
+    for f in p.references:
+        f.unlink()
+    wide = Image.new("RGB", (1200, 600), (220, 0, 0))
+    wide.paste((0, 200, 0), (300, 0, 900, 600))
+    wide.save(p.dir / "refs" / "a.png")                                # wide photo: must be seen whole
+    Image.new("RGB", (720, 1280), (0, 0, 220)).save(p.dir / "refs" / "b.png")
+    p = cfg.load_project("prueba", "borrador")
+    logs = []
+    out = video_ad.make_video_ad(p, "whatsapp", duration=9, log=logs.append, hook="  Tu noche  empieza aquí ")
+    info = _ffprobe(out)
+    assert (info["w"], info["h"]) == (1080, 1920) and info["audio"] == "aac"
+    assert abs(info["duration"] - 9) < 0.3, info
+    assert any("2 foto(s)" in m for m in logs)
+    f = _frame(out, 0.05, tmp_path / "inicio.png")
+    left, mid = f.getpixel((40, 960)), f.getpixel((540, 960))
+    assert left[0] > 150 and left[1] < 80 and mid[1] > 150             # both ends of the wide photo are visible
+    hook_zone = f.crop((108, 326, 972, 557))
+    later = _frame(out, 1.2, tmp_path / "gancho.png").crop((108, 326, 972, 557))
+    assert max(later.convert("L").getextrema()) > max(hook_zone.convert("L").getextrema()) + 40   # the words appear
+
+
+def test_phone_photos_are_straightened_and_cutouts_go_over_white(project_dir, tmp_path):
+    from PIL import Image
+
+    c = video_ad.ad_config(_ad_project(project_dir))
+    turned = Image.new("RGB", (1280, 720), (200, 0, 0))
+    turned.paste((0, 0, 200), (640, 0, 1280, 720))
+    exif = Image.Exif()
+    exif[274] = 6                                                      # taken upright: shown turned 90 degrees
+    turned.save(tmp_path / "cel.jpg", exif=exif)
+    f = Image.open(video_ad._still_frame(tmp_path / "cel.jpg", tmp_path / "cel.png", c))
+    top, bottom = f.getpixel((540, 200)), f.getpixel((540, 1700))
+    assert top[0] > 150 and bottom[2] > 150
+    cut = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+    cut.paste((10, 10, 10, 255), (260, 500, 460, 780))
+    cut.save(tmp_path / "recorte.png")
+    f = Image.open(video_ad._still_frame(tmp_path / "recorte.png", tmp_path / "r.png", c))
+    assert min(f.getpixel((60, 200))) > 240 and max(f.getpixel((540, 960))) < 40
+
+
+def test_photo_takes_fill_the_time_without_long_still_shots(project_dir, tmp_path, monkeypatch):
+    p = _ad_project(project_dir)
+    c = video_ad.ad_config(p)
+    made = []
+    monkeypatch.setattr(video_ad, "_still_frame", lambda photo, out, cfg: out)
+    monkeypatch.setattr(video_ad, "_zoom_clip", lambda png, dst, cfg, s, z, a: made.append((png.name, s, z)) or dst)
+    for photos, body in ((1, 12.3), (3, 12.3), (5, 3.3), (5, 57.3)):
+        made.clear()
+        video_ad.photo_takes([tmp_path / f"{i}.jpg" for i in range(photos)], body, c, tmp_path)
+        assert all(2.0 <= s <= 4.0 + 1e-6 for _, s, _ in made) or len(made) == 1
+        assert abs(sum(s for _, s, _ in made) - c["crossfade"] * (len(made) - 1) - body) < 0.01
+        assert len({m[0] for m in made}) == min(photos, len(made))
+        same = [z for name, _, z in made if name == made[0][0]]
+        assert len(same) == 1 or same[0] != same[1]                    # a repeated photo comes back closer
+
+
 def test_error_without_takes(project_dir, no_higgsfield, monkeypatch, capsys):
     p = _ad_project(project_dir)
+    for f in p.references:
+        f.unlink()
+    p = cfg.load_project("prueba", "borrador")
     with pytest.raises(video_ad.VideoAdError, match="Corre primero 'generar'"):
         video_ad.make_video_ad(p)
     from vidios import cli
