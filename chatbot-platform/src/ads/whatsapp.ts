@@ -415,16 +415,17 @@ export async function setDraftRunning(accountId: string, id: string, running: bo
   if (running && !(await adsLaunchSettings()).enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
   const conn = await queryOne<{ platform: string }>(`SELECT platform FROM ad_connections WHERE id = $1 AND account_id = $2`, [d.connection_id, accountId]);
   if (conn?.platform === 'meta_mcp') {
-    const { callMetaMcpTool, inspectMetaMcpTool } = await import('./meta-mcp.js');
-    let tool = 'ads_update_entity';
-    let args: Record<string, unknown> = { entity_id: d.platform_campaign_id, entity_type: 'campaign', status: running ? 'ACTIVE' : 'PAUSED' };
-    if (running) {
-      const actInfo = await inspectMetaMcpTool(accountId, 'ads_activate_entity');
-      if (actInfo.tool) {
-        tool = 'ads_activate_entity';
-        args = { entity_id: d.platform_campaign_id, entity_type: 'campaign' };
-      }
-    }
+    const { buildMetaMcpStatusArgs, callMetaMcpTool, inspectMetaMcpTool } = await import('./meta-mcp.js');
+    const actInfo = running ? await inspectMetaMcpTool(accountId, 'ads_activate_entity') : null;
+    const useActivate = Boolean(running && actInfo?.tool);
+    const tool = useActivate ? 'ads_activate_entity' : 'ads_update_entity';
+    const targetInfo = useActivate ? actInfo! : await inspectMetaMcpTool(accountId, 'ads_update_entity');
+    const args = buildMetaMcpStatusArgs(targetInfo.tool, {
+      entityId: d.platform_campaign_id,
+      entityType: 'campaign',
+      adAccountId: d.ad_account_id,
+      ...(useActivate ? {} : { status: running ? 'ACTIVE' : 'PAUSED' }),
+    });
     const res = await callMetaMcpTool(accountId, null, { tool, args });
     if (res.is_error) {
       throw new HttpError(502, running

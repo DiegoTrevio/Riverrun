@@ -545,7 +545,7 @@ function metaMcpBox(initial) {
         }));
         if (!r) return;
         toast(`Meta Ads MCP conectado (${count(r.connection?.tools_count || 0)} herramientas)`);
-        draw(r);
+        render();
       };
       fill(section,
         h('h2', { id: 'ads-meta-mcp-title' }, 'Meta Ads MCP (oficial)'),
@@ -582,14 +582,14 @@ function metaMcpBox(initial) {
       const r = await run(() => api('POST', withAcct('/api/ads/meta-mcp/sync')));
       if (!r) return;
       toast(`Herramientas actualizadas: ${count(r.connection?.tools_count || 0)}`);
-      draw(r);
+      render();
     };
     const disconnect = async () => {
-      if (!(await confirmAction({ title: 'Desconectar Meta Ads MCP', message: 'El Copiloto y el Equipo dejarán de acceder al servidor MCP de Meta en este perfil. Puedes volver a conectarlo cuando quieras.', confirmLabel: 'Desconectar' }))) return;
+      if (!(await confirmAction('¿Desconectar Meta Ads MCP? El Copiloto y el Equipo dejarán de acceder al servidor MCP de Meta en este perfil. Puedes volver a conectarlo cuando quieras.', 'Desconectar'))) return;
       const r = await run(() => api('POST', withAcct('/api/ads/meta-mcp/disconnect')));
       if (!r) return;
       toast('Meta Ads MCP desconectado');
-      draw({ ...m, connected: false, connection: null, categories: [], recent_calls: [] });
+      render();
     };
     const acctControl = conn.ad_accounts?.length
       ? (() => {

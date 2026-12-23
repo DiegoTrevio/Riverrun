@@ -7593,5 +7593,6 @@
  "Demasiadas llamadas de cambio a Meta Ads MCP en este minuto; espera un poco.": "Too many Meta Ads MCP write calls this minute; wait a moment.",
  "Subiste muchas piezas a Meta en la última hora; espera un poco.": "You uploaded too many assets to Meta in the last hour; wait a moment.",
  "Meta Ads MCP no pudo reanudar la campaña: {0}": "Meta Ads MCP could not resume the campaign: {0}",
- "Meta Ads MCP no pudo pausar la campaña: {0}": "Meta Ads MCP could not pause the campaign: {0}"
+ "Meta Ads MCP no pudo pausar la campaña: {0}": "Meta Ads MCP could not pause the campaign: {0}",
+ "¿Desconectar Meta Ads MCP? El Copiloto y el Equipo dejarán de acceder al servidor MCP de Meta en este perfil. Puedes volver a conectarlo cuando quieras.": "Disconnect Meta Ads MCP? Copilot and the Team will no longer access Meta's MCP server on this profile. You can reconnect it anytime."
 }
