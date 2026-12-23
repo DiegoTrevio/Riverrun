@@ -350,3 +350,17 @@ t('Orgánico: qué publicación destacó sale de las cifras de la red; con pocos
   assert.deepEqual(r.publicaciones.map((p) => [p.texto, (p as any).destaca]), [['Comparativa de motos', true], ['Foto del local', false]]);
   assert.equal((await socialResults(other, 30)).publicaciones.length, 0);
 });
+
+t('Jefe: su revisión puede ver el panorama del negocio, sin que quede nada por aprobar', async () => {
+  await only('jefe');
+  let answer = '';
+  plans.jefe = (req, step) => {
+    if (step === 0) return call('ver_panorama', {});
+    answer = lastTool(req);
+    return 'Revisé el panorama.';
+  };
+  assert.equal((await runAgent(deps, h.accountId, 'jefe', 'horario')).status, 'ok');
+  assert.match(answer, /no_cuadra/);
+  assert.match(answer, /espera_a_una_persona/);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM copilot_actions WHERE account_id = $1 AND tool = 'ver_panorama' AND risk <> 'read'`, [h.accountId])).rows[0].n, 0);
+});

@@ -34,6 +34,6 @@ Para saber qué muestra una publicación, la pieza debe venir de la galería («
 
 ## Copiloto, Equipo e IA conectada
 
-La herramienta de consulta `ver_panorama` (área `datos`) devuelve lo mismo. No incluye los títulos de tus conversaciones con el Copiloto, solo cuántas propuestas hay. Ojo al crear una llave de IA: el área `datos` deja ver este resumen de todo el negocio (nombres y precios de productos, anuncios, ventas y pendientes), aunque la llave no incluya las demás áreas. No trae datos de clientes.
+La herramienta de consulta `ver_panorama` (área `datos`) devuelve lo mismo. No incluye los títulos de tus conversaciones con el Copiloto, solo cuántas propuestas hay. Ojo al crear una llave de IA: el área `datos` deja ver este resumen de todo el negocio (nombres y precios de productos, anuncios, ventas y pendientes), aunque la llave no incluya las demás áreas. No trae datos de clientes. El Jefe del Equipo también la usa: con ella empieza su revisión diaria.
 
 API: `GET /api/panorama`. Código: `src/panorama/`, `src/routes/panorama.ts`, `public/js/panorama.js`. Pruebas: `test/panorama.test.ts` y `npm run test:ads:ux`. Sin migraciones.
