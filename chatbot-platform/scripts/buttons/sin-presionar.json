@@ -683,10 +683,10 @@
     "shell.js|a||click|2",
     "shell.js|button||click|3",
     "shell.js|button||click|4",
-    "shell.js|dialog||click|0",
     "shell.js|button||click|5",
     "team.js|button|…: …|click|0",
-    "team.js|button|Opciones|click|0"
+    "team.js|button|Opciones|click|0",
+    "shell.js|div||click|1"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1081,9 +1081,9 @@
     "shell.js|a||click|2": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
     "shell.js|button||click|3": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
     "shell.js|button||click|4": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
-    "shell.js|dialog||click|0": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
     "shell.js|button||click|5": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
     "team.js|button|…: …|click|0": "Interfaz de Equipo de agentes (tira visual del flujo de trabajo y botón de opciones avanzadas de meta rápida)",
-    "team.js|button|Opciones|click|0": "Interfaz de Equipo de agentes (tira visual del flujo de trabajo y botón de opciones avanzadas de meta rápida)"
+    "team.js|button|Opciones|click|0": "Interfaz de Equipo de agentes (tira visual del flujo de trabajo y botón de opciones avanzadas de meta rápida)",
+    "shell.js|div||click|1": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: cierra al hacer clic en el fondo"
   }
 }

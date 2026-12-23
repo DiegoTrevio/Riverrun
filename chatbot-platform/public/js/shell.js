@@ -339,10 +339,20 @@ export function needsOnboarding() {
 }
 
 /** Paleta de navegación rápida (Ctrl+K / Cmd+K): salta a cualquier pantalla o abre el Copiloto. */
-let cmdDialog = null;
+let cmdOverlay = null;
+function closeQuickJump(returnFocus = false) {
+  if (!cmdOverlay) return;
+  const trigger = cmdOverlay._trigger;
+  document.removeEventListener('keydown', cmdOverlay._esc);
+  cmdOverlay.remove();
+  cmdOverlay = null;
+  if (returnFocus) trigger?.focus?.();
+}
+
 function openQuickJump() {
   if (!state.me) return;
-  if (cmdDialog?.open) { cmdDialog.close(); return; }
+  if (cmdOverlay) { closeQuickJump(true); return; }
+  const trigger = document.activeElement;
   const sections = navSections(state.meta, { admin: isAdmin(), superadmin: isSuper() });
   const entries = [];
   for (const sec of sections) {
@@ -362,8 +372,8 @@ function openQuickJump() {
   let activeIdx = 0;
   let shown = entries;
   const listEl = h('ul', { class: 'cmd-list', 'aria-label': 'Resultados de navegación rápida' });
-  const close = () => { if (cmdDialog?.open) cmdDialog.close(); };
-  const exec = (entry) => { if (!entry) return; close(); closeNav(); entry.run(); };
+  const close = () => closeQuickJump(true);
+  const exec = (entry) => { if (!entry) return; closeQuickJump(false); closeNav(); entry.run(); };
 
   const drawList = () => {
     const q = query.trim().toLowerCase();
@@ -399,17 +409,21 @@ function openQuickJump() {
     },
   });
 
-  if (cmdDialog) cmdDialog.remove();
-  cmdDialog = h('dialog', {
-    class: 'cmd-palette', 'aria-label': 'Navegación rápida',
-    onclick: (e) => { if (e.target === cmdDialog) close(); },
-  },
-  h('div', { class: 'cmd-head' }, icon('search', 18), search, h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Cerrar navegación rápida', onclick: close }, icon('x', 18))),
-  listEl,
-  h('div', { class: 'cmd-foot' }, h('span', {}, '↑↓ navegar · Enter abrir'), h('span', {}, 'Esc cerrar')));
+  const panel = h('div', { class: 'cmd-palette' },
+    h('div', { class: 'cmd-head' }, icon('search', 18), search, h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Cerrar navegación rápida', onclick: close }, icon('x', 18))),
+    listEl,
+    h('div', { class: 'cmd-foot' }, h('span', {}, '↑↓ navegar · Enter abrir'), h('span', {}, 'Esc cerrar')));
+
+  const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  cmdOverlay = h('div', {
+    class: 'cmd-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Navegación rápida',
+    onclick: (e) => { if (e.target === cmdOverlay) close(); },
+  }, panel);
+  cmdOverlay._trigger = trigger;
+  cmdOverlay._esc = esc;
   drawList();
-  document.body.append(cmdDialog);
-  cmdDialog.showModal();
+  document.addEventListener('keydown', esc);
+  document.body.append(cmdOverlay);
   search.focus();
 }
 

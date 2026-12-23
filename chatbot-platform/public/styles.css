@@ -1401,12 +1401,14 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
   background: var(--ground); border: 1px solid var(--line);
   font-family: inherit; font-size: 11px; color: var(--muted);
 }
-dialog.cmd-palette {
-  width: min(560px, calc(100vw - 24px)); max-width: 560px; padding: 0; margin-top: min(12vh, 96px);
-  border: 1px solid var(--line); border-radius: var(--radius-sheet); background: var(--surface); color: var(--text);
-  box-shadow: var(--shadow-high); overflow: hidden;
+.cmd-backdrop {
+  position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: flex-start;
+  padding: min(12vh, 96px) 12px 24px; background: var(--color-overlay);
+}
+.cmd-palette {
+  width: min(560px, 100%); border: 1px solid var(--line); border-radius: var(--radius-sheet);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-high); overflow: hidden;
 } /* taste-skill-ignore: paleta de comandos flotante sobre la página */
-dialog.cmd-palette::backdrop { background: var(--color-overlay); }
 .cmd-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .cmd-head .icon { color: var(--muted); flex: none; }
 .cmd-head input { border: 0; background: transparent; padding: 4px 0; min-height: 32px; font-size: 15px; flex: 1; }
