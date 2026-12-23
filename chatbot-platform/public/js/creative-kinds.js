@@ -164,18 +164,18 @@ export const KINDS = {
     fields: [source, { key: 'estilo', type: 'select', label: 'Estilo', options: VIDEO_STYLES, default: 'anime' }, { key: 'instruccion', type: 'area', label: 'Indicaciones (opcional)', max: 500 }, resolution], collect: (v) => fromSource(v, ['estilo']) },
 
   /* ---------------- Publicidad ---------------- */
-  anuncios: { section: 'publicidad', group: 'Anuncios', label: 'Anuncios para redes', help: 'Imágenes en los tamaños de cada red, con el texto y el precio del producto.',
-    fields: [{ key: 'plataformas', type: 'multi', label: 'Dónde', options: [['meta', 'Facebook e Instagram'], ['tiktok', 'TikTok'], ['google', 'Google']], default: ['meta'] }, { key: 'objetivo', type: 'select', label: 'Objetivo', options: OBJECTIVES, default: 'whatsapp' }, { key: 'variantes', type: 'number', label: 'Versiones por tamaño (1 a 5)', min: 1, max: 5, default: 1 }, look, brief],
-    collect: (v) => pick(v, ['plataformas', 'objetivo', 'variantes', 'estilo_visual', 'brief']) },
+  anuncios: { section: 'publicidad', group: 'Anuncios', label: 'Anuncios para redes', help: 'Imágenes en los tamaños de cada red, con el precio del producto y sus textos listos para copiar. Cada versión vende con un enfoque distinto, para que pruebes cuál funciona mejor.',
+    fields: [{ key: 'plataformas', type: 'multi', label: 'Dónde', options: [['meta', 'Facebook e Instagram'], ['tiktok', 'TikTok'], ['google', 'Google']], default: ['meta'] }, { key: 'objetivo', type: 'select', label: 'Objetivo', options: OBJECTIVES, default: 'whatsapp' }, { key: 'variantes', type: 'number', label: 'Versiones por tamaño (1 a 5)', min: 1, max: 5, default: 3, help: 'No cuestan más: usan el mismo fondo con otro título y otro texto.' }, { key: 'promocion', type: 'text', label: 'Promoción (opcional)', max: 60, placeholder: 'Ej.: 15% de descuento hasta el 31 de enero', help: 'Sale tal como la escribas en las imágenes de Facebook, Instagram y TikTok, y en los textos. Si la dejas vacía, no se menciona ninguna oferta.' }, { key: 'textos_nuevos', type: 'check', label: 'Escribir textos distintos a los que ya tienes' }, look, brief],
+    collect: (v) => ({ ...pick(v, ['plataformas', 'objetivo', 'variantes', 'promocion', 'estilo_visual', 'brief']), ...(v.textos_nuevos ? { textos_nuevos: true } : {}) }) },
   conceptos: { section: 'publicidad', group: 'Anuncios', label: 'Conceptos de anuncio', help: 'Ideas de anuncio ya dibujadas por Ads Studio para elegir la mejor. Sin texto, salvo que lo pidas (nunca precios).',
     fields: [{ key: 'cantidad', type: 'number', label: 'Cuántos (1 a 8)', min: 1, max: 8, default: 4 }, { key: 'formato', type: 'select', label: 'Formato', options: IMAGE_FORMATS, default: '1:1' }, { key: 'con_texto', type: 'check', label: 'Con el título y el botón del producto' }, { key: 'idioma', type: 'select', label: 'Idioma del texto', options: LANGUAGES, default: 'es' }, look, brief],
     collect: (v) => pick(v, ['cantidad', 'formato', 'con_texto', 'idioma', 'estilo_visual', 'brief']) },
   anuncios_graficos: { section: 'publicidad', group: 'Anuncios', label: 'Anuncios gráficos', help: 'Anuncios con diseño, letras y colores hechos por Higgsfield. Solo llevan el título, subtítulo y botón de tu producto, nunca precios: revísalos antes de publicar.',
     fields: [...msFields('anuncios_graficos'), { key: 'con_texto', type: 'check', label: 'Con el título, subtítulo y botón del producto', default: true }, brief],
     collect: (v) => pick(v, ['estilo', 'cantidad', 'formato', 'resolucion', 'con_texto', 'brief']) },
-  video_anuncio: { section: 'publicidad', group: 'Anuncios', label: 'Video de anuncio', help: 'Un video corto pensado para anuncio pagado.',
-    fields: [{ key: 'objetivo', type: 'select', label: 'Objetivo', options: OBJECTIVES, default: 'whatsapp' }, { key: 'duracion', type: 'number', label: 'Duración en segundos (6 a 60)', min: 6, max: 60, default: 15 }],
-    collect: (v) => pick(v, ['objetivo', 'duracion']) },
+  video_anuncio: { section: 'publicidad', group: 'Anuncios', label: 'Video de anuncio', help: 'Un video vertical y gratis para anuncio pagado, con cierre de precio y botón. Usa las tomas de tu comercial; si aún no tienes, se arma con las fotos del producto y sale sin sonido (agrega la música al publicarlo).',
+    fields: [{ key: 'objetivo', type: 'select', label: 'Objetivo', options: OBJECTIVES, default: 'whatsapp' }, { key: 'gancho', type: 'text', label: 'Frase de los primeros segundos (opcional)', max: 60, placeholder: 'Ej.: ¿Tu perfume no llega a la noche?', help: 'Es lo que detiene a quien va pasando. Sale tal como la escribas.' }, { key: 'duracion', type: 'number', label: 'Duración en segundos (6 a 60)', min: 6, max: 60, default: 15 }],
+    collect: (v) => pick(v, ['objetivo', 'gancho', 'duracion']) },
 };
 
 /** Tipos de trabajo de un apartado, en el orden del formulario. */

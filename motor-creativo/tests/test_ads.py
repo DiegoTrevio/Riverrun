@@ -173,7 +173,7 @@ def test_claude_copy_too_long_is_retried_once_then_trimmed(project_dir):
     assert all(len(h) <= 40 for h in pack["meta"]["headlines"] + pack["tiktok"]["headlines"])
     assert not any("$10" in d for d in pack["google"]["descriptions"])      # invented price dropped
     assert "50%" not in pack["tiktok"]["text"]
-    assert state.data["ads_copy_auto"]["whatsapp-3-es"]                       # cached like copy_auto
+    assert [k for k in state.data["ads_copy_auto"] if k.startswith("whatsapp-3-es-")]     # cached like copy_auto
     again = ads.resolve_ad_copy(p, "whatsapp", 3, state=state, client=fake, log=lambda s: None)
     assert fake.calls == 2 and again == pack
 
@@ -195,6 +195,156 @@ def test_good_claude_copy_uses_brand_voice_and_one_call(project_dir):
     assert fake.calls == 1 and pack["google"]["headlines"] == good["google"]["headlines"]
     prompt = fake.seen[0]["messages"][0]["content"]
     assert "cercana, directa" in prompt and '"$899 MXN"' in prompt and "WhatsApp message" in prompt
+
+
+def _pack(heads, texts):
+    """Well formed Claude answer for len(heads) versions."""
+    return {"meta": {"primary_texts": texts, "headlines": heads, "description": "Pide el tuyo"},
+            "google": {"headlines": ["Noir", "Ámbar y vainilla", "Casa Noir", "Pide el tuyo", "Aroma de noche"],
+                       "long_headline": "Noir: ámbar y vainilla", "descriptions": ["Hecho para la noche.", "Escríbenos."],
+                       "business_name": "Casa Noir"},
+            "tiktok": {"texts": texts, "headlines": heads}}
+
+
+def _state():
+    return SimpleNamespace(data={}, save=lambda: None)
+
+
+def test_each_version_has_its_own_angle_headline_and_text(project_dir):
+    p = _ads_project(project_dir)
+    _with_backgrounds(p)
+    heads, texts = ["Huele a ti", "¿Sin aroma a media noche?"], ["Ámbar que se queda.", "El tuyo dura contigo."]
+    fake = CopyClaude([_pack(heads, texts)])
+    res = ads.build_ads(p, ["meta", "tiktok"], variants=2, log=lambda s: None, client=fake)
+    assert fake.calls == 1
+    prompt = fake.seen[0]["messages"][0]["content"]
+    assert "version 1: the main benefit" in prompt and "version 2: the everyday problem" in prompt
+    rows = list(csv.DictReader(res["meta"]["csv"].open(encoding="utf-8-sig")))
+    feed = [r for r in rows if r["formato"] == "meta-feed"]
+    assert [(r["encabezado"], r["texto_principal"], r["angulo"]) for r in feed] == [
+        (heads[0], texts[0], "beneficio"), (heads[1], texts[1], "problema")]
+    tt = list(csv.DictReader(res["tiktok"]["csv"].open(encoding="utf-8-sig")))
+    assert [r["texto"] for r in tt] == texts
+
+
+def test_a_bad_version_is_replaced_without_moving_the_others(project_dir):
+    p = _ads_project(project_dir)
+    bad = _pack(["Con 50% menos", "Huele a ti"], ["Solo $10 hoy.", "Ámbar que se queda."])
+    pack = ads.resolve_ad_copy(p, "whatsapp", 2, state=_state(), client=CopyClaude([bad]), log=lambda s: None)
+    assert pack["meta"]["headlines"][1] == "Huele a ti" and pack["meta"]["primary_texts"][1] == "Ámbar que se queda."
+    assert "50%" not in pack["meta"]["headlines"][0] and "$10" not in pack["meta"]["primary_texts"][0]
+    assert pack["angles"] == ["", "problema"]                 # the replaced version no longer claims an angle
+
+
+def test_brief_and_business_description_reach_the_copy_and_change_it(project_dir):
+    p = _ads_project(project_dir, product={"title": "Noir", "description": "Perfume de 100 ml con ámbar de Oaxaca."})
+    state, fake = _state(), CopyClaude([_pack(["Huele a ti"], ["Ámbar que se queda."]), _pack(["Para mamá"], ["Un regalo."])])
+    ads.resolve_ad_copy(p, "whatsapp", 1, state=state, client=fake, log=lambda s: None)
+    assert "ámbar de Oaxaca" in fake.seen[0]["messages"][0]["content"]
+    ads.resolve_ad_copy(p, "whatsapp", 1, state=state, client=fake, log=lambda s: None)
+    assert fake.calls == 1                                    # same request: not written (nor paid) twice
+    p.data["brief"] = "Para el Día de las Madres"
+    pack = ads.resolve_ad_copy(p, "whatsapp", 1, state=state, client=fake, log=lambda s: None)
+    assert "Día de las Madres" in fake.seen[1]["messages"][0]["content"] and pack["meta"]["headlines"] == ["Para mamá"]
+    p.data["copy"]["price"] = "$950 MXN"
+    ads.resolve_ad_copy(p, "whatsapp", 1, state=state, client=fake, log=lambda s: None)
+    assert "$950 MXN" in fake.seen[2]["messages"][0]["content"]
+
+
+def test_new_texts_on_request_avoid_the_ones_already_used(project_dir):
+    p = _ads_project(project_dir)
+    state, fake = _state(), CopyClaude([_pack(["Huele a ti"], ["Ámbar que se queda."]), _pack(["Noche tuya"], ["Vainilla suave."])])
+    ads.resolve_ad_copy(p, "whatsapp", 1, state=state, client=fake, log=lambda s: None)
+    pack = ads.resolve_ad_copy(p, "whatsapp", 1, state=state, client=fake, log=lambda s: None, fresh=True)
+    assert fake.calls == 2 and "Huele a ti" in fake.seen[1]["messages"][0]["content"].split("Already used")[1]
+    assert pack["meta"]["headlines"] == ["Noche tuya"]
+
+
+def test_offers_come_only_from_the_promotion_the_business_wrote(project_dir):
+    p = _ads_project(project_dir)
+    texts = ["15% de descuento hasta el domingo."]
+    client = CopyClaude([_pack(["Llévatelo con descuento"], texts)])
+    pack = ads.resolve_ad_copy(p, "whatsapp", 1, state=_state(), client=client, log=lambda s: None)
+    assert "15%" not in pack["meta"]["primary_text"] and "descuento" not in pack["meta"]["headlines"][0].lower()
+    promo = "15% de descuento hasta el domingo"
+    client = CopyClaude([_pack(["Huele a ti"], texts)])
+    pack = ads.resolve_ad_copy(p, "whatsapp", 1, state=_state(), client=client, log=lambda s: None, promo=promo)
+    assert client.calls == 1 and pack["meta"]["primary_text"] == texts[0]
+    assert promo in client.seen[0]["messages"][0]["content"]
+    no_claude = ads.resolve_ad_copy(p, "whatsapp", 3, log=lambda s: None, promo=promo)
+    assert all(promo in t for t in no_claude["meta"]["primary_texts"])
+
+
+@pytest.mark.parametrize("text,invented", [
+    ("15% en perfumes. Pide el tuyo", False), ("Hoy 15% en todo", True), ("Todo al 5%", True), ("Todo al 51%", True),
+    ("3x2 en sábado", True), ("Lleva 2 por 1", True),
+    ("Llévalo en $899", False), ("Llévalo en $899.00 MXN", False), ("Llévalo en $89", True), ("Antes $1,200", False),
+    ("Envío gratis", True), ("Con garantía", False), ("El mejor del mundo", True),
+    ("Un regalo para mamá", False), ("Llévate una bolsa de regalo", True), ("Un aroma para ti", False),
+    ("Por solo 499", True), ("MXN 500", True), ("50 por ciento menos", True), ("Meses sin intereses", True),
+    ("Con envío sin costo", True), ("Rebajas hoy", True), ("Ofertas", True), ("Garantizado", False),
+    ("Envío incluido", True), ("Rinde 500 aplicaciones", True), ("Frasco de 100 ml", False), ("A solo $100", True),
+    ("Muestra gratis en tienda", False), ("Perfume gratis", True), ("20% de descuento en tu pedido", False),
+])
+def test_only_given_figures_and_claims_pass(text, invented):
+    facts = ad_copy.Facts(price="$899 MXN", price_before="$1200 MXN", promo="15% en perfumes",
+                          known="con garantía de un año y garantizado. frasco de 100 ml. muestra gratis en tienda. 20% de descuento en tu pedido")
+    assert ad_copy.invents(text, facts) is invented
+
+
+PROMOS = ["Envío gratis en compras mayores a $500", "15% de descuento en toda la línea hasta el 31 de diciembre",
+          "Tercera pieza a mitad de precio pagando en efectivo hoy"]
+
+
+@pytest.mark.parametrize("promo", PROMOS)
+def test_a_long_promotion_is_whole_or_absent_and_never_cuts_the_contact(project_dir, promo):
+    p = _ads_project(project_dir, contact={"whatsapp": "81 1234 5678"},
+                     product={"title": "Noir", "description": "Hecho a mano en Oaxaca. Viene en caja."})
+    pack = ads.resolve_ad_copy(p, "whatsapp", 3, log=lambda s: None, promo=promo)
+    main = [*pack["meta"]["primary_texts"], *pack["tiktok"]["texts"]]
+    assert all(promo in t for t in main)
+    assert len(set(pack["meta"]["primary_texts"])) == 3 and len(set(pack["tiktok"]["texts"])) == 3
+    google = [*pack["google"]["headlines"], pack["google"]["long_headline"], *pack["google"]["descriptions"]]
+    start = " ".join(promo.split()[:3])
+    assert all(promo in t for t in google if start in t) and any(promo in t for t in google)
+    assert all("81 1234 5678" in t for t in main + google if "81" in t)
+
+
+def test_claude_cannot_change_stretch_or_leave_out_the_promotion(project_dir):
+    p = _ads_project(project_dir)
+    promo = "Envío gratis en Monterrey"
+    pack = _pack(["Huele a ti", "Noche tuya", "Para ella"],
+                 ["Envío gratis en todo México.", "Envío gratis en Monterrey. Perfume gratis.", "Ámbar que se queda."])
+    pack["google"]["headlines"][0] = "Envío gratis en compras de hoy en Monterrey"
+    out = ads.resolve_ad_copy(p, "whatsapp", 3, state=_state(), client=CopyClaude([pack, pack]), log=lambda s: None, promo=promo)
+    texts = out["meta"]["primary_texts"]
+    assert all(promo in t for t in texts) and not any("México" in t or "Perfume gratis" in t for t in texts)
+    assert texts[2] == f"Ámbar que se queda. {promo}."                 # left out: added, the version keeps its angle
+    assert out["angles"] == ["", "", "uso"]
+    assert not any(h.startswith("Envío gratis en compras") for h in out["google"]["headlines"])
+
+
+def test_promotion_is_drawn_word_for_word_inside_the_safe_zone(project_dir):
+    p = _ads_project(project_dir)
+    _with_backgrounds(p)
+    p.settings["ads"]["editable"] = True
+    promo = "15% de descuento en toda la línea hasta el 31 de diciembre"
+    res = ads.build_ads(p, ["meta", "tiktok"], log=lambda s: None, promo=promo)
+    assert all(not r["warnings"] for r in res.values())
+    for plat, fmt in (("meta", "meta-feed"), ("meta", "meta-cuadrado"), ("meta", "meta-historia"), ("tiktok", "tiktok")):
+        doc = json.loads((p.output_dir / "anuncios" / plat / "editable" / f"{fmt}-1" / "doc.json").read_text())
+        assert [t["text"] for t in doc["texts"] if t["kind"] == "tag"] == [promo], fmt
+    ads.build_ads(p, ["meta"], log=lambda s: None)
+    doc = json.loads((p.output_dir / "anuncios" / "meta" / "editable" / "meta-feed-1" / "doc.json").read_text())
+    assert not [t for t in doc["texts"] if t["kind"] == "tag"]
+
+
+def test_fallback_versions_open_differently_and_keep_price_and_contact(project_dir):
+    p = _ads_project(project_dir, contact={"whatsapp": "81 1234 5678"},
+                     product={"title": "Noir", "description": "Hecho a mano en Oaxaca. Viene en caja."})
+    texts = ads.resolve_ad_copy(p, "whatsapp", 3, log=lambda s: None)["meta"]["primary_texts"]
+    assert len(set(texts)) == 3 and all("$899 MXN" in t and "81 1234 5678" in t and len(t) <= 125 for t in texts)
+    assert texts[2].startswith("Hecho a mano en Oaxaca.")
 
 
 def test_fallback_copy_without_key_uses_project_fields(project_dir):

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { CHARACTER_TYPES, CHARACTER_VOICES, CINE_CONTROLS, KINDS, LOOKS, MS_STYLES, REAL_ONLY_QUALITIES as PANEL_REAL_ONLY, PHOTO_MODEL_OPTIONS, PREVIEW_QUALITIES as PANEL_PREVIEW, QUALITIES, SCENE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_STYLES, kindsOf } from '../public/js/creative-kinds.js';
+import { AD_FORMATS, ANGLES, adTextBlock, adTexts } from '../public/js/creative-ads.js';
 import { AD_KINDS, CHARACTER_TYPES as SERVER_TYPES, CHARACTER_VOICES as SERVER_VOICES, JobInput, PHOTO_MODELS, PREVIEW_QUALITIES, REAL_ONLY_QUALITIES, SCENE_MODELS, VIDEO_PHOTO_MODELS, VIDEO_REF_MODELS, VIDEO_STYLES as SERVER_STYLES, VISUAL_STYLES, sectionOf } from '../src/creative/jobs.js';
 import { CREATIVE_KINDS } from '../src/creative/motor-client.js';
 
@@ -158,6 +159,37 @@ test('cambiar estilo y mover: estilos del motor, versión económica y presentad
   assert.ok(JobInput.safeParse({ kind: 'video_mover', product_id: PRODUCT, options: trend }).success);
   const field = KINDS.video_mover.fields.find((f: any) => f.key === 'presentador');
   assert.ok(field.options({ characters: [['pj-1a2b3c4d', 'Luna']] }).some(([v]: [string]) => v === 'pj-1a2b3c4d'));
+});
+
+test('Publicidad: promoción, textos nuevos y frase inicial viajan solo cuando se llenan', () => {
+  assert.deepEqual(build('anuncios').options, { plataformas: ['meta'], objetivo: 'whatsapp', variantes: 3 });
+  const ad = build('anuncios', { promocion: ' 2x1 este sábado ', textos_nuevos: true });
+  assert.deepEqual(ad.options, { plataformas: ['meta'], objetivo: 'whatsapp', variantes: 3, promocion: '2x1 este sábado', textos_nuevos: true });
+  assert.ok(JobInput.safeParse(ad).success);
+  const video = build('video_anuncio', { gancho: 'Tu noche empieza aquí' });
+  assert.deepEqual(video.options, { objetivo: 'whatsapp', gancho: 'Tu noche empieza aquí', duracion: 15 });
+  assert.ok(JobInput.safeParse(video).success);
+  assert.ok(!JobInput.safeParse(build('anuncios', { promocion: 'x'.repeat(61) })).success);
+});
+
+test('«Repetir con cambios»: las opciones guardadas de un trabajo de Publicidad vuelven a dar el mismo pedido', () => {
+  for (const kind of kindsOf('publicidad')) {
+    const saved = JobInput.parse(build(kind, { brief: 'Para el Día de las Madres' }));
+    const again = JobInput.parse({ kind, product_id: PRODUCT, options: KINDS[kind].collect({ ...defaults(kind), ...structuredClone(saved.options) }) });
+    assert.deepEqual(again, saved, kind);
+  }
+});
+
+test('los textos del anuncio se muestran con el nombre de cada campo, y los enfoques y formatos son los del motor', () => {
+  const meta = { texto_principal: 'Ámbar que se queda.', encabezado: 'Huele a ti', descripcion: 'Pide el tuyo', headline: 'Huele a ti', angulo: 'beneficio' };
+  assert.deepEqual(adTexts(meta).map((x) => x.label), ['Texto principal', 'Título', 'Descripción']);
+  assert.equal(adTextBlock(adTexts({ texto: 'Hola', texto_en_imagen: 'Hola' })), 'Texto del anuncio: Hola');
+  assert.deepEqual(adTexts({ guion: { titulo: 'x' } }), []);
+  const copy = fs.readFileSync(new URL('../../motor-creativo/vidios/ad_copy.py', import.meta.url), 'utf8');
+  const block = copy.slice(copy.indexOf('\nANGLES = {'), copy.indexOf('}', copy.indexOf('\nANGLES = {')));
+  assert.deepEqual([...block.matchAll(/\n    "(\w+)":/g)].map((m) => m[1]), Object.keys(ANGLES));
+  const formats = [...section('  platforms:\n    meta:').matchAll(/formats: \[([^\]]*)\]/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()));
+  for (const f of formats) assert.ok(AD_FORMATS[f as keyof typeof AD_FORMATS], f);
 });
 
 test('estilo visual: el panel, el servidor y el motor tienen los mismos estilos y no se mezclan con las calidades realistas', () => {

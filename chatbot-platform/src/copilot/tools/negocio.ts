@@ -144,6 +144,12 @@ export const cambiarUnidad = defineTool({
 const Section = z.enum(['contenido', 'publicidad']).default('contenido');
 const BASE = { contenido: '/api/creative', publicidad: '/api/advertising' } as const;
 
+/** Los textos con que se hizo una pieza de anuncio, para publicarla con los mismos (y no escribir otros). */
+const adCopy = (copy: any) => {
+  const text = copy?.texto_principal || copy?.texto || copy?.titulo_largo;
+  return text ? { titulo: copy.headline || undefined, texto: text, enfoque: copy.angulo || undefined } : {};
+};
+
 export const verContenido = defineTool({
   name: 'ver_contenido',
   area: 'contenido',
@@ -171,7 +177,8 @@ export const verContenido = defineTool({
         .map((p) => ({ id: p.id, titulo: p.title, precio: p.price, moneda: p.currency, tipo: p.subject_type, fotos: p.photos?.length ?? 0, recorte: p.cutout_status, listo_para_el_motor: p.synced }));
     } else if (a.que === 'piezas') {
       rows = ((await ctx.call.get<any[]>(`${base}/assets${qs({ product_id: a.producto_id, job_id: a.trabajo_id })}`)) ?? [])
-        .map((x) => ({ id: x.id, trabajo_id: x.job_id, producto_id: x.product_id, tipo: x.kind, red: x.platform, formato: x.format, creada: x.created_at }));
+        .map((x) => ({ id: x.id, trabajo_id: x.job_id, producto_id: x.product_id, tipo: x.kind, red: x.platform, formato: x.format, creada: x.created_at,
+          ...adCopy(x.meta?.copy) }));
     } else {
       rows = ((await ctx.call.get<any[]>(`${base}/jobs${qs({ product_id: a.producto_id, status: a.estado })}`)) ?? [])
         .map((j) => ({ id: j.id, tipo: j.kind, producto_id: j.product_id, estado: j.status, avance: j.progress, estimado_usd: j.estimate_usd, gastado_usd: j.charged_usd ?? j.spent_usd, error: j.error?.message, pedido: j.created_at }));
@@ -195,7 +202,7 @@ export const CONTENT_OPTIONS_GUIDE = [
   'estilo_visual: realista | animacion_3d | caricatura | ilustracion | plastilina | anime. Uno para todo el trabajo; si el pedido dice «animado», «caricatura» o «que no sea realista», pásalo así. Sin él: lo que diga el brief, o realista.',
   'comercial → calidad: borrador (probar, barato) | economico | final (redes) | realista | realista_hd | realista_kling (tu producto real en cada toma; solo con estilo realista) | cine. Para probar una idea, borrador; para entregar, final o realista.',
   'video_guion / video_presentador → guion {titulo, escenas: [{visual, voz}] (máx. 6), cierre}, formato vertical|cuadrado|retrato|horizontal, duracion 4-30 s, idioma es|en|pt|fr; video_presentador además presentador (sofia, mateo, valeria o un personaje).',
-  'imagenes (solo), variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio), conceptos (cantidad 1-8), video_anuncio (objetivo, duracion 6-60).',
+  'imagenes (solo), variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio, variantes 1-5: cada una con otro enfoque de venta y sin costo extra, promocion: solo una oferta que el dueño ya autorizó, tal cual, máx. 60 letras), conceptos (cantidad 1-8), video_anuncio (gratis; objetivo, duracion 6-60, gancho: frase de los primeros segundos, máx. 60 letras).',
 ].join(' ');
 
 const ContentRequest = z.object({
