@@ -53,7 +53,7 @@ function missingFor(role: Role, s: Signals): string {
     if (!s.ad_targets) return 'Pon tus metas de costo por chat o por venta en Anuncios.';
   }
   if (role === 'inventario_precios' && !s.prices) return 'Agrega al menos un producto con su precio en Cotizaciones › Precios.';
-  if (role === 'revisor_marca' && !s.brand) return 'Confirma la voz de tu marca (trato y palabras) en Contenido.';
+  if (role === 'revisor_marca' && !s.brand) return 'Confirma la voz de tu marca (trato y palabras) en Ajustes › Identidad.';
   if (role === 'vendedor' && !s.whatsapp) return 'Conecta tu WhatsApp para que tenga chats que vigilar.';
   return '';
 }
@@ -65,7 +65,7 @@ export async function teamSetup(accountId: string): Promise<{ access: TeamAccess
       hint: access.reason === 'trial' ? 'Lo estás probando gratis durante tu prueba.' : 'Es un complemento de tu plan; ves el nuevo total antes de confirmar.' },
     { key: 'ad_targets', label: 'Pon tus metas de anuncios', done: s.ad_targets, optional: false, href: '#/anuncios', action: 'Poner metas',
       hint: 'Cuánto quieres pagar por chat o por venta: con eso el Auditor sabe qué pausar o escalar.' },
-    { key: 'brand', label: 'Confirma la voz de tu marca', done: s.brand, optional: false, href: '#/contenido', action: 'Confirmar',
+    { key: 'brand', label: 'Confirma la voz de tu marca', done: s.brand, optional: false, href: '#/identidad', action: 'Confirmar',
       hint: 'El trato y las palabras que usas o evitas: el Revisor de marca revisa contra eso.' },
     { key: 'whatsapp', label: 'Conecta tu WhatsApp', done: s.whatsapp, optional: false, href: '#/empezar', action: 'Conectar',
       hint: 'El Vendedor de WhatsApp anota las ventas con su anuncio de origen y vigila los chats que esperan a una persona.' },

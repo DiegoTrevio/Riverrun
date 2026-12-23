@@ -83,7 +83,7 @@ const SECTIONS = {
   automation: ['automation'],
   estadisticas: ['estadisticas'],
   equipo: ['equipo'],
-  ajustes: ['ajustes', 'datos-clientes', 'users', 'accounts', 'negocio', 'planes', 'marcas', 'sistema', 'plan', 'consumo', 'logs', 'password', 'integraciones', 'redes'],
+  ajustes: ['ajustes', 'identidad', 'datos-clientes', 'users', 'accounts', 'negocio', 'planes', 'marcas', 'sistema', 'plan', 'consumo', 'logs', 'password', 'integraciones', 'redes'],
 };
 
 /** Opciones de Ajustes, agrupadas como un submenú (las de la plataforma solo las ve el superadministrador). */
@@ -91,6 +91,7 @@ function settingsGroups() {
   return [
     ['General', [['#/ajustes', 'Resumen', 'ajustes']]],
     ['Mi negocio', [
+      ['#/identidad', 'Identidad', 'identidad'],
       ['#/automation/settings', 'Horario y avisos', 'automation/settings'],
       ['#/users', 'Mi equipo', 'users'],
       ['#/datos-clientes', 'Datos de tus clientes', 'datos-clientes'],

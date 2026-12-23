@@ -26,6 +26,7 @@ import yaml
 
 from . import brand_dna
 from . import config as cfg
+from .public_net import PublicTransport
 
 BOOK = "catalog_import"     # bookkeeping block in project.yaml (Diego should not edit it)
 TRACKED = ("subject.type", "copy.price", "copy.price_before", "product.title", "product.description",
@@ -134,7 +135,7 @@ def _url_key(url: str) -> str:
 
 def _client(transport, st: dict) -> httpx.Client:
     ua = brand_dna.settings().get("user_agent", "Mozilla/5.0 (compatible; Vidios/1.0)")
-    return httpx.Client(transport=transport or brand_dna.TRANSPORT, follow_redirects=True,
+    return httpx.Client(transport=transport or brand_dna.TRANSPORT or PublicTransport(), follow_redirects=True,
                         timeout=float(st["download_timeout_seconds"]), headers={"User-Agent": ua})
 
 

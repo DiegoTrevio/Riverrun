@@ -40,6 +40,7 @@ import { promptEditRoutes } from './routes/prompt-edit.js';
 import { onboardingRoutes } from './routes/onboarding.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { attachmentRoutes } from './routes/attachments.js';
+import { brandIdentityRoutes } from './routes/brand-identity.js';
 import { creativeRoutes } from './routes/creative.js';
 import { taskRoutes } from './routes/tasks.js';
 import { pipelineRoutes } from './routes/pipelines.js';
@@ -248,6 +249,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await onboardingRoutes(api);
     await analyticsRoutes(api);
     await attachmentRoutes(api);
+    await brandIdentityRoutes(api);
     await creativeRoutes(api);
     await taskRoutes(api);
     await knowledgeImportRoutes(api, opts.ai);

@@ -7,8 +7,10 @@ Las tres pantallas muestran el indicador **1 Tu negocio · 2 Qué hará · 3 Pru
 1. **Tu negocio** (`#/agentes/nuevo`)
    - Nombre y tipo de negocio, ya llenados con los datos de la cuenta. El superadministrador elige además el perfil.
    - **¿De dónde aprende tu agente?** *Mi página web* (también un Google Sheets compartido) · *Un archivo*: PDF, foto del menú o CSV (Excel y Word: guárdalos como CSV o PDF) · *Lo escribo yo*.
+   - **Con su página web** se leen la portada y hasta cinco páginas internas útiles (precios, servicios, contacto, preguntas) y, además, se toma su **identidad**: logo, color principal y de acento, letra, trato y tono, teléfono, WhatsApp, correo, dirección y redes. También propone el tipo de negocio si seguía en «Otro». Si la página casi no trae texto (se dibuja con JavaScript) o la IA no está disponible, el logo y los colores se conservan y se pide escribir lo demás.
    - **Siguiente** lee la fuente con IA (`POST /api/onboarding/import`) y la ordena en precios, horarios, ubicación, preguntas frecuentes y otra información. Si la IA no puede ordenar el texto escrito, se usa tal cual. Antes de seguir se pide un mínimo de información (40 caracteres), con un mensaje claro si falta.
 2. **Qué hará** (`#/agentes/nuevo?paso=2`)
+   - **Tu identidad** (solo si se leyó una página): logo, colores, datos de contacto y una muestra de su chat. Se corrige ahí mismo o se desmarca *Usar este logo, colores y datos*; se guarda al crear el agente. Si la cuenta ya tenía identidad, viene desmarcada para no reemplazarla sin querer.
    - **Esto aprendió de {negocio}**: la descripción y lo que encontró (✓ Precios, ✓ Horarios…). En *Revisar o corregir* están las secciones, *Agregar otra fuente* y *Algo más que deba saber*.
    - Cuatro tarjetas con ejemplo: **Resolver dudas** · **Agendar citas** · **Tomar pedidos** · **Solo tomar datos y pasarte al cliente**. La que conviene a su tipo de negocio ya viene elegida y marcada como *Recomendado para tu tipo de negocio*.
    - **¿Cuándo atiende tu negocio?** (solo si la cuenta aún no guarda su horario): ya viene elegido. Si al leer la información se entendió el horario («Lunes a viernes de 9 a 7. Sábados de 9 a 2»), aparece *Como lo leímos de tu información* con el resumen; si no, el típico de su tipo de negocio (restaurante todos los días de 12 a 22, hotel las 24 horas, tienda de lunes a sábado de 10 a 20, los demás de lunes a sábado de 9 a 18). Con un clic se cambia por *Lunes a sábado* (el sábado hasta las 14:00), *Lunes a viernes*, *Todos los días* o *Las 24 horas*, con *Abre* y *Cierra* ahí mismo, o *Lo ajusto después*. Al crear el agente se guarda como el horario de la cuenta (el que el agente dice y usa para saber cuándo hay alguien del equipo) y en **Ajustes** queda como listo. Si la cuenta ya tenía horario guardado, la tarjeta no aparece y crear otro agente no lo cambia.
@@ -74,7 +76,8 @@ El agente nace apagado con la marca `start_on_connect`. La primera vez que un Wh
   - `start_on_connect` (por omisión `true`): se enciende solo al conectar su WhatsApp. Mándalo en `false` para encenderlo tú.
   - `request_id` (opcional, 8 a 64 letras, números o guiones): con el mismo `request_id`, aunque llegue dos veces o en paralelo, se crea un solo agente; la repetición devuelve el mismo agente con `repeated: true`.
 - `POST /api/chatbots/:id/whatsapp`: el WhatsApp de ese agente. Si ya tiene uno lo devuelve (primero el conectado); si no, lo crea asignado a él. Pide el correo confirmado y respeta el tope de WhatsApp de la cuenta. Solo administradores.
-- `POST /api/onboarding/import`: lee una web, archivo o texto y devuelve la propuesta de conocimiento.
+- `POST /api/onboarding/import`: lee una web, archivo o texto y devuelve la propuesta de conocimiento. Con una página web agrega `identity` (`profile`, `logo` como data URL, `business_type`, `pages`) y, si no se pudo sacar información, `needs_text` y `notice`. No guarda nada.
+- `GET/PUT /api/brand-identity` y `GET/POST/DELETE /api/brand-identity/logo`: la identidad del negocio.
 
 `POST /api/chatbots` con `setup: { goal, questions, knowledge }`, las peticiones anteriores y los demás `/api/onboarding/*` siguen funcionando.
 
@@ -91,3 +94,15 @@ En **Agentes → Conexiones pendientes de asignar** se conservan las conexiones 
 Los administradores gestionan únicamente su perfil. El maestro puede elegir el perfil desde el selector; las conexiones nuevas toman siempre la cuenta del agente abierto. Si cambias de perfil mientras editas un agente o una conexión, se vuelve al listado **Agentes**.
 
 Los enlaces para repartir clientes entre teléfonos están disponibles dentro de **Agentes**, en un bloque plegado cuando la cuenta tiene dos o más conexiones de WhatsApp.
+
+## Identidad del negocio
+
+Se ve y se cambia en **Ajustes → Identidad** (`#/identidad`), con *Leer mi página* para volver a tomarla de su sitio: leer solo propone; nada cambia hasta *Guardar identidad*. No necesita el complemento de Contenido ni el motor creativo.
+
+- **Chat web:** los que seguían con el color de fábrica (o con el anterior de la identidad) toman el nuevo; un color elegido a mano no se toca. Los chats nuevos nacen con él.
+- **Página de reservas:** color y logo del negocio, salvo que la cuenta use una marca blanca.
+- **Cotizaciones:** el formato del sistema lleva su logo y su color; teléfono, correo y dirección solo se llenan si estaban vacíos.
+- **Equipo de agentes:** quienes escriben o revisan textos reciben su trato, su tono y sus palabras.
+- **Contenido:** si tiene el complemento, el motor recibe el perfil y el logo antes de su siguiente trabajo.
+
+El logo se convierte a PNG en el navegador (hasta 512 px); uno blanco sin fondo se pone sobre el color de la marca para que se vea. Los colores de fábrica de Bootstrap, WordPress y los botones de redes no se toman como de la marca. Cada dirección que se abre pasa por la protección contra la red interna (`fetchPublic`; en el motor, `vidios/public_net.py`).

@@ -7,16 +7,20 @@ import { parse } from './util.js';
 import { HttpError, requireRole, targetAccount } from '../access.js';
 import { withTransaction } from '../db.js';
 import type { AiProvider } from '../ai/provider.js';
-import { checkImportRate, cleanSourceUrl, IMPORT_SECTIONS, importKnowledge, MAX_FILE_BYTES, sourceFromFile, sourceFromUrl, type ImportResult, type Source } from '../knowledge-import.js';
+import { checkImportRate, cleanSourceUrl, IMPORT_SECTIONS, importKnowledge, MAX_FILE_BYTES, normalizeUrl, sourceFromFile, sourceFromUrl, type ImportResult, type Source } from '../knowledge-import.js';
 import { hoursFromText } from '../automation/hours-text.js';
 import { logEvent } from '../logs.js';
+import { readSite, type SiteReading } from '../site-brand/read.js';
+import { BUSINESS_TYPES } from '../templates/business.js';
 import * as store from '../store/index.js';
 import { KNOWLEDGE_TITLES } from './onboarding.js';
 
 const SAVE_NEEDS_REVIEW = 'Revisa la información antes de guardarla: impórtala, corrígela y guárdala desde la revisión.';
 
+interface Input { source: Source | null; url?: string; hint: string; save: boolean; site?: SiteReading }
+
 /** Lee el formulario (dirección, texto o archivo) y obtiene el material. */
-async function readSource(req: any): Promise<{ source: Source; url?: string; hint: string; save: boolean }> {
+async function readSource(req: any, site?: (url: string) => Promise<SiteReading | null>): Promise<Input> {
   let url = '';
   let text = '';
   let hint = '';
@@ -44,7 +48,12 @@ async function readSource(req: any): Promise<{ source: Source; url?: string; hin
   // con import-reviewed, tal como quedó en la pantalla de revisión.
   if (save) throw new HttpError(400, SAVE_NEEDS_REVIEW);
   if (file) return { source: sourceFromFile(file), hint, save };
-  if (url.trim()) return { source: await sourceFromUrl(url), url: url.trim(), hint, save };
+  if (url.trim()) {
+    // Una hoja de Google no es la página del negocio; lo demás se intenta leer como sitio completo.
+    const read = site && !normalizeUrl(url).pathname.startsWith('/spreadsheets/') ? await site(url) : null;
+    if (read) return { source: read.source, url: url.trim(), hint, save, site: read };
+    return { source: await sourceFromUrl(url), url: url.trim(), hint, save };
+  }
   if (text.trim().length >= 20) return { source: { kind: 'text', text: text.trim(), label: 'texto pegado' }, hint, save };
   throw new HttpError(400, 'Pega la dirección de tu página, sube un archivo o pega el texto con tu información.');
 }
@@ -81,17 +90,24 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
     return { saved };
   });
 
-  const run = async (req: any, accountId: string, chatbotId: string | null) => {
+  const run = async (req: any, accountId: string, chatbotId: string | null, wholeSite = false) => {
     // Antes de contar el intento (en un formulario, `save` se rechaza al leerlo).
     if (req.body?.save === true) throw new HttpError(400, SAVE_NEEDS_REVIEW);
-    await assertAiAllowed(accountId);
+    // Leer logo, colores y contacto de una página no usa IA: al configurar la cuenta sirve aunque la IA aún no esté lista.
+    const blocked = await assertAiAllowed(accountId).then(() => null, (e: unknown) => e);
+    if (blocked && !(wholeSite && blocked instanceof HttpError)) throw blocked;
     await checkImportRate(accountId);
-    const input = await readSource(req);
+    const input = await readSource(req, wholeSite ? (url) => readSite(url, accountId) : undefined);
+    // La página se abrió pero casi no trae texto: su identidad sirve igual y la persona escribe lo demás.
+    if (blocked && !input.site) throw blocked;
+    if (!input.source || blocked) return { ...input, result: null, notice: blocked instanceof HttpError ? blocked.message : '' };
     let result: ImportResult;
     try {
-      result = await importKnowledge(accountAi(ai, accountId, chatbotId, 'import'), input.source, input.hint);
+      result = await importKnowledge(accountAi(ai, accountId, chatbotId, 'import'), input.source, input.hint, input.site ? BUSINESS_TYPES.map((t) => t.key) : undefined);
     } catch (e: any) {
       await logEvent({ level: 'warn', source: 'ai', message: `No se pudo importar el conocimiento: ${e?.message ?? e}`, accountId, chatbotId: chatbotId ?? undefined });
+      // Lo que se vio de la marca no se pierde porque la IA no pudo ordenar el texto.
+      if (input.site && e instanceof HttpError) return { ...input, result: null, notice: e.message };
       throw e;
     }
     await store.insertAiRun({
@@ -106,17 +122,37 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
       cost_usd: result.cost_usd,
       latency_ms: result.latency_ms,
     });
-    return { ...input, result };
+    return { ...input, result, notice: '' };
   };
 
   // El horario que se entendió del texto (o null) se propone ya llenado en el asistente; la persona lo confirma.
   const view = (r: ImportResult, url?: string) => ({ description: r.description, sections: r.sections, source: r.source, source_url: url ?? null, truncated: r.truncated, hours: hoursFromText(r.sections.hours ?? '') });
 
-  /** Durante el asistente de configuración: solo devuelve la propuesta; el cliente la revisa y la guarda con el paso 2. */
+  /** Lo que se vio de la marca en su página: se propone; nada se guarda hasta que la persona lo revisa. */
+  const identityView = (site: SiteReading, result: ImportResult | null) => {
+    const style = result?.style;
+    const voice = style && { ...(style.formality ? { formality: style.formality } : {}), ...(style.tone.length ? { tone: style.tone } : {}), ...(style.words.length ? { words_use: style.words } : {}) };
+    return {
+      profile: { ...site.identity, ...(voice && Object.keys(voice).length ? { voice } : {}) },
+      logo: site.logo ? `data:${site.logo.mime};base64,${site.logo.data.toString('base64')}` : null,
+      business_type: style?.business_type || null,
+      pages: site.pages,
+    };
+  };
+  const EMPTY = Object.fromEntries(IMPORT_SECTIONS.map((k) => [k, ''])) as ImportResult['sections'];
+
+  /**
+   * Durante el asistente de configuración: solo devuelve la propuesta; el cliente la revisa y la guarda con el paso 2.
+   * Con una página web lee el sitio (portada y páginas internas) y propone además la identidad del negocio.
+   */
   api.post('/api/onboarding/import', admins, async (req: any) => {
     const accountId = await targetAccount(req.user, req.query.account_id);
-    const { url, result } = await run(req, accountId, null);
-    return view(result, url);
+    const { url, result, site, notice } = await run(req, accountId, null, true);
+    if (!site) return view(result!, url);
+    const identity = identityView(site, result);
+    if (!result) return { description: site.identity.description ?? '', sections: EMPTY, source: new URL(site.pages[0]).hostname, source_url: url ?? null, truncated: false, hours: null, identity, needs_text: true, notice };
+    const seen = view(result, url);
+    return { ...seen, description: seen.description || (site.identity.description ?? ''), truncated: seen.truncated || site.truncated, hours: seen.hours ?? hoursFromText(site.identity.contact?.hours ?? ''), identity };
   });
 
   /** En el conocimiento del chatbot: devuelve la propuesta para revisarla; se guarda con import-reviewed. */
@@ -126,6 +162,6 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
     const accountId = await targetAccount(req.user, bot.account_id);
     if (accountId !== bot.account_id) throw new HttpError(404, 'No encontrado');
     const { url, result } = await run(req, bot.account_id, bot.id);
-    return view(result, url);
+    return view(result!, url);
   });
 }
