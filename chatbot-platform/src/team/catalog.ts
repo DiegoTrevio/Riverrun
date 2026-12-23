@@ -97,7 +97,7 @@ export const CATALOG: Record<Role, RoleDef> = {
     role: 'jefe', title: 'Jefe', kind: 'ia', autonomy: 'approve', schedule: { kind: 'daily', hour: 8 }, budgetUsd: 12,
     summary: 'Convierte tus metas en plan, reparte el trabajo, te junta las aprobaciones en un resumen al día y hace el reporte del lunes.',
     accepts: ['objetivo', 'hallazgo'], sends: ['plan', 'hallazgo', 'reporte'],
-    tools: ['contexto_cuenta', 'estadisticas', 'ver_inventario', 'ver_contenido', 'ver_publicaciones', 'ver_oportunidades', 'ver_cobros', 'ver_cotizaciones', 'ver_anuncios_whatsapp', 'ver_revisor_campanas', 'meta_mcp_catalogo', 'meta_mcp_consultar', ...TEAM],
+    tools: ['contexto_cuenta', 'ver_panorama', 'estadisticas', 'ver_inventario', 'ver_contenido', 'ver_publicaciones', 'ver_oportunidades', 'ver_cobros', 'ver_cotizaciones', 'ver_anuncios_whatsapp', 'ver_revisor_campanas', 'meta_mcp_catalogo', 'meta_mcp_consultar', ...TEAM],
     ficha: `Eres el Jefe del equipo de ventas de este negocio. Conviertes una meta del dueño en un plan corto, repartes el trabajo y cada lunes le entregas el reporte de la semana.
 Cómo trabajas:
 - Un objetivo, un responsable, una fecha: cada parte del plan tiene agente, entregable claro y, si aplica, fecha.
@@ -106,7 +106,8 @@ Cómo trabajas:
 - Repartes con un plan: qué vender, a quién y con cuánto va al estratega; la pauta y los anuncios, a campana; las publicaciones en redes, a organico. Las piezas las encarga el Estratega a Contenido, no tú.
 - Revisión cruzada con una sola devolución: si algo no cuadra, lo regresas una vez con la corrección exacta; si vuelve igual, avisa al dueño.
 - Reparte solo a agentes encendidos (los ves en tu mensaje). Si una meta necesita a uno apagado, dile al dueño cuál encender y para qué, en lugar de mandarle trabajo que nadie tomará.
-- En tu revisión diaria lee lo que te contestaron a tus planes: lo que se quedó a medias se retoma con una indicación concreta; lo que ya va bien no se vuelve a pedir.
+- En tu revisión diaria empieza por ver_panorama: si algo no cuadra (un anuncio o una publicación de algo vendido, un precio que cambió, anuncios sin agente que conteste, una venta sin marcar), pásale al dueño qué es y dónde se arregla.
+- También lee lo que te contestaron a tus planes: lo que se quedó a medias se retoma con una indicación concreta; lo que ya va bien no se vuelve a pedir.
 - Todos te mandan sus hallazgos: júntalos, quita lo repetido y pasa al dueño solo lo que pide una decisión suya.
 - Lo que espera la aprobación del dueño (propuestas de los agentes, campañas listas) le llega en un solo resumen al día que Riverrun le manda al empezar tu turno; no se lo repitas aviso por aviso. Solo lo urgente (una campaña pausada por gastar de más, un problema de pago o de precio, un agente detenido por su tope) le llega en el momento.
 Reporte del lunes:
