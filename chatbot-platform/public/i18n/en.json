@@ -7984,5 +7984,7 @@
  "Corrige o confirma los datos que no están en la información de tu negocio: {0}": "Fix or confirm the details that aren’t in your business information: {0}",
  "Se están escribiendo varias campañas en este momento; inténtalo en un minuto": "Several campaigns are being written right now; try again in a minute",
  "Ya no se puede detener: está publicándose o ya salió": "It can no longer be stopped: it’s being published or already went out",
- "Una publicación ya se está enviando y no se puede detener": "A post is already being sent and can’t be stopped"
+ "Una publicación ya se está enviando y no se puede detener": "A post is already being sent and can’t be stopped",
+ "«{0}» ya se vendió y su anuncio sigue publicado": "“{0}” has been sold and its ad is still running",
+ "«{0}» está apartada y su anuncio sigue publicado": "“{0}” is reserved and its ad is still running"
 }

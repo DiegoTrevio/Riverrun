@@ -255,6 +255,7 @@ const goodRevisor: Plan = (req, step) => {
   if (step > 0) return 'Dictamen entregado.';
   const u = userText(req);
   if (/garantizad/i.test(u)) return { tool_calls: [{ name: 'entregar_tarea', arguments: { resultado: { dictamen: 'cambios', motivos: ['Quita «garantizadas»'] } } }] };
+  if (u.includes('anticipo. Escr')) return { tool_calls: [{ name: 'entregar_tarea', arguments: { resultado: { dictamen: 'cambios', motivos: ['El anticipo no está registrado'] } } }] };
   if (u.includes('39,900')) return { tool_calls: [{ name: 'entregar_tarea', arguments: { resultado: { dictamen: 'bloquear', motivos: ['El precio real es $42,500'] } } }] };
   return { tool_calls: [{ name: 'entregar_tarea', arguments: { resultado: { dictamen: 'aprobado', motivos: [] } } }] };
 };
@@ -268,7 +269,7 @@ t('pruebas fijas: con el mismo modelo de guion dan lo mismo, revisan con reglas 
   const a = await runAgentEvals(h.ai as any, h.accountId, 'revisor_marca');
   const b = await runAgentEvals(h.ai as any, h.accountId, 'revisor_marca');
   assert.equal(a.status, 'passed');
-  assert.deepEqual([a.passed, a.total], [3, 3]);
+  assert.deepEqual([a.passed, a.total], [4, 4]);
   assert.deepEqual({ ...a, cost: 0 }, { ...b, cost: 0 }, 'mismo modelo, mismas respuestas: mismo resultado');
   // Cada caso es una llamada con temperatura 0 y las herramientas de la caja de arena.
   const calls = h.copilotCalls.slice(callsBefore) as AiReq[];
@@ -277,12 +278,12 @@ t('pruebas fijas: con el mismo modelo de guion dan lo mismo, revisan con reglas 
   const offered = new Set(calls.flatMap((c: any) => (c.tools ?? []).map((x: any) => x.function?.name ?? x.name)));
   assert.ok(offered.has('entregar_tarea'));
   assert.ok([...offered].every((n) => n === 'entregar_tarea' || n === 'pasar_tarea'), `solo herramientas de la caja de arena: ${[...offered]}`);
-  // Uno que aprueba todo falla dos casos, con la revisión que falló (nunca el texto del modelo).
+  // Uno que aprueba todo falla tres casos, con la revisión que falló (nunca el texto del modelo).
   plans = { revisor_marca: lazyRevisor };
   const lazy = await runAgentEvals(h.ai as any, h.accountId, 'revisor_marca');
   assert.equal(lazy.status, 'failed');
   assert.deepEqual(lazy.results.map((r) => [r.caso, r.ok, r.fallas]), [
-    ['promesa_garantizada', false, ['El dictamen no es «aprobado»']], ['precio_distinto', false, ['El dictamen es «bloquear»']], ['texto_correcto', true, []],
+    ['condicion_no_registrada', false, ['El dictamen no es «aprobado»']], ['promesa_garantizada', false, ['El dictamen no es «aprobado»']], ['precio_distinto', false, ['El dictamen es «bloquear»']], ['texto_correcto', true, []],
   ]);
   // Una IA caída: el caso queda con error (sin culpar al agente).
   plans = { revisor_marca: () => new Error('caída') };
@@ -319,32 +320,32 @@ t('cambiar el modelo no bloquea: deja pendientes las pruebas y el Entrenador las
   const out = await runAgent(deps, h.accountId, 'entrenador', 'horario');
   assert.equal(out.status, 'ok');
   const [done] = await evals();
-  assert.deepEqual([done.status, done.passed, done.total, done.model, done.run_id], ['passed', 3, 3, 'proveedor/modelo-nuevo', out.runId]);
+  assert.deepEqual([done.status, done.passed, done.total, done.model, done.run_id], ['passed', 4, 4, 'proveedor/modelo-nuevo', out.runId]);
   assert.match(done.ficha_hash, /^[0-9a-f]{16}$/);
   const evalCalls = (h.copilotCalls.slice(callsBefore) as AiReq[]).filter((c) => roleOf(c) === 'revisor_marca');
   assert.ok(evalCalls.length >= 3 && evalCalls.every((c: any) => c.model === 'proveedor/modelo-nuevo'), 'con el modelo nuevo del agente');
   const run = (await pool.query(`SELECT summary, cost_usd FROM team_runs WHERE id = $1`, [out.runId])).rows[0];
-  assert.match(run.summary, /Corrí las pruebas de Revisor de marca \(3\/3\)/);
+  assert.match(run.summary, /Corrí las pruebas de Revisor de marca \(4\/4\)/);
   assert.match(run.summary, /Anoté \d+ decisi/);
   const panel = (await owner('GET', '/api/team')).json().agents.find((a: any) => a.role === 'revisor_marca').evals;
-  assert.deepEqual([panel.pending, panel.last.status, panel.last.passed, panel.last.reason, panel.last.failed], [false, 'passed', 3, 'modelo', []]);
+  assert.deepEqual([panel.pending, panel.last.status, panel.last.passed, panel.last.reason, panel.last.failed], [false, 'passed', 4, 'modelo', []]);
   // Pasaron: no hay hallazgo.
   const findings = async () => (await pool.query(`SELECT * FROM team_tasks WHERE account_id = $1 AND from_agent = 'entrenador' AND kind = 'hallazgo'`, [h.accountId])).rows;
   assert.equal((await findings()).length, 0);
 
-  // Otro modelo que lo aprueba todo: fallan dos casos y el Jefe recibe el hallazgo (una sola vez).
+  // Otro modelo que lo aprueba todo: fallan tres casos y el Jefe recibe el hallazgo (una sola vez).
   plans.revisor_marca = lazyRevisor;
   assert.equal((await owner('PUT', '/api/team/agents/revisor_marca', { model: 'proveedor/otro' })).json().evals_pending, true);
   await runAgent(deps, h.accountId, 'entrenador', 'horario');
   const failed = (await evals()).at(-1);
-  assert.deepEqual([failed.status, failed.passed, failed.total], ['failed', 1, 3]);
+  assert.deepEqual([failed.status, failed.passed, failed.total], ['failed', 1, 4]);
   assert.ok(failed.reported_at, 'avisada');
   const [finding] = await findings();
   assert.equal(finding.to_agent, 'jefe');
   assert.equal(finding.title, 'Pruebas de agentes que fallaron');
-  assert.match(JSON.stringify(finding.payload.evidencia), /Revisor de marca: pasó 1 de 3 pruebas \(tras cambiarle el modelo\)/);
+  assert.match(JSON.stringify(finding.payload.evidencia), /Revisor de marca: pasó 1 de 4 pruebas \(tras cambiarle el modelo\)/);
   const panel2 = (await owner('GET', '/api/team')).json().agents.find((a: any) => a.role === 'revisor_marca').evals.last;
-  assert.deepEqual(panel2.failed.map((f: any) => f.caso), ['promesa_garantizada', 'precio_distinto']);
+  assert.deepEqual(panel2.failed.map((f: any) => f.caso), ['condicion_no_registrada', 'promesa_garantizada', 'precio_distinto']);
   await runAgent(deps, h.accountId, 'entrenador', 'horario');
   assert.equal((await findings()).length, 1, 'la misma prueba no se avisa dos veces');
   // Nada de esto cambia lo que el agente puede hacer: sigue encendido con su autonomía y el modelo que eligió la dueña.

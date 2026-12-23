@@ -60,6 +60,20 @@ async function itemById(ctx: Ctx, id: string): Promise<Item> {
   return item;
 }
 
+/** Unidades activas sin vender a las que les falta algo para anunciarse, contadas sobre todo el inventario. */
+function incomplete(all: Item[]) {
+  const live = all.filter((i) => i.active && i.status !== 'sold');
+  const names = (list: Item[]) => (list.length ? { total: list.length, ejemplos: list.slice(0, 8).map((i) => i.name) } : undefined);
+  // La ubicación solo cuenta donde se usa (casas, autos por sucursal): si nadie la tiene, no le falta a nadie.
+  const located = live.some((i) => i.location);
+  const out = {
+    sin_fotos: names(live.filter((i) => !i.photos.length)),
+    sin_precio: names(live.filter((i) => i.price_min === null)),
+    sin_ubicacion: located ? names(live.filter((i) => !i.location)) : undefined,
+  };
+  return Object.values(out).some(Boolean) ? out : undefined;
+}
+
 export const verInventario = defineTool({
   name: 'ver_inventario',
   area: 'inventario',
@@ -86,7 +100,7 @@ export const verInventario = defineTool({
     return {
       title: `Revisé el inventario: ${found.length} unidad${found.length === 1 ? '' : 'es'}`,
       links: [links.prices('Ver inventario')],
-      data: { total_activas: counts, encontradas: found.length, unidades: found.slice(0, a.limite).map(itemOut) },
+      data: { total_activas: counts, por_completar: incomplete(all), encontradas: found.length, unidades: found.slice(0, a.limite).map(itemOut) },
     };
   },
 });
@@ -116,10 +130,14 @@ export const cambiarUnidad = defineTool({
         ...(a.enlace !== undefined ? [`Enlace: ${i.listing_url || '—'} → ${a.enlace || '—'}`] : []),
         ...(a.precio !== undefined ? [`Precio: ${money(i.price_min) ?? '—'} → ${a.precio}`] : []),
       ],
+      meta: { shape: unitShape(i) },
     };
   },
   async execute(a, ctx) {
     const before = await itemById(ctx, a.unidad_id);
+    // Una propuesta puede esperar días: si la unidad se vendió o cambió de precio mientras tanto, no se pisa.
+    const seen = ctx.proposal?.meta?.shape;
+    if (seen && stableJson(seen) !== stableJson(unitShape(before))) throw new ToolError('conflicto', 'La unidad cambió desde que se propuso esto; revísala y pídelo de nuevo si todavía hace falta.');
     const saved = await ctx.call.send<Item>('PUT', path`/api/price-items/${a.unidad_id}`, {
       ...(a.estado ? { status: STATUS_EN[a.estado as StatusEs] } : {}), ...(a.ubicacion !== undefined ? { location: a.ubicacion } : {}),
       ...(a.enlace !== undefined ? { listing_url: a.enlace } : {}), ...(a.precio !== undefined ? { price_min: cents(a.precio) } : {}),
