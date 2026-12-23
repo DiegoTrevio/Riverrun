@@ -137,7 +137,8 @@ test('pruebas fijas: cada agente de IA tiene casos; sus tareas cumplen el contra
       assert.ok(c.checks.length >= 1, `${role}/${c.name}`);
       if (c.task) {
         // La tarea de la prueba es una que el agente recibe de verdad, con datos que cumplen su contrato.
-        assert.ok(CATALOG[role].accepts.includes(c.task.kind), `${role} no recibe ${c.task.kind}`);
+        // (Los avisos del sistema los reciben todos: no están en la ficha de nadie.)
+        assert.ok(CATALOG[role].accepts.includes(c.task.kind) || CONTRACTS[c.task.kind].systemOnly, `${role} no recibe ${c.task.kind}`);
         const parsed = CONTRACTS[c.task.kind].payload.safeParse(c.task.payload);
         assert.ok(parsed.success, `${role}/${c.name}: ${parsed.success ? '' : parsed.error.message}`);
       }
@@ -148,7 +149,7 @@ test('pruebas fijas: cada agente de IA tiene casos; sus tareas cumplen el contra
     const empty = { passed: [], delivered: null };
     const passesEmpty = (c: (typeof cases)[number]) => c.checks.every((k) => { try { return k.ok(empty); } catch { return false; } });
     assert.ok(cases.some((c) => !passesEmpty(c)), `${role}: sus pruebas pasan sin hacer nada`);
-    assert.deepEqual(cases.filter(passesEmpty).map((c) => `${role}/${c.name}`).filter((n) => n !== 'probador/pocos_chats'), [], 'solo pocos_chats pasa sin hacer nada');
+    assert.deepEqual(cases.filter(passesEmpty).map((c) => `${role}/${c.name}`).filter((n) => !['probador/pocos_chats', 'probador/empate'].includes(n)), [], 'solo pocos_chats y empate pasan sin hacer nada');
     // El prompt de sistema es el del turno real, con la clave del agente (así un guion de prueba sabe quién es).
     const system = String(evalSystem(role, 'approve').content);
     assert.ok(system.startsWith(CATALOG[role].ficha));

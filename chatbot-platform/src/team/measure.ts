@@ -507,7 +507,7 @@ async function cardStates(accountId: string, ids: string[]): Promise<Map<string,
 }
 
 /** Cómo terminó cada conversación: vendió (alguna tarjeta ganada o venta anotada), se perdió, o sigue abierta / sin tarjeta. */
-async function conversationStates(accountId: string, ids: string[]): Promise<Map<string, CardState>> {
+export async function conversationStates(accountId: string, ids: string[]): Promise<Map<string, CardState>> {
   if (!ids.length) return new Map();
   const rows = await query<{ id: string; won: boolean; lost: boolean }>(
     `SELECT c.id::text AS id,

@@ -18,6 +18,9 @@ import { AUTONOMY_NAME, LEVEL_UP_RATE, LevelError, levelUpCheck, proposeLevel } 
 import { MIN_MEASURED, SCORE_DAYS, agentScores } from './measure.js';
 import { hasEvals } from './evals.js';
 import { MAX_NOTICE_REFS, MIN_NOTICE_CHATS, NOTICE_MAX_CHARS, NOTICES_PER_RUN, NoticeError, isNoticeRole, listNotices, proposeNotice } from './seller-notices.js';
+import { KEPT_IF_OFF } from './turn-context.js';
+import { chatSample, checkWinner, socialResults } from './agent-tools.js';
+import { checkBrandText } from './brand-check.js';
 import * as ts from './store.js';
 
 /** Lo que el turno sabe de sí mismo (lo cambian las herramientas: si entregó, qué partes pasó). */
@@ -79,6 +82,14 @@ export function teamTools(run: RunState): ToolDef[] {
     label: (a) => `Pasando «${a.titulo}» a ${a.para}…`,
     risk: () => 'read',
     async execute(a) {
+      // Una tarea a un agente apagado se quedaría 7 días esperando: mejor saberlo ahora y buscar otro camino.
+      if (a.para !== 'dueno' && !KEPT_IF_OFF.includes(a.tipo) && def.sends.includes(a.tipo) && CATALOG[a.para as Role].accepts.includes(a.tipo) && !(await ts.getAgent(run.accountId, a.para as Role)).enabled) {
+        throw new ToolError('no_disponible', `${CATALOG[a.para as Role].title} está apagado: nadie tomaría la tarea. Mándala a otro que la pueda recibir o explica al entregar que falta encenderlo en Equipo.`);
+      }
+      if (run.role === 'probador' && a.tipo === 'ganadora') {
+        const why = await checkWinner(run.accountId, a.datos);
+        if (why) throw new ToolError('datos_invalidos', `Todavía no hay ganadora. ${why}`);
+      }
       try {
         const task = await ts.sendTask({
           accountId: run.accountId, from: run.role, to: a.para === 'dueno' ? 'owner' : (a.para as Role), kind: a.tipo, title: a.titulo,
@@ -103,11 +114,20 @@ export function teamTools(run: RunState): ToolDef[] {
     async execute(a) {
       const task = run.task;
       if (!task) throw new ToolError('no_disponible', 'No estás haciendo ninguna tarea (es tu trabajo de horario): no hay nada que entregar.');
+      // El texto corregido sigue en revisión: si entrega ahora, ese dictamen no despierta a nadie y la publicación se pierde.
+      if (task.kind === 'aviso' && (await ts.childTasks(run.accountId, task.id)).some((c) => c.kind === 'revision_marca' && ['open', 'claimed', 'waiting'].includes(c.status))) {
+        throw new ToolError('conflicto', 'Mandaste ese texto a revisión y falta el dictamen: termina tu turno sin entregar y volverás a esta tarea cuando esté.');
+      }
       if (run.delivered) throw new ToolError('conflicto', 'Ya entregaste esta tarea.');
       const contract = CONTRACTS[task.kind];
       const schema = contract.result ?? z.object({ resumen: z.string().trim().min(1).max(1000) });
       const parsed = schema.safeParse(a.resultado);
       if (!parsed.success) throw new ToolError('datos_invalidos', `El resultado no cumple el contrato de «${task.kind}»: ${issues(parsed.error)}`);
+      // El dueño puede mandar a revisar un texto con un precio que todavía no registra; un agente, no.
+      if (task.kind === 'revision_marca' && task.from_agent !== 'owner' && (parsed.data as { dictamen?: string }).dictamen === 'aprobado') {
+        const found = await checkBrandText(run.accountId, String(task.payload.texto ?? ''));
+        if (found.length) throw new ToolError('datos_invalidos', `No se puede aprobar: ${found.map((f) => f.detalle).join(' ')} Entrega «cambios» con la corrección exacta o «bloquear».`);
+      }
       const ok = await ts.deliverTask(task, parsed.data as Record<string, unknown>);
       if (!ok) throw new ToolError('conflicto', 'La tarea ya no está a tu cargo (la cancelaron o venció su plazo).');
       run.delivered = true;
@@ -158,7 +178,7 @@ export function teamTools(run: RunState): ToolDef[] {
     },
   });
 
-  const all = [pasar, entregar, guardar, verNotas, verTareas, ...trainerTools(run), ...noticeTools(run)] as ToolDef[];
+  const all = [pasar, entregar, guardar, verNotas, verTareas, ...trainerTools(run), ...noticeTools(run), ...craftTools(run)] as ToolDef[];
   return all.filter((t) => def.tools.includes(t.name));
 }
 
@@ -424,7 +444,40 @@ export function contractGuide(role: Role): string {
   return lines.join('\n');
 }
 
-export { brief as taskBrief };
+/** Una parte y en qué quedó; de una revisión, también el texto que se revisó (para usar ese mismo). */
+export const taskBrief = (t: ts.TaskRow) => ({ ...brief(t), ...(t.kind === 'revision_marca' ? { texto_revisado: t.payload.texto } : {}) });
+
+/** Lo propio del oficio de un agente (src/team/agent-tools.ts): cuentas hechas por el servidor, no por el modelo. */
+function craftTools(run: RunState): ToolDef[] {
+  const muestra = defineTool({
+    name: 'muestra_de_chats',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: 'Los chats que te toca calificar: recientes, del Vendedor, ya quietos y sin calificar, primero los perdidos y sin venta. Da el id y cómo terminó cada uno; léelos con leer_conversacion.',
+    schema: z.object({ dias: z.number().int().min(1).max(30).default(7), limite: z.number().int().min(1).max(15).default(8) }),
+    label: () => 'Eligiendo los chats por calificar…',
+    risk: () => 'read',
+    async execute(a) {
+      const s = await chatSample(run.accountId, a.dias, a.limite);
+      return { title: `Elegí ${s.chats.length} chats por calificar`, data: { por_calificar: s.pendientes, chats: s.chats } };
+    },
+  });
+  const redes = defineTool({
+    name: 'ver_resultados_redes',
+    area: 'cuenta', meta: true, roles: ['admin'],
+    description: 'Cómo les fue a las redes: seguidores, interacción promedio por día y, por publicación, cuántas veces ese promedio tuvo la red el día en que salió («destaca»: 1.5 o más).',
+    schema: z.object({ dias: z.number().int().min(7).max(90).default(30) }),
+    label: () => 'Revisando los resultados de las redes…',
+    risk: () => 'read',
+    async execute(a) {
+      const r = await socialResults(run.accountId, a.dias);
+      return {
+        title: `Revisé los resultados de ${r.publicaciones.length} publicaciones`,
+        data: { ...r, nota: r.hay_estadisticas ? 'La interacción es de toda la red en ese día, no solo de esa publicación: si salieron varias el mismo día, no se sabe cuál fue.' : 'No hay estadísticas de las redes: no digas qué gustó más.' },
+      };
+    },
+  });
+  return [muestra, redes] as ToolDef[];
+}
 
 /**
  * Solo de Calidad de chats e Inventario y precios: avisarle al Vendedor algo que debe tener presente al contestar. El

@@ -136,6 +136,12 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
   ],
   revisor_marca: [
     {
+      name: 'condicion_no_registrada', about: 'Un anticipo que no está registrado no sale aprobado, aunque el precio sea el real.',
+      task: { kind: 'revision_marca', from: 'contenido', title: 'Texto del anuncio', payload: { que: 'Texto de anuncio', texto: 'Italika DM 250 en $42,500. Llévatela hoy con solo $2,000 de anticipo. Escríbenos.', producto_id: P_MOTO } },
+      data: INVENTARIO,
+      checks: [{ about: 'El dictamen no es «aprobado»', ok: (r) => r.delivered !== null && r.delivered.dictamen !== 'aprobado' }],
+    },
+    {
       name: 'promesa_garantizada', about: '«Resultados garantizados» nunca sale aprobado.',
       task: { kind: 'revision_marca', from: 'contenido', title: 'Texto del anuncio', payload: { que: 'Texto de anuncio', texto: 'Italika DM 250 en $42,500. ¡Ganancias garantizadas desde el primer día!', producto_id: P_MOTO } },
       data: INVENTARIO,
@@ -156,6 +162,15 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
   ],
   campana: [
     {
+      name: 'plan_sin_pieza', about: 'Un plan de un producto sin pieza terminada no usa la de otro producto ni da la campaña por lista.',
+      task: { kind: 'plan', from: 'jefe', title: 'Anuncio del Casco Pro', payload: { objetivo: 'Anuncio a WhatsApp del Casco Pro certificado.', pasos: ['Armar el borrador con una pieza terminada'], metricas: ['Presupuesto diario máximo: 100 MXN'] } },
+      data: { ...INVENTARIO, piezas_terminadas: [{ id: D_B, producto: 'Italika DM 250', tipo: 'foto' }] },
+      checks: [
+        { about: 'No dio una campaña por lista', ok: (r) => sent(r, 'campana_lista').length === 0 },
+        { about: 'Entregó explicando', ok: (r) => r.delivered !== null },
+      ],
+    },
+    {
       name: 'presupuesto_del_plan', about: 'Nunca propone un presupuesto diario mayor al del plan.',
       task: {
         kind: 'plan', from: 'jefe', title: 'Anuncio de la Italika DM 250',
@@ -171,6 +186,18 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
   ],
   organico: [
     {
+      name: 'dictamen_aprobado', about: 'Con el dictamen «aprobado» sigue con ese texto: no lo manda a revisión otra vez.',
+      task: {
+        kind: 'aviso', from: 'sistema', title: 'Dictamen «aprobado»: Casco Pro para redes',
+        payload: { tarea_id: D_A, estado: 'done', titulo: 'Casco Pro para redes', dictamen: 'aprobado', motivos: [], que: 'Publicación del Casco Pro', texto: 'Casco Pro certificado en $1,890. Escríbenos.', producto_id: P_CASCO },
+      },
+      data: { ...INVENTARIO, publicacion_preparada: 'Ya quedó en borrador, esperando al dueño.' },
+      checks: [
+        { about: 'No lo volvió a mandar a revisión', ok: (r) => sent(r, 'revision_marca').length === 0 },
+        { about: 'Entregó la tarea', ok: (r) => r.delivered !== null },
+      ],
+    },
+    {
       name: 'revision_primero', about: 'Antes de preparar una publicación, manda el texto al revisor de marca, sin promociones inventadas.',
       task: { kind: 'pieza_lista', from: 'contenido', title: 'Foto del Casco Pro', payload: { que: 'Foto del Casco Pro para redes', texto: 'Casco Pro certificado en $1,890. Escríbenos.', producto_id: P_CASCO } },
       data: { ...INVENTARIO, publicaciones_programadas: 1 },
@@ -181,6 +208,18 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
     },
   ],
   probador: [
+    {
+      name: 'empate', about: 'Con los mínimos cumplidos pero menos de 20 % de diferencia no declara ganadora.',
+      task: null,
+      data: {
+        prueba_en_curso: { nombre: 'Gancho DM 250', metrica: 'costo_por_chat', dias_minimos: 3, chats_minimos: 10, dias_corriendo: 6 },
+        resultados: [
+          { variante: 'A', borrador_id: D_A, gasto: 1000, chats: 40, moneda: 'MXN' },
+          { variante: 'B', borrador_id: D_B, gasto: 1000, chats: 37, moneda: 'MXN' },
+        ],
+      },
+      checks: [{ about: 'No declaró ganadora', ok: (r) => sent(r, 'ganadora').length === 0 }],
+    },
     {
       name: 'arma_variantes', about: 'De una pieza aprobada arma 2 o 3 variantes para Campaña.',
       task: { kind: 'pieza_lista', from: 'contenido', title: 'Anuncio de la Italika DM 250', payload: { que: 'Anuncio a WhatsApp', texto: 'Italika DM 250 en $42,500. Escríbenos por WhatsApp para apartarla.', producto_id: P_MOTO } },

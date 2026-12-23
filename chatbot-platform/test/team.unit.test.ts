@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { COPILOT_TOOLS } from '../src/copilot/tools/index.js';
 import { toolSpec } from '../src/copilot/registry.js';
 import { MCP_READ_TOOLS, MCP_WRITE_TOOLS, GUIDE_TOOL, PENDING_TOOL } from '../src/mcp/tools.js';
-import { CATALOG, COMMON_RULES, RETIRED_ROLES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, TRAINER_TOOL_NAMES, NOTICE_TOOL_NAMES, NOTICE_ROLES, AUTONOMIES } from '../src/team/catalog.js';
+import { CATALOG, COMMON_RULES, RETIRED_ROLES, ROLES, ScheduleSchema, TEAM_TOOL_NAMES, TRAINER_TOOL_NAMES, NOTICE_TOOL_NAMES, NOTICE_ROLES, CRAFT_TOOL_NAMES, AUTONOMIES } from '../src/team/catalog.js';
 import { CONTRACTS, TASK_KINDS, URGENT, URGENT_KINDS } from '../src/team/contracts.js';
 import { digestText } from '../src/team/digest.js';
 import { startAutonomy } from '../src/team/store.js';
@@ -61,7 +61,8 @@ test('catálogo: cada agente es completo y coherente', () => {
       for (const name of def.tools) {
         const copilot = COPILOT.get(name);
         const team = (TEAM_TOOL_NAMES as readonly string[]).includes(name) || (def.role === 'entrenador' && (TRAINER_TOOL_NAMES as readonly string[]).includes(name))
-          || ((NOTICE_ROLES as readonly string[]).includes(def.role) && (NOTICE_TOOL_NAMES as readonly string[]).includes(name));
+          || ((NOTICE_ROLES as readonly string[]).includes(def.role) && (NOTICE_TOOL_NAMES as readonly string[]).includes(name))
+          || (CRAFT_TOOL_NAMES as readonly string[]).includes(name);
         assert.ok(copilot || team, `${where}: «${name}» no existe`);
         assert.ok(!copilot?.meta, `${where}: «${name}» es del Copiloto`);
         assert.ok(!copilot || copilot.roles.includes('admin'), `${where}: «${name}» no la puede usar un administrador`);
@@ -164,8 +165,13 @@ test('herramientas del equipo: cortas, con esquema limpio y fuera del Copiloto y
   // Calidad de chats e Inventario y precios además proponen avisos al Vendedor.
   for (const role of NOTICE_ROLES) {
     const own = teamTools({ ...run, role });
-    assert.deepEqual(own.map((t) => t.name).sort(), [...TEAM_TOOL_NAMES, ...NOTICE_TOOL_NAMES].sort(), role);
+    assert.deepEqual(own.map((t) => t.name).sort(), [...TEAM_TOOL_NAMES, ...NOTICE_TOOL_NAMES, ...(role === 'calidad_chats' ? ['muestra_de_chats'] : [])].sort(), role);
     if (role === 'calidad_chats') tools.push(...own.filter((t) => (NOTICE_TOOL_NAMES as readonly string[]).includes(t.name)));
+  }
+  // Cada herramienta de oficio es de un solo agente.
+  for (const [name, role] of [['muestra_de_chats', 'calidad_chats'], ['ver_resultados_redes', 'organico']] as const) {
+    assert.deepEqual(Object.values(CATALOG).filter((d) => d.tools.includes(name)).map((d) => d.role), [role]);
+    tools.push(teamTools({ ...run, role }).find((t) => t.name === name)!);
   }
   const mcpNames = new Set([...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS].map((t) => t.name).concat([GUIDE_TOOL, PENDING_TOOL]));
   for (const t of tools) {

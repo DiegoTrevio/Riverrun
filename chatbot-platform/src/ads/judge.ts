@@ -226,9 +226,9 @@ const REJECTED = /rejected|disapproved/i;
 
 /**
  * Cifras de cada anuncio a WhatsApp publicado o pausado: gasto e impresiones de Meta, chats que trajo y ventas de esos
- * chats. Chats y ventas cuentan desde que se publicó y dentro de la misma ventana de días que el gasto de Meta.
+ * chats (los 100 más recientes, o los de `only`). Chats y ventas cuentan desde que se publicó y dentro de la misma ventana de días que el gasto de Meta.
  */
-export async function adResults(accountId: string): Promise<AdResult[]> {
+export async function adResults(accountId: string, only: string[] | null = null): Promise<AdResult[]> {
   const rows = await query<any>(
     `SELECT d.id, d.name, d.status, d.daily_budget, d.currency, d.launched_at, d.platform_ad_id,
             k.status AS conn_status, k.alerts,
@@ -238,9 +238,9 @@ export async function adResults(accountId: string): Promise<AdResult[]> {
        FROM ad_whatsapp_drafts d
        JOIN ad_connections k ON k.id = d.connection_id AND k.account_id = d.account_id
        LEFT JOIN ad_campaigns c ON c.connection_id = d.connection_id AND c.account_id = d.account_id AND c.platform_id = d.platform_campaign_id AND d.platform_campaign_id <> ''
-      WHERE d.account_id = $1 AND d.status IN ('launched', 'paused')
+      WHERE d.account_id = $1 AND d.status IN ('launched', 'paused') AND ($2::text[] IS NULL OR d.id::text = ANY($2))
       ORDER BY d.launched_at DESC NULLS LAST, d.id
-      LIMIT 100`, [accountId]);
+      LIMIT 100`, [accountId, only]);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   // Chats: conversaciones distintas que llegaron por el anuncio después de publicarlo (y dentro de la ventana de cifras).

@@ -646,6 +646,26 @@ export const editarListaDePrecios = defineTool({
   }).refine((a) => a.concepto_id || (a.codigo && a.nombre && (a.precio !== undefined || a.tipo_de_precio === 'por_confirmar')), 'Para agregar indica código, nombre y precio'),
   label: (a) => (a.concepto_id ? 'Cambiando la lista de precios…' : 'Agregando a la lista de precios…'),
   risk: () => 'reversible',
+  async preview(a, ctx) {
+    const now = a.concepto_id ? ((await ctx.call.get<any[]>('/api/price-items')) ?? []).find((i) => i.id === a.concepto_id) : null;
+    if (a.concepto_id && !now) throw new ToolError('no_encontrado', 'Ese concepto no está en la lista de precios');
+    const was = (v: unknown) => (now ? `${v === null || v === undefined || v === '' ? '—' : v} → ` : '');
+    const mode = now ? Object.entries(PRICE_MODE).find(([, v]) => v === now.price_mode)?.[0]?.replace('_', ' ') : '';
+    return {
+      title: now ? `Cambiar «${now.name}» en la lista de precios` : `Agregar «${a.nombre}» a la lista de precios`,
+      lines: [
+        ...(a.codigo ? [`Código: ${was(now?.code)}${a.codigo}`] : []),
+        ...(a.nombre ? [`Nombre: ${was(now?.name)}${a.nombre}`] : []),
+        ...(a.descripcion !== undefined ? [`Descripción: ${was(now?.description)}${a.descripcion || '—'}`] : []),
+        ...(a.unidad ? [`Unidad: ${was(now?.unit)}${a.unidad}`] : []),
+        ...(a.tipo_de_precio ? [`Tipo de precio: ${was(mode)}${a.tipo_de_precio.replace('_', ' ')}`] : []),
+        ...(a.precio !== undefined ? [`Precio: ${was(now?.price_min == null ? null : money(now.price_min))}${money(cents(a.precio))}`] : []),
+        ...(a.precio_maximo !== undefined ? [`Precio máximo: ${was(now?.price_max == null ? null : money(now.price_max))}${money(cents(a.precio_maximo))}`] : []),
+        ...(a.activo !== undefined ? [`Activo: ${was(now ? (now.active ? 'sí' : 'no') : null)}${a.activo ? 'sí' : 'no'}`] : []),
+      ],
+      ...(now ? { meta: { shape: itemShape(now) } } : {}),
+    };
+  },
   async execute(a, ctx) {
     const body = {
       ...(a.codigo ? { code: a.codigo } : {}), ...(a.nombre ? { name: a.nombre } : {}), ...(a.descripcion !== undefined ? { description: a.descripcion } : {}),
@@ -665,6 +685,8 @@ export const editarListaDePrecios = defineTool({
     }
     const before = ((await ctx.call.get<any[]>('/api/price-items')) ?? []).find((i) => i.id === a.concepto_id);
     if (!before) throw new ToolError('no_encontrado', 'Ese concepto no está en la lista de precios');
+    const seen = ctx.proposal?.meta?.shape;
+    if (seen && stableJson(seen) !== stableJson(itemShape(before))) throw new ToolError('conflicto', 'El concepto cambió desde que se propuso esto; revísalo y pídelo de nuevo si todavía hace falta.');
     const item = await ctx.call.send<any>('PUT', path`/api/price-items/${before.id}`, body);
     return {
       title: `Cambié «${item.name}» en la lista de precios`,

@@ -336,8 +336,25 @@ export async function deliverTask(task: TaskRow, result: Record<string, unknown>
       WHERE id = $1 AND status = 'claimed' RETURNING *`,
     [task.id, JSON.stringify(result)],
   );
-  if (row) await wakeParent(row);
+  if (row) {
+    await wakeParent(row);
+    await returnVerdict(row).catch((e) => logEvent({ level: 'error', source: 'system', message: `Equipo: no se pudo devolver el dictamen: ${e?.message ?? e}`, accountId: row.account_id }).catch(() => undefined));
+  }
   return !!row;
+}
+
+/**
+ * Un texto que un agente mandó a revisión sin estar en una tarea (Orgánico, en su revisión diaria): sin tarea que
+ * despertar, el dictamen se quedaba guardado y la publicación nunca se preparaba. Vuelve como aviso, con el mismo texto.
+ */
+async function returnVerdict(task: TaskRow): Promise<void> {
+  if (task.kind !== 'revision_marca' || task.parent_id || !isRole(task.from_agent) || CATALOG[task.from_agent].kind !== 'ia') return;
+  if (!(await getAgent(task.account_id, task.from_agent)).enabled) return;
+  const { que, texto, producto_id, pieza_ids } = task.payload as Record<string, unknown>;
+  const { dictamen, motivos } = (task.result ?? {}) as Record<string, unknown>;
+  await sendSystemTask(task.account_id, task.from_agent, 'aviso', `Dictamen «${dictamen}»: ${task.title}`, {
+    tarea_id: task.id, estado: 'done', titulo: task.title, dictamen, motivos, que, texto, producto_id, pieza_ids,
+  });
 }
 
 /**
