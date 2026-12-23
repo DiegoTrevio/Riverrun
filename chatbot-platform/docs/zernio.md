@@ -202,6 +202,27 @@ administradores), con lista por día y calendario del mes.
   al equipo. La revisión de cada publicación queda anotada antes de llamar a Zernio y no se rinde si Zernio falla.
 - En `OUTBOUND_MODE=sandbox` solo se guardan borradores. Un negocio suspendido o en pausa no publica.
 
+### Campaña de redes
+
+`src/social/campaigns.ts`, `src/social/campaign-ai.ts` y `src/routes/social-campaigns.ts`; en el panel, **Publicaciones ›
+Campañas** (`#/publicaciones/campana`, solo administradores).
+
+- **De un objetivo a varias publicaciones:** el negocio escribe qué quiere lograr, su oferta, las fechas (hasta 3 meses),
+  la hora y las redes, y la IA escribe de 2 a 12 publicaciones con enfoques distintos (kind `social_campaign` en Consumo).
+  Se guardan como **borradores** repartidos del primer al último día: crear la campaña no manda nada a las redes.
+- **Nada inventado:** la IA usa lo que hay en *Conocimiento* y lo que se escribió en la campaña. Si aparece un precio, una
+  fecha o un enlace que no está ahí, la publicación queda marcada y **no se programa** hasta que alguien la corrige o
+  confirma que es cierto (agregarle la foto no la da por buena). La revisión reconoce cifras, enlaces, promociones y
+  servicios; frases vagas («somos los mejores») no las detecta, por eso se leen antes de programar.
+- **Foto o video:** cada publicación trae una idea; al editarla se sube el archivo o se elige una pieza de Contenido o
+  Publicidad. La campaña dice qué le falta a cada una (por ejemplo, Instagram pide foto o video).
+- **Programar** manda solo las que están listas; **Detener** regresa a borrador lo que falta por salir,
+  aunque una red se haya desconectado, y avisa si algo ya iba en camino. Cada una sigue las
+  mismas reglas de arriba (un solo envío, cambiar, reintentar).
+- **Seguimiento:** cuántas están listas, por completar, por salir, publicadas y con error, y los comentarios que trajo cada
+  una. Borrar la campaña quita sus borradores; lo publicado se queda en Publicaciones.
+- Pruebas: `test/social-campaigns.test.ts` y `npm run test:ads:ux`.
+
 ## Estadísticas y salud
 
 `src/social/stats.ts` y `src/social/health.ts`; en el panel, **Reportes → Redes sociales** (`#/estadisticas/redes`,

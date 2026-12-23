@@ -95,6 +95,7 @@ export async function render() {
     else if (parts[0] === 'redes') await view('social-accounts', 'viewSocialAccounts', content, params);
     else if (parts[0] === 'comentarios') await view('social-inbox', 'viewSocialInbox', content, params);
     else if (parts[0] === 'contenido' || parts[0] === 'publicidad') await view('creative', 'viewCreative', content, parts[0], parts[1]);
+    else if (parts[0] === 'publicaciones' && parts[1] === 'campana') await view('social-campaigns', 'viewSocialCampaigns', content, parts[2]);
     else if (parts[0] === 'publicaciones') await view('social-posts', 'viewSocialPosts', content, parts[1], params);
     else if (parts[0] === 'anuncios') await view('ads', 'viewAds', content, params);
     else if (parts[0] === 'panorama') await view('panorama', 'viewPanorama', content);

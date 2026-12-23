@@ -92,6 +92,14 @@ t('solo administradores; la pantalla trae las cuentas publicitarias de Meta y la
   assert.deepEqual(o.assets.map((a: any) => [a.id, a.kind]).sort(), [[photo, 'image'], [video, 'video']].sort(), 'solo piezas de este negocio');
 });
 
+t('cada pieza trae el título y el texto con que se hizo, para prellenar el anuncio, recortados a lo que acepta', async () => {
+  await pool.query(`UPDATE creative_assets SET meta = jsonb_build_object('copy', jsonb_build_object('headline', repeat('T', 80), 'texto_principal', 'Reserva tu fecha')) WHERE id = $1`, [photo]);
+  const byId = new Map((await owner('GET', '/api/ads/whatsapp')).json().assets.map((a: any) => [a.id, a]));
+  assert.deepEqual([(byId.get(photo) as any).headline, (byId.get(photo) as any).body], ['T'.repeat(60), 'Reserva tu fecha']);
+  assert.deepEqual([(byId.get(video) as any).headline, (byId.get(video) as any).body], ['', ''], 'sin texto no se inventa nada');
+  await pool.query(`UPDATE creative_assets SET meta = '{}' WHERE id = $1`, [photo]);
+});
+
 t('armar: la cuenta publicitaria debe ser de su conexión de Meta, la pieza suya y la bienvenida con su texto', async () => {
   for (const [over, why] of [
     [{ ad_account_id: 'act_999' }, /cuenta publicitaria/],

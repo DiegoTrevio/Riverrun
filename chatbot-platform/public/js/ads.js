@@ -730,12 +730,26 @@ function draftForm(w, draft, reload, preselectAsset = '') {
   const assetLabel = (a, i) => (a.kind === 'video'
     ? (a.name ? `Video · ${a.name} · ${ago(a.created_at)}` : `Video ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`)
     : (a.name ? `Foto · ${a.name} · ${ago(a.created_at)}` : `Foto ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`)).trim();
-  const assetPick = h('select', { onchange: (e) => { d.asset_id = e.target.value; drawAssetsGrid(); drawPreview(); } });
+  const assetPick = h('select', { onchange: (e) => pickAsset(e.target.value) });
   const assetGrid = h('div', { class: 'ad-asset-grid', role: 'group', 'aria-label': 'Piezas visuales disponibles' });
+
+  // El texto de la pieza llena el título y el texto del anuncio, sin tocar lo que la persona ya escribió.
+  const headlineInput = liveInput(text(d, 'headline', { maxlength: 60, placeholder: 'Cotiza hoy por WhatsApp' }));
+  const bodyInput = liveInput(area(d, 'body', { maxlength: 1000, placeholder: 'Describe tu oferta clara y directa…' }));
+  const fromPiece = { headline: '', body: '' };
+  const useCopy = () => {
+    const asset = w.assets.find((a) => a.id === d.asset_id);
+    for (const [key, input] of [['headline', headlineInput], ['body', bodyInput]]) {
+      if (d[key] !== fromPiece[key]) continue;
+      d[key] = fromPiece[key] = asset?.[key] || '';
+      input.value = d[key];
+    }
+  };
 
   const pickAsset = (id) => {
     d.asset_id = id;
     assetPick.value = id;
+    useCopy();
     drawAssetsGrid();
     drawPreview();
   };
@@ -827,6 +841,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
     if (r) await reload();
   };
 
+  if (!draft) useCopy();
   drawPreview();
   const studio = h('div', { class: 'ad-studio' },
     h('div', { class: 'ad-studio-form' },
@@ -835,8 +850,8 @@ function draftForm(w, draft, reload, preselectAsset = '') {
       field('Foto o video', assetBox, 'Elige una miniatura de Contenido/Publicidad o arrastra una foto (JPG, PNG, WEBP) o video MP4 de hasta 100 MB.'),
       h('div', { class: 'ad-studio-grid2' },
         field('Nombre interno', text(d, 'name', { maxlength: 120, placeholder: 'Promo verano' }), 'Solo lo ves tú.'),
-        field('Título', liveInput(text(d, 'headline', { maxlength: 60, placeholder: 'Cotiza hoy por WhatsApp' })))),
-      field('Texto del anuncio', liveInput(area(d, 'body', { maxlength: 1000, placeholder: 'Describe tu oferta clara y directa…' }))),
+        field('Título', headlineInput)),
+      field('Texto del anuncio', bodyInput),
       h('div', { class: 'ad-studio-grid2' },
         field('Presupuesto diario', liveInput(num(d, 'daily_budget', { min: 1, step: 1 })), `Tope por anuncio: ${count(w.max_daily_budget)}.`),
         field('Países', liveInput(text(d, 'countries', { placeholder: 'MX, US' })), 'Código de dos letras, separados por coma.')),

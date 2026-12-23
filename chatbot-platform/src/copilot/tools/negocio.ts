@@ -386,7 +386,7 @@ export const publicar = defineTool({
   },
   async undo(p: { id: string }, ctx) {
     const pub = await ctx.call.get<any>(path`/api/social-publications/${p.id}`);
-    if (pub?.status && pub.status !== 'draft') throw new ToolError('conflicto', 'Esa publicación ya no es un borrador; no la borré.');
+    if (pub?.status && pub.status !== 'borrador') throw new ToolError('conflicto', 'Esa publicación ya no es un borrador; no la borré.');
     await ctx.call.send('DELETE', path`/api/social-publications/${p.id}`);
   },
 });

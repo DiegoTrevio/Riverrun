@@ -1,4 +1,4 @@
-import { api, confirmAction, field, fill, h, poll, run, state, toast, LOCALE } from './core.js';
+import { api, check, confirmAction, field, fill, h, poll, run, state, toast, LOCALE } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { withAcct } from './session.js';
@@ -14,12 +14,12 @@ const STATUS = {
 };
 /** Estado de cada red de una publicación, como insignia (color y palabra). */
 const TARGET = { pendiente: ['', 'Pendiente'], publicando: ['', 'Publicando'], publicada: ['green', 'Publicada'], fallida: ['red', 'Falló'], cancelada: ['', 'Cancelada'], eliminada: ['', 'Eliminada'] };
-const label = (platform) => (state.meta.social_capabilities || []).find((n) => n.id === platform)?.label || platform;
+export const networkLabel = (platform) => (state.meta.social_capabilities || []).find((n) => n.id === platform)?.label || platform;
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
 const graphemes = (t) => {
   try { return [...new Intl.Segmenter('es', { granularity: 'grapheme' }).segment(t)].length; } catch { return [...t].length; }
 };
-const dayKey = (iso, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+export const dayKey = (iso, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const upperFirst = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 const dayLabel = (iso, tz) => upperFirst(new Intl.DateTimeFormat(LOCALE, { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(iso)));
 const timeLabel = (iso, tz) => new Intl.DateTimeFormat(LOCALE, { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
@@ -53,7 +53,9 @@ async function list(root, params) {
   root.append(
     h('div', { class: 'row between wrap', style: 'gap:12px' },
       h('h1', { style: 'margin:0' }, 'Publicaciones'),
-      data.accounts.length ? h('a', { class: 'btn primary', href: '#/publicaciones/nueva' }, '+ Nueva publicación') : null),
+      data.accounts.length ? h('div', { class: 'row wrap', style: 'gap:8px' },
+        h('a', { class: 'btn secondary', href: '#/publicaciones/campana' }, 'Campañas'),
+        h('a', { class: 'btn primary', href: '#/publicaciones/nueva' }, '+ Nueva publicación')) : null),
     h('p', { class: 'muted' }, `Escribe una vez y publícala en tus redes, ya o a la hora que quieras (horario de tu negocio: ${tz}).`));
   if (!data.accounts.length) {
     root.append(h('div', { class: 'card' }, h('p', {}, 'Conecta Instagram, Facebook, LinkedIn, TikTok, YouTube u otra red para publicar desde aquí.'), h('a', { class: 'btn', href: '#/redes' }, 'Conectar redes')));
@@ -89,7 +91,7 @@ async function list(root, params) {
   }
   const box = h('div', { class: 'stack' });
   for (const [, ps] of groups) {
-    box.append(h('h2', { class: 'small muted', style: 'margin:16px 0 4px' }, dayLabel(whenOf(ps[0]), tz)), ...ps.map((p) => card(p, tz)));
+    box.append(h('h2', { class: 'small muted', style: 'margin:16px 0 4px' }, dayLabel(whenOf(ps[0]), tz)), ...ps.map((p) => publicationCard(p, tz)));
   }
   root.append(box);
   // Mientras algo se está enviando, se actualiza solo.
@@ -124,13 +126,14 @@ function monthGrid(month, items, tz) {
     h('div', { class: 'post-cal-grid' }, cells));
 }
 
-function card(p, tz) {
+/** Una publicación con su estado por red y sus acciones. `withDay`: con su día (fuera de la lista por días). */
+export function publicationCard(p, tz, { withDay = false, notes = null } = {}) {
   const [color, status] = STATUS[p.status] || ['', p.status];
   const act = async (fn, okMsg) => { if (await run(fn, okMsg)) render(); };
   const scheduled = (p.status === 'programada' || p.status === 'borrador') && p.scheduled_for;
   return h('div', { class: 'card social-publication' },
     h('div', { class: 'social-pub-head' },
-      h('strong', { class: 'with-icon' }, scheduled ? icon('clock', 14) : null, timeLabel(whenOf(p), tz)),
+      h('strong', { class: 'with-icon' }, scheduled ? icon('clock', 14) : null, withDay ? `${dayLabel(whenOf(p), tz)}, ${timeLabel(whenOf(p), tz)}` : timeLabel(whenOf(p), tz)),
       h('span', { class: `badge ${color}` }, status)),
     h('div', { class: 'social-pub-body' },
       p.media[0] && safeUrl(p.media[0].url) ? (p.media[0].type === 'image'
@@ -139,10 +142,11 @@ function card(p, tz) {
       h('p', { class: 'social-pub-text' }, p.text ? `${p.text.slice(0, 280)}${p.text.length > 280 ? '…' : ''}` : '(sin texto)')),
     h('ul', { class: 'social-pub-targets' }, p.targets.map((t) => h('li', { class: 'social-pub-target' },
       TARGET[t.status] ? h('span', { class: `badge ${TARGET[t.status][0]}` }, TARGET[t.status][1]) : null,
-      h('span', { class: 'with-icon' }, networkIcon(t.platform, 14), `${label(t.platform)}${t.username ? ` @${t.username}` : ''}`),
+      h('span', { class: 'with-icon' }, networkIcon(t.platform, 14), `${networkLabel(t.platform)}${t.username ? ` @${t.username}` : ''}`),
       safeUrl(t.url) ? h('a', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, 'Ver en la red') : null,
       t.error ? h('span', { class: 'error' }, t.error) : null))),
     p.error ? h('p', { class: 'small error', style: 'margin:8px 0 0' }, p.error) : null,
+    notes,
     h('div', { class: 'social-pub-foot' },
       p.can.edit ? h('a', { class: 'btn small', href: `#/publicaciones/${p.id}` }, 'Editar') : null,
       p.can.retry ? h('button', { class: 'small', onclick: () => act(() => api('POST', withAcct(`/api/social-publications/${p.id}/retry`)), 'Se volvió a intentar') }, 'Reintentar') : null,
@@ -168,6 +172,7 @@ async function compose(root, id, params) {
   if (!root.isConnected) return;
   const tz = data.timezone;
   const rules = data.rules;
+  const back = id && existing?.campaign_id ? `#/publicaciones/campana/${existing.campaign_id}` : '#/publicaciones';
   const editing = !!id;
   if (editing && !existing.can.edit) {
     root.append(h('a', { href: '#/publicaciones', class: 'breadcrumb' }, '← Publicaciones'), h('p', { class: 'banner warn' }, 'Esta publicación ya no se puede cambiar.'));
@@ -184,7 +189,8 @@ async function compose(root, id, params) {
     selected: new Set((existing?.targets || []).map((t) => t.social_account_id).filter((x) => data.accounts.some((a) => a.id === x))),
     custom: Object.fromEntries((existing?.targets || []).map((t) => [t.social_account_id, t.text || ''])),
     options: Object.fromEntries((existing?.targets || []).map((t) => [t.social_account_id, { ...(t.options || {}) }])),
-    mode: editing && existing.status === 'programada' ? 'schedule' : 'now',
+    // Un borrador de campaña se programa desde la campaña: aquí se guarda sin publicarlo.
+    mode: editing && existing.status === 'programada' ? 'schedule' : editing && existing.campaign_id ? 'draft' : 'now',
     // Un borrador guarda su fecha solo si se eligió una (al programar o porque ya la tenía).
     keepDate: !!(editing && existing.scheduled_for),
     uploading: 0,
@@ -192,9 +198,9 @@ async function compose(root, id, params) {
     time: local ? `${pad(Number(inTz(local, { hour: '2-digit', hour12: false })) % 24)}:${inTz(local, { minute: '2-digit' }).padStart(2, '0')}` : '10:00',
   };
   if (!m.selected.size && data.accounts.length === 1) m.selected.add(data.accounts[0].id);
-  root.append(h('a', { href: '#/publicaciones', class: 'breadcrumb' }, '← Publicaciones'), h('h1', {}, editing ? 'Editar publicación' : 'Nueva publicación'));
+  root.append(h('a', { href: back, class: 'breadcrumb' }, existing?.campaign_id && editing ? '← Campaña' : '← Publicaciones'), h('h1', {}, editing ? 'Editar publicación' : 'Nueva publicación'));
   const gone = (existing?.targets || []).filter((t) => !data.accounts.some((a) => a.id === t.social_account_id));
-  if (gone.length) root.append(h('p', { class: 'banner warn' }, `Ya no está conectada: ${gone.map((t) => `${label(t.platform)}${t.username ? ` @${t.username}` : ''}`).join(', ')}. Se quitará de esta publicación.`));
+  if (gone.length) root.append(h('p', { class: 'banner warn' }, `Ya no está conectada: ${gone.map((t) => `${networkLabel(t.platform)}${t.username ? ` @${t.username}` : ''}`).join(', ')}. Se quitará de esta publicación.`));
   if (copyFrom && existing?.status === 'cancelada' && existing.media.length) root.append(h('p', { class: 'small muted' }, 'Vuelve a subir las fotos o el video: los de una publicación cancelada ya no están disponibles.'));
   if (!data.accounts.length) {
     root.append(h('p', { class: 'banner warn' }, 'Primero conecta una red en Ajustes → Redes sociales.'));
@@ -220,7 +226,7 @@ async function compose(root, id, params) {
     m.options[a.id] = m.options[a.id] || {};
     const o = m.options[a.id];
     return h('details', { open: !!((m.custom[a.id] || '').trim() || o.title || o.link) },
-      h('summary', {}, `Personalizar para ${label(a.platform)}${a.username ? ` (@${a.username})` : ''}`),
+      h('summary', {}, `Personalizar para ${networkLabel(a.platform)}${a.username ? ` (@${a.username})` : ''}`),
       h('div', { class: 'stack', style: 'margin-top:6px' },
         field('Texto solo para esta red (vacío: el de arriba)', h('textarea', { rows: 3, value: m.custom[a.id] || '', oninput: (e) => { m.custom[a.id] = e.target.value; drawCounters(); } })),
         r.title ? field(`Título (hasta ${r.title} caracteres)`, h('input', { maxlength: r.title, value: o.title || '', oninput: (e) => (o.title = e.target.value) })) : null,
@@ -251,12 +257,46 @@ async function compose(root, id, params) {
     drawCounters();
   } });
 
+  // Las piezas que ya hizo el negocio en Contenido o Publicidad, sin descargarlas y volverlas a subir.
+  const pieces = h('details', { ontoggle: async () => {
+    if (!pieces.open || pieces.dataset.loaded) return;
+    pieces.dataset.loaded = '1';
+    const lists = await run(() => Promise.all(['creative', 'advertising'].map((s) => api('GET', withAcct(`/api/${s}/assets`)))));
+    if (!lists) { delete pieces.dataset.loaded; return; }
+    const usable = lists.flat().filter((a) => a.kind === 'image' || a.kind === 'video').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 24);
+    fill(piecesBox, usable.length ? h('div', { class: 'ad-asset-grid', role: 'group', 'aria-label': 'Piezas de Contenido y Publicidad' }, usable.map((a, i) => {
+      const name = a.kind === 'video' ? `Video ${i + 1}` : `Foto ${i + 1}`;
+      return h('button', { type: 'button', class: 'ad-asset-thumb', onclick: () => addPiece(a.id) },
+        h('span', { class: 'ad-asset-media' }, a.kind === 'video' ? icon('video', 22) : h('img', { src: withAcct(a.url), alt: '', loading: 'lazy' })),
+        h('span', { class: 'ad-asset-cap' }, name));
+    })) : h('p', { class: 'small muted' }, 'Todavía no hay fotos ni videos en Contenido o Publicidad.'));
+  } });
+  const piecesBox = h('div', { style: 'margin-top:8px' });
+  pieces.append(h('summary', {}, 'Elegir de Contenido o Publicidad'), piecesBox);
+  const addPiece = async (assetId) => {
+    m.uploading++;
+    save.disabled = true;
+    try {
+      const r = await run(() => api('POST', withAcct('/api/social-media/from-asset'), { asset_id: assetId }), 'Pieza agregada');
+      if (r) m.media.push(r);
+    } finally {
+      m.uploading--;
+      save.disabled = m.uploading > 0;
+    }
+    drawMedia();
+    drawCounters();
+  };
+
   const accountsBox = h('div', { class: 'stack' }, data.accounts.map((a) => h('label', { class: 'check' },
     h('input', { type: 'checkbox', checked: m.selected.has(a.id), onchange: (e) => { if (e.target.checked) m.selected.add(a.id); else m.selected.delete(a.id); drawCounters(); drawExtras(); } }),
-    ' ', networkIcon(a.platform, 16), ` ${label(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`)));
+    ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`)));
 
   const whenBox = h('div', { class: 'stack' });
   const save = h('button', { class: 'primary' });
+  const facts = existing?.plan?.review || [];
+  const factsBox = facts.length ? h('div', { class: 'banner warn' },
+    h('p', { style: 'margin:0 0 8px' }, 'Estos datos no están en la información de tu negocio. Corrígelos o confirma que son ciertos: ', h('strong', { translate: 'no' }, facts.join(', '))),
+    check(m, 'facts_confirmed', 'Confirmo que son ciertos')) : null;
   const drawWhen = () => {
     save.textContent = m.mode === 'now' ? 'Publicar ahora' : m.mode === 'schedule' ? 'Programar' : 'Guardar borrador';
     fill(whenBox,
@@ -273,15 +313,16 @@ async function compose(root, id, params) {
     const body = {
       client_ref: m.client_ref, mode: m.mode, text: m.text, media: m.media, ...(m.mode === 'schedule' || (m.mode === 'draft' && m.keepDate) ? { date: m.date, time: m.time } : {}),
       targets: chosen().map((a) => ({ social_account_id: a.id, text: (m.custom[a.id] || '').trim() ? m.custom[a.id] : null, options: m.options[a.id] || {} })),
-      ...(editing ? { version: existing.version } : {}),
+      ...(editing ? { version: existing.version } : {}), ...(m.facts_confirmed ? { facts_confirmed: true } : {}),
     };
+    if (!editing && facts.length && !m.facts_confirmed && m.mode !== 'draft' && m.text === existing.text) return toast('Corrige o confirma los datos que no están en la información de tu negocio', true);
     if (m.uploading) return toast('Espera a que terminen de subir los archivos', true);
     save.disabled = true;
     try {
       const r = await api(editing ? 'PUT' : 'POST', withAcct(editing ? `/api/social-publications/${id}` : '/api/social-publications'), body);
       for (const w of r.warnings || []) toast(w);
       toast(r.status === 'publicada' ? 'Publicada' : r.status === 'programada' ? 'Programada' : r.status === 'borrador' ? 'Borrador guardado' : r.status === 'parcial' ? 'Salió en algunas redes: revisa cuál falló' : r.status === 'enviando' ? 'Enviando… te avisamos si algo falla' : 'Listo', r.status === 'parcial');
-      location.hash = '#/publicaciones';
+      location.hash = back;
     } catch (e) {
       // Lo que falta, sin la clave interna del campo («targets: …», en minúsculas) ni repetido en el aviso; el nombre de
       // la red («Instagram: necesita una foto») sí se queda.
@@ -296,14 +337,17 @@ async function compose(root, id, params) {
   const textBox = h('textarea', { rows: 6, value: m.text, placeholder: '¿Qué quieres publicar?', oninput: (e) => { m.text = e.target.value; drawCounters(); } });
   root.append(h('div', { class: 'card stack' },
     field('Dónde', accountsBox),
+    factsBox,
     field('Texto', textBox, 'Cada red tiene su límite; el contador se pone en rojo si te pasas.'),
     counters,
     field('Fotos o video', fileInput, 'JPG, PNG, WEBP o MP4 (hasta 16 MB cada uno). Instagram y TikTok necesitan al menos una; YouTube, un video.'),
+    pieces,
+    editing && existing.plan?.visual ? h('p', { class: 'small muted', style: 'margin:0' }, 'Idea para la foto o el video: ', h('span', { translate: 'no' }, existing.plan.visual)) : null,
     mediaList,
     extras,
     whenBox,
     issues,
-    h('div', { class: 'row' }, save, h('a', { class: 'btn secondary', href: '#/publicaciones' }, 'Volver'))));
+    h('div', { class: 'row' }, save, h('a', { class: 'btn secondary', href: back }, 'Volver'))));
   drawCounters();
   drawExtras();
   drawMedia();

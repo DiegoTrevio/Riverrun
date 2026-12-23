@@ -58,7 +58,7 @@ export async function recordSales(accountId: string, since: Date): Promise<SaleR
        ) r ON true
        LEFT JOIN LATERAL (
          SELECT id, name FROM ad_whatsapp_drafts d
-          WHERE d.account_id = $1 AND r.platform_ad_id IS NOT NULL AND d.platform_ad_id = r.platform_ad_id
+          WHERE d.account_id = $1 AND r.platform_ad_id IS NOT NULL AND (d.platform_ad_id = r.platform_ad_id OR r.platform_ad_id = ANY(d.platform_ad_ids))
           ORDER BY d.launched_at DESC NULLS LAST, d.created_at DESC LIMIT 1
        ) d ON true
      ON CONFLICT (card_id) DO NOTHING
