@@ -66,6 +66,16 @@
 .fb-publish { height: 36px; margin-left: 6px; }
 .fb-narrow-only { display: none !important; }
 .fb-viewtoggle { display: none; }
+/* Con el Copiloto abierto al lado, la barra se angosta sin que cambie la ventana: el nombre del flujo no debe desaparecer. */
+.fb-top { container: fb-top / inline-size; }
+.fb-top > * { min-width: 0; }
+@container fb-top (max-width: 1180px) {
+  .fb-tool .fb-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fb-publish-more { display: none; }
+}
+@container fb-top (max-width: 860px) { .fb-save { display: none; } }
+.fb-stage { container: fb-stage / inline-size; }
+@container fb-stage (max-width: 460px) { .fb-minimap { display: none; } }
 
 /* ------------------------------ Cuerpo: paleta · lienzo · propiedades ------------------------------ */
 .fb-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr) 344px; gap: 12px; padding: 0 8px 8px; }
@@ -430,8 +440,7 @@
 /* ------------------------------ Tableta ------------------------------ */
 @media (max-width: 1280px) {
   .fb-body { grid-template-columns: 208px minmax(0, 1fr) 320px; }
-  .fb-tool-label { display: none; }
-  .fb-ai-btn .fb-tool-label { display: inline; }
+  .fb-tool:not(.fb-ai-btn) .fb-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 1200px) {
   .fb-templates { grid-template-columns: repeat(2, minmax(0, 1fr)); }

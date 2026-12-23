@@ -19,8 +19,8 @@ import {
 
 const DAY_MS = 86400_000;
 const MAX_DAYS = 92;
-/** Redes de textos cortos: usan la versión corta cuando el texto general no cabe. */
-const SHORT_LIMIT = 500;
+/** Hasta cuándo se puede programar una publicación (el mismo tope de posts.ts). */
+const MAX_AHEAD_DAYS = 366;
 
 export const CampaignInputSchema = z.object({
   client_ref: z.string().uuid().optional(),
@@ -80,6 +80,7 @@ async function checkInput(accountId: string, input: CampaignInput, tz: string) {
   if (days > MAX_DAYS) throw new HttpError(400, 'Una campaña dura hasta 3 meses');
   if (days < input.posts) throw new HttpError(400, `Las publicaciones no caben en esas fechas (una por día, son ${days} días): alarga las fechas o pide menos`);
   if (zonedToUtc(input.starts_on, input.time, tz).getTime() < Date.now() + 5 * 60_000) throw new HttpError(400, 'La primera publicación ya pasó: elige otra fecha u hora de inicio');
+  if (zonedToUtc(input.ends_on, input.time, tz).getTime() > Date.now() + MAX_AHEAD_DAYS * DAY_MS) throw new HttpError(400, 'Se puede programar hasta un año adelante: elige fechas más cercanas');
   const ids = [...new Set(input.accounts)];
   const accounts = await postableAccounts(accountId, ids);
   if (accounts.length !== ids.length) throw new HttpError(400, 'Una de las redes elegidas no está conectada o no permite publicaciones');
@@ -102,7 +103,8 @@ export async function createCampaign(ai: AiProvider, accountId: string, userId: 
           const limit = rule?.warnAbove ?? rule?.max ?? Infinity;
           return {
             social_account_id: a.id,
-            text: limit <= SHORT_LIMIT && [...p.text].length > limit ? p.short_text : null,
+            // La versión corta, en cada red donde el texto general no cabe.
+            text: [...p.text].length > limit ? p.short_text : null,
             options: rule?.title && p.title ? { title: p.title } : {},
           };
         }),

@@ -275,7 +275,8 @@ async function send() {
   const text = el.input.value.trim();
   if (aiPaused()) return syncPaused();
   if (s.uploading) { setStatus('Espera a que terminen de subir los archivos…'); return; }
-  if ((!text && !s.attached.length) || s.sending || running()) return;
+  if (s.sending || running()) return;
+  if (!text && !s.attached.length) { setStatus('Escribe primero lo que necesitas.'); el.input.focus(); return; }
   s.sending = true;
   el.send.disabled = true;
   try {

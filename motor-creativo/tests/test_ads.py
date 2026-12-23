@@ -324,6 +324,19 @@ def test_claude_cannot_change_stretch_or_leave_out_the_promotion(project_dir):
     assert not any(h.startswith("Envío gratis en compras") for h in out["google"]["headlines"])
 
 
+def test_a_long_promotion_stays_readable_on_a_phone(project_dir):
+    """A promotion near the longest allowed wraps instead of shrinking: 9 px or more with the ad 390 px wide."""
+    p = _ads_project(project_dir)
+    _with_backgrounds(p)
+    p.settings["ads"]["editable"] = True
+    promo = "2x1 en todos los perfumes de la colección Noir este sábado"
+    ads.build_ads(p, ["meta", "tiktok"], log=lambda s: None, promo=promo)
+    for plat, fmt in (("meta", "meta-feed"), ("meta", "meta-cuadrado"), ("meta", "meta-historia"), ("tiktok", "tiktok")):
+        doc = json.loads((p.output_dir / "anuncios" / plat / "editable" / f"{fmt}-1" / "doc.json").read_text())
+        tag = next(t for t in doc["texts"] if t["kind"] == "tag")
+        assert tag["text"] == promo and tag["used_size"] * 390 / 1080 >= 9, (fmt, tag["used_size"])
+
+
 def test_promotion_is_drawn_word_for_word_inside_the_safe_zone(project_dir):
     p = _ads_project(project_dir)
     _with_backgrounds(p)

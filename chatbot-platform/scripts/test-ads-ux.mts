@@ -209,6 +209,8 @@ try {
   await page.getByRole('button', { name: 'Programar las 3 listas' }).waitFor();
   // Editar un borrador de la campaña: se guarda sin publicar y regresa a la campaña.
   await page.locator('.social-publication').first().getByRole('link', { name: 'Editar' }).click();
+  // La lista también muestra ideas: primero se espera a que abra el editor.
+  await page.getByText('Elegir de Contenido o Publicidad').waitFor();
   await page.getByText('Idea para la foto o el video:', { exact: false }).waitFor();
   await page.getByText('Elegir de Contenido o Publicidad').click();
   await page.getByRole('group', { name: 'Piezas de Contenido y Publicidad' }).getByRole('button', { name: 'Foto 1' }).waitFor(); // la pieza que creó el paso de Panorama

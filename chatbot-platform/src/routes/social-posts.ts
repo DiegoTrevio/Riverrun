@@ -4,13 +4,15 @@ import { ipLimitKey, limited } from '../identity/rate-limit.js';
 import { z } from 'zod';
 import { HttpError, requireRole, targetAccount } from '../access.js';
 import fs from 'node:fs';
-import { ATTACHMENT_MAX_BYTES, attachmentAbsolutePath } from '../attachments.js';
+import { attachmentAbsolutePath } from '../attachments.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
 import { ZernioError, zernioEnabled } from '../channels/zernio.js';
 import { queryOne } from '../db.js';
 import {
-  cancelPublication, createPublication, deletePublication, getPublication, ListFilterSchema, listPublications, retryPublication, updatePublication, uploadMedia,
+  cancelPublication, createPublication, deletePublication, getPublication, ListFilterSchema, listPublications, retryPublication, updatePublication,
 } from '../social/posts.js';
+import { assertMediaSize, identifyMedia, mediaFile, MEDIA_VIDEO_MAX_BYTES, mediaOfAsset, uploadPostMedia } from '../social/media.js';
+import { withUploadSlot } from '../upload-slots.js';
 import type { User } from '../types.js';
 import { parse } from './util.js';
 
@@ -92,16 +94,30 @@ export async function socialPostRoutes(api: FastifyInstance) {
     const abs = attachmentAbsolutePath(asset.file_path);
     const size = await fs.promises.stat(abs).then((st) => st.size).catch(() => -1);
     if (size < 0) throw new HttpError(404, 'El archivo de esa pieza ya no está guardado');
-    if (size > ATTACHMENT_MAX_BYTES) throw new HttpError(400, `El archivo supera ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB`);
+    assertMediaSize(asset.kind, size);
     await assertUploadAllowed(accountId, 0);
+    const used = await mediaOfAsset(accountId, asset_id);
+    if (used) return { ...used, asset_id };
     try {
-      const media = await uploadMedia(accountId, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || 'jpg'}`);
+      const media = await withUploadSlot(accountId, size, async () =>
+        uploadPostMedia(accountId, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || 'jpg'}`, { asset: { id: asset_id, file: abs } }));
       return { ...media, asset_id };
     } catch (e) {
       if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
       if (e instanceof ZernioError || /subir el archivo/.test(String((e as Error)?.message))) throw new HttpError(502, 'No se pudo subir el archivo a la red; inténtalo de nuevo.');
       throw e;
     }
+  });
+
+  /** La copia guardada de una foto o un video, para verla cuando la dirección de la red ya venció. */
+  api.get('/api/social-media/preview', admins, async (req: any, reply) => {
+    const accountId = await targetAccount(req.user, req.query?.account_id);
+    const { url } = parse(z.object({ url: z.string().url().max(2000) }), { url: req.query?.url });
+    const file = await mediaFile(accountId, url);
+    const stat = file ? await fs.promises.stat(file.path).catch(() => null) : null;
+    if (!file || !stat) throw new HttpError(404, 'Ese archivo ya no está guardado');
+    reply.header('content-type', file.mime).header('content-length', stat.size).header('cache-control', 'private, max-age=3600').header('x-content-type-options', 'nosniff');
+    return reply.send(fs.createReadStream(file.path));
   });
 
   /** Foto o video para una publicación: se revisa su tipo real y se sube a Zernio. */
@@ -111,22 +127,25 @@ export async function socialPostRoutes(api: FastifyInstance) {
     if (!req.isMultipart?.()) throw new HttpError(400, 'Sube un archivo');
     // Cada archivo ocupa lugar en el límite compartido de Zernio: un tope por negocio.
     if (await limited(`social-media:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Subiste muchos archivos en la última hora; espera un poco.');
-    let file: { buffer: Buffer; name: string } | null = null;
-    for await (const part of req.parts({ limits: { fileSize: ATTACHMENT_MAX_BYTES } })) {
-      if (part.type !== 'file') continue;
-      const buffer: Buffer = await part.toBuffer();
-      if (part.file.truncated) throw new HttpError(400, `El archivo supera ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB`);
-      file = { buffer, name: String(part.filename ?? 'archivo') };
-    }
-    if (!file) throw new HttpError(400, 'Sube un archivo');
-    // No se guarda aquí (va a Zernio): no cuenta para el almacenamiento, pero una cuenta en pausa no sube (IN-19).
-    await assertUploadAllowed(accountId, 0);
-    try {
-      return await uploadMedia(accountId, file.buffer, file.name);
-    } catch (e) {
-      if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
-      if (e instanceof ZernioError || /subir el archivo/.test(String((e as Error)?.message))) throw new HttpError(502, 'No se pudo subir el archivo a la red; inténtalo de nuevo.');
-      throw e;
-    }
+    return withUploadSlot(accountId, Number(req.headers['content-length']), async () => {
+      let file: { buffer: Buffer; name: string } | null = null;
+      for await (const part of req.parts({ limits: { fileSize: MEDIA_VIDEO_MAX_BYTES } })) {
+        if (part.type !== 'file') continue;
+        const buffer: Buffer = await part.toBuffer();
+        if (part.file.truncated) throw new HttpError(400, `El archivo supera ${Math.round(MEDIA_VIDEO_MAX_BYTES / 1024 / 1024)} MB`);
+        file = { buffer, name: String(part.filename ?? 'archivo') };
+      }
+      if (!file) throw new HttpError(400, 'Sube un archivo');
+      // Primero se revisa el archivo; se guarda una copia, así que cuenta para el almacenamiento (IN-19).
+      assertMediaSize(identifyMedia(file.buffer, file.name).kind, file.buffer.length);
+      await assertUploadAllowed(accountId, file.buffer.length);
+      try {
+        return await uploadPostMedia(accountId, file.buffer, file.name);
+      } catch (e) {
+        if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+        if (e instanceof ZernioError || /subir el archivo/.test(String((e as Error)?.message))) throw new HttpError(502, 'No se pudo subir el archivo a la red; inténtalo de nuevo.');
+        throw e;
+      }
+    });
   });
 }

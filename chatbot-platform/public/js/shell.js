@@ -428,6 +428,8 @@ function openQuickJump() {
   search.focus();
 }
 
+// Atrás, un enlace o un aviso cambian de pantalla: la navegación rápida no se queda encima tapándola.
+window.addEventListener('hashchange', () => closeQuickJump());
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && state.me) {
     e.preventDefault();

@@ -5,6 +5,7 @@ import { isSuper, withAcct } from './session.js';
 import { creativeSetup } from './module-setup.js';
 import { needAccount } from './admin.js';
 import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
+import { ideasCard, isIdeasFile } from './creative-ideas.js';
 import { ANGLES, adFileName, adName, adTextBlock, adTexts } from './creative-ads.js';
 
 /**
@@ -128,10 +129,13 @@ function productForm(p, done) {
 
 async function productView(root, sectionKey, productId) {
   const section = SECTION[sectionKey];
-  const [p, jobs, assets] = await Promise.all([
+  // Las ideas son de Contenido: Publicidad no las pide.
+  const getIdeas = () => (sectionKey === 'contenido' ? api('GET', withAcct(`/api/creative/ideas?product_id=${productId}`)) : []);
+  const [p, jobs, assets, ideas] = await Promise.all([
     api('GET', withAcct(`/api/creative/products/${productId}`)),
     api('GET', withAcct(`${section.api}/jobs?product_id=${productId}`)),
     api('GET', withAcct(`${section.api}/assets?product_id=${productId}`)),
+    getIdeas(),
   ]);
   if (!root.isConnected) return;
   root.querySelector('h1').textContent = `${section.title} · ${p.title}`;
@@ -140,7 +144,8 @@ async function productView(root, sectionKey, productId) {
   const form = jobForm(sectionKey, p, assets);
   let jobsEl = jobsCard(sectionKey, jobs, form);
   let galleryEl = galleryCard(sectionKey, assets, form);
-  root.append(photosCard(p, sectionKey), form.el, jobsEl, galleryEl, productForm(p, () => render()));
+  let ideasEl = ideasCard(ideas, assets, jobs, form);
+  root.append(photosCard(p, sectionKey), form.el, jobsEl, ideasEl, galleryEl, productForm(p, () => render()));
   // Mientras algo trabaja se actualizan solo los trabajos y la galería: lo que la persona escribe en los formularios no se pierde.
   const seen = (js, as) => [JSON.stringify(js), JSON.stringify(as)];
   let [jobsSeen, assetsSeen] = seen(jobs, assets);
@@ -155,14 +160,20 @@ async function productView(root, sectionKey, productId) {
     const [nextJobsSeen, nextAssetsSeen] = seen(js, as);
     if (nextJobsSeen !== jobsSeen) {
       const nextJobs = jobsCard(sectionKey, js, form);
-      jobsEl.replaceWith(nextJobs); jobsEl = nextJobs; jobsSeen = nextJobsSeen;
+      jobsEl.replaceWith(nextJobs); jobsEl = nextJobs;
     }
     if (nextAssetsSeen !== assetsSeen) {
       const nextGallery = galleryCard(sectionKey, as, form);
       const open = new Set([...galleryEl.querySelectorAll('details[open]')].map((d) => d.dataset.asset));
       for (const d of nextGallery.querySelectorAll('details')) d.open = open.has(d.dataset.asset);
-      galleryEl.replaceWith(nextGallery); galleryEl = nextGallery; assetsSeen = nextAssetsSeen;
+      galleryEl.replaceWith(nextGallery); galleryEl = nextGallery;
     }
+    // Las ideas se guardan un momento después que sus archivos: se vuelven a pedir también cuando el trabajo termina.
+    if (nextJobsSeen !== jobsSeen || nextAssetsSeen !== assetsSeen) {
+      const nextIdeas = ideasCard(await getIdeas(), as, js, form);
+      ideasEl.replaceWith(nextIdeas); ideasEl = nextIdeas;
+    }
+    [jobsSeen, assetsSeen] = [nextJobsSeen, nextAssetsSeen];
   }, 8000, root);
 }
 
@@ -398,9 +409,9 @@ function jobsCard(sectionKey, jobs, form) {
 
 function galleryCard(sectionKey, assets, form) {
   const media = assets.filter((a) => a.kind === 'image' || a.kind === 'video');
-  const files = assets.filter((a) => !['image', 'video'].includes(a.kind));
+  const files = assets.filter((a) => !['image', 'video'].includes(a.kind) && !isIdeasFile(a));
   const box = h('section', { class: 'card stack', 'aria-labelledby': 'cr-gallery' }, h('h2', { id: 'cr-gallery' }, 'Galería'));
-  if (!assets.length) { box.append(h('p', { class: 'muted' }, 'Lo que crees aparece aquí.')); return box; }
+  if (!media.length && !files.length) { box.append(h('p', { class: 'muted' }, 'Lo que crees aparece aquí.')); return box; }
   box.append(h('div', { class: 'cr-gallery' }, media.map((a) => piece(sectionKey, a, form))));
   if (files.length) box.append(h('ul', {}, files.map((a) => h('li', {}, h('a', { href: withAcct(`${a.url}?download=1`) }, adFileName(a) || `Descargar ${a.format || a.kind} (${a.kind.toUpperCase()})`)))));
   return box;

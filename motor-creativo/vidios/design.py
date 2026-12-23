@@ -170,6 +170,20 @@ def _wrap(draw, text: str, font, max_w: int) -> list[str]:
     return lines
 
 
+def _balance(draw, lines: list[str], font) -> list[str]:
+    """Same number of lines, as even as possible: no single word left alone on the last one."""
+    text = " ".join(lines)
+    width = int(max((draw.textlength(ln, font=font) for ln in lines), default=0))
+    best = lines
+    while len(lines) > 1 and width > 0:
+        width = int(width * 0.95)
+        trial = _wrap(draw, text, font, width)
+        if len(trial) > len(lines) or max(draw.textlength(ln, font=font) for ln in trial) > width:
+            break
+        best = trial
+    return best
+
+
 def fit_text(draw, text: str, font_path: str, box_w: int, box_h: int, start_px: int, min_px: int = 12,
              line_gap: float = 1.12):
     """Largest font size (<= start_px) whose wrapped text fits the box. Returns (font, lines, line_height)."""
@@ -807,6 +821,13 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
                 dia = min(bw, bh)
                 font, lines, lh = fit_text(probe, text, font_path, int(dia * 0.7), int(dia * 0.55), start)
                 btn_w, btn_h = dia, dia
+            elif el.get("wrap"):              # a sentence, not a button: up to the whole box, and the shape hugs the text
+                font, lines, lh = fit_text(probe, text, font_path, int(bw * 0.86), int(bh * 0.8), start)
+                if zone is not None:
+                    lines = _strict_lines(probe, lines, font, int(bw * 0.86), int(bh * 0.8), lh)
+                lines = _balance(probe, lines, font)
+                btn_h = min(bh, lh * len(lines) + int(lh * 0.7))
+                btn_w = min(bw, int(max(probe.textlength(ln, font=font) for ln in lines) + lh * 1.6))
             else:
                 font, lines, lh = fit_text(probe, text, font_path, int(bw * 0.8), int(bh * 0.6), start)
                 if zone is not None:
@@ -820,7 +841,7 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             if shape == "circle":
                 d.ellipse((0, 0, btn_w - 1, btn_h - 1), fill=bg)
             else:
-                d.rounded_rectangle((0, 0, btn_w - 1, btn_h - 1), radius=btn_h // 2, fill=bg)
+                d.rounded_rectangle((0, 0, btn_w - 1, btn_h - 1), radius=min(btn_h // 2, lh) if el.get("wrap") else btn_h // 2, fill=bg)
             bh_draw = btn_h
             ty, placed = (bh_draw - lh * len(lines)) // 2, []
             for ln in lines:

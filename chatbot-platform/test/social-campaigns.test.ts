@@ -20,6 +20,7 @@ const nets: Record<string, string> = {};
 let campaign: any;
 let photo: any;
 let broken = false;
+let scripted: ((asked: number[]) => string) | null = null;
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(64)]);
 const day = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
@@ -65,8 +66,9 @@ before(async () => {
   h.setScript((req: any) => {
     if (broken) return '{"posts": [';
     const asked = [...String(req.messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    if (scripted) return scripted(asked);
     return JSON.stringify({ posts: asked.map((n) => ({
-      number: n, text: n === 2 ? 'Reserva la suite hoy por $1,999 MXN.' : LONG, short_text: n === 2 ? 'La suite te espera.' : 'Despierta frente al mar.', title: 'La suite', visual: `Foto ${n} de la suite` })) });
+      number: n, text: n === 2 ? 'Reserva la suite hoy por $1,999 MXN.' : `Idea ${n}. ${LONG}`, short_text: n === 2 ? 'La suite te espera.' : 'Despierta frente al mar.', title: 'La suite', visual: `Foto ${n} de la suite` })) });
   });
   const b = '----campana';
   photo = (await h.app.inject({
@@ -108,6 +110,54 @@ t('crea los borradores con su fecha en el horario del negocio, texto corto para 
   assert.equal((await create({ client_ref: ref })).id, campaign.id);
   assert.equal(h.calls.length, calls);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ai_runs WHERE kind = 'social_campaign'`)).rows[0].n, 2, 'cinco publicaciones: dos llamadas');
+});
+
+t('lo que sale mal se pide una vez más, solo eso: cortado, repetido o con espacios por llenar', async () => {
+  const asked: number[][] = [];
+  scripted = (nums) => {
+    asked.push(nums);
+    const first = asked.length <= 2;
+    if (first && nums.includes(5)) return '{"posts": [';
+    return JSON.stringify({ posts: nums.map((n) => ({
+      number: n, text: first && n === 2 ? 'Reserva en [enlace] hoy.' : first && n === 3 ? '**Publicación 1:** Idea 1. Ven a la suite.' : `**Publicación ${n}:** Idea ${n}. Ven a la suite.`,
+      short_text: `Corto ${n}`, title: 'La suite', visual: '' })) });
+  };
+  try {
+    const c = await create();
+    // Las dos primeras llamadas salen a la vez: cualquiera puede llegar antes.
+    assert.deepEqual([...asked.slice(0, 2)].sort((x, y) => x[0] - y[0]), [[1, 2, 3, 4], [5]]);
+    assert.deepEqual(asked.slice(2), [[2, 3, 5]]);
+    // «Idea 1.» la repetía la 3; ya corregida, cada una empieza distinto y sin adornos.
+    assert.deepEqual(c.posts.map((p: any) => p.text), [1, 2, 3, 4, 5].map((n) => `Idea ${n}. Ven a la suite.`));
+    assert.match(String(h.calls.at(-1)!.messages.at(-1)!.content), /Ya están escritas[\s\S]*Idea 1/);
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  } finally { scripted = null; }
+});
+
+t('las fechas de la campaña no quedan marcadas; otra fecha, un testimonio o una garantía inventados sí', async () => {
+  const [from, to] = [day(3), day(13)];
+  const say = (d: string) => new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${d}T12:00:00Z`));
+  scripted = (nums) => JSON.stringify({ posts: nums.map((n) => ({
+    number: n, title: '', visual: '', short_text: `Corto ${n}`,
+    text: n === 1 ? `Del ${say(from)} al ${say(to)}, ven a la suite.` : 'Satisfacción garantizada en la suite. «Fue la mejor noche de mi vida», dice Ana.' })) });
+  try {
+    const c = await create({ posts: 2 });
+    assert.deepEqual(c.posts[0].plan.review, []);
+    assert.equal(c.posts[1].plan.review.length, 2, JSON.stringify(c.posts[1].plan.review));
+    const p = c.posts[1];
+    const r = await owner('PUT', `/api/social-publications/${p.id}`, { mode: 'schedule', version: p.version, text: `${p.text} Reserva.`, date: to, time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+    assert.equal(r.statusCode, 400);
+    assert.match(r.json().error, /garantizada/);
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  } finally { scripted = null; }
+});
+
+t('fechas a más de un año se rechazan antes de gastar en la IA', async () => {
+  const calls = h.calls.length;
+  const far = await owner('POST', '/api/social-campaigns', input({ starts_on: day(360), ends_on: day(380) }));
+  assert.equal(far.statusCode, 400);
+  assert.match(far.json().error, /un año adelante/);
+  assert.equal(h.calls.length, calls);
 });
 
 t('un precio que no está en la información del negocio queda marcado; el que sí está, no', async () => {

@@ -77,6 +77,27 @@ try {
   }
   checked(`${results.responsive.length} escenarios adaptables sin desbordamiento`);
   {
+    // Con el Copiloto al lado el lienzo se angosta sin que cambie la ventana: el nombre del flujo se sigue leyendo.
+    const ctx = await contextFor('admin', { viewport: { width: 1440, height: 900 } }); const p = await ctx.newPage();
+    await p.goto(`${base}/#/automation/lienzo/${uxBoard}`); await p.locator('.fb-title').waitFor();
+    for (const width of [1010, 900, 780]) {
+      await p.locator('.fb-editor').evaluate((el: HTMLElement, w) => { el.style.width = `${w}px`; el.querySelector<HTMLElement>('.fb-top .badge')!.textContent = 'Cambios sin publicar'; }, width);
+      const bar = await p.evaluate(() => ({
+        title: document.querySelector('.fb-title')!.getBoundingClientRect().width,
+        wrapEnd: document.querySelector('.fb-top .badge')!.getBoundingClientRect().right,
+        tools: document.querySelector('.fb-top-tools')!.getBoundingClientRect().left,
+      }));
+      assert.ok(bar.title >= 60, `El nombre del flujo se lee a ${width} px (${bar.title})`);
+      assert.ok(bar.wrapEnd <= bar.tools + 1, `El estado no se encima con los botones a ${width} px`);
+    }
+    // «Enviar» sin haber escrito nada dice qué falta.
+    await p.keyboard.press('Control+.');
+    await p.getByRole('button', { name: 'Enviar al Copiloto' }).click();
+    await p.locator('.cp-status', { hasText: 'Escribe primero lo que necesitas.' }).waitFor();
+    await ctx.close();
+  }
+  checked('El lienzo cabe junto al Copiloto y «Enviar» vacío dice qué falta');
+  {
     // Notificaciones: por dónde llegó cada aviso, los que no llegaron con «Reintentar» y la franja de WhatsApp que falla.
     const phone = await contextFor('admin', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const p = await phone.newPage(); p.setDefaultTimeout(10000);

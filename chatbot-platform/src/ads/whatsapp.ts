@@ -10,7 +10,7 @@ import { identifyPhoto, referenceVideoType, removeRel, writeNew } from '../creat
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { adUnitBlocker } from '../panorama/units.js';
-import { uploadMedia } from '../social/posts.js';
+import { MEDIA_MAX_AGE_MS, uploadMedia } from '../social/media.js';
 import { queueAdSync } from './ads.js';
 import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js';
 
@@ -48,12 +48,12 @@ export interface AdDraftRow {
   id: string; account_id: string; connection_id: string; ad_account_id: string; asset_id: string | null; name: string; headline: string;
   body: string; daily_budget: string; currency: string; countries: string[]; age_min: number; age_max: number; welcome_text: string;
   prefill_text: string; status: string; version: number; checked_version: number | null; problems: string[]; warnings: string[]; error: string;
-  media_url: string; media_asset_id: string | null; platform_campaign_id: string; platform_ad_id: string; created_by: string | null;
+  media_url: string; media_asset_id: string | null; media_uploaded_at: string | null; platform_campaign_id: string; platform_ad_id: string; created_by: string | null;
   launched_by: string | null; launched_at: string | null; launch_started_at: string | null; created_at: string; updated_at: string;
 }
 
 const COLUMNS = `id, account_id, connection_id, ad_account_id, asset_id, name, headline, body, daily_budget, currency, countries, age_min, age_max,
-  welcome_text, prefill_text, status, version, checked_version, problems, warnings, error, media_url, media_asset_id, platform_campaign_id,
+  welcome_text, prefill_text, status, version, checked_version, problems, warnings, error, media_url, media_asset_id, media_uploaded_at, platform_campaign_id,
   platform_ad_id, created_by, launched_by, launched_at, launch_started_at, created_at, updated_at`;
 
 const clip = (v: unknown, max: number) => [...String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ')].slice(0, max).join('');
@@ -279,7 +279,9 @@ async function ensureMedia(d: AdDraftRow): Promise<AdMedia> {
   if (!asset) throw new HttpError(400, 'La pieza de este anuncio ya no existe; elige otra.');
   if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
   const kind = asset.kind as AdMedia['type'];
-  if (d.media_url && d.media_asset_id === d.asset_id) return { url: d.media_url, type: kind };
+  // Zernio borra a los 7 días lo que se sube: un borrador de hace más se vuelve a subir.
+  const fresh = !!d.media_uploaded_at && Date.now() - new Date(d.media_uploaded_at).getTime() < MEDIA_MAX_AGE_MS;
+  if (d.media_url && d.media_asset_id === d.asset_id && fresh) return { url: d.media_url, type: kind };
   const max = kind === 'video' ? AD_VIDEO_MAX_BYTES : ATTACHMENT_MAX_BYTES;
   const abs = attachmentAbsolutePath(asset.file_path);
   const size = await fs.promises.stat(abs).then((st) => st.size).catch(() => -1);
@@ -294,7 +296,7 @@ async function ensureMedia(d: AdDraftRow): Promise<AdMedia> {
     viaZernioErr(e);
   }
   if (media.type !== kind) throw new HttpError(400, kind === 'video' ? 'Ese video no está en MP4; elige otro.' : 'Esa foto no es JPG, PNG ni WEBP; elige otra.');
-  await query(`UPDATE ad_whatsapp_drafts SET media_url = $2, media_asset_id = $3 WHERE id = $1`, [d.id, media.url, d.asset_id]);
+  await query(`UPDATE ad_whatsapp_drafts SET media_url = $2, media_asset_id = $3, media_uploaded_at = now() WHERE id = $1`, [d.id, media.url, d.asset_id]);
   return { url: media.url, type: kind };
 }
 
