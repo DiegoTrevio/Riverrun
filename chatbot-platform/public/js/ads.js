@@ -689,7 +689,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
     const mediaBox = h('div', { class: 'wa-preview-media' });
     if (asset) {
       const localUrl = localAssetUrls.get(asset.id);
-      const src = localUrl || withAcct(`/api/creative/assets/${asset.id}/file`);
+      const src = localUrl || withAcct(asset.url || `/api/advertising/assets/${asset.id}/file`);
       const fallback = () => fill(mediaBox, icon(asset.kind === 'video' ? 'video' : 'image', 28), h('span', {}, asset.name || (asset.kind === 'video' ? 'Video seleccionado' : 'Foto seleccionada')));
       if (asset.kind === 'video') {
         const vid = h('video', { src, controls: true, muted: true, playsinline: true });
@@ -750,7 +750,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
       w.assets.slice(0, 12).map((a, i) => {
         const media = h('span', { class: 'ad-asset-media' });
         const localUrl = localAssetUrls.get(a.id);
-        const src = localUrl || withAcct(`/api/creative/assets/${a.id}/file`);
+        const src = localUrl || withAcct(a.url || `/api/advertising/assets/${a.id}/file`);
         if (a.kind === 'video') {
           media.append(icon('video', 22));
         } else {

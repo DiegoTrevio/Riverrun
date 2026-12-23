@@ -254,6 +254,8 @@ export async function adsRoutes(api: FastifyInstance) {
     const accountId = await accountOf(req);
     if (await limited(`meta-mcp-connect:${accountId}`, 15, 60 * 60_000)) throw new HttpError(429, 'Demasiados intentos de conexión; espera un poco.');
     const b = parse(metaMcpTokenSchema, req.body ?? {});
+    // Igual que en Ajustes: encender la activación de gasto pide el código de verificación.
+    if (b.allow_activate === true) assertRecentMfa(req);
     return connectMetaMcpToken(accountId, req.user.id, b);
   });
 

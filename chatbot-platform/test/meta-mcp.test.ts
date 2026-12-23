@@ -542,11 +542,25 @@ t('E2E Equipo de agentes: Campaña sube pieza, arma campaña/conjunto/creativo/a
   assert.equal(noCode.statusCode, 400);
   assert.equal(noCode.json().code, 'code_required');
 
-  // Con código 2FA válido se aprueba y ejecuta ads_activate_entity en Meta Ads MCP
-  const confirm = await ownerA('POST', `/api/copilot/actions/${pending.id}/confirm`, {
-    seen_hash: pending.args_hash,
-    code: await h.codeFor('admin@a.mx'),
-  });
+  // Con «Publicar anuncios» apagado en la instalación, Meta Ads MCP tampoco activa gasto (mismo freno que WhatsApp).
+  const { callMetaMcpTool } = await import('../src/ads/meta-mcp.js');
+  await assert.rejects(
+    callMetaMcpTool(h.accountId, null, { tool: 'ads_activate_entity', args: { entity_id: 'cmp_701' } }),
+    /Publicar anuncios está apagado/,
+  );
+
+  // Con código 2FA válido (y publicar encendido) se aprueba y ejecuta ads_activate_entity en Meta Ads MCP
+  const prevLaunch = config.ads.launchEnabled;
+  config.ads.launchEnabled = true;
+  let confirm;
+  try {
+    confirm = await ownerA('POST', `/api/copilot/actions/${pending.id}/confirm`, {
+      seen_hash: pending.args_hash,
+      code: await h.codeFor('admin@a.mx'),
+    });
+  } finally {
+    config.ads.launchEnabled = prevLaunch;
+  }
   assert.equal(confirm.statusCode, 200, confirm.body);
   assert.equal(confirm.json().status, 'done', confirm.body);
   assert.equal(recordedCalls.at(-1)?.tool, 'ads_activate_entity');
@@ -564,6 +578,9 @@ t('100% sin Zernio: sincroniza KPIs, campañas, alertas y el Auditor de campaña
     // Sincronización directa de snapshot Meta Ads MCP → ad_connections/ad_accounts/ad_campaigns/ad_daily/ad_whatsapp_drafts
     const synced = await syncMetaMcpSnapshot(h.accountId);
     assert.equal(synced, true);
+    // El revisor solo sigue la campaña de mensajes; la de ventas (sin chats de WhatsApp) no se juzga por costo por chat.
+    const mirrored = (await pool.query(`SELECT platform_campaign_id FROM ad_whatsapp_drafts WHERE account_id = $1 ORDER BY 1`, [h.accountId])).rows.map((r) => r.platform_campaign_id);
+    assert.deepEqual(mirrored, ['cmp_901']);
 
     const ov = (await ownerA('GET', '/api/ads')).json();
     assert.equal(ov.connections.length, 1);

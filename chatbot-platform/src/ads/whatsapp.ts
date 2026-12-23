@@ -118,17 +118,24 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string }>(
-      `SELECT id, kind, format, platform, coalesce(meta->>'original_name', '') AS name, (job_id IS NULL) AS manual, created_at
-         FROM creative_assets WHERE account_id = $1 AND kind IN ('image', 'video') ORDER BY created_at DESC LIMIT 60`, [accountId]),
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null }>(
+      `SELECT a.id, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind
+         FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
+        WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
   ]);
+  // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano viven en Publicidad.
+  const { sectionOf } = await import('../creative/jobs.js');
+  const withUrl = assets.map(({ job_kind, ...a }) => ({
+    ...a,
+    url: `/api/${job_kind && sectionOf(job_kind) === 'creative' ? 'creative' : 'advertising'}/assets/${a.id}/file`,
+  }));
   const launch = await adsLaunchSettings();
   return {
     launch_enabled: launch.enabled,
     max_daily_budget: launch.max_daily_budget,
     drafts: drafts.map(publicDraft),
     ad_accounts: adAccounts,
-    assets,
+    assets: withUrl,
   };
 }
 
