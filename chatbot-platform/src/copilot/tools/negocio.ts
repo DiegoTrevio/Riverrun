@@ -60,6 +60,20 @@ async function itemById(ctx: Ctx, id: string): Promise<Item> {
   return item;
 }
 
+/** Unidades activas sin vender a las que les falta algo para anunciarse, contadas sobre todo el inventario. */
+function incomplete(all: Item[]) {
+  const live = all.filter((i) => i.active && i.status !== 'sold');
+  const names = (list: Item[]) => (list.length ? { total: list.length, ejemplos: list.slice(0, 8).map((i) => i.name) } : undefined);
+  // La ubicación solo cuenta donde se usa (casas, autos por sucursal): si nadie la tiene, no le falta a nadie.
+  const located = live.some((i) => i.location);
+  const out = {
+    sin_fotos: names(live.filter((i) => !i.photos.length)),
+    sin_precio: names(live.filter((i) => i.price_min === null)),
+    sin_ubicacion: located ? names(live.filter((i) => !i.location)) : undefined,
+  };
+  return Object.values(out).some(Boolean) ? out : undefined;
+}
+
 export const verInventario = defineTool({
   name: 'ver_inventario',
   area: 'inventario',
@@ -86,7 +100,7 @@ export const verInventario = defineTool({
     return {
       title: `Revisé el inventario: ${found.length} unidad${found.length === 1 ? '' : 'es'}`,
       links: [links.prices('Ver inventario')],
-      data: { total_activas: counts, encontradas: found.length, unidades: found.slice(0, a.limite).map(itemOut) },
+      data: { total_activas: counts, por_completar: incomplete(all), encontradas: found.length, unidades: found.slice(0, a.limite).map(itemOut) },
     };
   },
 });
@@ -116,10 +130,14 @@ export const cambiarUnidad = defineTool({
         ...(a.enlace !== undefined ? [`Enlace: ${i.listing_url || '—'} → ${a.enlace || '—'}`] : []),
         ...(a.precio !== undefined ? [`Precio: ${money(i.price_min) ?? '—'} → ${a.precio}`] : []),
       ],
+      meta: { shape: unitShape(i) },
     };
   },
   async execute(a, ctx) {
     const before = await itemById(ctx, a.unidad_id);
+    // Una propuesta puede esperar días: si la unidad se vendió o cambió de precio mientras tanto, no se pisa.
+    const seen = ctx.proposal?.meta?.shape;
+    if (seen && stableJson(seen) !== stableJson(unitShape(before))) throw new ToolError('conflicto', 'La unidad cambió desde que se propuso esto; revísala y pídelo de nuevo si todavía hace falta.');
     const saved = await ctx.call.send<Item>('PUT', path`/api/price-items/${a.unidad_id}`, {
       ...(a.estado ? { status: STATUS_EN[a.estado as StatusEs] } : {}), ...(a.ubicacion !== undefined ? { location: a.ubicacion } : {}),
       ...(a.enlace !== undefined ? { listing_url: a.enlace } : {}), ...(a.precio !== undefined ? { price_min: cents(a.precio) } : {}),
@@ -143,6 +161,12 @@ export const cambiarUnidad = defineTool({
 
 const Section = z.enum(['contenido', 'publicidad']).default('contenido');
 const BASE = { contenido: '/api/creative', publicidad: '/api/advertising' } as const;
+
+/** Los textos con que se hizo una pieza de anuncio, para publicarla con los mismos (y no escribir otros). */
+const adCopy = (copy: any) => {
+  const text = copy?.texto_principal || copy?.texto || copy?.titulo_largo;
+  return text ? { titulo: copy.headline || undefined, texto: text, enfoque: copy.angulo || undefined } : {};
+};
 
 export const verContenido = defineTool({
   name: 'ver_contenido',
@@ -171,7 +195,8 @@ export const verContenido = defineTool({
         .map((p) => ({ id: p.id, titulo: p.title, precio: p.price, moneda: p.currency, tipo: p.subject_type, fotos: p.photos?.length ?? 0, recorte: p.cutout_status, listo_para_el_motor: p.synced }));
     } else if (a.que === 'piezas') {
       rows = ((await ctx.call.get<any[]>(`${base}/assets${qs({ product_id: a.producto_id, job_id: a.trabajo_id })}`)) ?? [])
-        .map((x) => ({ id: x.id, trabajo_id: x.job_id, producto_id: x.product_id, tipo: x.kind, red: x.platform, formato: x.format, creada: x.created_at }));
+        .map((x) => ({ id: x.id, trabajo_id: x.job_id, producto_id: x.product_id, tipo: x.kind, red: x.platform, formato: x.format, creada: x.created_at,
+          ...adCopy(x.meta?.copy) }));
     } else {
       rows = ((await ctx.call.get<any[]>(`${base}/jobs${qs({ product_id: a.producto_id, status: a.estado })}`)) ?? [])
         .map((j) => ({ id: j.id, tipo: j.kind, producto_id: j.product_id, estado: j.status, avance: j.progress, estimado_usd: j.estimate_usd, gastado_usd: j.charged_usd ?? j.spent_usd, error: j.error?.message, pedido: j.created_at }));
@@ -195,7 +220,7 @@ export const CONTENT_OPTIONS_GUIDE = [
   'estilo_visual: realista | animacion_3d | caricatura | ilustracion | plastilina | anime. Uno para todo el trabajo; si el pedido dice «animado», «caricatura» o «que no sea realista», pásalo así. Sin él: lo que diga el brief, o realista.',
   'comercial → calidad: borrador (probar, barato) | economico | final (redes) | realista | realista_hd | realista_kling (tu producto real en cada toma; solo con estilo realista) | cine. Para probar una idea, borrador; para entregar, final o realista.',
   'video_guion / video_presentador → guion {titulo, escenas: [{visual, voz}] (máx. 6), cierre}, formato vertical|cuadrado|retrato|horizontal, duracion 4-30 s, idioma es|en|pt|fr; video_presentador además presentador (sofia, mateo, valeria o un personaje).',
-  'imagenes (solo), variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio), conceptos (cantidad 1-8), video_anuncio (objetivo, duracion 6-60).',
+  'imagenes (solo), variaciones (cantidad 1-4, formato 4:5|1:1|9:16|16:9), disenos (plantillas), fotos_estudio y marketplace (cantidad 1-4, formato), anuncios (plataformas meta|tiktok|google, objetivo whatsapp|formulario|visita|sitio, variantes 1-5: cada una con otro enfoque de venta y sin costo extra, promocion: solo una oferta que el dueño ya autorizó, tal cual, máx. 60 letras), conceptos (cantidad 1-8), video_anuncio (gratis; objetivo, duracion 6-60, gancho: frase de los primeros segundos, máx. 60 letras).',
 ].join(' ');
 
 const ContentRequest = z.object({
@@ -386,7 +411,7 @@ export const publicar = defineTool({
   },
   async undo(p: { id: string }, ctx) {
     const pub = await ctx.call.get<any>(path`/api/social-publications/${p.id}`);
-    if (pub?.status && pub.status !== 'draft') throw new ToolError('conflicto', 'Esa publicación ya no es un borrador; no la borré.');
+    if (pub?.status && pub.status !== 'borrador') throw new ToolError('conflicto', 'Esa publicación ya no es un borrador; no la borré.');
     await ctx.call.send('DELETE', path`/api/social-publications/${p.id}`);
   },
 });

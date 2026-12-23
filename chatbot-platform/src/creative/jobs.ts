@@ -58,6 +58,9 @@ const Objective = z.enum(['whatsapp', 'formulario', 'visita', 'sitio']);
 /** Lo que pide el negocio para este trabajo; vacío = el pedido del producto (BRIEF_MAX en vidios/service_models.py). */
 const Brief = z.string().trim().max(BRIEF_MAX).optional();
 
+/** Palabras del negocio que salen tal cual en la pieza: la promoción de un anuncio y la frase inicial de un video. */
+const ShortText = z.string().trim().max(60).optional();
+
 const StudioFormat = z.enum(['1:1', '4:5', '9:16', '16:9']).default('4:5');
 /** Nombre que el motor dio a una imagen de referencia subida (`POST /api/creative/products/:id/style-references`). */
 const StyleRef = z.string().regex(/^[0-9a-f]{8}\.(jpg|png|webp)$/, 'Sube primero la imagen de referencia');
@@ -162,8 +165,8 @@ export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('recorte'), product_id: z.string().uuid(), options: z.object({ forzar: z.boolean().default(false) }).strict().default({ forzar: false }) }),
   z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief, estilo_visual: VisualStyle, ...withModels }).strict().default({}) }),
   z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle }).strict().default({ sin_generar: false }) }),
-  z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle }).strict() }),
-  z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15) }).strict().default({ duracion: 15 }) }),
+  z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), promocion: ShortText, textos_nuevos: z.boolean().optional(), brief: Brief, estilo_visual: VisualStyle }).strict() }),
+  z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15), gancho: ShortText }).strict().default({ duracion: 15 }) }),
   z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), vista_previa: z.boolean().optional(), brief: Brief, estilo_visual: VisualStyle }).strict()
     .refine((o) => !o.cine || o.calidad === 'cine', { message: 'Los controles de cine son solo para la calidad cine', path: ['cine'] })
     .refine((o) => !o.vista_previa || (PREVIEW_QUALITIES as readonly string[]).includes(o.calidad), { message: 'La vista previa de cuadros es para las calidades realista y económica', path: ['vista_previa'] })

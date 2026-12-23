@@ -79,10 +79,14 @@ export function clearMetaMcpSession(url: string, token: string) {
   sessionCache.delete(cacheKey(url, token));
 }
 
+/** Servidores Meta Ads MCP permitidos además de `META_ADS_MCP_URL`: solo el oficial de Meta. */
+const ALLOWED_META_MCP_HOSTS = new Set(['mcp.facebook.com']);
+
 /**
  * Valida la URL del servidor Meta Ads MCP.
- * Acepta `https://` a dominios públicos (p. ej. `https://mcp.facebook.com/ads`) y también permite exactamente la URL
- * configurada en `META_ADS_MCP_URL` (útil para pruebas locales en `127.0.0.1`).
+ * Solo acepta el servidor oficial de Meta (`https://mcp.facebook.com/...`) o exactamente la URL configurada por quien
+ * instala en `META_ADS_MCP_URL` (útil para pruebas locales). Un negocio no puede apuntar a otro servidor: el token de Meta
+ * viaja en cada llamada y una URL libre permitiría llevárselo o alcanzar servicios internos.
  */
 export function normalizeMetaMcpUrl(raw?: string): string {
   const value = String(raw || config.metaAdsMcp.defaultUrl || 'https://mcp.facebook.com/ads').trim().replace(/\/+$/, '');
@@ -95,10 +99,8 @@ export function normalizeMetaMcpUrl(raw?: string): string {
   if (u.username || u.password) throw new MetaMcpError('invalid_url', 'La dirección del servidor MCP no debe llevar credenciales en la URL.', 400);
   const configured = config.metaAdsMcp.defaultUrl.replace(/\/+$/, '');
   if (value === configured) return value;
-  if (u.protocol !== 'https:') throw new MetaMcpError('invalid_url', 'El servidor Meta Ads MCP debe usar HTTPS (por ejemplo https://mcp.facebook.com/ads).', 400);
-  const host = u.hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.local') || /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?|\[?fc|\[?fd|\[?fe80)/i.test(host)) {
-    throw new MetaMcpError('invalid_url', 'No se permiten direcciones locales o privadas para el servidor MCP.', 400);
+  if (u.protocol !== 'https:' || u.port || !ALLOWED_META_MCP_HOSTS.has(u.hostname.toLowerCase())) {
+    throw new MetaMcpError('invalid_url', 'Solo se puede usar el servidor oficial de Meta Ads MCP (https://mcp.facebook.com/ads).', 400);
   }
   return value;
 }
@@ -179,6 +181,8 @@ async function postJsonRpc(o: {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      // Sin redirecciones: el token de Meta no debe seguir a otro servidor.
+      redirect: 'error',
       signal: AbortSignal.timeout(o.timeoutMs ?? config.metaAdsMcp.timeoutMs),
     });
   } catch (e: any) {

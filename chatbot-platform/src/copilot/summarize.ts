@@ -8,26 +8,31 @@ const MAX_TEXT = 300;
 const MAX_ITEMS = 20;
 export const MAX_RESULT = 3000;
 
+/** Topes de lo que ve el modelo de un resultado. */
+export interface ClipLimits { result: number; text: number; items: number }
+const DEFAULT_LIMITS: ClipLimits = { result: MAX_RESULT, text: MAX_TEXT, items: MAX_ITEMS };
+
 /** Recorta textos largos y listas largas (con «y N más»), a cualquier profundidad. */
-export function clip(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT)}…` : value;
+export function clip(value: unknown, depth = 0, lim: ClipLimits = DEFAULT_LIMITS): unknown {
+  if (typeof value === 'string') return value.length > lim.text ? `${value.slice(0, lim.text)}…` : value;
   if (Array.isArray(value)) {
-    const items = value.slice(0, MAX_ITEMS).map((v) => clip(v, depth + 1));
-    return value.length > MAX_ITEMS ? [...items, `… y ${value.length - MAX_ITEMS} más`] : items;
+    const items = value.slice(0, lim.items).map((v) => clip(v, depth + 1, lim));
+    return value.length > lim.items ? [...items, `… y ${value.length - lim.items} más`] : items;
   }
   if (value && typeof value === 'object' && !(value instanceof Date)) {
     if (depth > 6) return '…';
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) if (v !== undefined && v !== null && v !== '') out[k] = clip(v, depth + 1);
+    for (const [k, v] of Object.entries(value)) if (v !== undefined && v !== null && v !== '') out[k] = clip(v, depth + 1, lim);
     return out;
   }
   return value;
 }
 
 /** El resultado como texto para el modelo, con un tope de caracteres. */
-export function forModel(value: unknown, max = MAX_RESULT): string {
-  const text = JSON.stringify(clip(value));
-  return text.length > max ? `${text.slice(0, max)}… (recortado)` : text;
+export function forModel(value: unknown, max: number | ClipLimits = MAX_RESULT): string {
+  const lim = typeof max === 'number' ? { ...DEFAULT_LIMITS, result: max } : max;
+  const text = JSON.stringify(clip(value, 0, lim));
+  return text.length > lim.result ? `${text.slice(0, lim.result)}… (recortado)` : text;
 }
 
 /** Elige campos de un objeto. */
@@ -75,6 +80,7 @@ export const links = {
   prices: (label = 'Ver lista de precios'): Link => ({ label, href: '#/cotizaciones/precios' }),
   agenda: (label = 'Ver agenda'): Link => ({ label, href: '#/agenda/citas' }),
   receivables: (contactId?: string, label = 'Ver cobros'): Link => ({ label, href: contactId ? `#/cobros?contact=${contactId}` : '#/cobros' }),
+  panorama: (label = 'Ver Panorama'): Link => ({ label, href: '#/panorama' }),
   stats: (label = 'Ver estadísticas'): Link => ({ label, href: '#/estadisticas' }),
   content: (section: 'contenido' | 'publicidad' = 'contenido', label = section === 'publicidad' ? 'Ver Publicidad' : 'Ver Contenido'): Link => ({ label, href: `#/${section}` }),
   publications: (label = 'Ver publicaciones'): Link => ({ label, href: '#/publicaciones' }),
@@ -86,7 +92,7 @@ export function safeLink(href: string): boolean {
   if (!href.startsWith('#/') || href.length > 200) return false;
   const [path, query = ''] = href.slice(2).split('?');
   const parts = path.split('/');
-  const known = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones', 'anuncios']);
+  const known = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones', 'anuncios', 'panorama']);
   if (!known.has(parts[0])) return false;
   if (!parts.every((p) => /^[a-z0-9-]{0,60}$/i.test(p) || UUID.test(p))) return false;
   return /^([a-z_]+=[0-9a-z-]{1,60}(&[a-z_]+=[0-9a-z-]{1,60})*)?$/i.test(query);

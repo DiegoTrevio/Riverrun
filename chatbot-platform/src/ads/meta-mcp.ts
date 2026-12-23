@@ -22,6 +22,8 @@ import { logEvent } from '../logs.js';
 import { decryptSecret, encryptSecret } from '../secret.js';
 import { AD_WINDOW_DAYS, queueAdSync, recordAdEvent, toAlert, writeSnapshot, type AdSnapshot } from './ads.js';
 import { clearMetaMcpSession, fetchMetaMcpTools, invokeMetaMcpTool, MetaMcpError, normalizeMetaMcpUrl, type RemoteMcpTool } from './meta-mcp-client.js';
+import { adsLaunchSettings } from './launch-settings.js';
+import { durationDays, embeddedJson, overCapReason, type RequestedBudget, requestedBudgets, scheduleOf, SPEND_WORDS, withPairs, ZERO_DECIMAL_CURRENCIES } from './meta-mcp-budget.js';
 import { AD_VIDEO_MAX_BYTES } from './whatsapp.js';
 
 export const META_MCP_NONCE_COOKIE = 'meta_mcp_nonce';
@@ -204,6 +206,47 @@ export function categorizeMetaMcpTool(name: string): MetaMcpCategory {
   return 'diagnostico';
 }
 
+/** Claves que cambian cuánto se gasta (presupuesto, puja, tope de gasto). */
+const BUDGET_KEY = /budget|bid_amount|bid_cap|bid_constraints|spend_cap|bid_strategy/i;
+/** Claves de estado: `status`, `configured_status`, `effective_status`… */
+const STATUS_KEY = /(?:^|_)status$/i;
+
+/**
+ * Busca en los argumentos (a cualquier profundidad, también dentro de JSON escrito como texto) si la llamada activa algo
+ * o cambia presupuesto/puja. Así no se escapa un `fields` mandado como cadena ni un `configured_status`.
+ */
+export function scanSpendSignals(args: unknown): { activating: boolean; budgetChange: boolean } {
+  const out = { activating: false, budgetChange: false };
+  const suspicious = () => { out.activating = true; out.budgetChange = true; };
+  const visit = (value: unknown, key: string, depth: number) => {
+    if (value === null || value === undefined) return;
+    // Más hondo de lo que se revisa: si habla de gasto, se trata como gasto.
+    if (depth > 6) { if (SPEND_WORDS.test(JSON.stringify(value))) suspicious(); return; }
+    if (typeof value === 'string') {
+      const t = value.trim();
+      if (key && STATUS_KEY.test(key) && t.toUpperCase() === 'ACTIVE') out.activating = true;
+      const json = embeddedJson(t, depth);
+      if (json === 'unreadable') suspicious();
+      else if (json) visit(json.value, key, depth + 1);
+      if (key && BUDGET_KEY.test(key) && t !== '') out.budgetChange = true;
+      return;
+    }
+    if (typeof value === 'number') {
+      if (key && BUDGET_KEY.test(key)) out.budgetChange = true;
+      return;
+    }
+    if (Array.isArray(value)) { for (const v of value) visit(v, key, depth + 1); return; }
+    if (typeof value === 'object') {
+      for (const [k, v] of Object.entries(withPairs(value as Record<string, unknown>))) {
+        if (BUDGET_KEY.test(k) && v !== null && v !== undefined && typeof v !== 'object') out.budgetChange = true;
+        visit(v, k, depth + 1);
+      }
+    }
+  };
+  visit(args, '', 0);
+  return out;
+}
+
 /**
  * Clasifica el riesgo efectivo de una herramienta de Meta Ads MCP tomando en cuenta el nombre,
  * las anotaciones del servidor MCP y (opcionalmente) los argumentos de la llamada concreta.
@@ -213,20 +256,17 @@ export function classifyMetaMcpTool(
   args?: Record<string, unknown>,
 ): MetaMcpRisk {
   const n = tool.name.toLowerCase();
-  const statusCandidates = [
-    args?.status,
-    (args?.fields as any)?.status,
-    (args?.updates as any)?.status,
-    (args?.params as any)?.status,
-  ];
-  const activating = statusCandidates.some((v) => typeof v === 'string' && v.trim().toUpperCase() === 'ACTIVE');
+  const { activating, budgetChange } = scanSpendSignals(args);
 
-  if (DELETE_OR_SENSITIVE_TOOLS.has(n) || /(?:^|_)delete(?:_|$)|(?:^|_)remove(?:_|$)/.test(n) || tool.annotations?.destructiveHint === true) {
+  if (DELETE_OR_SENSITIVE_TOOLS.has(n) || /(?:^|_)delete(?:_|$)|(?:^|_)remove(?:_|$)/.test(n) ) {
     return 'delete';
   }
-  if (SPEND_TOOLS.has(n) || (n === 'ads_update_entity' && activating) || (DRAFT_CREATE_TOOLS.has(n) && activating)) {
+  // Subir un presupuesto o una puja en una campaña que ya corre gasta igual que activarla; mover sus fechas también
+  // (acortar un presupuesto total lo gasta en menos días). Va antes de «destructiva»: esa marca no quita el tope.
+  if (SPEND_TOOLS.has(n) || (n === 'ads_update_entity' && (activating || budgetChange || scheduleOf(args) !== null)) || (DRAFT_CREATE_TOOLS.has(n) && activating)) {
     return 'spend';
   }
+  if (tool.annotations?.destructiveHint === true) return 'delete';
   if (DRAFT_CREATE_TOOLS.has(n)) return 'draft';
 
   const looksWrite = /(?:^|_)(create|update|edit|activate|boost|connect|disconnect|set|publish|launch|pause|resume)(?:_|$)/.test(n);
@@ -659,6 +699,75 @@ export async function inspectMetaMcpTool(accountId: string, toolName: string, ar
   };
 }
 
+const bareAccount = (id: unknown) => String(id ?? '').trim().replace(/^act_/i, '');
+/** Datos con los que Meta señala a qué campaña, conjunto o anuncio se aplica la llamada. */
+const ENTITY_ID_KEYS = ['entity_id', 'entity_ids', 'campaign_id', 'campaign_ids', 'adset_id', 'ad_set_id', 'ad_id', 'object_id', 'id', 'ids'];
+
+export interface MetaBudgetCheck {
+  /** Por qué no se puede (pasa el tope), o null. */
+  problem: string | null;
+  /** Lo que gastaría al día, para la tarjeta de aprobación; null: la llamada no trae ni activa un presupuesto conocido. */
+  perDay: number | null;
+  currency: string;
+  cap: number;
+  /** Enciende algo o mueve sus fechas y no se sabe qué presupuesto tiene: quien aprueba debe revisarlo en Meta. */
+  unconfirmed: boolean;
+}
+
+/**
+ * Tope diario de la instalación (el mismo de los anuncios a WhatsApp) para una llamada a Meta: cuenta el presupuesto que
+ * trae la llamada y, si enciende una campaña, también el que esa campaña ya tiene en Meta según la última actualización.
+ * Los borradores también lo cumplen: después se encienden sin volver a escribir el presupuesto.
+ */
+async function checkMetaBudget(accountId: string, row: ConnectionRow, toolName: string, args: Record<string, unknown>, risk: MetaMcpRisk): Promise<MetaBudgetCheck> {
+  const cap = (await adsLaunchSettings()).max_daily_budget;
+  const none: MetaBudgetCheck = { problem: null, perDay: null, currency: '', cap, unconfirmed: false };
+  if (risk === 'read') return none;
+  const tool = toolName.toLowerCase();
+  const activating = SPEND_TOOLS.has(tool) || scanSpendSignals(args).activating;
+  const schedule = tool === 'ads_update_entity' ? scheduleOf(args) : null;
+
+  const ids = ENTITY_ID_KEYS.flatMap((k) => (Array.isArray(args[k]) ? args[k] as unknown[] : [args[k]])).map((v) => String(v ?? '').trim()).filter(Boolean);
+  // Por el id de la campaña o por el de cualquiera de sus anuncios.
+  const known = ids.length ? await query<{ budget_amount: string | null; budget_type: string; currency: string }>(
+    `SELECT c.budget_amount, c.budget_type, c.currency FROM ad_campaigns c JOIN ad_connections k ON k.id = c.connection_id
+      WHERE c.account_id = $1 AND k.platform = 'meta_mcp' AND (c.platform_id = ANY($2::text[]) OR EXISTS (
+        SELECT 1 FROM ad_whatsapp_drafts d WHERE d.account_id = c.account_id AND d.connection_id = c.connection_id
+           AND d.platform_campaign_id = c.platform_id AND d.platform_ad_ids && $2::text[]))`, [accountId, ids]) : [];
+  const currency = String(known.find((c) => c.currency)?.currency || accountCurrency(row, args, ids.length > 0)).toUpperCase();
+
+  const asked = requestedBudgets(args, currency);
+  // Encenderla sin cambiarle el presupuesto gasta el que ya tiene en Meta; solo una actualización lo reemplaza.
+  const replaced = tool === 'ads_update_entity' && asked.length > 0;
+  const stored = (activating || schedule) && !replaced
+    ? known.filter((c) => Number(c.budget_amount) > 0).map((c): RequestedBudget => {
+      const lifetime = c.budget_type === 'lifetime';
+      return { key: 'budget', type: lifetime ? 'lifetime' : 'daily', perDay: Number(c.budget_amount) / (lifetime && schedule ? durationDays(schedule) : 1) };
+    })
+    : [];
+  const budgets = [...asked, ...stored];
+  const unconfirmed = (activating || !!schedule) && !replaced && !stored.length;
+  if (!budgets.length) return { ...none, currency, unconfirmed };
+  return { problem: overCapReason(budgets, cap, currency), perDay: Math.max(...budgets.map((b) => b.perDay)), currency, cap, unconfirmed };
+}
+
+/**
+ * Moneda de la cuenta publicitaria de la llamada. Si se cambia algo sin decir de qué cuenta es y las cuentas del negocio
+ * no tienen la misma moneda, no se adivina (vacía: se toma la lectura más cara).
+ */
+function accountCurrency(row: ConnectionRow, args: Record<string, unknown>, changesEntity: boolean): string {
+  const accounts = Array.isArray(row.ad_accounts) ? row.ad_accounts : [];
+  const wanted = bareAccount(args.ad_account_id ?? args.account_id ?? args.act_id);
+  if (!wanted && changesEntity && new Set(accounts.map((a) => String(a.currency ?? '').toUpperCase())).size > 1) return '';
+  return String(accounts.find((a) => bareAccount(a.id) === (wanted || bareAccount(row.default_ad_account_id)))?.currency ?? '');
+}
+
+/** Lo mismo antes de ejecutar, para que la tarjeta de aprobación diga cuánto se gastaría al día. */
+export async function previewMetaBudget(accountId: string, toolName: string, args: Record<string, unknown>, risk: MetaMcpRisk): Promise<MetaBudgetCheck | null> {
+  const row = await getConnection(accountId);
+  return row ? checkMetaBudget(accountId, row, toolName, args, risk) : null;
+}
+
 export async function callMetaMcpTool(accountId: string, userId: string | null, o: {
   tool: string;
   args?: Record<string, unknown>;
@@ -694,6 +803,13 @@ export async function callMetaMcpTool(accountId: string, userId: string | null, 
   if (risk === 'spend' && !row.allow_activate) {
     throw new HttpError(403, 'Activar gasto o promocionar desde Meta Ads MCP está apagado en este perfil. Enciende «Permitir proponer activación de gasto» en Anuncios → Meta Ads MCP.');
   }
+  // El freno de toda la instalación (Sistema › Publicar anuncios / ADS_LAUNCH_ENABLED) vale también por esta vía.
+  if (risk === 'spend' && !(await adsLaunchSettings()).enabled) {
+    throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
+  }
+
+  const budget = await checkMetaBudget(accountId, row, toolName, rawArgs, risk);
+  if (budget.problem) throw new HttpError(400, budget.problem);
 
   const finalArgs = sanitizeMetaMcpArgs(toolName, rawArgs, risk);
   const token = decryptToken(row);
@@ -842,7 +958,6 @@ export async function uploadAssetToMetaMcp(accountId: string, userId: string | n
 
 /* ------------------------------ Sincronización a tablas de Anuncios y Auditor (sin Zernio) ------------------------------ */
 
-const ZERO_DECIMAL_CURRENCIES = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'HUF', 'IDR', 'ISK', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'TWD', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
 const utcDay = (offsetDays: number) => new Date(Date.now() + offsetDays * 86400_000).toISOString().slice(0, 10);
 const finiteNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
 const safeStr = (v: unknown, max = 300) => [...String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ')].slice(0, max).join('');
@@ -1098,7 +1213,15 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
     }
     // Priorizar la cuenta publicitaria por defecto y acotar el número de cuentas por corrida.
     accounts.sort((a, b) => (a.id === row.default_ad_account_id ? -1 : b.id === row.default_ad_account_id ? 1 : 0));
-    const targetAccounts = accounts.slice(0, 10);
+    // Una cuenta publicitaria que ya trae otra conexión (Meta por Zernio) no se cuenta dos veces: gasto, campañas y revisor.
+    const covered = await query<{ platform_id: string }>(
+      `SELECT a.platform_id FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
+        WHERE a.account_id = $1 AND a.connection_id <> $2 AND c.status = 'active'`,
+      [accountId, conn.id],
+    ).catch(() => [] as { platform_id: string }[]);
+    const bareAct = (id: string) => String(id ?? '').trim().replace(/^act_/i, '');
+    const coveredSet = new Set(covered.map((c) => bareAct(c.platform_id)).filter(Boolean));
+    const targetAccounts = accounts.filter((a) => !coveredSet.has(bareAct(a.id))).slice(0, 10);
 
     const campaigns: any[] = [];
     const byDayKey = new Map<string, AdSnapshot['days'][number]>();
@@ -1134,8 +1257,11 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
       // 1. Anuncios de la cuenta (para `ad_count` y `platform_ad_id` que conecta con `ad_referrals` y el Auditor).
       if (hasTool('ads_get_ad_entities')) {
         const adsArgs = buildMetaMcpEntityQueryArgs(entitiesTool, { adAccountId: acct.id, level: 'ad', limit: 100 });
-        const adsRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', adsArgs).catch(() => null);
-        if (adsRes && !adsRes.isError) {
+        const adsRes = await invokeMetaMcpTool(row.server_url, token, 'ads_get_ad_entities', adsArgs).catch((e: Error) => ({ isError: true, text: e.message }) as Awaited<ReturnType<typeof invokeMetaMcpTool>>);
+        if (adsRes.isError) {
+          // Se conservan los anuncios ya conocidos de cada campaña; los nuevos se cuentan cuando Meta conteste.
+          await logEvent({ level: 'warn', source: 'channel', message: `Meta Ads MCP: no se pudieron leer los anuncios de ${acct.id}: ${adsRes.text.slice(0, 200)}`, accountId }).catch(() => undefined);
+        } else {
           for (const ad of unwrapList(adsRes, ['data', 'ads', 'entities', 'items'])) {
             const adId = safeStr(ad?.id ?? ad?.ad_id ?? ad?.platformAdId, 120);
             const campId = safeStr(ad?.campaign_id ?? ad?.campaign?.id ?? ad?.platformCampaignId, 120);
@@ -1242,9 +1368,10 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
         }
       }
 
-      // Respaldo: si no hubo serie diaria desglosada, registrar el acumulado del periodo en el día actual para los KPIs.
+      // Respaldo: si no hubo serie diaria desglosada, el acumulado del periodo se anota el primer día de la ventana.
+      // Así cuenta en el total de 30 días sin inflar «Gasto de hoy» ni los últimos 7 días.
       if (!acctHasDaily && (acctSpendSum > 0 || acctImpSum > 0 || acctClickSum > 0)) {
-        addDailyRow(acct.id, to, acctObservedCurrency, acctSpendSum, acctImpSum, acctClickSum, acctConvSum);
+        addDailyRow(acct.id, from, acctObservedCurrency, acctSpendSum, acctImpSum, acctClickSum, acctConvSum);
       }
 
       // 4. Diagnóstico de errores de entrega (`ads_get_errors`), mejor esfuerzo.
@@ -1293,7 +1420,7 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
     if (!saved) return false;
 
     // 5. Espejo para el Revisor de campañas (`src/ads/judge.ts`): enlaza campañas activas/pausadas de Meta MCP con `ad_referrals`.
-    await syncMetaMcpTrackedDrafts(accountId, conn.id, campaigns, adIdsByCampaign, createdAtByCampaign);
+    await syncMetaMcpTrackedDrafts(accountId, conn.id, campaigns, adIdsByCampaign, createdAtByCampaign, complete);
 
     await query(
       `UPDATE meta_mcp_connections SET status = 'active', last_error = '', updated_at = now() WHERE account_id = $1`,
@@ -1319,6 +1446,19 @@ export async function syncMetaMcpSnapshot(accountId: string): Promise<boolean> {
 }
 
 /**
+ * Objetivos de Meta con los que se arman los anuncios a WhatsApp: «Interacción» (`OUTCOME_ENGAGEMENT`, el de mensajes en
+ * el esquema actual de Meta) y el antiguo `MESSAGES`. Ventas, tráfico, reconocimiento, clientes potenciales o apps
+ * se siguen solo si ya trajeron chats de WhatsApp.
+ */
+export function isMessagingCampaign(goal: unknown): boolean {
+  const g = String(goal ?? '').trim().toUpperCase();
+  return g === 'OUTCOME_ENGAGEMENT' || g === 'ENGAGEMENT' || g.includes('MESSAG') || g.includes('WHATSAPP');
+}
+
+/** Anuncios que se siguen por campaña. */
+const MAX_TRACKED_ADS = 500;
+
+/**
  * Mantiene registros de seguimiento en `ad_whatsapp_drafts` para las campañas sincronizadas desde Meta Ads MCP,
  * de modo que el Auditor (`src/ads/judge.ts`) evalúe gasto real vs. chats (`ad_referrals`) y ventas del embudo,
  * y pueda pausar vía Meta Ads MCP sin depender de Zernio.
@@ -1329,6 +1469,7 @@ async function syncMetaMcpTrackedDrafts(
   campaigns: any[],
   adIdsByCampaign: Map<string, string[]>,
   createdAtByCampaign: Map<string, string>,
+  complete = true,
 ): Promise<void> {
   const referrals = await query<{ platform_ad_id: string }>(
     `SELECT DISTINCT platform_ad_id FROM ad_referrals WHERE account_id = $1 AND platform_ad_id <> ''`,
@@ -1336,16 +1477,24 @@ async function syncMetaMcpTrackedDrafts(
   );
   const referralSet = new Set(referrals.map((r) => r.platform_ad_id));
   const seenCampaignIds: string[] = [];
+  let mirrored = 0;
 
-  for (const c of campaigns.slice(0, 50)) {
+  for (const c of campaigns) {
     const campId = safeStr(c.platformCampaignId, 120);
     const adAccountId = safeStr(c.platformAdAccountId, 120);
     if (!campId || !adAccountId) continue;
     const mappedStatus = c.status === 'active' ? 'launched' : c.status === 'paused' ? 'paused' : null;
     if (!mappedStatus) continue;
+    const adIds = adIdsByCampaign.get(campId) ?? [];
+    // El revisor mide costo por chat: solo se siguen campañas de mensajes o que ya trajeron chats de WhatsApp.
+    // Una campaña de ventas o tráfico sin chats no es «mala», no apunta a WhatsApp.
+    if (!isMessagingCampaign(c.goal) && !adIds.some((id) => referralSet.has(id))) continue;
+    if (mirrored >= 50) continue;
+    mirrored += 1;
     seenCampaignIds.push(campId);
 
-    const adIds = adIdsByCampaign.get(campId) ?? [];
+    // Todos los anuncios de la campaña: el gasto es de todos, así que los chats también.
+    const allAdIds = adIds.slice(0, MAX_TRACKED_ADS);
     const matchedAdId = adIds.find((id) => referralSet.has(id)) ?? adIds[0] ?? '';
     const name = safeStr(c.campaignName || campId, 120) || campId;
     const headline = safeStr(name, 60);
@@ -1364,22 +1513,27 @@ async function syncMetaMcpTrackedDrafts(
         `UPDATE ad_whatsapp_drafts
             SET name = $2, headline = $3, status = $4, daily_budget = $5, currency = $6,
                 platform_ad_id = CASE WHEN $7 <> '' THEN $7 ELSE platform_ad_id END,
+                -- Se conservan los que ya no vienen en la lista: su gasto y sus chats siguen contando en el periodo.
+                platform_ad_ids = (SELECT coalesce(array_agg(x.id), '{}') FROM (
+                  SELECT u.id FROM unnest($9::text[] || platform_ad_ids) WITH ORDINALITY u(id, n) GROUP BY u.id ORDER BY min(u.n) LIMIT $10) x),
                 launched_at = COALESCE(launched_at, $8::timestamptz, now()),
                 updated_at = now()
           WHERE id = $1`,
-        [existing.id, name, headline, mappedStatus, budgetAmt, currency, matchedAdId, launchedAt],
+        [existing.id, name, headline, mappedStatus, budgetAmt, currency, matchedAdId, launchedAt, allAdIds, MAX_TRACKED_ADS],
       );
     } else {
       await query(
         `INSERT INTO ad_whatsapp_drafts (
            account_id, connection_id, ad_account_id, name, headline, body, daily_budget, currency,
-           status, platform_campaign_id, platform_ad_id, launched_at
-         ) VALUES ($1, $2, $3, $4, $5, 'Sincronizada desde Meta Ads MCP', $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now()))`,
-        [accountId, connectionId, adAccountId, name, headline, budgetAmt, currency, mappedStatus, campId, matchedAdId, launchedAt],
+           status, platform_campaign_id, platform_ad_id, launched_at, platform_ad_ids
+         ) VALUES ($1, $2, $3, $4, $5, 'Sincronizada desde Meta Ads MCP', $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now()), $12::text[])`,
+        [accountId, connectionId, adAccountId, name, headline, budgetAmt, currency, mappedStatus, campId, matchedAdId, launchedAt, allAdIds],
       );
     }
   }
 
+  // Con una lista incompleta (Meta falló en alguna cuenta) no se sabe qué desapareció: no se toca nada.
+  if (!complete) return;
   // Si una campaña seguida desapareció o pasó a archivada/terminada, marcar su seguimiento como pausado para no juzgarla más.
   if (seenCampaignIds.length) {
     await query(

@@ -1,0 +1,246 @@
+/**
+ * Campaña de redes: de un objetivo salen varias publicaciones en borrador repartidas en sus fechas; lo que la IA inventó
+ * se marca y no se programa hasta que una persona lo confirma; programar manda solo lo que está listo, detener lo regresa
+ * a borrador, y solo la ve el administrador de su negocio.
+ */
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { createHarness, dbAvailable, ext, pool, zer } from './harness.js';
+const { anglesFor, fit, MAX_CAMPAIGN_POSTS } = await import('../src/social/campaign-ai.js');
+const { spreadDays } = await import('../src/social/campaigns.js');
+
+const ok = await dbAvailable();
+const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
+let h: Awaited<ReturnType<typeof createHarness>>;
+let owner: Awaited<ReturnType<typeof h.loginAs>>;
+let agent: Awaited<ReturnType<typeof h.loginAs>>;
+let outsider: Awaited<ReturnType<typeof h.loginAs>>;
+const nets: Record<string, string> = {};
+let campaign: any;
+let photo: any;
+let broken = false;
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(64)]);
+const day = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+const LONG = 'Despierta frente al mar en nuestra suite. '.repeat(9).trim();
+const input = (o: Record<string, unknown> = {}) => ({
+  name: 'Verano en la suite', goal: 'Que más personas reserven la suite con vista al mar', offer: '', starts_on: day(3), ends_on: day(13), time: '10:30', posts: 5,
+  accounts: [nets.linkedin, nets.twitter], ...o,
+});
+const zernioPosts = () => ext.requests.filter((r) => r.path === '/api/v1/posts' && r.method === 'POST');
+const create = async (o: Record<string, unknown> = {}) => {
+  const r = await owner('POST', '/api/social-campaigns', input(o));
+  assert.equal(r.statusCode, 200, r.body);
+  return r.json();
+};
+
+async function connect(platform: string, zid: string) {
+  const r = await owner('POST', '/api/social-accounts/connect', { platform });
+  assert.equal(r.statusCode, 200, r.body);
+  const q = [...ext.requests].reverse().find((x) => x.path.startsWith('/api/v1/connect/'))!.query;
+  const profileId = q.get('profileId')!;
+  zer.accounts.set(zid, { _id: zid, platform, profileId, username: `palmas_${platform}`, displayName: `Palmas ${platform}`, isActive: true });
+  await h.app.inject({ method: 'GET', url: `/zernio/return/${q.get('redirect_url')!.split('/').pop()}?connected=${platform}&profileId=${profileId}&accountId=${zid}` });
+  nets[platform] = (await pool.query(`SELECT id FROM social_accounts WHERE zernio_account_id = $1`, [zid])).rows[0].id;
+}
+
+before(async () => {
+  if (!ok) return;
+  h = await createHarness();
+  await h.createBot();
+  await h.authed('POST', `/api/chatbots/${h.botId}/knowledge`, { category: 'precios', title: 'Suite', content: 'Suite con vista al mar: $2,900 MXN por noche.' });
+  const other = (await h.authed('POST', '/api/accounts', { name: 'Otro negocio' })).json().id;
+  await h.addUser({ account_id: h.accountId, email: 'duena@campana.mx', name: 'Dueña', password: 'Pz-139-Qx-339-Kv', role: 'admin' });
+  await h.addUser({ account_id: h.accountId, email: 'agente@campana.mx', name: 'Agente', password: 'Pz-139-Qx-339-Kv', role: 'agent' });
+  await h.addUser({ account_id: other, email: 'otra@campana.mx', name: 'Otra', password: 'Pz-139-Qx-339-Kv', role: 'admin' });
+  await pool.query('UPDATE users SET email_verified_at = now()');
+  owner = await h.loginAs('duena@campana.mx', 'Pz-139-Qx-339-Kv');
+  agent = await h.loginAs('agente@campana.mx', 'Pz-139-Qx-339-Kv');
+  outsider = await h.loginAs('otra@campana.mx', 'Pz-139-Qx-339-Kv');
+  await connect('linkedin', 'acc_cl');
+  await connect('twitter', 'acc_cx');
+  await connect('instagram', 'acc_ci');
+  // La IA escribe lo que se le pide; en la segunda publicación mete un precio que el negocio no tiene.
+  h.setScript((req: any) => {
+    if (broken) return '{"posts": [';
+    const asked = [...String(req.messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    return JSON.stringify({ posts: asked.map((n) => ({
+      number: n, text: n === 2 ? 'Reserva la suite hoy por $1,999 MXN.' : LONG, short_text: n === 2 ? 'La suite te espera.' : 'Despierta frente al mar.', title: 'La suite', visual: `Foto ${n} de la suite` })) });
+  });
+  const b = '----campana';
+  photo = (await h.app.inject({
+    method: 'POST', url: '/api/social-media', headers: { cookie: owner.cookie, 'content-type': `multipart/form-data; boundary=${b}` },
+    payload: Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="suite.png"\r\nContent-Type: application/octet-stream\r\n\r\n`), PNG, Buffer.from(`\r\n--${b}--\r\n`)]),
+  })).json();
+});
+after(async () => {
+  if (h) await h.app.close();
+  await pool.end();
+});
+
+test('las fechas se reparten del primer al último día, sin repetir, y cada publicación tiene su enfoque', () => {
+  assert.deepEqual(spreadDays('2027-01-30', '2027-02-05', 3), ['2027-01-30', '2027-02-02', '2027-02-05']);
+  for (let n = 2; n <= MAX_CAMPAIGN_POSTS; n++) {
+    assert.equal(new Set(spreadDays('2027-03-01', `2027-03-${String(n).padStart(2, '0')}`, n)).size, n);
+    assert.equal(new Set(anglesFor(n)).size, n);
+  }
+  assert.equal(fit('uno dos tres', 9), 'uno dos…');
+  assert.equal(fit('corto', 9), 'corto');
+});
+
+t('crea los borradores con su fecha en el horario del negocio, texto corto para X y nada se manda a las redes', async () => {
+  const before = zernioPosts().length;
+  const ref = crypto.randomUUID();
+  campaign = await create({ client_ref: ref });
+  assert.equal(campaign.posts.length, 5);
+  assert.deepEqual([campaign.summary.total, campaign.summary.ready, campaign.summary.incomplete], [5, 4, 1]);
+  assert.ok(campaign.posts.every((p: any) => p.status === 'borrador' && p.campaign_id === campaign.id));
+  const local = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone, dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(new Date(iso)).replace(', ', ' ');
+  assert.equal(local(campaign.posts[0].scheduled_for), `${day(3)} 10:30`);
+  assert.equal(local(campaign.posts[4].scheduled_for), `${day(13)} 10:30`);
+  const byNet = Object.fromEntries(campaign.posts[0].targets.map((x: any) => [x.platform, x.text]));
+  assert.deepEqual(byNet, { linkedin: null, twitter: 'Despierta frente al mar.' });
+  assert.equal(campaign.posts[0].plan.visual, 'Foto 1 de la suite');
+  assert.equal(zernioPosts().length, before);
+  // El mismo formulario otra vez: la misma campaña, sin gastar otra vez en IA.
+  const calls = h.calls.length;
+  assert.equal((await create({ client_ref: ref })).id, campaign.id);
+  assert.equal(h.calls.length, calls);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ai_runs WHERE kind = 'social_campaign'`)).rows[0].n, 2, 'cinco publicaciones: dos llamadas');
+});
+
+t('un precio que no está en la información del negocio queda marcado; el que sí está, no', async () => {
+  const flagged = campaign.posts.filter((p: any) => p.plan.review.length);
+  assert.equal(flagged.length, 1);
+  assert.match(flagged[0].text, /1,999/);
+  assert.match(flagged[0].plan.review.join(' '), /1,?999/);
+  // Si el negocio lo escribió en la oferta, ya es un dato suyo.
+  const own = await create({ offer: 'Suite a $1,999 MXN por noche', posts: 2 });
+  assert.deepEqual(own.posts.flatMap((p: any) => p.plan.review), []);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${own.id}`)).statusCode, 200);
+});
+
+t('programar manda solo lo listo; lo marcado espera a que una persona lo confirme', async () => {
+  const before = zernioPosts().length;
+  const r = await owner('POST', `/api/social-campaigns/${campaign.id}/schedule`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().scheduled, r.json().incomplete, r.json().problems], [4, 1, []]);
+  assert.equal(zernioPosts().length, before + 4);
+  assert.ok(zernioPosts().slice(before).every((x) => !JSON.stringify(x.body).includes('1,999')));
+  const again = await owner('POST', `/api/social-campaigns/${campaign.id}/schedule`);
+  assert.equal(again.statusCode, 409, 'lo que queda no está listo');
+  const pending = r.json().campaign.posts.find((p: any) => p.status === 'borrador');
+  const confirmed = await owner('POST', `/api/social-campaigns/${campaign.id}/posts/${pending.id}/confirm`);
+  assert.equal(confirmed.json().summary.ready, 1);
+  assert.equal((await owner('POST', `/api/social-campaigns/${campaign.id}/schedule`)).json().scheduled, 1);
+  assert.equal(zernioPosts().length, before + 5);
+  const list = (await owner('GET', '/api/social-campaigns')).json();
+  assert.deepEqual([list.items[0].total, list.items[0].scheduled, list.items[0].drafts], [5, 5, 0]);
+  assert.ok(list.items[0].next_at);
+});
+
+t('detener regresa lo programado a borrador con su fecha; no se borra mientras algo está por salir', async () => {
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${campaign.id}`)).statusCode, 409);
+  const r = await owner('POST', `/api/social-campaigns/${campaign.id}/stop`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().stopped, r.json().campaign.summary.scheduled, r.json().campaign.summary.ready], [5, 0, 5]);
+  assert.equal(r.json().campaign.posts[0].scheduled_for, campaign.posts[0].scheduled_for);
+  assert.equal((await owner('POST', `/api/social-campaigns/${campaign.id}/stop`)).statusCode, 409);
+});
+
+t('detener sirve aunque una red se haya desconectado, y avisa de lo que ya va en camino', async () => {
+  assert.equal((await owner('POST', `/api/social-campaigns/${campaign.id}/schedule`)).json().scheduled, 5);
+  await pool.query(`UPDATE social_accounts SET status = 'needs_reconnect' WHERE id = $1`, [nets.linkedin]);
+  await pool.query(`UPDATE social_publications SET status = 'enviando' WHERE id = $1`, [campaign.posts[4].id]);
+  const r = await owner('POST', `/api/social-campaigns/${campaign.id}/stop`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().stopped, 4);
+  assert.deepEqual(r.json().problems.map((p: any) => p.id), [campaign.posts[4].id]);
+  const puts = ext.requests.filter((x) => x.method === 'PUT' && x.path.startsWith('/api/v1/posts/')).slice(-4);
+  assert.ok(puts.every((x: any) => x.body.isDraft === true), 'en Zernio quedan como borrador');
+  await pool.query(`UPDATE social_publications SET status = 'borrador' WHERE id = $1`, [campaign.posts[4].id]);
+  await pool.query(`UPDATE social_accounts SET status = 'active' WHERE id = $1`, [nets.linkedin]);
+});
+
+t('Instagram pide foto; agregarla no da por ciertos los datos marcados: hay que corregirlos o confirmarlos', async () => {
+  const c = await create({ accounts: [nets.instagram], posts: 2 });
+  assert.equal(c.summary.ready, 0);
+  assert.match(c.posts[0].missing[0], /Instagram.*necesita una foto o un video/);
+  const p = c.posts[1];
+  assert.ok(p.plan.review.length);
+  let version = p.version;
+  const edit = async (o: Record<string, unknown>) => {
+    const r = await owner('PUT', `/api/social-publications/${p.id}`, { mode: 'draft', version, text: p.text, media: [photo], date: day(13), time: '10:30', targets: [{ social_account_id: nets.instagram }], ...o });
+    if (r.statusCode === 200) version = r.json().version;
+    return r;
+  };
+  const now = async () => (await owner('GET', `/api/social-campaigns/${c.id}`)).json();
+  assert.equal((await edit({})).statusCode, 200);
+  assert.deepEqual((await now()).posts[1].plan.review, p.plan.review, 'solo se agregó la foto');
+  assert.equal((await now()).summary.ready, 0);
+  const blocked = await edit({ mode: 'now' });
+  assert.equal(blocked.statusCode, 400);
+  assert.match(blocked.json().error, /Corrige o confirma los datos/);
+  // El dato inventado sigue en el texto de una red aunque se corrija el general.
+  await edit({ text: 'La suite te espera.', targets: [{ social_account_id: nets.instagram, text: p.text }] });
+  assert.ok((await now()).posts[1].plan.review.length);
+  await edit({ text: 'La suite te espera.' });
+  assert.equal((await now()).summary.ready, 1, 'corregida y sigue en su campaña');
+  await pool.query(`UPDATE social_publications SET plan = '{"review":["1999"]}' WHERE id = $1`, [p.id]);
+  await edit({ facts_confirmed: true });
+  assert.equal((await now()).summary.ready, 1, 'confirmada desde el editor');
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications WHERE id = $1`, [p.id])).rows[0].n, 0);
+});
+
+t('lo publicado cuenta los comentarios de la gente y se conserva al borrar la campaña', async () => {
+  const p = campaign.posts[0];
+  await pool.query(`UPDATE social_publications SET status = 'publicada' WHERE id = $1`, [p.id]);
+  await pool.query(`UPDATE social_publication_targets SET status = 'publicada', platform_post_id = 'li_1' WHERE publication_id = $1 AND platform = 'linkedin'`, [p.id]);
+  for (const [id, own] of [['c1', false], ['c2', false], ['c3', true]] as const) {
+    await pool.query(`INSERT INTO social_comments (account_id, social_account_id, platform, platform_post_id, comment_id, is_own) VALUES ($1, $2, 'linkedin', 'li_1', $3, $4)`, [h.accountId, nets.linkedin, id, own]);
+  }
+  const c = (await owner('GET', `/api/social-campaigns/${campaign.id}`)).json();
+  assert.deepEqual([c.summary.published, c.summary.comments], [1, 2]);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${campaign.id}`)).statusCode, 200);
+  const left = (await pool.query(`SELECT id, campaign_id FROM social_publications WHERE account_id = $1`, [h.accountId])).rows;
+  assert.deepEqual(left, [{ id: p.id, campaign_id: null }]);
+});
+
+t('fechas o redes que no sirven se rechazan antes de llamar a la IA', async () => {
+  const calls = h.calls.length;
+  const bad = async (o: Record<string, unknown>, re: RegExp) => {
+    const r = await owner('POST', '/api/social-campaigns', input(o));
+    assert.equal(r.statusCode, 400, r.body);
+    assert.match(JSON.stringify(r.json()), re);
+  };
+  await bad({ ends_on: day(1) }, /termina antes de empezar/);
+  await bad({ ends_on: day(4) }, /no caben/);
+  await bad({ ends_on: day(200) }, /hasta 3 meses/);
+  await bad({ starts_on: day(-3) }, /ya pasó/);
+  await bad({ posts: 13 }, /hasta 12/);
+  await bad({ accounts: [crypto.randomUUID()] }, /no está conectada/);
+  await bad({ time: '25:00' }, /Elige la hora/);
+  assert.equal(h.calls.length, calls);
+});
+
+t('si la IA no termina, no queda una campaña a medias', async () => {
+  broken = true;
+  const r = await owner('POST', '/api/social-campaigns', input());
+  broken = false;
+  assert.equal(r.statusCode, 502);
+  assert.match(r.json().error, /no terminó de escribir/);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_campaigns`)).rows[0].n, 0);
+});
+
+t('solo el administrador del negocio: ni el agente ni otro negocio la ven o la cambian', async () => {
+  const c = await create({ posts: 2 });
+  for (const [m, url] of [['GET', ''], ['POST', '/schedule'], ['POST', '/stop'], ['POST', `/posts/${c.posts[0].id}/confirm`], ['DELETE', '']] as const) {
+    assert.equal((await agent(m, `/api/social-campaigns/${c.id}${url}`)).statusCode, 403, `agente ${m} ${url}`);
+    assert.equal((await outsider(m, `/api/social-campaigns/${c.id}${url}`)).statusCode, 404, `otro negocio ${m} ${url}`);
+  }
+  assert.deepEqual((await outsider('GET', '/api/social-campaigns')).json().items, []);
+  // Ni usando las redes de otro negocio.
+  assert.equal((await outsider('POST', '/api/social-campaigns', input())).statusCode, 400);
+});

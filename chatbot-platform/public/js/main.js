@@ -74,7 +74,7 @@ export async function render() {
   fill($app, shell(parts[0] || 'home', content));
   try {
     // El maestro con «Todos los perfiles»: lo que es de un perfil pide elegirlo (en vez de un error del servidor).
-    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'anuncios', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia', 'equipo'].includes(parts[0])) await view('admin', 'needAccount', content);
+    if (isSuper() && !state.accountId && ['comentarios', 'publicaciones', 'anuncios', 'panorama', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia', 'equipo'].includes(parts[0])) await view('admin', 'needAccount', content);
     else if (parts[0] === 'agentes' && parts[1] === 'conexion') await view('channels', 'viewChannel', content, parts[2]);
     else if (parts[0] === 'agentes' && parts[1] === 'nuevo') await view('agentwizard', 'viewNewAgent', content, params);
     else if (!parts.length || ['agentes', 'asistentes'].includes(parts[0])) await view('dashboard', 'viewDashboard', content, params, !parts.length);
@@ -95,8 +95,10 @@ export async function render() {
     else if (parts[0] === 'redes') await view('social-accounts', 'viewSocialAccounts', content, params);
     else if (parts[0] === 'comentarios') await view('social-inbox', 'viewSocialInbox', content, params);
     else if (parts[0] === 'contenido' || parts[0] === 'publicidad') await view('creative', 'viewCreative', content, parts[0], parts[1]);
+    else if (parts[0] === 'publicaciones' && parts[1] === 'campana') await view('social-campaigns', 'viewSocialCampaigns', content, parts[2]);
     else if (parts[0] === 'publicaciones') await view('social-posts', 'viewSocialPosts', content, parts[1], params);
     else if (parts[0] === 'anuncios') await view('ads', 'viewAds', content, params);
+    else if (parts[0] === 'panorama') await view('panorama', 'viewPanorama', content);
     else if (parts[0] === 'actividad') await view('activity', 'viewActivity', content, params);
     else if (parts[0] === 'plan') await view('billing', 'viewPlan', content, params);
     else if (parts[0] === 'planes') await view('billing', 'viewPlans', content);

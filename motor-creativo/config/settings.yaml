@@ -1139,6 +1139,10 @@ video_ad:
   push_in: 1.04             # acercamiento suave del cierre (1 = sin movimiento)
   hook_text: ""             # texto gancho en los primeros segundos (vacío = sin texto); dentro de la zona segura
   hook_seconds: 2.5
+  # Sin comercial todavía: el video se arma con las fotos del producto (máximo max, de min_seconds a max_seconds
+  # por toma; con pocas fotos se repiten más de cerca: close_up), con un acercamiento suave. cover_from: qué tan vertical debe ser una foto para llenar el cuadro (1 = igual a 9:16);
+  # las demás salen completas sobre su propio fondo difuminado, sin cortar el producto.
+  photos: {max: 5, min_seconds: 2.0, max_seconds: 4.0, zoom: 1.12, close_up: 1.4, cover_from: 0.7}
   hook: {box: [0.1, 0.17, 0.8, 0.12], size: 0.055, font: display, color: text}
   safe_zones: [meta_stories, tiktok]   # el cierre y el gancho respetan la más estricta de cada lado
   audio_fade: 1.2           # el audio del comercial (y edit.music si hay) se desvanece al final

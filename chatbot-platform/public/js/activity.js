@@ -10,8 +10,8 @@ import { withAcct } from './session.js';
  * textos se arman aquí (así se traducen).
  */
 
-const TYPES = [['', 'Todo'], ['anuncios', 'Anuncios'], ['publicaciones', 'Publicaciones'], ['contenido', 'Contenido y publicidad'], ['campanas', 'Campañas'], ['ia', 'La IA']];
-const TYPE_ICON = { anuncios: 'chart', publicaciones: 'megaphone', contenido: 'image', campanas: 'send', ia: 'wand' };
+const TYPES = [['', 'Todo'], ['anuncios', 'Anuncios'], ['publicaciones', 'Publicaciones'], ['contenido', 'Contenido y publicidad'], ['campanas', 'Campañas'], ['ventas', 'Ventas'], ['inventario', 'Inventario'], ['equipo', 'Equipo de agentes'], ['ia', 'La IA']];
+const TYPE_ICON = { anuncios: 'chart', publicaciones: 'megaphone', contenido: 'image', campanas: 'send', ventas: 'award', inventario: 'tag', equipo: 'team', ia: 'wand' };
 const AD_STATUS = { active: 'Activa', paused: 'Pausada', pending_review: 'En revisión', rejected: 'Rechazada', completed: 'Terminada', cancelled: 'Cancelada', error: 'Con error' };
 /** Se vuelve a pedir sola mientras haya algo en curso. */
 const REFRESH_MS = 15000;
@@ -59,6 +59,13 @@ export function describe(it, netLabel) {
     case 'campanas:sending': return { text: `Enviando campaña: ${d.sent} enviados, ${d.pending} por enviar` };
     case 'campanas:sent': return { text: `Campaña enviada: ${d.sent} enviados`, tone: d.failed ? 'bad' : 'ok' };
     case 'campanas:cancelled': return { text: 'Campaña cancelada' };
+    case 'ventas:ganada': return { text: `Venta ganada${d.amount ? `: ${d.currency ? money(d.amount, d.currency) : d.amount}` : ''}${d.from_ad ? ' (llegó por un anuncio)' : ''}`, tone: 'ok' };
+    case 'inventario:available': return { text: 'Volvió a estar disponible' };
+    case 'inventario:reserved': return { text: 'Se apartó' };
+    case 'inventario:sold': return { text: 'Se vendió', tone: 'ok' };
+    case 'equipo:claimed': return { text: `${d.agent || 'Un agente'} está trabajando en: ${it.name}` };
+    case 'equipo:done': return { text: `${d.agent || 'Un agente'} terminó: ${it.name}`, tone: 'ok' };
+    case 'equipo:failed': return { text: `${d.agent || 'Un agente'} no pudo: ${it.name}`, tone: 'bad' };
     case 'ia:done': return { text: `La IA hizo: ${it.name}`, tone: 'ok' };
     case 'ia:failed': return { text: `La IA no pudo: ${it.name}`, tone: 'bad' };
     case 'ia:undone': return { text: `Se deshizo: ${it.name}` };
@@ -75,6 +82,7 @@ export function actorText(it, netLabel) {
   const a = it.actor;
   if (a.kind === 'persona') return a.name || 'Alguien del equipo';
   if (a.kind === 'ia') {
+    if (a.name === 'team') return it.data?.from ? `Equipo de agentes, a pedido de ${it.data.from}` : 'Equipo de agentes';
     const who = a.name === 'external' ? 'Asistente de IA conectado' : 'Copiloto';
     return it.data?.for ? `${who}, para ${it.data.for}` : who;
   }
@@ -85,7 +93,7 @@ export function actorText(it, netLabel) {
 function row(it, netLabel, withDay) {
   const { text, tone } = describe(it, netLabel);
   // Lo que escribe la gente (textos de publicaciones, nombres de productos) no se traduce.
-  const quote = it.name && (it.type === 'publicaciones' || it.type === 'contenido')
+  const quote = it.name && ['publicaciones', 'contenido', 'ventas', 'inventario'].includes(it.type)
     ? h('div', { class: 'small muted', translate: 'no' }, it.type === 'publicaciones' ? `«${it.name}»` : it.name) : null;
   return h('li', { class: `activity-item${tone ? ` activity-${tone}` : ''}` },
     h('span', { class: 'activity-icon', 'aria-hidden': 'true' }, icon(tone === 'bad' ? 'alert' : TYPE_ICON[it.type] || 'clock', 18)),
@@ -145,7 +153,7 @@ export async function viewActivity(root, params = new URLSearchParams()) {
 
   root.append(
     h('h1', {}, 'Actividad'),
-    h('p', { class: 'muted' }, 'Lo que se está haciendo y lo que pasó en tu negocio: anuncios, publicaciones, contenido, campañas y lo que hizo la IA, con quién lo hizo.'),
+    h('p', { class: 'muted' }, 'Lo que se está haciendo y lo que pasó en tu negocio: anuncios, publicaciones, contenido, campañas, ventas, inventario y lo que hicieron la IA y tu equipo de agentes, con quién lo hizo.'),
     h('div', { class: 'row activity-filters' },
       select('tipo', 'Tipo', TYPES, filter.type),
       d.networks.length ? select('red', 'Red', [['', 'Todas las redes'], ...d.networks.map((n) => [n.id, n.label])], filter.network) : null,

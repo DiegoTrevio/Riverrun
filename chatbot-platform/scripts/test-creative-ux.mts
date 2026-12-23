@@ -165,6 +165,36 @@ try {
   await h.fastForward();
   checks.push('Publicidad pide anuncios gráficos (Graphic ads) con estilo, nitidez y solo el texto del producto');
 
+  // Publicidad: anuncios con promoción; la galería trae sus textos para copiar y el trabajo se repite con cambios.
+  await page.reload();
+  await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('anuncios');
+  await page.getByLabel('Promoción (opcional)', { exact: true }).fill('2x1 este sábado');
+  fake.estimate = { usd: 0.12, worst_usd: 0.24, free: false, items: [{ what: 'fondos', usd: 0.12 }], blocked: null };
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  const adJob = lastMotorJob();
+  const adOptions = { plataformas: ['meta'], objetivo: 'whatsapp', variantes: 3, promocion: '2x1 este sábado' };
+  assert.deepEqual({ ...(adJob.options as any), sin_generar: undefined }, { ...adOptions, sin_generar: undefined });
+  fake.finish(adJob.job_id, { spent: 0.12, outputs: [{ path: 'output/anuncios/meta/meta-feed-1.jpg', kind: 'image', data: PNG_1PX, platform: 'meta', format: 'meta-feed',
+    copy: { headline: 'Huele a ti', encabezado: 'Huele a ti', texto_principal: '2x1 este sábado. Ámbar que se queda.', descripcion: 'Pide el tuyo', angulo: 'beneficio' } }] });
+  await h.fastForward();
+  await page.reload();
+  await page.getByText('Beneficio', { exact: true }).waitFor();
+  await page.getByText('Textos del anuncio', { exact: true }).click();
+  await page.getByText('2x1 este sábado. Ámbar que se queda.', { exact: true }).waitFor();
+  await page.getByRole('img', { name: 'Facebook e Instagram · feed 4:5, Huele a ti', exact: true }).waitFor();
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: /^Copiar los textos:/ }).click();
+  await page.getByText('Copiado', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Texto principal: 2x1 este sábado. Ámbar que se queda.\nTítulo: Huele a ti\nDescripción: Pide el tuyo');
+  await axeClean(page, 'textos del anuncio');
+  await page.getByRole('button', { name: /^Repetir con cambios: Anuncios para redes/ }).click();
+  assert.equal(await page.getByLabel('Promoción (opcional)', { exact: true }).inputValue(), '2x1 este sábado');
+  await page.getByLabel('Escribir textos distintos a los que ya tienes').check();
+  if (process.env.ADS_UX_SHOT) await page.screenshot({ path: process.env.ADS_UX_SHOT, fullPage: true });
+  checks.push('Los anuncios traen su enfoque y sus textos para copiar, y el trabajo se repite con cambios');
+
   // Contenido: personaje de marca (AI Influencer) y luego un video con ese personaje desde la galería.
   await page.goto(`${base}/#/contenido/${product.id}`);
   await page.getByLabel('Tipo de trabajo', { exact: true }).selectOption('personaje');

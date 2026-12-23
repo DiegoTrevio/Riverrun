@@ -1048,6 +1048,11 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 .cr-photo button { position: absolute; top: 4px; right: 4px; }
 .cr-piece { margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .cr-piece img, .cr-piece video { width: 100%; border-radius: var(--radius, 8px); background: #000; }
+.cr-piece figcaption .badge { justify-self: start; align-self: flex-start; }
+.cr-texts summary { cursor: pointer; font-size: .875rem; font-weight: 600; }
+.cr-texts dl { margin: 8px 0; display: grid; gap: 8px; }
+.cr-texts dt { font-size: .75rem; color: var(--muted); }
+.cr-texts dd { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
 .cr-jobs { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
 .cr-jobs li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border, #e5e5e5); }
 .cr-jobs progress { width: 100%; }
@@ -1066,6 +1071,13 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 .activity-day { font-size: 0.95rem; margin: 20px 0 4px; }
 .activity-day::first-letter { text-transform: uppercase; }
 .activity-open { white-space: nowrap; }
+
+/* Panorama: las etapas del negocio, del inventario a la venta */
+.pano-steps { list-style: none; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-card); overflow: hidden; }
+.pano-steps li { display: grid; gap: 4px; align-content: start; padding: 16px; background: var(--surface); min-width: 0; overflow-wrap: anywhere; }
+.pano-step-name { font-weight: 600; }
+.pano-actions { gap: 8px; justify-content: flex-end; }
+@media (max-width: 640px) { .activity-item > .pano-actions { grid-column: 2 / -1; justify-content: flex-start; } }
 
 /* ------------------------------ Mejoras visuales: pestañas internas, Anuncios y Equipo ------------------------------ */
 /* Pestañas de vista (Anuncios, Equipo): limpias, escaneables y con contador. */
@@ -1503,4 +1515,17 @@ th button.sort-btn.is-sorted { color: var(--accent-ink); }
 }
 .social-pub-foot { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
 
+/* Lo que el agente no supo contestar (Información) y enseñarle desde Probar o desde un chat */
+.unanswered-list { list-style: none; margin: 0; padding: 0; }
+.unanswered-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.unanswered-row:first-child { border-top: 0; }
+.unanswered-text { min-width: 0; overflow-wrap: anywhere; }
+.unanswered-row > .row { flex-wrap: nowrap; }
+.teach-row { min-height: 32px; margin-top: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.teach-from-chat { display: block; margin: 4px 0 0 auto; }
+@media (max-width: 600px) { .unanswered-row { flex-direction: column; align-items: stretch; } }
 
+/* --- Campaña de redes: cómo va, en cifras --- */
+.campaign-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; }
+.campaign-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.campaign-stat strong { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }

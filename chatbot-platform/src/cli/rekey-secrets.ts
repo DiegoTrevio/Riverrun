@@ -25,6 +25,7 @@ const SIMPLE: { table: string; key: string; column: string }[] = [
   { table: 'outlook_calendar', key: 'account_id', column: 'refresh_token' },
   { table: 'staff_calendars', key: 'user_id', column: 'refresh_token' },
   { table: 'platform_secrets', key: 'key', column: 'value' },
+  { table: 'meta_mcp_connections', key: 'account_id', column: 'access_token_enc' },
 ];
 
 /**

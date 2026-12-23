@@ -11,7 +11,7 @@ import type { McpArea, McpAutonomy } from './keys.js';
 
 export const MCP_READ_TOOL_NAMES = [
   'contexto_cuenta', 'buscar_contactos', 'ver_contacto', 'contar_etiquetas', 'buscar_conversaciones', 'leer_conversacion',
-  'horarios_libres', 'buscar_citas', 'ver_oportunidades', 'ver_cobros', 'ver_cotizaciones', 'estadisticas',
+  'horarios_libres', 'buscar_citas', 'ver_oportunidades', 'ver_cobros', 'ver_cotizaciones', 'estadisticas', 'ver_panorama',
   'ver_agente', 'ver_canales', 'estado_del_indice', 'ver_fotos', 'ver_versiones', 'ver_pruebas', 'ver_resultado_pruebas',
   'ver_flujo', 'listar_automatizaciones', 'ver_inventario', 'ver_contenido', 'ver_publicaciones', 'ver_anuncios_whatsapp',
   'ver_revisor_campanas', 'meta_mcp_catalogo', 'meta_mcp_consultar',

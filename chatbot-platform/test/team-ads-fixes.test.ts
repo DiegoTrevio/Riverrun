@@ -474,6 +474,10 @@ t('subida manual de fotos y videos en Anuncios funciona sin motor creativo y sir
   assert.equal(wa.statusCode, 200, wa.body);
   assert.equal(wa.json().assets.length, 2);
   assert.ok(wa.json().assets.some((a: any) => a.id === img.id && a.name === 'promo-manual.png' && a.manual === true));
+  // La vista previa del panel usa la dirección que manda el servidor, que sí sirve la pieza (antes daba 404 al recargar).
+  const imgUrl = wa.json().assets.find((a: any) => a.id === img.id).url;
+  assert.equal(imgUrl, `/api/advertising/assets/${img.id}/file`);
+  assert.equal((await owner('GET', imgUrl)).statusCode, 200);
 
   const pubAssets = await owner('GET', '/api/advertising/assets');
   assert.equal(pubAssets.statusCode, 200, pubAssets.body);

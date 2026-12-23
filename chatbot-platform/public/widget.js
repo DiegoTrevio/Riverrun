@@ -296,6 +296,23 @@
     unread = 0;
     launcher.removeAttribute('aria-label');
 
+    /** Preguntas rápidas del negocio: solo en una conversación que apenas empieza (con el primer mensaje se apagan). */
+    function addQuickReplies() {
+      var options = (Array.isArray(cfg.quick_replies) ? cfg.quick_replies : []).slice(0, 5);
+      if (!options.length || lastId) return;
+      var row = el('div', 'chips');
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', t.options);
+      options.forEach(function (text) {
+        var btn = el('button', 'chip', text);
+        btn.type = 'button';
+        btn.onclick = function () { sendMessage(text); input.focus(); };
+        row.appendChild(btn);
+      });
+      list.insertBefore(row, typing);
+      liveChips = row;
+    }
+
     /** Una sesión que el servidor ya no acepta (de una versión anterior, o se cambió su clave) se olvida para pedir otra. */
     function forgetSession(e) {
       if (!e || e.code !== 'invalid_session') return false;
@@ -384,7 +401,7 @@
         // Con una sesión que ya no vale, se abre otra y el mensaje se manda una vez más.
         .catch(function (e1) { if (forgetSession(e1)) return deliver(); throw e1; })
         .then(function (d) {
-          if (!button) input.value = '';
+          if (!button && input.value.trim() === text) input.value = ''; // una pregunta rápida no borra lo que se estaba escribiendo
           if (d.id) {
             addMessage({ id: d.id, from: 'customer', text: text });
             if (d.id > lastId) lastId = d.id;
@@ -411,6 +428,7 @@
       unread = 0;
       badge.style.display = 'none';
       launcher.removeAttribute('aria-label');
+      addQuickReplies();
       schedule();
     });
   }).catch(function () { /* chat desactivado o dominio no permitido */ });

@@ -85,6 +85,7 @@ function fillParams(url: string): string | null {
     [/^\/api\/social-comments\/:id/, 'social_comment'],
     [/^\/api\/social-reviews\/:id/, 'social_review'],
     [/^\/api\/social-publications\/:id/, 'social_publication'],
+    [/^\/api\/social-campaigns\/:id/, 'social_campaign'],
     [/^\/api\/billing\/invoices\/:id/, 'cfdi'],
     [/^\/api\/invitations\/:id/, 'invitation'],
     [/^\/api\/receivables\/:id/, 'receivable'],
@@ -186,6 +187,7 @@ before(async () => {
   const postB = (await pool.query(`INSERT INTO social_posts (account_id, social_account_id, platform_post_id, caption) VALUES ($1, $2, 'post_b', $3) RETURNING id`, [B.account, B.social, `Post ${MARK}`])).rows[0].id;
   B.social_comment = (await pool.query(`INSERT INTO social_comments (account_id, social_account_id, post_id, platform, platform_post_id, comment_id, text) VALUES ($1, $2, $3, 'linkedin', 'post_b', 'cb1', $4) RETURNING id`, [B.account, B.social, postB, `Comentario ${MARK}`])).rows[0].id;
   B.social_review = (await pool.query(`INSERT INTO social_reviews (account_id, social_account_id, platform, review_id, rating, text) VALUES ($1, $2, 'googlebusiness', 'rb1', 5, $3) RETURNING id`, [B.account, B.social, `Reseña ${MARK}`])).rows[0].id;
+  B.social_campaign = (await pool.query(`INSERT INTO social_campaigns (account_id, name, goal, starts_on, ends_on) VALUES ($1, $2, 'Vender', '2027-01-01', '2027-01-10') RETURNING id`, [B.account, `Campaña ${MARK}`])).rows[0].id;
   B.social_publication = (await pool.query(`INSERT INTO social_publications (account_id, text, status) VALUES ($1, $2, 'borrador') RETURNING id`, [B.account, `Publicación ${MARK}`])).rows[0].id;
   await pool.query(`INSERT INTO social_publication_targets (publication_id, account_id, social_account_id, zernio_account_id, platform, username) VALUES ($1, $2, $3, 'acc_b_aislamiento', 'linkedin', $4)`, [B.social_publication, B.account, B.social, `b_${MARK}`]);
   await pool.query(`INSERT INTO social_account_stats (social_account_id, account_id, day, followers, impressions) VALUES ($1, $2, current_date - 1, 4321, 98765)`, [B.social, B.account]);

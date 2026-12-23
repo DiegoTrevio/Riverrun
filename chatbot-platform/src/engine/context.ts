@@ -11,6 +11,7 @@ import { GENERAL_RULES } from './agent-rules.js';
 import type { ConversationRequest } from '../store/index.js';
 import { contactNameKey, questionList, questionProgress, type Question, type QuestionProgress } from './questions.js';
 import { keywords } from './text.js';
+import { claimText, factText, fullText } from './knowledge-facts.js';
 import { leakDetector, type LeakDetector } from './leak.js';
 
 export interface ContextInput {
@@ -92,6 +93,8 @@ export interface BuiltContext {
   /** Textos del negocio que se consideran "verdad" para verificar datos de la respuesta. */
   groundingSources: string[];
   claimSources: string[];
+  /** Las mismas, con las preguntas completas, para la IA que verifica. */
+  judgeSources: string[];
   /** Textos del cliente (sirven para repetir sus propios datos, no para precios). */
   customerSources: string[];
   isFirstContact: boolean;
@@ -728,7 +731,7 @@ export function buildContext(input: ContextInput): BuiltContext {
   }
 
   const groundingSources = [
-    ...knowledge.map((k) => `${k.title}\n${k.content}${k.source_url?`\n${k.source_url}`:''}`),
+    ...knowledge.map(factText),
     ...input.history.filter((m) => m.direction === 'out').map((m) => m.content),
     formatDate(input.now ?? new Date(), tzOf(input)),
     input.business ? hoursText(input.business) : '',
@@ -753,11 +756,14 @@ export function buildContext(input: ContextInput): BuiltContext {
 
   // Lo que el negocio realmente afirma: los mensajes anteriores del bot NO cuentan (una invención previa no respalda otra);
   // los del equipo humano sí.
-  const claimSources = [
-    ...groundingSources.slice(0, knowledge.length),
+  const claimsWith = (textOf: typeof claimText) => [
+    ...knowledge.map(textOf),
     ...input.history.filter((m) => m.direction === 'out' && m.sender === 'human').map((m) => m.content),
     ...groundingSources.slice(knowledge.length + input.history.filter((m) => m.direction === 'out').length),
   ];
+  const claimSources = claimsWith(claimText);
+  // La IA que verifica (modo estricto) sí entiende «¿Tienen alberca? No»: lee cada pregunta con su respuesta.
+  const judgeSources = claimsWith(fullText);
 
   const customerSources = [
     ...input.history.filter((m) => m.direction === 'in').map((m) => m.content),
@@ -775,7 +781,7 @@ export function buildContext(input: ContextInput): BuiltContext {
   const leak = leakDetector(
     [FIXED_PROMPT, bot.personality.prompt, bot.rules.custom_rules.join('\n'), bot.flow.goal, bot.flow.steps.map((s) => `${s.title} ${s.description}`).join('\n')],
     [
-      ...groundingSources.slice(0, knowledge.length),
+      ...knowledge.map(fullText),
       bot.rules.handoff_message, bot.rules.fallback_message, bot.flow.greeting, bot.personality.style_examples.join('\n'),
       questionList(bot).map((q) => q.question).join('\n'),
       bot.saved_messages.filter((m) => m.active).map((m) => m.text).join('\n'),
@@ -784,7 +790,7 @@ export function buildContext(input: ContextInput): BuiltContext {
     ],
   );
 
-  return { messages, knowledge, groundingSources, claimSources, customerSources, isFirstContact, leak };
+  return { messages, knowledge, groundingSources, claimSources, judgeSources, customerSources, isFirstContact, leak };
 }
 
 const TYPE_LABEL: Record<Question['type'], string> = { text: 'texto', name: 'nombre', email: 'correo', phone: 'teléfono', date: 'fecha', number: 'número', option: 'opción' };

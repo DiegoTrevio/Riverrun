@@ -7,6 +7,7 @@ import * as store from '../store/index.js';
 import type { Conversation, Message } from '../types.js';
 import { automaticField, customerProvided } from './customer-data.js';
 import { FactCorpus } from './text.js';
+import { factText } from './knowledge-facts.js';
 import { validateFieldValue } from './validator.js';
 
 /** Análisis compacto que acompaña al resumen: poco texto, mismos campos siempre. */
@@ -123,7 +124,7 @@ async function groundedAnalysis(analysis: Analysis, conversationId: string, unti
   ]);
   const corpus = new FactCorpus([
     ...messages.map((m) => m.content),
-    ...knowledge.map((k) => `${k.title}\n${k.content}${k.source_url ? `\n${k.source_url}` : ''}`),
+    ...knowledge.map(factText),
     ...data.map((d) => Object.values(d ?? {}).join('\n')),
   ]);
   // Los plazos del propio pendiente ("en 24 horas", "en 15 días") no son datos del negocio: solo se revisan precios,

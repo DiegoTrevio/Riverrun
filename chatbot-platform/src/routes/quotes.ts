@@ -25,6 +25,7 @@ import { evaluateCalculator } from '../quotes/calculator.js';
 import { formatLineAmount, formatQty, formatTotals, formatUnitPrice } from '../quotes/format.js';
 import { buildFromText, coverageCheck, draftItems, MAX_BUILT_ITEMS, SOURCE_TEXT_MAX, validateDraft, type QuoteDraft } from '../quotes/from-text.js';
 import { QUOTE_TEXT_TEMPLATES } from '../quotes/text-templates.js';
+import { withInventorySync } from '../panorama/inventory-sync.js';
 import { parsePriceCsv, priceItemsCsv } from '../quotes/price-csv.js';
 import { IVA_MODES, MAX_LINES, MAX_PRICE_CENTS, MAX_QTY, PRICE_MODES } from '../quotes/pricing.js';
 import { localDate, renderPdf, renderQuote, sampleData } from '../quotes/render.js';
@@ -151,6 +152,11 @@ function pickItem(x: Record<string, unknown>): qstore.PriceItemInput {
 
 export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
   const admins = { preHandler: requireRole('admin') };
+  /** Todo cambio del inventario pone al día Contenido y avisa si algo que ya no se ofrece sigue anunciado. */
+  const synced = <T>(accountId: string, change: () => Promise<T>) => withInventorySync(accountId, async (id, o) => {
+    // Sin esperar los envíos: un WhatsApp o un correo lento no detiene a quien guarda.
+    void service.automator.alertTeam(id, o).catch((e: unknown) => logEvent({ level: 'error', source: 'system', message: `Inventario: no se pudo avisar: ${e instanceof Error ? e.message : String(e)}`, accountId: id }).catch(() => undefined));
+  }, change);
   const itemFor = async (user: any, id: string) => assertAccount(user, await qstore.findPriceItem(id), 'Concepto no encontrado');
   const quoteFor = async (user: any, id: string) => assertAccount(user, await qstore.findQuote(id), 'Cotización no encontrada');
 
@@ -178,7 +184,7 @@ export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
   api.put('/api/price-items/:id', admins, async (req: any) => {
     const item = await itemFor(req.user, req.params.id);
     const body = parse(PriceItemBody, { ...item, ...(req.body ?? {}) }) as qstore.PriceItemInput;
-    const saved = await friendly(() => qstore.updatePriceItem(item.account_id, item.id, body));
+    const saved = await friendly(() => synced(item.account_id, () => qstore.updatePriceItem(item.account_id, item.id, body)));
     if (!saved) throw notFound('Concepto no encontrado');
     return saved;
   });
@@ -194,7 +200,7 @@ export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
 
   api.delete('/api/price-items/:id', admins, async (req: any) => {
     const item = await itemFor(req.user, req.params.id);
-    await qstore.deletePriceItem(item.account_id, item.id);
+    await synced(item.account_id, () => qstore.deletePriceItem(item.account_id, item.id));
     return { ok: true };
   });
 
@@ -211,7 +217,7 @@ export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
     const existing = new Set((await qstore.listPriceItems(accountId)).map((i) => i.code.toLowerCase()));
     const plan = { create: items.filter((i) => !existing.has(i.code.toLowerCase())).length, update: items.filter((i) => existing.has(i.code.toLowerCase())).length };
     if (body.dry_run) return { ok: true, dry_run: true, ...plan };
-    const done = await friendly(() => qstore.importPriceItems(accountId, items));
+    const done = await friendly(() => synced(accountId, () => qstore.importPriceItems(accountId, items)));
     await logEvent({ level: 'info', source: 'admin', message: `${req.user.email} subió la lista de precios (${done.created} nuevos, ${done.updated} actualizados)`, accountId });
     return { ok: true, created: done.created, updated: done.updated };
   });
@@ -378,12 +384,12 @@ export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
     const draft: QuoteDraft = { price_items: body.draft.price_items.map(pickItem), definition: body.draft.definition };
     const problems = validateDraft(draft);
     if (problems.length) throw new HttpError(400, `Antes de activarlo hay que corregir: ${problems.slice(0, 3).join(' · ')}`);
-    const done = await friendly(() => withTransaction(async (client) => {
+    const done = await friendly(() => synced(bot.account_id, () => withTransaction(async (client) => {
       const calc = await calcstore.saveFromText(client, bot.account_id, { calculatorId: bot.ai.quotes.calculator_id || null, name: `Cotizador de ${bot.name}`, text: body.text, definition: draft.definition });
       const counts = await qstore.upsertPriceItems(client, bot.account_id, draft.price_items, calc.id);
       const deactivated = await qstore.deactivateCalculatorItems(client, bot.account_id, calc.id, draft.price_items.map((i) => i.code));
       return { calculator: calc, created: counts.created, updated: counts.updated, deactivated };
-    }));
+    })));
     await logEvent({ level: 'info', source: 'admin', message: `${req.user.email} guardó el cotizador escrito de «${bot.name}» (${draft.price_items.length} precios, versión ${done.calculator.version}; ${done.created} nuevos, ${done.updated} actualizados, ${done.deactivated} apagados)`, accountId: bot.account_id, chatbotId: bot.id });
     const settings = await qstore.getQuoteSettings(bot.account_id);
     return { ...done, warnings: coverageCheck(draft.definition, draftItems(draft), settings.iva_rate) };

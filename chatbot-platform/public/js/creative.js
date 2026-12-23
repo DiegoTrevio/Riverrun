@@ -5,6 +5,7 @@ import { isSuper, withAcct } from './session.js';
 import { creativeSetup } from './module-setup.js';
 import { needAccount } from './admin.js';
 import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
+import { ANGLES, adFileName, adName, adTextBlock, adTexts } from './creative-ads.js';
 
 /**
  * Contenido y Publicidad: fotos, diseños y videos de cada producto hechos con el motor creativo (Higgsfield). Los dos
@@ -137,10 +138,12 @@ async function productView(root, sectionKey, productId) {
   const other = sectionKey === 'contenido' ? 'publicidad' : 'contenido';
   root.append(h('p', {}, h('a', { href: `#/${sectionKey}` }, '← Todos los productos'), ' · ', h('a', { href: `#/${other}/${p.id}` }, `Ver en ${SECTION[other].title}`)));
   const form = jobForm(sectionKey, p, assets);
-  let jobsEl = jobsCard(sectionKey, jobs);
+  let jobsEl = jobsCard(sectionKey, jobs, form);
   let galleryEl = galleryCard(sectionKey, assets, form);
-  root.append(photosCard(p), form.el, jobsEl, galleryEl, productForm(p, () => render()));
+  root.append(photosCard(p, sectionKey), form.el, jobsEl, galleryEl, productForm(p, () => render()));
   // Mientras algo trabaja se actualizan solo los trabajos y la galería: lo que la persona escribe en los formularios no se pierde.
+  const seen = (js, as) => [JSON.stringify(js), JSON.stringify(as)];
+  let [jobsSeen, assetsSeen] = seen(jobs, assets);
   let busy = jobs.some((j) => j.status === 'queued' || j.status === 'running');
   poll(async () => {
     if (!busy) return;
@@ -148,14 +151,22 @@ async function productView(root, sectionKey, productId) {
     if (!root.isConnected) return;
     busy = js.some((j) => j.status === 'queued' || j.status === 'running');
     form.setVideos(as);
-    const nextJobs = jobsCard(sectionKey, js);
-    const nextGallery = galleryCard(sectionKey, as, form);
-    jobsEl.replaceWith(nextJobs); galleryEl.replaceWith(nextGallery);
-    jobsEl = nextJobs; galleryEl = nextGallery;
+    // Solo se redibuja lo que cambió, y los textos que la persona tenía abiertos siguen abiertos.
+    const [nextJobsSeen, nextAssetsSeen] = seen(js, as);
+    if (nextJobsSeen !== jobsSeen) {
+      const nextJobs = jobsCard(sectionKey, js, form);
+      jobsEl.replaceWith(nextJobs); jobsEl = nextJobs; jobsSeen = nextJobsSeen;
+    }
+    if (nextAssetsSeen !== assetsSeen) {
+      const nextGallery = galleryCard(sectionKey, as, form);
+      const open = new Set([...galleryEl.querySelectorAll('details[open]')].map((d) => d.dataset.asset));
+      for (const d of nextGallery.querySelectorAll('details')) d.open = open.has(d.dataset.asset);
+      galleryEl.replaceWith(nextGallery); galleryEl = nextGallery; assetsSeen = nextAssetsSeen;
+    }
   }, 8000, root);
 }
 
-function photosCard(p) {
+function photosCard(p, sectionKey) {
   const upload = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,image/heic', multiple: true, class: 'sr-only', id: 'cr-photo-input',
     onchange: (e) => run(async () => {
       for (const file of e.target.files) {
@@ -173,7 +184,9 @@ function photosCard(p) {
         : h('span', { class: 'row', style: 'gap:6px' },
           h('button', { class: 'small primary', onclick: () => review(true) }, 'Aprobar recorte'),
           h('button', { class: 'small secondary', onclick: () => review(false) }, 'Descartar recorte')))
-    : h('p', { class: 'muted small' }, 'Sin recorte todavía: pídelo abajo con «Recortar el producto» para que los diseños y comerciales usen tu producto real.');
+    : sectionKey === 'publicidad'
+      ? h('p', { class: 'muted small' }, 'Sin recorte todavía: los anuncios lo necesitan para usar tu producto real. ', h('a', { href: `#/contenido/${p.id}` }, 'Pídelo gratis en Contenido con «Recortar el producto»'), '.')
+      : h('p', { class: 'muted small' }, 'Sin recorte todavía: pídelo abajo con «Recortar el producto» para que los diseños y comerciales usen tu producto real.');
   const remove = async (ph) => {
     if (await confirmAction('¿Quitar esta foto del producto?', 'Quitar')) run(async () => { await api('DELETE', withAcct(`/api/creative/products/${p.id}/photos/${ph.id}`)); render(); }, 'Foto quitada');
   };
@@ -360,7 +373,10 @@ function sourceControl(values, ctx) {
 
 /* ------------------------------ Trabajos y galería ------------------------------ */
 
-function jobsCard(sectionKey, jobs) {
+/** Los trabajos de Publicidad se vuelven a abrir con las mismas opciones (las del formulario se llaman igual). */
+const canRepeat = (sectionKey, j) => sectionKey === 'publicidad' && KINDS[j.kind]?.section === 'publicidad';
+
+function jobsCard(sectionKey, jobs, form) {
   if (!jobs.length) return h('section', { class: 'card', 'aria-labelledby': 'cr-jobs' }, h('h2', { id: 'cr-jobs' }, 'Trabajos'), h('p', { class: 'muted' }, 'Aún no pides nada para este producto.'));
   const cancel = async (j) => {
     if (await confirmAction('¿Cancelar este trabajo? Se cobra solo lo que ya se gastó.', 'Cancelar trabajo')) run(async () => { await api('POST', withAcct(`${SECTION[sectionKey].api}/jobs/${j.id}/cancel`)); render(); }, 'Trabajo cancelado');
@@ -375,7 +391,8 @@ function jobsCard(sectionKey, jobs) {
         h('span', { class: 'muted small' }, `${fmtDate(j.created_at)} · ${j.charged_usd != null ? `cobrado ${usd(j.charged_usd)}` : `máximo ${usd(j.worst_usd)}`}`),
         active ? h('progress', { max: 1, value: j.progress || 0, 'aria-label': `Avance de ${name}` }) : null,
         j.error ? h('p', { class: 'small', role: 'note' }, j.error.message) : null,
-        active ? h('button', { class: 'small secondary', onclick: () => cancel(j) }, `Cancelar ${name}`) : null);
+        active ? h('button', { class: 'small secondary', onclick: () => cancel(j) }, `Cancelar ${name}`)
+          : canRepeat(sectionKey, j) ? h('button', { class: 'small secondary', 'aria-label': `Repetir con cambios: ${name}, ${fmtDate(j.created_at)}`, onclick: () => form.open(j.kind, structuredClone(j.options)) }, 'Repetir con cambios') : null);
     })));
 }
 
@@ -385,7 +402,7 @@ function galleryCard(sectionKey, assets, form) {
   const box = h('section', { class: 'card stack', 'aria-labelledby': 'cr-gallery' }, h('h2', { id: 'cr-gallery' }, 'Galería'));
   if (!assets.length) { box.append(h('p', { class: 'muted' }, 'Lo que crees aparece aquí.')); return box; }
   box.append(h('div', { class: 'cr-gallery' }, media.map((a) => piece(sectionKey, a, form))));
-  if (files.length) box.append(h('ul', {}, files.map((a) => h('li', {}, h('a', { href: withAcct(`${a.url}?download=1`) }, `Descargar ${a.format || a.kind} (${a.kind.toUpperCase()})`)))));
+  if (files.length) box.append(h('ul', {}, files.map((a) => h('li', {}, h('a', { href: withAcct(`${a.url}?download=1`) }, adFileName(a) || `Descargar ${a.format || a.kind} (${a.kind.toUpperCase()})`)))));
   return box;
 }
 
@@ -404,9 +421,25 @@ function videoActions(copy, form) {
   ].filter(Boolean);
 }
 
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copiado'); } catch { toast('No se pudo copiar: selecciónalo y cópialo a mano', true); }
+}
+
+/** Los textos que van con el anuncio, para pegarlos en el administrador de anuncios de la red. */
+function adTextsBox(id, copy, name) {
+  const texts = adTexts(copy);
+  if (!texts.length) return null;
+  return h('details', { class: 'cr-texts', 'data-asset': id },
+    h('summary', { 'aria-label': `Textos del anuncio: ${name}` }, 'Textos del anuncio'),
+    h('dl', {}, texts.map((t) => h('div', {}, h('dt', {}, t.label), h('dd', {}, t.text)))),
+    h('button', { class: 'small secondary', 'aria-label': `Copiar los textos: ${name}`, onclick: () => copyText(adTextBlock(texts)) }, 'Copiar los textos'));
+}
+
 function piece(sectionKey, a, form) {
   const copy = a.meta?.copy || {};
-  const name = copy.guion?.titulo || copy.title || copy.nombre || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
+  const name = adName(a) || copy.guion?.titulo || copy.title || copy.nombre || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
+  // Las versiones de un mismo formato se llaman igual: el título del anuncio las distingue para quien usa lector de pantalla.
+  const label = adName(a) && copy.headline ? `${name}, ${copy.headline}` : name;
   const rev = copy.revision;
   const actions = sectionKey !== 'contenido' ? []
     : a.kind === 'video' && copy.video_id ? videoActions(copy, form)
@@ -414,13 +447,16 @@ function piece(sectionKey, a, form) {
         : a.kind === 'image' && a.format && !copy.estudio ? [['Editar con palabras', () => form.open('editar', { pieza: a.format })]] : [];
   return h('figure', { class: 'cr-piece' },
     a.kind === 'video'
-      ? h('video', { src: withAcct(a.url), controls: true, preload: 'metadata', playsinline: true, 'aria-label': name })
-      : h('img', { src: withAcct(a.url), alt: name, loading: 'lazy' }),
+      ? h('video', { src: withAcct(a.url), controls: true, preload: 'metadata', playsinline: true, 'aria-label': label })
+      : h('img', { src: withAcct(a.url), alt: label, loading: 'lazy' }),
     h('figcaption', { class: 'stack' },
-      h('span', { class: 'small' }, name, a.platform ? ` · ${a.platform}` : ''),
+      h('span', { class: 'small' }, name, a.platform && !adName(a) ? ` · ${a.platform}` : ''),
+      ANGLES[copy.angulo] ? h('span', { class: 'badge' }, ANGLES[copy.angulo]) : null,
+      adTextsBox(a.id, copy, label),
       rev && !rev.ok ? h('p', { class: 'banner warn small', role: 'note' }, rev.corregido ? 'Se corrigió solo. Tenía: ' : 'Revisa: ', rev.problemas.join('; '), rev.corregido ? '.' : '. Usa «Corregir» para arreglarlo.') : null,
       h('div', { class: 'row wrap', style: 'gap:6px' },
-        state.meta?.zernio_enabled ? h('a', { class: 'btn small primary', href: `#/anuncios?tab=whatsapp&asset=${encodeURIComponent(a.id)}`, 'aria-label': `Usar en anuncio: ${name}` }, icon('megaphone', 14), 'Usar en anuncio') : null,
-        h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${name}` }, 'Descargar'),
+        state.meta?.zernio_enabled ? h('a', { class: 'btn small primary', href: `#/anuncios?tab=whatsapp&asset=${encodeURIComponent(a.id)}`, 'aria-label': `Usar en anuncio: ${label}` }, icon('megaphone', 14), 'Usar en anuncio') : null,
+        state.meta?.zernio_enabled ? h('a', { class: 'btn small secondary', href: `#/publicaciones/nueva?pieza=${encodeURIComponent(a.id)}`, 'aria-label': `Publicar en redes: ${label}` }, 'Publicar en redes') : null,
+        h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${label}` }, 'Descargar'),
         actions.map(([l, fn]) => h('button', { class: 'small secondary', onclick: fn, 'aria-label': `${l}: ${name}` }, l)))));
 }

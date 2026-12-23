@@ -47,7 +47,7 @@ prueba). Cada llave las limita por área:
 | `oportunidades` | Oportunidades | `ver_oportunidades` |
 | `cobros` | Cobros | `ver_cobros` |
 | `cotizaciones` | Cotizaciones | `ver_cotizaciones` |
-| `datos` | Estadísticas | `estadisticas` |
+| `datos` | Estadísticas y panorama | `estadisticas`, `ver_panorama` (qué no cuadra, qué espera a una persona y el recorrido de cada producto) |
 | `inventario` | Inventario | `ver_inventario`; con autonomía, `cambiar_unidad` (apartar, vendida, precio, ubicación) |
 | `contenido` | Contenido, Publicidad, Meta Ads MCP y anuncio a WhatsApp | `ver_contenido` (productos, trabajos, piezas), `ver_anuncios_whatsapp`, `ver_revisor_campanas`, `meta_mcp_catalogo` y `meta_mcp_consultar`; con autonomía, `traer_inventario_a_contenido`, `pedir_contenido`, `cancelar_contenido`, `preparar_anuncio_whatsapp`, `pausar_anuncio_whatsapp`, `meta_mcp_subir_pieza` y `meta_mcp_ejecutar` |
 | `publicaciones` | Publicaciones en redes | `ver_publicaciones` (redes y calendario); con autonomía, `publicar` |

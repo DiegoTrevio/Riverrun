@@ -143,7 +143,7 @@ export async function proposeNotice(p: NoticeProposal): Promise<NoticeRow> {
     if (adId.length > 120) throw new NoticeError('datos_invalidos', 'El id del anuncio es muy largo.');
     const known = await queryOne(
       `SELECT 1 FROM ad_referrals WHERE account_id = $1 AND platform_ad_id = $2
-       UNION ALL SELECT 1 FROM ad_whatsapp_drafts WHERE account_id = $1 AND platform_ad_id = $2 LIMIT 1`,
+       UNION ALL SELECT 1 FROM ad_whatsapp_drafts WHERE account_id = $1 AND (platform_ad_id = $2 OR $2 = ANY(platform_ad_ids)) LIMIT 1`,
       [p.accountId, adId],
     );
     if (!known) throw new NoticeError('datos_invalidos', 'Ese anuncio no es de este negocio (usa el id que da ver_anuncios_whatsapp).');

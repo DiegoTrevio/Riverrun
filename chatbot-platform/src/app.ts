@@ -56,8 +56,10 @@ import { accountSelfServiceRoutes, selfServicePages } from './routes/self-servic
 import { socialPublicRoutes, socialRoutes } from './routes/social.js';
 import { adsPublicRoutes, adsRoutes } from './routes/ads.js';
 import { activityRoutes } from './routes/activity.js';
+import { panoramaRoutes } from './routes/panorama.js';
 import { bookingPublicRoutes, bookingRoutes } from './routes/booking.js';
 import { socialInboxRoutes } from './routes/social-inbox.js';
+import { socialCampaignRoutes } from './routes/social-campaigns.js';
 import { socialPostRoutes } from './routes/social-posts.js';
 import { installErrorHandler } from './routes/util.js';
 import { cachedChecks, checkDb, runReadiness } from './monitor.js';
@@ -230,9 +232,11 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await socialRoutes(api);
     await adsRoutes(api);
     await activityRoutes(api);
+    await panoramaRoutes(api);
     await bookingRoutes(api);
     await socialInboxRoutes(api, service);
     await socialPostRoutes(api);
+    await socialCampaignRoutes(api, opts.ai);
     await conversationRoutes(api, service);
     await automationRoutes(api, service);
     await flowBoardRoutes(api, opts.ai);

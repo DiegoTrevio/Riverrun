@@ -11,6 +11,7 @@ import { config } from '../config.js';
 import { queryOne } from '../db.js';
 import { unsupportedClaims } from '../engine/claims.js';
 import { selectKnowledge } from '../engine/context.js';
+import { claimText, factText } from '../engine/knowledge-facts.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { FactCorpus } from '../engine/text.js';
 import * as store from '../store/index.js';
@@ -103,13 +104,14 @@ export async function draftFollowUp(ai: AiProvider, bot: Chatbot, conversationId
   if (!text) return { text: '', unverified: ['la IA no escribió nada'] };
   // Lo que respalda un dato: la información del negocio y lo que el negocio (asistente o equipo) ya dijo. Lo que dijo el
   // cliente vale para nombres, fechas y cantidades, nunca para precios ni enlaces.
-  const business = [...chosen.map((k) => `${k.title}\n${k.content}`), bot.personality.prompt, bot.name, opts.instruction,
+  const business = [bot.personality.prompt, bot.name, opts.instruction,
     ...history.filter((m) => m.sender === 'bot' || m.sender === 'human').map((m) => m.content)];
+  const facts = [...chosen.map(factText), ...business];
   // Como en el validador: fechas, cantidades y nombres pueden venir del cliente; precios, ofertas, horas de apertura y
   // enlaces solo del negocio (`trusted`).
-  const trusted = new FactCorpus(business);
-  const all = new FactCorpus([...business, customerText]);
-  const unverified = [...all.unverified(text, trusted, new FactCorpus([customerText])), ...unsupportedClaims(text, business)];
+  const trusted = new FactCorpus(facts);
+  const all = new FactCorpus([...facts, customerText]);
+  const unverified = [...all.unverified(text, trusted, new FactCorpus([customerText])), ...unsupportedClaims(text, [...chosen.map(claimText), ...business])];
   return unverified.length ? { text: '', unverified } : { text, unverified: [] };
 }
 

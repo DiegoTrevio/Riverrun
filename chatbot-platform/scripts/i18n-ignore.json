@@ -115,6 +115,7 @@
  "viewSocialAccounts",
  "viewSocialInbox",
  "viewSocialPosts",
+ "viewSocialCampaigns",
  "viewSocialStats",
  "viewSystem",
  "viewUsage",
@@ -150,5 +151,6 @@
  "badge accent",
  "badge ok",
  "badge warn",
- "viewActivity"
+ "viewActivity",
+ "viewPanorama"
 ]

@@ -348,7 +348,9 @@ def test_anuncios_with_generation_then_free_recompose(env):
 
     free = env.estimate("anuncios", {**opts, "sin_generar": True})
     assert free["free"] is True and free["blocked"] is None
-    again = env.run("anuncios", {**opts, "sin_generar": True})
+    again = env.run("anuncios", {**opts, "sin_generar": True, "promocion": "2x1 este sábado", "textos_nuevos": True})
+    assert all("2x1 este sábado" in (o["copy"].get("texto_principal") or o["copy"].get("texto"))
+               for o in again["outputs"] if o["kind"] == "image")
     assert again["status"] == "done" and again["spent_usd"] == 0
     google = env.estimate("anuncios", {"plataformas": ["google"], "sin_generar": True})
     assert google["blocked"]["code"] == "invalid"            # google backgrounds were never generated
@@ -358,9 +360,13 @@ def test_anuncios_with_generation_then_free_recompose(env):
 @needs_ffmpeg
 def test_comercial_borrador_then_video_anuncio(env, tiny_mp4):
     env.fake = FakeHiggsfield(video_bytes=tiny_mp4)
-    env.product(n_photos=1)
+    env.product(n_photos=0)
     blocked = env.estimate("video_anuncio")
-    assert blocked["blocked"]["code"] == "invalid" and blocked["free"]
+    assert blocked["blocked"]["code"] == "invalid" and "foto" in blocked["blocked"]["message"] and blocked["free"]
+    env.product(n_photos=1)
+    fotos = env.run("video_anuncio", {"duracion": 6, "gancho": "Tu noche empieza aquí"})     # no commercial yet: free
+    assert fotos["status"] == "done" and fotos["spent_usd"] == 0, fotos
+    assert fotos["outputs"][0]["kind"] == "video" and abs(fotos["outputs"][0]["duration"] - 6) < 0.3
     opts = {"calidad": "borrador", "tomas": ["01", "02"]}
     est = env.estimate("comercial", opts)
     assert len(est["items"]) == 2 and est["usd"] > 0

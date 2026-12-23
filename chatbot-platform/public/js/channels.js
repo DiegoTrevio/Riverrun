@@ -235,6 +235,7 @@ function channelConfigFields(ch, cfg) {
           field('Texto del botón', text(cfg, 'launcher_text')),
           field('Modo de color', select(cfg, 'theme', [['auto', 'Automático (según el dispositivo del visitante)'], ['light', 'Claro'], ['dark', 'Oscuro']]), 'Fíjalo en claro u oscuro para que combine con tu sitio.')),
         field('Mensaje de bienvenida', area(cfg, 'welcome_message')),
+        field('Preguntas rápidas (opcional)', lines(cfg, 'quick_replies', { placeholder: '¿Cuánto cuesta?\n¿Qué horario tienen?\nQuiero agendar una cita' }), 'Hasta 5, una por renglón. El visitante toca una para empezar, sin escribir.'),
         field('Dominios permitidos', lines(cfg, 'allowed_origins', { placeholder: 'hotelpalmas.mx\n*.hotelpalmas.mx' }), 'Vacío = cualquier sitio puede insertar el chat.'),
       ];
     default:

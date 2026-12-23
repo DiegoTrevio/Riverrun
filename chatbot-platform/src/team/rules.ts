@@ -25,7 +25,14 @@ import { priceAlertPass } from './price-alerts.js';
 import { recordSales, staleLeads, SALES_LOOKBACK_DAYS, type SaleRow } from './sales.js';
 import * as ts from './store.js';
 
-export interface Finding { titulo: string; hallazgo: string; evidencia: string[]; sugerencia?: string }
+export interface Finding {
+  titulo: string; hallazgo: string; evidencia: string[]; sugerencia?: string;
+  /**
+   * Para los de cada hora: el patrón de su título. Sus cifras cambian a cada rato («hace 5 h», «hace 6 h») y sin esto
+   * cada cambio era un hallazgo nuevo que despertaba al Jefe (con IA). Se repite en 20 horas solo si `n` se duplicó.
+   */
+  repite?: { patron: string; n?: number };
+}
 export interface RuleTurn { summary: string; taskIds: string[] }
 
 /** Tareas de su bandeja que un agente de reglas procesa por turno. */
@@ -41,17 +48,27 @@ const amount = (v: number | string, currency: string) => `${Number(v).toLocaleSt
 /** Los hallazgos de horario de cada agente de reglas (lo que ya existía; Seguimiento suma sus interesados). */
 export async function ruleFindings(accountId: string, role: Role, timezone: string): Promise<Finding | null> {
   if (role === 'vendedor') {
+    // Espera de verdad: nadie del equipo ha escrito desde que pasó a una persona, o el cliente escribió después. Un chat
+    // que una persona ya contestó no cuenta, y quien insiste espera desde su primer mensaje sin respuesta. (5 minutos de margen: contestar desde el teléfono es lo que lo pasa.)
     const r = await queryOne<{ n: number; oldest: Date | null }>(
-      `SELECT count(*)::int AS n, min(status_changed_at) AS oldest FROM conversations
-        WHERE account_id = $1 AND status = 'human' AND status_changed_at < now() - interval '2 hours'`,
+      `SELECT count(*)::int AS n, min(since) AS oldest FROM (
+         SELECT CASE WHEN m.team IS NULL OR m.team < c.status_changed_at - interval '5 minutes' THEN c.status_changed_at ELSE
+                  (SELECT min(created_at) FROM messages WHERE conversation_id = c.id AND sender = 'customer' AND created_at > m.team) END AS since
+           FROM conversations c
+           JOIN LATERAL (SELECT max(created_at) FILTER (WHERE sender = 'human') AS team, max(created_at) FILTER (WHERE sender = 'customer') AS customer
+                           FROM messages WHERE conversation_id = c.id) m ON true
+          WHERE c.account_id = $1 AND c.status = 'human' AND coalesce(c.last_message_at, c.status_changed_at) > now() - interval '30 days'
+            AND (m.team IS NULL OR m.team < c.status_changed_at - interval '5 minutes' OR m.customer > m.team)
+       ) w WHERE since < now() - interval '2 hours'`,
       [accountId],
     );
     if (!r?.n) return null;
     const hours = r.oldest ? Math.floor((Date.now() - new Date(r.oldest).getTime()) / 3600_000) : 2;
     return {
-      titulo: `${r.n} chat${r.n === 1 ? '' : 's'} esperan a una persona`,
-      hallazgo: `${r.n} conversación${r.n === 1 ? '' : 'es'} pasaron a una persona y siguen sin atender (la más antigua, hace ${hours} h).`,
-      evidencia: [`Conversaciones en «persona» por más de 2 horas: ${r.n}`],
+      titulo: r.n === 1 ? '1 chat espera a una persona' : `${r.n} chats esperan a una persona`,
+      hallazgo: `${r.n === 1 ? '1 conversación pasó a una persona y sigue' : `${r.n} conversaciones pasaron a una persona y siguen`} sin respuesta del equipo (la que más lleva, ${hours} h).`,
+      evidencia: [`Conversaciones en «persona» sin respuesta por más de 2 horas: ${r.n}`],
+      repite: { patron: '%chat% a una persona', n: r.n },
       sugerencia: 'Atiéndelas en Conversaciones: contestar en menos de una hora multiplica la probabilidad de vender.',
     };
   }
@@ -93,6 +110,8 @@ export async function ruleFindings(accountId: string, role: Role, timezone: stri
       hallazgo: 'El revisor de campañas dejó decisiones en las últimas 24 horas que necesitan una persona.',
       evidencia: rows.map((r) => `${label[r.verdict] ?? r.verdict}${r.action === 'pause_failed' ? ' (la pausa falló)' : r.action === 'suggested' ? ' (sugerido)' : ''}: ${r.n}`),
       sugerencia: 'Revísalas en Anuncios: subir presupuesto y reanudar siempre los decides tú.',
+      // Una pausa que falló sigue gastando: esa no espera a mañana aunque ya se haya avisado de otra cosa.
+      ...(rows.some((r) => r.action === 'pause_failed') ? {} : { repite: { patron: 'Decisiones de anuncios que esperan a una persona' } }),
     };
   }
   return null;
@@ -104,6 +123,15 @@ const isLimit = (e: unknown) => e instanceof ts.TaskError && e.code === 'limite'
 /** Manda el hallazgo al Jefe (si está encendido) o al dueño; el mismo hallazgo no se repite en 20 horas. */
 export async function sendFinding(accountId: string, role: Role, finding: Finding, out: RuleTurn): Promise<string> {
   const payload = { hallazgo: finding.hallazgo, evidencia: finding.evidencia.slice(0, 8), ...(finding.sugerencia ? { sugerencia: finding.sugerencia } : {}) };
+  if (finding.repite) {
+    const last = await queryOne<{ title: string }>(
+      `SELECT title FROM team_tasks WHERE account_id = $1 AND from_agent = $2 AND kind = 'hallazgo' AND title LIKE $3 AND created_at > now() - interval '20 hours'
+        ORDER BY created_at DESC LIMIT 1`,
+      [accountId, role, finding.repite.patron],
+    );
+    const before = Number(/^\d+/.exec(last?.title ?? '')?.[0] ?? 0);
+    if (last && !(finding.repite.n && before && finding.repite.n >= before * 2)) return `Ya avisé hoy: ${finding.titulo}.`;
+  }
   const repeated = await queryOne(
     `SELECT 1 FROM team_tasks WHERE account_id = $1 AND from_agent = $2 AND kind = 'hallazgo' AND payload = $3::jsonb AND created_at > now() - interval '20 hours'`,
     [accountId, role, JSON.stringify(payload)],
@@ -224,9 +252,17 @@ async function seguimientoTurn(accountId: string, timezone: string, scheduled: b
 
   const last = await ts.lastScheduledRun(accountId, 'seguimiento', runId);
   const since = new Date(Math.max(Date.now() - 48 * 3600_000, last ? new Date(last).getTime() : 0));
-  const leads = await query<{ payload: Record<string, unknown> }>(
-    `SELECT payload FROM team_tasks WHERE account_id = $1 AND to_agent = 'seguimiento' AND kind = 'interesado_sin_cierre' AND status = 'done'
-        AND finished_at >= $2 ORDER BY finished_at LIMIT 20`,
+  // Solo los que siguen siendo una venta por recuperar hoy (la tarjeta sigue abierta, nadie los está atendiendo, el
+  // cliente no volvió a escribir ni pidió la baja), los de más valor primero.
+  const leads = await query<{ payload: Record<string, unknown>; total: number }>(
+    `SELECT t.payload, count(*) OVER ()::int AS total FROM team_tasks t
+       JOIN pipeline_cards pc ON pc.id = (t.payload->>'tarjeta_id')::bigint AND pc.account_id = t.account_id AND pc.closed_at IS NULL
+       JOIN conversations c ON c.id = pc.conversation_id AND c.account_id = t.account_id AND c.status <> 'human'
+       LEFT JOIN contacts ct ON ct.id = c.contact_id
+      WHERE t.account_id = $1 AND t.to_agent = 'seguimiento' AND t.kind = 'interesado_sin_cierre' AND t.status = 'done' AND t.finished_at >= $2
+        AND NOT coalesce(ct.opted_out, false)
+        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.sender = 'customer' AND m.created_at > t.created_at)
+      ORDER BY coalesce((t.payload->>'valor')::numeric, 0) DESC, t.finished_at LIMIT 8`,
     [accountId, since],
   );
   const base = await ruleFindings(accountId, 'seguimiento', timezone);
@@ -236,12 +272,16 @@ async function seguimientoTurn(accountId: string, timezone: string, scheduled: b
     const value = typeof p.valor === 'number' ? `, ${amount(p.valor, String(p.moneda ?? ''))}` : '';
     return `Tarjeta #${p.tarjeta_id} en «${p.etapa}», ${p.dias_sin_movimiento} días sin moverse${value}${p.anuncio_id ? ' (vino de un anuncio)' : ''}`;
   });
+  const total = leads[0]?.total ?? 0;
+  // Caben 8 renglones: si no entran todos, el último dice cuántos faltan (antes se perdían sin decirlo).
+  const fit = (room: number) => (total <= room ? leadLines : [...leadLines.slice(0, room - 1), `… y ${total - room + 1} interesados más, de menor valor`]);
+  const head = base ? [...base.evidencia.slice(0, 5), ...(leadLines.length ? [`Interesados sin cierre: ${total}`] : [])] : [];
   const finding: Finding = base
-    ? { ...base, evidencia: [...base.evidencia, ...(leadLines.length ? [`Interesados sin cierre: ${leadLines.length}`] : []), ...leadLines].slice(0, 8) }
+    ? { ...base, evidencia: [...head, ...fit(8 - head.length)] }
     : {
-      titulo: `${leads.length} interesado${leads.length === 1 ? '' : 's'} sin cierre`,
+      titulo: `${total} interesado${total === 1 ? '' : 's'} sin cierre`,
       hallazgo: 'Clientes que avanzaron en el embudo o pidieron cotización y dejaron de contestar sin comprar.',
-      evidencia: leadLines.slice(0, 8),
+      evidencia: fit(8),
       sugerencia: 'Revísalos en el embudo; un mensaje a un cliente sale solo si tú lo apruebas (y nunca a quien pidió que no le escribieran).',
     };
   notes.push(await sendFinding(accountId, 'seguimiento', finding, out));
@@ -284,6 +324,9 @@ async function auditorTurn(accountId: string, timezone: string, scheduled: boole
   // dice que su pago no pasó o que le dieron otro precio (src/team/price-alerts.ts). Solo avisa al dueño.
   notes.push(...await priceAlertPass(accountId, since));
 
+  const gone = await sendGonePieces(accountId, out);
+  if (gone) notes.push(gone);
+
   const results = await sendResults(accountId, out);
   if (results) notes.push(results);
   // Medir (etapa 2): anota las decisiones del equipo y mide las que ya cumplieron su ventana (src/team/measure.ts).
@@ -292,6 +335,56 @@ async function auditorTurn(accountId: string, timezone: string, scheduled: boole
   const finding = await ruleFindings(accountId, 'auditor', timezone);
   if (finding) notes.push(await sendFinding(accountId, 'auditor', finding, out));
   return notes;
+}
+
+/** Anuncios de piezas vendidas o apartadas que avisa por turno, y cada cuánto insiste si siguen publicados. */
+const MAX_GONE_PER_RUN = 10;
+const GONE_REPEAT_DAYS = 3;
+
+/**
+ * Un anuncio publicado de una pieza del inventario que ya se vendió o se apartó sigue gastando para vender algo que no
+ * hay. Se lo pasa a Campaña, que propone pausarlo (si está apagada, al dueño). El Auditor no pausa nada.
+ */
+async function sendGonePieces(accountId: string, out: RuleTurn): Promise<string | null> {
+  const rows = await query<{ draft_id: string; name: string; item: string; status: 'reserved' | 'sold' }>(
+    `SELECT d.id::text AS draft_id, d.name, pi.name AS item, pi.status
+       FROM ad_whatsapp_drafts d
+       JOIN creative_assets a ON a.id = d.asset_id AND a.account_id = d.account_id
+       JOIN creative_products p ON p.id = a.product_id AND p.account_id = d.account_id AND p.source = 'inventario'
+       JOIN price_items pi ON pi.id::text = p.source_ref AND pi.account_id = d.account_id
+       LEFT JOIN ad_campaigns c ON c.connection_id = d.connection_id AND c.account_id = d.account_id AND c.platform_id = d.platform_campaign_id AND d.platform_campaign_id <> ''
+      WHERE d.account_id = $1 AND d.status = 'launched' AND coalesce(c.status, '') !~* 'paus|archiv|delet|complet|ended' AND pi.status IN ('reserved', 'sold')
+      ORDER BY d.daily_budget DESC, d.id LIMIT 200`,
+    [accountId],
+  );
+  if (!rows.length) return null;
+  const told = new Set((await query<{ hallazgo: string }>(
+    `SELECT payload->>'hallazgo' AS hallazgo FROM team_tasks WHERE account_id = $1 AND from_agent = 'auditor' AND kind = 'hallazgo' AND created_at > now() - make_interval(days => $2)`,
+    [accountId, GONE_REPEAT_DAYS],
+  )).map((r) => r.hallazgo));
+  const to = (await enabled(accountId, 'campana')) ? 'campana' : 'owner';
+  let sent = 0;
+  for (const r of rows) {
+    if (sent >= MAX_GONE_PER_RUN) break;
+    const state = r.status === 'sold' ? 'ya se vendió' : 'está apartada';
+    const hallazgo = `El anuncio «${r.name.slice(0, 120)}» sigue publicado y es de «${r.item.slice(0, 200)}», que ${state}.`;
+    if (told.has(hallazgo)) continue;
+    try {
+      const task = await ts.sendTask({
+        accountId, from: 'auditor', to, kind: 'hallazgo', title: r.status === 'sold' ? `«${r.item.slice(0, 80)}» ya se vendió y su anuncio sigue publicado` : `«${r.item.slice(0, 80)}» está apartada y su anuncio sigue publicado`,
+        payload: {
+          hallazgo, evidencia: [`En el inventario: ${r.status === 'sold' ? 'vendida' : 'apartada'}`, ...(to === 'campana' ? [`anuncio_id: ${r.draft_id}`] : [])],
+          sugerencia: to === 'campana' ? 'Propón pausarlo con pausar_anuncio_whatsapp (lo aprueba el dueño).' : 'Páusalo en Anuncios, o cámbialo por una pieza disponible.',
+        },
+      });
+      out.taskIds.push(task.id);
+      sent++;
+    } catch (e) {
+      if (isLimit(e)) break;
+      throw e;
+    }
+  }
+  return sent ? `Avisé a ${to === 'campana' ? 'Campaña' : 'el dueño'}: ${sent} anuncio${sent === 1 ? '' : 's'} de piezas vendidas o apartadas.` : null;
 }
 
 /** La venta contra la decisión del revisor que estaba vigente para su anuncio cuando se ganó. */

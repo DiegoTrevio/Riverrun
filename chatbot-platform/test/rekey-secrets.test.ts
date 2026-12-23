@@ -19,10 +19,10 @@ const PASS = 'Pz-993-Qx-994-Kv';
 const KEY_A = 'llave-de-datos-a-0123456789abcdef0123456789';
 const KEY_B = 'llave-de-datos-b-fedcba9876543210fedcba9876';
 const rows = async () => (await pool.query(`SELECT email, totp_secret, totp_pending FROM users WHERE totp_secret IS NOT NULL OR totp_pending IS NOT NULL ORDER BY email`)).rows;
-const withKeys = async (key: string, old: string[], fn: () => Promise<void>) => {
+const withKeys = async <T>(key: string, old: string[], fn: () => Promise<T>): Promise<T> => {
   const saved = [config.dataKey, config.dataKeysOld] as const;
   config.dataKey = key; config.dataKeysOld = old;
-  try { await fn(); } finally { [config.dataKey, config.dataKeysOld] = saved; }
+  try { return await fn(); } finally { [config.dataKey, config.dataKeysOld] = saved; }
 };
 
 before(async () => {
@@ -101,6 +101,22 @@ t('pasa todo a la llave nueva (2FA, canales) y lo ilegible se cuenta y se deja',
   assert.ok((await pool.query(`SELECT config->>'bot_token' AS v FROM channels WHERE id = $1`, [ch.id])).rows[0].v.startsWith(`v2.${keyId(KEY_A)}.`));
   await withKeys(KEY_A, [], async () => assert.equal((await store.getChannel(ch.id))!.config.bot_token, '456:otro-token'));
   await store.deleteChannel(ch.id);
+});
+
+t('rotar llaves también pasa el token de Meta Ads MCP a la llave nueva', async () => {
+  await pool.query(
+    `INSERT INTO meta_mcp_connections (account_id, access_token_enc) VALUES ($1, $2)
+     ON CONFLICT (account_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc`,
+    [h.accountId, encryptSecret('token-de-meta-0123456789')]);
+  // La prueba anterior dejó todo con KEY_A: se leen KEY_A y la llave de siempre (con la que se cifró el token).
+  const r = await withKeys(KEY_A, [config.dataKey], async () => rekeySecrets(KEY_B));
+  assert.equal(r.unreadable, 0);
+  const enc = (await pool.query(`SELECT access_token_enc AS v FROM meta_mcp_connections WHERE account_id = $1`, [h.accountId])).rows[0].v;
+  assert.ok(enc.startsWith(`v2.${keyId(KEY_B)}.`), 'quedó con la llave nueva');
+  await withKeys(KEY_B, [], async () => assert.equal(decryptSecret(enc), 'token-de-meta-0123456789'));
+  await pool.query(`DELETE FROM meta_mcp_connections WHERE account_id = $1`, [h.accountId]);
+  // Las pruebas que siguen esperan todo con KEY_A.
+  assert.equal((await withKeys(KEY_B, [], async () => rekeySecrets(KEY_A))).unreadable, 0);
 });
 
 t('sin su llave, una credencial queda cifrada (no vacía) y un guardado automático no la pisa', async () => {

@@ -8,9 +8,10 @@
  */
 import { z } from 'zod';
 import {
-  classifyMetaMcpTool, inspectMetaMcpTool, META_MCP_CATEGORIES, META_MCP_CATEGORY_LABELS, metaMcpEnabled,
-  type MetaMcpRisk,
+  classifyMetaMcpTool, inspectMetaMcpTool, META_MCP_CATEGORIES, META_MCP_CATEGORY_LABELS, metaMcpEnabled, previewMetaBudget,
+  type MetaBudgetCheck, type MetaMcpRisk,
 } from '../../ads/meta-mcp.js';
+import { budgetText } from '../../ads/meta-mcp-budget.js';
 import { config } from '../../config.js';
 import { ToolError } from '../executor.js';
 import { defineTool, type ToolDef } from '../registry.js';
@@ -32,15 +33,30 @@ const RISK_LABEL: Record<MetaMcpRisk, string> = {
   delete: 'borra o sube datos sensibles en Meta Ads',
 };
 
+/** Lo que más importa al aprobar va primero: a qué se aplica, si se activa y cuánto gasta. */
+const KEY_FIRST = /(?:^|_)(id|status)$|budget|bid|spend_cap|name$/i;
+
+/**
+ * Todos los argumentos que se ejecutarán, sin cortar ninguno: lo que no está en la tarjeta no se puede aprobar.
+ * Los valores muy largos se abrevian a la vista, pero presupuesto, estado e id van siempre primero.
+ */
 const summarizeArgs = (args: Record<string, unknown>): string[] => {
-  const lines: string[] = [];
-  for (const [k, v] of Object.entries(args)) {
-    if (v === undefined || v === null || v === '') continue;
+  const entries = Object.entries(args).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  entries.sort(([a], [b]) => Number(KEY_FIRST.test(b)) - Number(KEY_FIRST.test(a)));
+  return entries.map(([k, v]) => {
     const val = typeof v === 'string' ? v : JSON.stringify(v);
-    lines.push(`${k}: ${val.length > 180 ? `${val.slice(0, 180)}…` : val}`);
-    if (lines.length >= 8) break;
-  }
-  return lines;
+    return `${k}: ${val.length > 400 ? `${val.slice(0, 400)}…` : val}`;
+  });
+};
+
+/** Cuánto se gastaría al día, ya en la moneda de la cuenta (Meta lo recibe en centavos), o que no se pudo confirmar. */
+const budgetLines = (b: MetaBudgetCheck | null): string[] => {
+  if (!b) return [];
+  if (b.problem) return [b.problem];
+  return [
+    ...(b.perDay !== null ? [`Gasto por día: hasta ${budgetText(b.perDay, b.currency)} (tope de la instalación: ${budgetText(b.cap, b.currency)})`] : []),
+    ...(b.unconfirmed ? ['No pude confirmar el presupuesto que ya tiene en Meta: revísalo ahí antes de aprobar.'] : []),
+  ];
 };
 
 export const metaMcpCatalogo = defineTool({
@@ -174,6 +190,7 @@ export const metaMcpEjecutar = defineTool({
       lines: [
         ...(a.resumen ? [a.resumen] : []),
         `Categoría: ${META_MCP_CATEGORY_LABELS[info.category]} · Riesgo: ${RISK_LABEL[risk]}`,
+        ...budgetLines(await previewMetaBudget(ctx.accountId, a.herramienta, args, risk)),
         ...summarizeArgs(args),
       ],
     };

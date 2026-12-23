@@ -8,6 +8,7 @@ import { icon, okMark } from './icons.js';
 import { acct, isAdmin, isSuper, withAcct } from './session.js';
 import { pipelineCard } from './pipeline.js';
 import { quotesCard } from './quotes.js';
+import { teachDialog } from './unanswered.js';
 
 /* ------------------------------ Conversaciones ------------------------------ */
 
@@ -207,6 +208,9 @@ export async function viewConversations(root, params) {
 }
 
 /* ============================== Bandeja en tres paneles ============================== */
+
+/** Un «ok» o un saludo del equipo no enseña nada: el botón sale desde esta cantidad de letras. */
+const TEACH_MIN = 15;
 
 const INBOX_TABS = [['', 'Todas'], ['human', 'Con persona'], ['bot', 'Bot'], ['closed', 'Cerradas']];
 let inboxScroll = 0;
@@ -466,6 +470,16 @@ export async function viewConversation(root, id, opts = {}) {
       const prepended = firstMessageId !== null && Number(messages[0]?.id) < firstMessageId;
       firstMessageId = Number(messages[0]?.id);
       messageSignature = signature;
+      // Lo que contestó una persona se le puede enseñar al agente: la pregunta es lo último que escribió el cliente antes.
+      const teachButton = (m) => {
+        const botId = data.chatbot?.id;
+        if (!botId || !isAdmin() || m.sender !== 'human' || m.status === 'failed' || (m.content || '').trim().length < TEACH_MIN) return null;
+        return h('button', { class: 'small ghost teach-from-chat', title: 'El agente contestará esto cuando otro cliente lo pregunte', onclick: () => {
+          const earlier = [...messageMap.values()].filter((x) => Number(x.id) < Number(m.id)).sort((a, b) => Number(b.id) - Number(a.id));
+          const asked = earlier.find((x) => x.direction === 'in' && /[?¿]/.test(x.content || '')) || earlier.find((x) => x.direction === 'in' && x.content);
+          return teachDialog(botId, { question: (asked?.content || '').slice(0, 200), answer: m.content });
+        } }, 'Enseñárselo al agente');
+      };
       const bubbleOf = (m) => {
         const cls = ['bubble', m.direction === 'in' ? 'in' : 'out', m.sender === 'human' ? 'human' : '', ['failed','uncertain'].includes(m.status) ? 'failed' : ''].join(' ');
         const who = m.sender === 'human' ? 'equipo' : m.sender === 'bot' ? 'bot' : '';
@@ -484,7 +498,8 @@ export async function viewConversation(root, id, opts = {}) {
           Array.isArray(m.meta?.buttons) && m.meta.buttons.length ? h('div', { class: 'msg-buttons', role: 'list', 'aria-label': 'Botones enviados' },
             m.meta.buttons.map((b) => h('span', { class: 'chip', role: 'listitem' }, b.kind === 'url' ? [icon('external', 14), b.label] : b.label))) : null,
           m.meta?.choice ? h('div', { class: 'small' }, `Eligió: ${m.meta.choice}`) : null,
-          h('div', { class: 'meta' }, [who, fmtDate(m.created_at), m.status === 'failed' ? 'no enviado' : m.status==='uncertain'?'entrega sin confirmar':m.status==='cancelled'?'cancelado':'', m.meta?.fallback ? 'respaldo' : ''].filter(Boolean).join(' · ')));
+          h('div', { class: 'meta' }, [who, fmtDate(m.created_at), m.status === 'failed' ? 'no enviado' : m.status==='uncertain'?'entrega sin confirmar':m.status==='cancelled'?'cancelado':'', m.meta?.fallback ? 'respaldo' : ''].filter(Boolean).join(' · ')),
+          teachButton(m));
       };
       // Por mensaje y sin reconstruir la lista: un mensaje nuevo se agrega al final y el registro (role=log) lo anuncia;
       // la primera carga y los anteriores entran con aria-busy para no leer todo el historial.

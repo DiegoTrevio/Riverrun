@@ -217,8 +217,13 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
     toOwner: true,
   },
   aviso: {
-    about: 'Aviso del sistema: una tarea que mandaste falló o caducó.',
-    payload: z.object({ tarea_id: Id, estado: z.enum(['failed', 'expired', 'cancelled']), titulo: text(200), motivo: text(500).optional() }),
+    about: 'Aviso del sistema: una tarea que mandaste falló o caducó, o (estado done) el Revisor de marca ya dictaminó un texto que mandaste en tu revisión de horario.',
+    payload: z.object({
+      tarea_id: Id, estado: z.enum(['failed', 'expired', 'cancelled', 'done']), titulo: text(200), motivo: text(500).optional(),
+      /** Solo con «done»: el dictamen y el texto que se revisó, para seguir con ese mismo texto. */
+      dictamen: z.enum(['aprobado', 'cambios', 'bloquear']).optional(), motivos: list(8, 300).optional(),
+      que: text(200).optional(), texto: text(3000).optional(), producto_id: Id.optional(), pieza_ids: z.array(Id).max(12).optional(),
+    }),
     systemOnly: true,
   },
   pieza_terminada: {

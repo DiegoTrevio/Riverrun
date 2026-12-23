@@ -11,16 +11,22 @@ import { test } from 'node:test';
 import { normalizeMetaMcpUrl, parseMcpResponseBody } from '../src/ads/meta-mcp-client.js';
 import {
   buildMetaMcpAccountArgs, buildMetaMcpEntityQueryArgs, buildMetaMcpStatusArgs, categorizeMetaMcpTool,
-  classifyMetaMcpTool, META_MCP_FULL_SCOPES, parseDiscoveredAdAccounts, sanitizeMetaMcpArgs,
+  classifyMetaMcpTool, isMessagingCampaign, META_MCP_FULL_SCOPES, parseDiscoveredAdAccounts, sanitizeMetaMcpArgs,
 } from '../src/ads/meta-mcp.js';
 import { ownerOnly } from '../src/team/runner.js';
 
-test('normalizeMetaMcpUrl: acepta el servidor oficial HTTPS y rechaza URLs inseguras o privadas', () => {
+test('normalizeMetaMcpUrl: acepta solo el servidor oficial de Meta y rechaza cualquier otro', () => {
   assert.equal(normalizeMetaMcpUrl('https://mcp.facebook.com/ads/'), 'https://mcp.facebook.com/ads');
   assert.equal(normalizeMetaMcpUrl(''), 'https://mcp.facebook.com/ads');
-  assert.throws(() => normalizeMetaMcpUrl('http://mcp.facebook.com/ads'), /HTTPS/);
-  assert.throws(() => normalizeMetaMcpUrl('https://127.0.0.1/ads'), /locales o privadas/);
-  assert.throws(() => normalizeMetaMcpUrl('https://169.254.169.254/latest'), /locales o privadas/);
+  assert.throws(() => normalizeMetaMcpUrl('http://mcp.facebook.com/ads'), /servidor oficial/);
+  assert.throws(() => normalizeMetaMcpUrl('https://127.0.0.1/ads'), /servidor oficial/);
+  assert.throws(() => normalizeMetaMcpUrl('https://169.254.169.254/latest'), /servidor oficial/);
+  // Nombres que resuelven a direcciones internas o servidores ajenos (se llevarían el token de Meta).
+  assert.throws(() => normalizeMetaMcpUrl('https://127.0.0.1.nip.io/ads'), /servidor oficial/);
+  assert.throws(() => normalizeMetaMcpUrl('https://[::ffff:127.0.0.1]/ads'), /servidor oficial/);
+  assert.throws(() => normalizeMetaMcpUrl('https://atacante.example/ads'), /servidor oficial/);
+  assert.throws(() => normalizeMetaMcpUrl('https://mcp.facebook.com.atacante.example/ads'), /servidor oficial/);
+  assert.throws(() => normalizeMetaMcpUrl('https://mcp.facebook.com:8443/ads'), /servidor oficial/);
   assert.throws(() => normalizeMetaMcpUrl('https://user:pass@mcp.facebook.com/ads'), /credenciales/);
 });
 
@@ -63,7 +69,24 @@ test('classifyMetaMcpTool y categorizeMetaMcpTool: cubren todas las categorías 
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: { status: 'ACTIVE' } }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', updates: { status: 'ACTIVE' } }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', params: { status: 'ACTIVE' } }), 'spend');
+  // Subir presupuesto o puja de una campaña que ya corre gasta: pide la misma aprobación que activar.
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', daily_budget: 1000000 }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: { lifetime_budget: '500000' } }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', bid_amount: 900 }), 'spend');
+  // Formas que antes se escapaban: `fields` como texto JSON y `configured_status`.
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: '{"status":"ACTIVE"}' }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', configured_status: 'ACTIVE' }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: '{"daily_budget":99999}' }), 'spend');
+  // Cambiar solo el nombre sigue siendo un cambio normal; un borrador con presupuesto sigue naciendo en pausa.
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', name: 'Nuevo nombre' }), 'write');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_create_campaign' }, { name: 'Demo', status: 'PAUSED', daily_budget: 30000 }), 'draft');
   // Activación y boost = spend
+  // Mover fechas acorta un presupuesto total; «destructiva» no quita los frenos de gasto; lo que no se puede leer se trata como gasto.
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', end_time: '2027-01-01' }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity', annotations: { destructiveHint: true } }, { entity_id: '1', daily_budget: 100 }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity', annotations: { destructiveHint: true } }, { entity_id: '1', name: 'x' }), 'delete');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: `{"status":"ACTIVE","x":"${'a'.repeat(21_000)}"}` }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: [{ name: 'status', value: 'ACTIVE' }] }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_activate_entity' }, { entity_id: '1' }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_boost_ig_post' }, { media_id: '1' }), 'spend');
   // Borrados y carga de clientes = delete
@@ -84,6 +107,13 @@ test('classifyMetaMcpTool y categorizeMetaMcpTool: cubren todas las categorías 
   assert.equal(categorizeMetaMcpTool('ads_get_dataset_quality'), 'pixeles');
   assert.equal(categorizeMetaMcpTool('ads_experiment_abtest_create_test'), 'experimentos');
   assert.equal(categorizeMetaMcpTool('ads_get_errors'), 'diagnostico');
+});
+
+test('isMessagingCampaign: el revisor solo sigue por objetivo las campañas de mensajes', () => {
+  for (const g of ['OUTCOME_ENGAGEMENT', 'MESSAGES', 'outcome_engagement', 'WHATSAPP_MESSAGES']) assert.equal(isMessagingCampaign(g), true, g);
+  for (const g of ['OUTCOME_SALES', 'OUTCOME_TRAFFIC', 'OUTCOME_AWARENESS', 'OUTCOME_LEADS', 'OUTCOME_APP_PROMOTION', '', null]) {
+    assert.equal(isMessagingCampaign(g), false, String(g));
+  }
 });
 
 test('sanitizeMetaMcpArgs y ownerOnly: creaciones en borrador nacen PAUSED y gasto/edición siempre pasan por el dueño', () => {

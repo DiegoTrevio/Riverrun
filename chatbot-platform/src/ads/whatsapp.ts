@@ -9,6 +9,7 @@ import { clientForAccount, ZernioError } from '../channels/zernio.js';
 import { identifyPhoto, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
+import { adUnitBlocker } from '../panorama/units.js';
 import { uploadMedia } from '../social/posts.js';
 import { queueAdSync } from './ads.js';
 import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js';
@@ -118,17 +119,27 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string }>(
-      `SELECT id, kind, format, platform, coalesce(meta->>'original_name', '') AS name, (job_id IS NULL) AS manual, created_at
-         FROM creative_assets WHERE account_id = $1 AND kind IN ('image', 'video') ORDER BY created_at DESC LIMIT 60`, [accountId]),
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; headline: string; body: string }>(
+      `SELECT a.id, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind,
+              -- El texto con que se hizo la pieza, para prellenar el anuncio (título de 60, texto de 1000).
+              left(coalesce(a.meta->'copy'->>'headline', ''), 60) AS headline,
+              left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body
+         FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
+        WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
   ]);
+  // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano viven en Publicidad.
+  const { sectionOf } = await import('../creative/jobs.js');
+  const withUrl = assets.map(({ job_kind, ...a }) => ({
+    ...a,
+    url: `/api/${job_kind && sectionOf(job_kind) === 'creative' ? 'creative' : 'advertising'}/assets/${a.id}/file`,
+  }));
   const launch = await adsLaunchSettings();
   return {
     launch_enabled: launch.enabled,
     max_daily_budget: launch.max_daily_budget,
     drafts: drafts.map(publicDraft),
     ad_accounts: adAccounts,
-    assets,
+    assets: withUrl,
   };
 }
 
@@ -366,6 +377,8 @@ export async function launchDraft(accountId: string, id: string, userId: string 
   const launch = await adsLaunchSettings();
   const blocker = launchBlocker(d, confirmBudget, launch);
   if (blocker) throw new HttpError(launch.enabled ? 409 : 403, blocker);
+  const unit = await adUnitBlocker(accountId, d.asset_id);
+  if (unit) throw new HttpError(409, unit);
   const claimed = await queryOne<AdDraftRow>(
     `UPDATE ad_whatsapp_drafts SET status = 'launching', launch_started_at = now(), error = '', updated_at = now()
       WHERE id = $1 AND account_id = $2 AND status = 'checked' AND checked_version = version AND version = $3 RETURNING ${COLUMNS}`,
@@ -413,6 +426,8 @@ export async function setDraftRunning(accountId: string, id: string, running: bo
   const d = await getDraft(accountId, id);
   if (!d.platform_campaign_id || !['launched', 'paused'].includes(d.status)) throw new HttpError(409, 'Este anuncio no está publicado.');
   if (running && !(await adsLaunchSettings()).enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
+  const unit = running ? await adUnitBlocker(accountId, d.asset_id) : null;
+  if (unit) throw new HttpError(409, unit);
   const conn = await queryOne<{ platform: string }>(`SELECT platform FROM ad_connections WHERE id = $1 AND account_id = $2`, [d.connection_id, accountId]);
   if (conn?.platform === 'meta_mcp') {
     const { buildMetaMcpStatusArgs, callMetaMcpTool, inspectMetaMcpTool } = await import('./meta-mcp.js');

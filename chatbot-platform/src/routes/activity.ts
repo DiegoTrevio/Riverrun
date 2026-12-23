@@ -5,7 +5,7 @@ import { ACTIVITY_TYPES, listActivity } from '../activity/activity.js';
 import { parse } from './util.js';
 
 /**
- * Actividad del negocio: lo que pasó y lo que está en curso (anuncios, publicaciones, contenido, campañas y la IA), con
+ * Actividad del negocio: lo que pasó y lo que está en curso (anuncios, publicaciones, contenido, campañas, ventas, inventario, el Equipo y la IA), con
  * filtros por tipo, red y persona. Solo dueño y administradores (muestra lo que hace todo el equipo).
  */
 

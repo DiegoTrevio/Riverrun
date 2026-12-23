@@ -236,7 +236,7 @@ before(async () => {
         } else if (tool === 'ads_get_ad_account_pages') {
           payload = { data: [{ id: 'page_555', name: 'Tienda Demo' }] };
         } else if (tool === 'ads_get_ad_entities' && String(args.level).toUpperCase() === 'AD') {
-          payload = { data: [{ id: 'ad_901', campaign_id: 'cmp_901', name: 'Anuncio WhatsApp Caro' }] };
+          payload = { data: [{ id: 'ad_901', campaign_id: 'cmp_901', name: 'Anuncio WhatsApp Caro' }, { id: 'ad_903', campaign_id: 'cmp_901', name: 'Otra versión' }] };
         } else if (tool === 'ads_get_ad_entities') {
           const fiveDaysAgo = new Date(Date.now() - 5 * 86400_000).toISOString();
           payload = {
@@ -542,11 +542,25 @@ t('E2E Equipo de agentes: Campaña sube pieza, arma campaña/conjunto/creativo/a
   assert.equal(noCode.statusCode, 400);
   assert.equal(noCode.json().code, 'code_required');
 
-  // Con código 2FA válido se aprueba y ejecuta ads_activate_entity en Meta Ads MCP
-  const confirm = await ownerA('POST', `/api/copilot/actions/${pending.id}/confirm`, {
-    seen_hash: pending.args_hash,
-    code: await h.codeFor('admin@a.mx'),
-  });
+  // Con «Publicar anuncios» apagado en la instalación, Meta Ads MCP tampoco activa gasto (mismo freno que WhatsApp).
+  const { callMetaMcpTool } = await import('../src/ads/meta-mcp.js');
+  await assert.rejects(
+    callMetaMcpTool(h.accountId, null, { tool: 'ads_activate_entity', args: { entity_id: 'cmp_701' } }),
+    /Publicar anuncios está apagado/,
+  );
+
+  // Con código 2FA válido (y publicar encendido) se aprueba y ejecuta ads_activate_entity en Meta Ads MCP
+  const prevLaunch = config.ads.launchEnabled;
+  config.ads.launchEnabled = true;
+  let confirm;
+  try {
+    confirm = await ownerA('POST', `/api/copilot/actions/${pending.id}/confirm`, {
+      seen_hash: pending.args_hash,
+      code: await h.codeFor('admin@a.mx'),
+    });
+  } finally {
+    config.ads.launchEnabled = prevLaunch;
+  }
   assert.equal(confirm.statusCode, 200, confirm.body);
   assert.equal(confirm.json().status, 'done', confirm.body);
   assert.equal(recordedCalls.at(-1)?.tool, 'ads_activate_entity');
@@ -564,6 +578,9 @@ t('100% sin Zernio: sincroniza KPIs, campañas, alertas y el Auditor de campaña
     // Sincronización directa de snapshot Meta Ads MCP → ad_connections/ad_accounts/ad_campaigns/ad_daily/ad_whatsapp_drafts
     const synced = await syncMetaMcpSnapshot(h.accountId);
     assert.equal(synced, true);
+    // El revisor solo sigue la campaña de mensajes; la de ventas (sin chats de WhatsApp) no se juzga por costo por chat.
+    const mirrored = (await pool.query(`SELECT platform_campaign_id FROM ad_whatsapp_drafts WHERE account_id = $1 ORDER BY 1`, [h.accountId])).rows.map((r) => r.platform_campaign_id);
+    assert.deepEqual(mirrored, ['cmp_901']);
 
     const ov = (await ownerA('GET', '/api/ads')).json();
     assert.equal(ov.connections.length, 1);
@@ -575,7 +592,7 @@ t('100% sin Zernio: sincroniza KPIs, campañas, alertas y el Auditor de campaña
     assert.ok(camp901, 'la campaña sincronizada aparece en /api/ads');
     assert.equal(camp901.status, 'active');
     assert.equal(camp901.budget.amount, 300);
-    assert.equal(camp901.ads, 1);
+    assert.equal(camp901.ads, 2);
     assert.ok(ov.alerts.length >= 2, 'debe incluir alerta de campaña rechazada y error de pago de ads_get_errors');
 
     // El botón «Actualizar» (/api/ads/connections/:id/sync) y el cron horario (`queueDueAdSyncs` + `syncAdConnection`) funcionan sin Zernio.
@@ -600,9 +617,41 @@ t('100% sin Zernio: sincroniza KPIs, campañas, alertas y el Auditor de campaña
         [h.accountId, ch.id, bot.id, contact.id],
       )).rows[0];
       await pool.query(
-        `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, headline) VALUES ($1, $2, $3, 'ad_901', 'Promo DM 250')`,
-        [h.accountId, conv.id, contact.id],
+        `INSERT INTO ad_referrals (account_id, conversation_id, contact_id, platform_ad_id, headline) VALUES ($1, $2, $3, $4, 'Promo DM 250')`,
+        // Cada chat llegó por un anuncio distinto de la misma campaña: el revisor cuenta los dos.
+        [h.accountId, conv.id, contact.id, i === 1 ? 'ad_901' : 'ad_903'],
       );
+    }
+
+    // Tope diario: encender una campaña que ya tiene en Meta más presupuesto que el tope no pasa (300 MXN/día vs. 200).
+    const { callMetaMcpTool, previewMetaBudget } = await import('../src/ads/meta-mcp.js');
+    const prevAds = { launchEnabled: config.ads.launchEnabled, maxDailyBudget: config.ads.maxDailyBudget };
+    Object.assign(config.ads, { launchEnabled: true, maxDailyBudget: 200 });
+    await ownerA('PUT', '/api/ads/meta-mcp/settings', { allow_writes: true, allow_activate: true });
+    try {
+      const before = recordedCalls.length;
+      await assert.rejects(callMetaMcpTool(h.accountId, null, { tool: 'ads_activate_entity', args: { entity_id: 'cmp_901' } }), /\$300 MXN al día.*tope diario.*\$200 MXN/);
+      await assert.rejects(callMetaMcpTool(h.accountId, null, { tool: 'ads_update_entity', args: { entity_id: 'cmp_901', daily_budget: 20001 } }), /tope diario/);
+      await assert.rejects(callMetaMcpTool(h.accountId, null, { tool: 'ads_create_ad_set', args: { ad_account_id: 'act_123456', campaign_id: 'cmp_901', name: 'Caro', daily_budget: 90000 } }), /\$900 MXN/);
+      // Tampoco con un presupuesto de relleno, por el id de uno de sus anuncios, ni acortando un presupuesto total.
+      await assert.rejects(callMetaMcpTool(h.accountId, null, { tool: 'ads_activate_entity', args: { entity_id: 'cmp_901', budget: 1 } }), /\$300 MXN al día/);
+      await assert.rejects(callMetaMcpTool(h.accountId, null, { tool: 'ads_activate_entity', args: { entity_id: 'ad_903' } }), /\$300 MXN al día/);
+      await pool.query(`UPDATE ad_campaigns SET budget_type = 'lifetime', budget_amount = 3000 WHERE account_id = $1 AND platform_id = 'cmp_901'`, [h.accountId]);
+      const ends = (days: number) => ({ entity_id: 'cmp_901', end_time: new Date(Date.now() + days * 86400_000 + 60_000).toISOString() });
+      await assert.rejects(callMetaMcpTool(h.accountId, null, { tool: 'ads_update_entity', args: ends(2) }), /\$1,500 MXN al día/);
+      assert.equal((await previewMetaBudget(h.accountId, 'ads_update_entity', ends(30), 'spend'))?.perDay, 100);
+      await pool.query(`UPDATE ad_campaigns SET budget_type = 'daily', budget_amount = 300 WHERE account_id = $1 AND platform_id = 'cmp_901'`, [h.accountId]);
+      // De lo que no está en la última actualización no se sabe el presupuesto: quien aprueba lo ve dicho.
+      assert.deepEqual([(await previewMetaBudget(h.accountId, 'ads_activate_entity', { entity_id: 'adset_nuevo' }, 'spend'))?.unconfirmed, (await previewMetaBudget(h.accountId, 'ads_activate_entity', { entity_id: 'cmp_901' }, 'spend'))?.unconfirmed], [true, false]);
+      assert.equal(recordedCalls.length, before, 'nada llegó a Meta');
+      // Dentro del tope sí pasa, y pausar nunca se bloquea.
+      await callMetaMcpTool(h.accountId, null, { tool: 'ads_update_entity', args: { entity_id: 'cmp_901', daily_budget: 20000 } });
+      await callMetaMcpTool(h.accountId, null, { tool: 'ads_update_entity', args: { entity_id: 'cmp_901', status: 'PAUSED' } });
+      assert.equal(recordedCalls.length, before + 2);
+      const seen = await previewMetaBudget(h.accountId, 'ads_update_entity', { entity_id: 'cmp_901', daily_budget: 15000 }, 'spend');
+      assert.deepEqual([seen?.problem, seen?.perDay, seen?.currency, seen?.cap], [null, 150, 'MXN', 200]);
+    } finally {
+      Object.assign(config.ads, prevAds);
     }
 
     // Configurar metas del Auditor con pausa automática encendida y correr revisión sin Zernio.

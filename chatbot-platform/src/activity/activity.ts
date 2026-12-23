@@ -1,7 +1,7 @@
 /**
  * Actividad del negocio (A4): en una sola línea de tiempo lo que pasó y lo que está en curso en anuncios, publicaciones,
- * trabajos de contenido, campañas de mensajes o correo y lo que hizo la IA (Copiloto o un asistente externo), con quién
- * lo hizo: una persona del equipo, la IA, la red o el sistema.
+ * trabajos de contenido, campañas de mensajes o correo, ventas ganadas, cambios del inventario, lo que hizo la IA (Copiloto
+ * o un asistente externo) y lo que se pasan los agentes del Equipo, con quién lo hizo: una persona del equipo, la IA, la red o el sistema.
  *
  * Solo lee tablas que ya existen; no guarda nada propio salvo la historia de anuncios (ad_events). Los textos los arma el
  * panel con los datos de cada evento (así se traducen), y aquí no viajan ids de Zernio ni de las redes.
@@ -9,8 +9,10 @@
 import { query } from '../db.js';
 import { adNetworkOf, AD_NETWORKS } from '../ads/ads.js';
 import { networkOf } from '../channels/zernio.js';
+import { WON_STAGE_SQL } from '../panorama/issues.js';
+import { CATALOG, isRole } from '../team/catalog.js';
 
-export const ACTIVITY_TYPES = ['anuncios', 'publicaciones', 'contenido', 'campanas', 'ia'] as const;
+export const ACTIVITY_TYPES = ['anuncios', 'publicaciones', 'contenido', 'campanas', 'ventas', 'inventario', 'equipo', 'ia'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 export type ActorKind = 'persona' | 'ia' | 'red' | 'sistema';
 
@@ -58,6 +60,8 @@ type Row = Record<string, any>;
 const iso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOString();
 const SYSTEM = { kind: 'sistema', name: '' } as const;
 const byPerson = (id: unknown, name: unknown): ActivityItem['actor'] => (id ? { kind: 'persona', name: String(name ?? '') } : SYSTEM);
+/** El agente del Equipo que hizo o recibió la tarea, con su nombre. */
+const agentName = (role: string) => (isRole(role) ? CATALOG[role].title : '');
 const aiActor = (origin: unknown): ActivityItem['actor'] => ({ kind: 'ia', name: origin === 'mcp' ? 'external' : 'copilot' });
 
 /** Etiqueta de una red para el filtro: las de anuncios (Meta, Google…) y las de publicaciones (Instagram, TikTok…). */
@@ -93,6 +97,11 @@ const campaignItem = (c: Row): ActivityItem => ({
 });
 const aiItem = (a: Row): ActivityItem => ({
   key: `i:${a.id}`, at: iso(a.at), type: 'ia', kind: a.status, actor: aiActor(a.origin), user_id: a.user_id, name: a.title, networks: [], data: { for: a.user_name ?? '' }, link: '',
+});
+
+const taskItem = (t: Row): ActivityItem => ({
+  key: `t:${t.id}`, at: iso(t.at), type: 'equipo', kind: t.status, actor: { kind: 'ia', name: 'team' }, user_id: null, name: t.title, networks: [],
+  data: { agent: agentName(t.to_agent), from: agentName(t.from_agent) }, link: '#/equipo',
 });
 
 /* ------------------------------ Fuentes (historia) ------------------------------ */
@@ -188,18 +197,65 @@ async function aiActions(accountId: string, f: LoadFilter, before: Date): Promis
   return r.map(aiItem);
 }
 
+/** Ventas ganadas: tarjetas de Oportunidades en una columna «ganado», y si el chat lo trajo un anuncio. */
+async function wonSales(accountId: string, f: LoadFilter, before: Date): Promise<ActivityItem[]> {
+  if (f.network || f.user) return [];
+  const r = await query<Row>(
+    `SELECT lpad(pc.id::text, 15, '0') AS id, pc.pipeline_id, coalesce(nullif(ct.name, ''), nullif(ct.push_name, ''), '') AS contact, pc.value, upper(coalesce(p.currency, '')) AS currency, pc.stage_entered_at AS at,
+            EXISTS (SELECT 1 FROM ad_referrals r WHERE r.account_id = $1 AND r.conversation_id = pc.conversation_id AND r.first_at <= pc.stage_entered_at) AS from_ad
+       FROM pipeline_cards pc JOIN pipelines p ON p.id = pc.pipeline_id AND p.account_id = pc.account_id
+       JOIN conversations c ON c.id = pc.conversation_id AND c.account_id = pc.account_id JOIN contacts ct ON ct.id = c.contact_id
+      WHERE pc.account_id = $1 AND ${WON_STAGE_SQL}
+        AND pc.stage_entered_at < $2::timestamptz + interval '1 millisecond' AND (date_trunc('milliseconds', pc.stage_entered_at) < $2::timestamptz OR lpad(pc.id::text, 15, '0') < $5)
+        AND pc.stage_entered_at > now() - make_interval(days => $3)
+      ORDER BY date_trunc('milliseconds', pc.stage_entered_at) DESC, pc.id DESC LIMIT $4`,
+    [accountId, before, WINDOW_DAYS, f.limit, idBound('v', f)]);
+  return r.map((s) => ({
+    key: `v:${s.id}`, at: iso(s.at), type: 'ventas', kind: 'ganada', actor: SYSTEM, user_id: null, name: s.contact, networks: [],
+    data: { amount: Number(s.value) || 0, currency: s.currency, from_ad: !!s.from_ad }, link: `#/pipeline/${s.pipeline_id}`,
+  }));
+}
+
+/** Unidades del inventario que cambiaron de estado (el último cambio de cada una). */
+async function inventoryChanges(accountId: string, f: LoadFilter, before: Date): Promise<ActivityItem[]> {
+  if (f.network || f.user) return [];
+  const r = await query<Row>(
+    `SELECT id, name, status, status_changed_at AS at FROM price_items
+      WHERE account_id = $1 AND status_changed_at < $2::timestamptz + interval '1 millisecond' AND (date_trunc('milliseconds', status_changed_at) < $2::timestamptz OR id::text < $5)
+        AND status_changed_at > now() - make_interval(days => $3)
+      ORDER BY date_trunc('milliseconds', status_changed_at) DESC, id DESC LIMIT $4`,
+    [accountId, before, WINDOW_DAYS, f.limit, idBound('u', f)]);
+  return r.map((i) => ({ key: `u:${i.id}`, at: iso(i.at), type: 'inventario', kind: i.status, actor: SYSTEM, user_id: null, name: i.name, networks: [], data: {}, link: '#/cotizaciones/precios' }));
+}
+
+/** Tareas del Equipo de agentes que terminaron (bien o mal), con quién la pidió y quién la hizo. */
+async function teamTasks(accountId: string, f: LoadFilter, before: Date): Promise<ActivityItem[]> {
+  if (f.network || f.user) return [];
+  const r = await query<Row>(
+    `SELECT id, title, status, from_agent, to_agent, finished_at AS at FROM team_tasks
+      WHERE account_id = $1 AND status IN ('done', 'failed')
+        AND finished_at < $2::timestamptz + interval '1 millisecond' AND (date_trunc('milliseconds', finished_at) < $2::timestamptz OR id::text < $5)
+        AND finished_at > now() - make_interval(days => $3)
+      ORDER BY date_trunc('milliseconds', finished_at) DESC, id DESC LIMIT $4`,
+    [accountId, before, WINDOW_DAYS, f.limit, idBound('t', f)]);
+  return r.map(taskItem);
+}
+
 const SOURCES: Record<ActivityType, ((accountId: string, f: LoadFilter, before: Date) => Promise<ActivityItem[]>)[]> = {
   anuncios: [adEvents, adSpendDays],
   publicaciones: [publications],
   contenido: [contentJobs],
   campanas: [messageCampaigns],
+  ventas: [wonSales],
+  inventario: [inventoryChanges],
+  equipo: [teamTasks],
   ia: [aiActions],
 };
 
 /* ------------------------------ En curso ahora ------------------------------ */
 
 async function inProgress(accountId: string): Promise<ActivityItem[]> {
-  const [jobs, pubs, camps, syncs, proposals] = await Promise.all([
+  const [jobs, pubs, camps, syncs, proposals, tasks] = await Promise.all([
     query<Row>(`SELECT j.id, j.kind AS job, j.status, j.progress, j.created_by, u.name AS user_name, p.title, COALESCE(j.started_at, j.created_at) AS at
                   FROM creative_jobs j LEFT JOIN users u ON u.id = j.created_by LEFT JOIN creative_products p ON p.id = j.product_id
                  WHERE j.account_id = $1 AND j.status IN ('queued', 'running') ORDER BY at DESC LIMIT $2`, [accountId, NOW_LIMIT]),
@@ -217,9 +273,12 @@ async function inProgress(accountId: string): Promise<ActivityItem[]> {
                   FROM copilot_actions a JOIN copilot_turns t ON t.id = a.turn_id LEFT JOIN users u ON u.id = a.user_id
                  WHERE a.account_id = $1 AND a.risk <> 'read' AND (a.status = 'executing' OR (a.status = 'proposed' AND (a.expires_at IS NULL OR a.expires_at > now())))
                  ORDER BY a.created_at DESC LIMIT $2`, [accountId, NOW_LIMIT]),
+    query<Row>(`SELECT id, title, status, from_agent, to_agent, updated_at AS at FROM team_tasks
+                 WHERE account_id = $1 AND status = 'claimed' AND lease_until > now() ORDER BY updated_at DESC LIMIT $2`, [accountId, NOW_LIMIT]),
   ]);
   return [
     ...proposals.map(aiItem),
+    ...tasks.map(taskItem),
     ...jobs.map(jobItem),
     ...pubs.map(publicationItem),
     ...camps.map(campaignItem),
