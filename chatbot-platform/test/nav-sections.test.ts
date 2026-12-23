@@ -11,7 +11,7 @@ test('un administrador con todo activo ve los tres apartados, con la publicidad 
   assert.deepEqual(keys(navSections(meta, { admin: true, superadmin: false })), {
     'Conversaciones y ventas': ['agentes', 'conversations', 'contacts', 'comentarios', 'agenda', 'pipeline', 'cotizaciones', 'cobros', 'automation'],
     Publicidad: ['anuncios', 'contenido', 'publicidad', 'publicaciones'],
-    General: ['equipo', 'actividad', 'estadisticas'],
+    General: ['panorama', 'equipo', 'actividad', 'estadisticas'],
   });
 });
 

@@ -131,6 +131,9 @@ La pantalla **Actividad** (`#/actividad`, solo administradores) junta en una lí
 | Publicaciones | `social_publications`: borrador, programada, publicada, en parte o fallida, con sus redes |
 | Contenido y publicidad | `creative_jobs`: en fila, haciéndose (con avance), listo o con falla |
 | Campañas | `campaigns` de mensajes o correo: programada, enviándose, enviada o cancelada |
+| Ventas | Oportunidades en una columna «ganado», con su monto y si el chat llegó por un anuncio |
+| Inventario | Unidades apartadas, vendidas o de nuevo disponibles (el último cambio de cada una) |
+| Equipo de agentes | `team_tasks`: tareas terminadas o que no se pudieron, y las que se están haciendo |
 | La IA | `copilot_actions` del Copiloto o de un asistente de IA conectado: hecho, no pudo, deshecho o rechazado |
 
 Arriba, **En curso ahora**: trabajos de contenido en fila o haciéndose, publicaciones enviándose o programadas para los próximos 7 días, campañas enviándose o programadas, anuncios trayendo cifras y propuestas de la IA esperando aprobación. Mientras haya algo en curso, la pantalla se pone al día sola cada 15 segundos.

@@ -10,6 +10,7 @@ import { defineTool, type Ctx } from '../registry.js';
 import { stableJson } from '../store.js';
 import { day, links, when } from '../summarize.js';
 import { Id, nameOf, profile } from './common.js';
+import { UNAVAILABLE_ES, type Unavailable } from '../../panorama/units.js';
 import { formatLineAmount, formatUnitPrice } from '../../quotes/format.js';
 
 const Text = (max: number) => z.string().trim().min(1).max(max);
@@ -686,6 +687,13 @@ export const editarListaDePrecios = defineTool({
 
 // --- Estadísticas ---------------------------------------------------------------------------------------------------
 
+const ISSUE_ES: Record<string, string> = {
+  ads_no_answer: 'anuncios publicados sin ningún agente con WhatsApp que conteste',
+  ad_unavailable: 'anuncio publicado de una unidad que ya no se ofrece (sigue gastando)',
+  ad_price: 'el precio cambió después de publicar el anuncio',
+  post_unavailable: 'publicación programada de una unidad que ya no se ofrece',
+  sale_not_marked: 'venta ganada y la unidad sigue disponible en el inventario',
+};
 const RANGE = { hoy: 'today', semana: 'week', '7': '7', '15': '15', '30': '30', '60': '60', '90': '90' } as const;
 
 export const estadisticas = defineTool({
@@ -710,7 +718,35 @@ export const estadisticas = defineTool({
   },
 });
 
+export const verPanorama = defineTool({
+  name: 'ver_panorama',
+  area: 'datos',
+  roles: ['admin'],
+  description: 'El negocio completo, del inventario a la venta (30 días): qué no cuadra (algo vendido que sigue anunciado, precios que cambiaron), qué espera a una persona, cifras por etapa y cada producto.',
+  schema: z.object({}),
+  label: () => 'Revisando el panorama del negocio…',
+  risk: () => 'read',
+  async execute(_a, ctx) {
+    const p = await ctx.call.get<any>('/api/panorama');
+    return {
+      title: `Revisé el panorama: ${p.issues.length ? `${p.issues.length} cosa(s) que no cuadran` : 'todo cuadra'}`,
+      links: [links.panorama()],
+      data: {
+        dias: p.days,
+        no_cuadra: p.issues.map((i: any) => ({
+          que: ISSUE_ES[i.kind] ?? i.kind, id: i.id || undefined, nombre: i.name || undefined, unidad: i.unit || undefined, motivo: UNAVAILABLE_ES[i.why as Unavailable],
+          precio_publicado: i.before, precio_hoy: i.now, fecha: i.at ? when(i.at, ctx.timezone) : undefined, cuantos: i.count,
+        })),
+        // Los títulos de las conversaciones con el Copiloto son privados: solo cuántas hay.
+        espera_a_una_persona: p.pending.map((x: any) => ({ que: x.kind, cuantos: x.count, nombre: x.kind === 'equipo' ? x.name : undefined })),
+        etapas: p.stages,
+        productos: p.products.map((x: any) => ({ nombre: x.name, precio: x.price || undefined, estado: x.status, piezas: x.pieces, anuncios_activos: x.ads, publicaciones: x.posts, chats: x.chats, cotizaciones: x.quotes, ventas: x.sales })),
+      },
+    };
+  },
+});
+
 export const OPERATION_TOOLS = [
   horariosLibres, buscarCitas, crearCita, cambiarCita, cancelarCita, verOportunidades, actualizarOportunidad,
-  verCobros, crearCobro, editarCobro, cerrarCobro, recordarCobro, verCotizaciones, editarCotizacion, decidirCotizacion, editarListaDePrecios, estadisticas,
+  verCobros, crearCobro, editarCobro, cerrarCobro, recordarCobro, verCotizaciones, editarCotizacion, decidirCotizacion, editarListaDePrecios, estadisticas, verPanorama,
 ];

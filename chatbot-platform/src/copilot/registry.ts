@@ -36,7 +36,7 @@ export const PACKS = [
   { id: 'automatizacion', resumen: 'Automatizar: flujos de mensajes, reglas y secuencias' },
   { id: 'campanas', resumen: 'Campañas masivas: crear, lanzar, cancelar' },
   { id: 'cuenta', resumen: 'Ajustes del negocio: horario y días festivos' },
-  { id: 'datos', resumen: 'Estadísticas del negocio' },
+  { id: 'datos', resumen: 'Estadísticas y panorama del negocio (qué no cuadra, qué falta aprobar)' },
   { id: 'inventario', resumen: 'Inventario de unidades (casas, autos, piezas): ver qué hay, apartar, marcar vendida, cambiar precio o ubicación' },
   { id: 'contenido', resumen: 'Diseños, fotos, videos y anuncios del motor creativo: ver productos, trabajos y piezas; pedir uno nuevo (con costo)' },
   { id: 'publicaciones', resumen: 'Publicaciones en redes: ver el calendario, preparar borradores y publicar o programar' },

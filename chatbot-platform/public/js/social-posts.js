@@ -159,6 +159,8 @@ function card(p, tz) {
 
 async function compose(root, id, params) {
   const copyFrom = params.get('copiar');
+  // Desde la galería de Contenido o Publicidad: la pieza ya viene puesta (y Panorama sabe de qué producto es).
+  const fromPiece = !id && !copyFrom ? params.get('pieza') : null;
   const [data, existing] = await Promise.all([
     api('GET', withAcct('/api/social-publications?month=1970-01')),
     id || copyFrom ? api('GET', withAcct(`/api/social-publications/${id || copyFrom}`)) : null,
@@ -306,4 +308,15 @@ async function compose(root, id, params) {
   drawExtras();
   drawMedia();
   drawWhen();
+  if (fromPiece) {
+    m.uploading++;
+    save.disabled = true;
+    fill(mediaList, h('span', { class: 'small muted', role: 'status' }, 'Trayendo tu pieza…'));
+    const piece = await run(() => api('POST', withAcct('/api/social-media/from-asset'), { asset_id: fromPiece }));
+    if (piece) m.media.push(piece);
+    m.uploading--;
+    save.disabled = m.uploading > 0;
+    drawMedia();
+    drawCounters();
+  }
 }

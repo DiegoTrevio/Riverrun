@@ -20,6 +20,7 @@ const ENTRY = {
   contenido: ['contenido', '#/contenido', 'image', 'Contenido'],
   publicidad: ['publicidad', '#/publicidad', 'video', 'Publicidad'],
   publicaciones: ['publicaciones', '#/publicaciones', 'megaphone', 'Publicaciones'],
+  panorama: ['panorama', '#/panorama', 'layers', 'Panorama'],
   equipo: ['equipo', '#/equipo', 'team', 'Equipo'],
   actividad: ['actividad', '#/actividad', 'clock', 'Actividad'],
   estadisticas: ['estadisticas', '#/estadisticas', 'chart', 'Reportes'],
@@ -52,6 +53,7 @@ export function navSections(meta, { admin, superadmin }) {
       show('publicaciones', admin && zernio),
     ]],
     ['General', [
+      show('panorama', admin),
       show('equipo', admin),
       show('actividad', admin),
       show('estadisticas', admin),

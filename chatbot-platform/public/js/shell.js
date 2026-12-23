@@ -75,6 +75,7 @@ const SECTIONS = {
   comentarios: ['comentarios'],
   publicaciones: ['publicaciones'],
   anuncios: ['anuncios'],
+  panorama: ['panorama'],
   actividad: ['actividad'],
   contenido: ['contenido'],
   publicidad: ['publicidad'],

@@ -15,6 +15,8 @@ En el formulario, la sección «Inventario» viene plegada para quien solo cotiz
 
 El asistente solo ofrece y cotiza lo que está **activo y disponible**. Una unidad apartada o vendida deja de ofrecerse sin borrarla, y las cotizaciones ya hechas no cambian.
 
+Si esa unidad sigue en anuncios o publicaciones programadas, se avisa a los administradores y sale en [Panorama](panorama.md). Los cambios de nombre y precio pasan solos a su producto en Contenido.
+
 ## CSV
 
 Al subir la lista en CSV se aceptan tres columnas más:

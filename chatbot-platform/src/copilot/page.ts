@@ -39,6 +39,7 @@ export function parsePage(raw: string | undefined | null): Page {
     case 'cotizaciones': return page({ kind: params.get('id') ? 'quote' : 'quotes', id: id(params.get('id')), area: 'cotizaciones' });
     case 'agenda': return page({ kind: 'agenda', area: 'agenda' });
     case 'cobros': return page({ kind: 'receivables', id: id(params.get('contact')), area: 'cobros' });
+    case 'panorama': return page({ kind: 'panorama', area: 'datos' });
     case 'estadisticas': case 'consumo': return page({ kind: 'stats', area: 'datos' });
     case undefined: case 'agentes': case 'asistentes': return page({ kind: parts[1] === 'nuevo' ? 'new_agent' : 'agents', area: 'agentes' });
     default: return page({ kind: /^[a-z-]{1,30}$/.test(parts[0]) ? parts[0] : 'otra', area: 'cuenta' });
@@ -49,7 +50,7 @@ const KIND_NAMES: Record<string, string> = {
   contact: 'Contacto', conversation: 'Conversación', bot: 'Agente', board: 'Flujo', rule: 'Regla', sequence: 'Secuencia',
   campaign: 'Campaña', pipeline: 'Oportunidades', quote: 'Cotización', receivables: 'Cobros de un cliente',
   contacts: 'Lista de contactos', new_agent: 'Crear un agente', conversations: 'Bandeja de conversaciones', agents: 'Agentes', agenda: 'Agenda',
-  quotes: 'Cotizaciones', stats: 'Estadísticas', settings: 'Horario y avisos', automation: 'Automatización',
+  panorama: 'Panorama', quotes: 'Cotizaciones', stats: 'Estadísticas', settings: 'Horario y avisos', automation: 'Automatización',
 };
 
 /** Nombre legible de la página («Contacto · Ana López»), buscado con los permisos de quien pregunta. */
