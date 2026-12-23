@@ -26,6 +26,16 @@ export interface ImportResult {
   cost_usd?: number;
   latency_ms: number;
   truncated: boolean;
+  /** Cómo le habla el negocio a sus clientes y qué tipo de negocio es; solo al leer su página web. */
+  style?: SiteStyle;
+}
+
+export interface SiteStyle {
+  formality: 'tu' | 'usted' | '';
+  tone: string[];
+  /** Palabras o frases que la marca repite, copiadas de la página. */
+  words: string[];
+  business_type: string;
 }
 
 export type Source =
@@ -33,7 +43,7 @@ export type Source =
   | { kind: 'file'; mime: string; buffer: Buffer; filename: string };
 
 const MAX_PAGE_BYTES = 3_000_000;
-const MAX_TEXT_CHARS = 40_000;
+export const MAX_TEXT_CHARS = 40_000;
 export const MAX_FILE_BYTES = 8_000_000;
 
 /* ------------------------------ Descarga segura de páginas ------------------------------ */
@@ -124,7 +134,8 @@ export async function fetchPublic(raw: string, opts: FetchOptions = {}): Promise
 /* ------------------------------ Texto de una página ------------------------------ */
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', iexcl: '¡', iquest: '¿', aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', ntilde: 'ñ', Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú', Ntilde: 'Ñ', uuml: 'ü', ndash: '–', mdash: '—', euro: '€' };
-const decode = (s: string) =>
+/** Entidades de HTML a letras (`&amp;` → `&`). */
+export const decodeEntities = (s: string) =>
   s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === '#') {
       const code = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -147,7 +158,7 @@ const NOT_TEXT = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'templ
 /** Etiquetas sin cierre: si van ocultas, solo se quita la etiqueta. */
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 /** Quita los comentarios de CSS en una sola pasada; uno sin cierre llega hasta el final. */
-function stripCssComments(css: string): string {
+export function stripCssComments(css: string): string {
   let out = '', i = 0;
   for (;;) {
     const start = css.indexOf('/*', i);
@@ -176,7 +187,7 @@ function hiddenTag(tag: string): boolean {
   if (attrs.has('hidden')) return true;
   const style = attrs.get('style');
   if (!style) return false;
-  const css = stripCssComments(decode(style))
+  const css = stripCssComments(decodeEntities(style))
     .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex: string) => { const c = parseInt(hex, 16); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ''; })
     .replace(/\\(.)/g, '$1')
     .toLowerCase()
@@ -318,7 +329,7 @@ export function htmlToText(html: string): string {
     }
     out.push(closing ? (LINE_END.has(name) ? '\n' : ' ') : name === 'br' ? '\n' : name === 'td' || name === 'th' ? ' | ' : ' ');
   }
-  const text = decode(out.join(''))
+  const text = decodeEntities(out.join(''))
     .split('\n')
     .map((l) => l.replace(/[ \t ]+/g, ' ').trim())
     .filter(Boolean)
@@ -372,6 +383,33 @@ const SCHEMA = {
   },
 } as const;
 
+/** Lo que además se pide cuando la fuente es la página web del negocio (se aprovecha la misma lectura). */
+const styleSchema = (types: readonly string[]) => ({
+  ...SCHEMA,
+  required: [...SCHEMA.required, 'formality', 'tone', 'words', 'business_type'],
+  properties: {
+    ...SCHEMA.properties,
+    formality: { type: 'string', enum: ['tu', 'usted', ''], description: 'Cómo le habla la página al cliente: "tu", "usted" o "" si no queda claro' },
+    tone: { type: 'array', items: { type: 'string' }, description: 'Hasta 3 adjetivos que describen cómo escribe la marca' },
+    words: { type: 'array', items: { type: 'string' }, description: 'Hasta 8 palabras o frases cortas propias de la marca, copiadas tal cual del material; sin precios' },
+    business_type: { type: 'string', enum: [...types, ''], description: 'El tipo de negocio que mejor corresponde, o "" si no queda claro' },
+  },
+});
+
+const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+const strings = (v: unknown, max: number, len: number) => (Array.isArray(v) ? v : []).map((x) => String(x ?? '').replace(/\s+/g, ' ').trim()).filter((x) => x && x.length <= len).slice(0, max);
+
+/** Lo que dijo la IA del estilo, revisado: una palabra «de la marca» que no aparece en la página se descarta. */
+function siteStyle(data: any, material: string, types: readonly string[]): SiteStyle {
+  const text = plain(material);
+  return {
+    formality: data.formality === 'tu' || data.formality === 'usted' ? data.formality : '',
+    tone: strings(data.tone, 3, 40),
+    words: strings(data.words, 8, 60).filter((w) => !/\d/.test(w) && text.includes(plain(w))),
+    business_type: types.includes(data.business_type) ? data.business_type : '',
+  };
+}
+
 const SYSTEM = `Eres quien prepara la base de conocimiento de un asistente de atención a clientes.
 Recibirás material de un negocio (página web, PDF, foto, hoja de cálculo o texto) y debes ordenarlo en secciones.
 
@@ -415,7 +453,8 @@ export function tableCatalog(text: string): { catalog: string; rows: number; tru
   return { catalog: out.join('\n'), rows: out.length, truncated };
 }
 
-export async function importKnowledge(ai: AiProvider, source: Source, hint = ''): Promise<ImportResult> {
+/** `types`: al leer la página web del negocio, los tipos de negocio entre los que elegir; además devuelve su estilo. */
+export async function importKnowledge(ai: AiProvider, source: Source, hint = '', types?: readonly string[]): Promise<ImportResult> {
   let truncated = false;
   const table = source.kind === 'text' ? tableCatalog(source.text) : null;
   if (table && source.kind === 'text') {
@@ -447,7 +486,7 @@ export async function importKnowledge(ai: AiProvider, source: Source, hint = '')
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }],
       temperature: 0,
       max_tokens: 4000,
-      json_schema: { name: 'knowledge_import', schema: SCHEMA as unknown as Record<string, unknown> },
+      json_schema: { name: 'knowledge_import', schema: (types ? styleSchema(types) : SCHEMA) as unknown as Record<string, unknown> },
     });
   } catch (e: any) {
     throw new HttpError(502, e?.message ?? 'La IA no pudo leer el material');
@@ -469,6 +508,7 @@ export async function importKnowledge(ai: AiProvider, source: Source, hint = '')
     cost_usd: res.cost_usd,
     latency_ms: res.latency_ms,
     truncated,
+    ...(types && source.kind === 'text' ? { style: siteStyle(data, source.text, types) } : {}),
   };
 }
 

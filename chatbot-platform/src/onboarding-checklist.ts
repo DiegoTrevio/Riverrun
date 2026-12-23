@@ -78,7 +78,7 @@ export async function accountChecklist(accountId: string, userId: string | null)
 
 /** ok: listo · todo: falta y hace falta para atender · warn: estaba listo y hay que revisarlo · optional: falta, pero no es obligatorio. */
 export type SetupState = 'ok' | 'todo' | 'warn' | 'optional';
-export type SetupKey = 'agents' | 'hours' | 'prices' | 'social' | 'team' | 'plan';
+export type SetupKey = 'agents' | 'hours' | 'prices' | 'social' | 'brand' | 'team' | 'plan';
 export interface SetupSection {
   key: SetupKey;
   state: SetupState;
@@ -102,12 +102,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  */
 export async function accountSetupStatus(accountId: string, userId: string | null) {
   const s = await onboardingSignals(accountId, userId);
-  const extra = (await queryOne<{ bots: number; hours_saved: boolean; business_hours: unknown; prices: number; social_ok: number; social_down: number }>(
+  const extra = (await queryOne<{ bots: number; hours_saved: boolean; business_hours: unknown; prices: number; brand: boolean; social_ok: number; social_down: number }>(
     `SELECT
        (SELECT count(*)::int FROM chatbots WHERE account_id = $1) AS bots,
        COALESCE((SELECT (onboarding->>'hours')::boolean FROM accounts WHERE id = $1), false) AS hours_saved,
        (SELECT settings->'business_hours' FROM accounts WHERE id = $1) AS business_hours,
        (SELECT count(*)::int FROM price_items WHERE account_id = $1 AND active) AS prices,
+       EXISTS (SELECT 1 FROM creative_brand WHERE account_id = $1 AND (confirmed @> '{"logo": true}' OR (confirmed @> '{"colors.primary": true}' AND COALESCE(profile #>> '{colors,primary}', '') <> ''))) AS brand,
        (SELECT count(*)::int FROM social_accounts WHERE account_id = $1 AND status = 'active') AS social_ok,
        (SELECT count(*)::int FROM social_accounts WHERE account_id = $1 AND status = 'needs_reconnect') AS social_down`,
     [accountId],
@@ -126,6 +127,8 @@ export async function accountSetupStatus(accountId: string, userId: string | nul
       : { key: 'hours', state: 'todo', detail: 'Falta tu horario: sin él, tu agente no sabe cuándo atiende tu equipo.', href: '#/automation/settings' },
     extra.prices ? { key: 'prices', state: 'ok', detail: `${plural(extra.prices, 'concepto', 'conceptos')} en tu lista de precios.`, href: '#/cotizaciones' }
       : { key: 'prices', state: 'optional', detail: 'Agrega tus precios para que tu agente pueda cotizar.', href: '#/cotizaciones' },
+    extra.brand ? { key: 'brand', state: 'ok', detail: 'Tu identidad está guardada.', href: '#/identidad' }
+      : { key: 'brand', state: 'optional', detail: 'Toma tu logo, colores y tono de tu página web.', href: '#/identidad' },
     extra.social_down ? { key: 'social', state: 'warn', detail: `${plural(extra.social_down, 'red necesita', 'redes necesitan')} volver a conectarse.`, href: '#/redes' }
       : extra.social_ok ? { key: 'social', state: 'ok', detail: `${plural(extra.social_ok, 'red conectada', 'redes conectadas')}.`, href: '#/redes' }
         : { key: 'social', state: 'optional', detail: 'Conecta Instagram, Facebook y más para contestar comentarios y publicar.', href: '#/redes' },

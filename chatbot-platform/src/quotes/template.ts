@@ -5,6 +5,7 @@
  */
 import Docxtemplater from 'docxtemplater';
 import PizZip from 'pizzip';
+import { onWhite, tintOf } from '../public-colors.js';
 import { checkZip } from '../zip-limits.js';
 
 export const TEMPLATE_MAX_BYTES = 5 * 1024 * 1024;
@@ -302,25 +303,47 @@ const run = (text: string, opts: { bold?: boolean; size?: number; color?: string
   `<w:r><w:rPr>${opts.bold ? '<w:b/>' : ''}${opts.color ? `<w:color w:val="${opts.color}"/>` : ''}${opts.size ? `<w:sz w:val="${opts.size}"/>` : ''}</w:rPr><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
 const para = (runs: string, align?: 'right' | 'center') => `<w:p>${align ? `<w:pPr><w:jc w:val="${align}"/></w:pPr>` : ''}${runs}</w:p>`;
 const WIDTHS = [3600, 1200, 1300, 1700, 1700];
-const cell = (content: string, width: number, header: boolean) =>
-  `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${header ? '<w:shd w:val="clear" w:color="auto" w:fill="E8EEF4"/>' : ''}</w:tcPr>${para(content)}</w:tc>`;
+const cell = (content: string, width: number, header: boolean, fill = 'E8EEF4') =>
+  `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${header ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}</w:tcPr>${para(content)}</w:tc>`;
 /** El renglón de títulos se repite en cada página y ningún renglón se parte entre dos páginas. */
-const row = (cells: string[], header = false) => `<w:tr><w:trPr><w:cantSplit/>${header ? '<w:tblHeader/>' : ''}</w:trPr>${cells.map((c, i) => cell(run(c, { bold: header }), WIDTHS[i], header)).join('')}</w:tr>`;
+const row = (cells: string[], header = false, fill?: string) => `<w:tr><w:trPr><w:cantSplit/>${header ? '<w:tblHeader/>' : ''}</w:trPr>${cells.map((c, i) => cell(run(c, { bold: header }), WIDTHS[i], header, fill)).join('')}</w:tr>`;
 
-/** Un formato sencillo con todas las marcas, para descargar y adaptar en Word. */
-export function exampleTemplate(): Buffer {
+/** La identidad del negocio en su cotización: el color de los títulos y su logo (solo PNG, que Word y el PDF muestran igual). */
+export interface QuoteLook { color?: string; logo?: Buffer | null }
+
+const EMU = 9525; // unidades de Word por pixel
+/** El logo cabe en 180 × 64 px sin deformarse. Vacío si el archivo no es un PNG. */
+function logoDrawing(png: Buffer): string {
+  if (png.length < 24 || png.readUInt32BE(0) !== 0x89504e47) return '';
+  const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+  if (!w || !h) return '';
+  const scale = Math.min(180 / w, 64 / h, 1);
+  const [cx, cy] = [w, h].map((n) => Math.max(1, Math.round(n * scale)) * EMU);
+  return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Logo"/>`
+    + '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+    + `<pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`
+    + '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+}
+
+/** Un formato sencillo con todas las marcas, para descargar y adaptar en Word. Con la identidad del negocio si la tiene. */
+export function exampleTemplate(look: QuoteLook = {}): Buffer {
+  const valid = /^#[0-9a-f]{6}$/i.test(look.color ?? '') ? look.color! : '';
+  const title = valid ? onWhite(valid).slice(1).toUpperCase() : '1F4E79';
+  const fill = valid ? tintOf(valid).slice(1).toUpperCase() : undefined;
+  const logo = look.logo ? logoDrawing(look.logo) : '';
   const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((b) => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`).join('');
   const body = [
+    logo,
     para(run('{{negocio.nombre}}', { bold: true, size: 32 })),
     // Lo que el negocio o el cliente no tengan no deja etiquetas ni separadores sueltos.
     para(run('{{#negocio.direccion}}{{negocio.direccion}}{{#negocio.telefono}} · {{/negocio.telefono}}{{/negocio.direccion}}{{negocio.telefono}}', { size: 18, color: '555555' })),
-    para(run('{{tipo}}', { bold: true, size: 28, color: '1F4E79' }), 'right'),
+    para(run('{{tipo}}', { bold: true, size: 28, color: title }), 'right'),
     para(run('Folio: ', { bold: true }) + run('{{folio}}') + run('    Fecha: ', { bold: true }) + run('{{fecha}}'), 'right'),
     para(run('Cliente: ', { bold: true }) + run('{{nombre}}')),
     para(run('{{#telefono}}') + run('Teléfono: ', { bold: true }) + run('{{telefono}}    {{/telefono}}{{#correo}}') + run('Correo: ', { bold: true }) + run('{{correo}}{{/correo}}')),
     `<w:tbl><w:tblPr><w:tblW w:w="9500" w:type="dxa"/><w:tblBorders>${borders}</w:tblBorders></w:tblPr>`
       + `<w:tblGrid>${WIDTHS.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`
-      + row(['Concepto', 'Cantidad', 'Unidad', 'Precio', 'Importe'], true)
+      + row(['Concepto', 'Cantidad', 'Unidad', 'Precio', 'Importe'], true, fill)
       + row(['{{#conceptos}}{{concepto}}', '{{cantidad}}', '{{unidad}}', '{{precio_unitario}}', '{{importe}}{{/conceptos}}'])
       + '</w:tbl>',
     para(run('Subtotal: ', { bold: true }) + run('{{subtotal}}'), 'right'),
@@ -331,8 +354,12 @@ export function exampleTemplate(): Buffer {
     para(run('{{leyenda}}', { size: 18, color: '7F6000' })),
   ].join('');
   const zip = new PizZip();
-  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+  if (logo) {
+    zip.file('word/media/logo.png', look.logo!);
+    zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/></Relationships>');
+  }
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`);
   return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' }) as Buffer;
 }

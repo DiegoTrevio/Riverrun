@@ -45,6 +45,7 @@
     "test:identity:ux": "node --import tsx scripts/test-identity-ux.mts",
     "test:account:ux": "node --import tsx scripts/test-account-ux.mts",
     "test:signup:ux": "node --import tsx scripts/test-signup-ux.mts",
+    "test:brand-identity:ux": "node --import tsx scripts/test-brand-identity-ux.mts",
     "test:creative:ux": "node --import tsx scripts/test-creative-ux.mts",
     "test:ads:ux": "node --import tsx scripts/test-ads-ux.mts",
     "test:buttons": "node --import tsx scripts/test-buttons.mts",

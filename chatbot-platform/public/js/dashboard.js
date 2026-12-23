@@ -179,7 +179,7 @@ export async function goMainBot(root, tab) {
 const SETUP_BADGE = { ok: ['green', 'Listo'], todo: ['orange', 'Falta'], warn: ['red', 'Revisar'], optional: ['', 'Opcional'] };
 
 /** Nombre de cada parte de la configuración, igual que su fila. */
-const SETUP_TITLES = { agents: 'Agentes y conexiones', hours: 'Horario y avisos', prices: 'Lista de precios', social: 'Redes sociales', team: 'Mi equipo', plan: 'Mi plan y pagos' };
+const SETUP_TITLES = { agents: 'Agentes y conexiones', hours: 'Horario y avisos', prices: 'Lista de precios', social: 'Redes sociales', brand: 'Identidad', team: 'Mi equipo', plan: 'Mi plan y pagos' };
 
 /** Tarjeta de arriba de «Ajustes»: cuánto falta y el siguiente paso, con su botón. */
 function setupSummary(setup) {
@@ -228,6 +228,7 @@ export async function viewSettingsHub(root) {
       tile('#/agentes', 'bot', SETUP_TITLES.agents, 'Crea, configura y prueba tus agentes; conecta sus teléfonos y otros canales.', 'agents'),
       tile('#/automation/settings', 'clock', SETUP_TITLES.hours, 'Tu horario de atención, zona horaria y a quién avisar.', 'hours'),
       tile('#/cotizaciones', 'quote', SETUP_TITLES.prices, 'Lo que tu agente puede cotizar, con sus precios y formatos.', 'prices'),
+      tile('#/identidad', 'image', SETUP_TITLES.brand, 'Tu logo, colores, tono y datos; se pueden tomar de tu página web.', 'brand'),
       tile('#/redes', 'megaphone', SETUP_TITLES.social, 'Instagram, Facebook, TikTok y más: comentarios, publicaciones y mensajes.', 'social'),
       tile('#/agenda/servicios', 'calendar', 'Servicios y citas', 'Qué servicios agenda tu asistente y cuánto dura cada uno.'),
       tile('#/automation', 'zap', 'Respuestas automáticas', 'Recordatorios, seguimientos y campañas a tus clientes.')),

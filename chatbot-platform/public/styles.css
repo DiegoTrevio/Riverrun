@@ -936,7 +936,7 @@ summary.btn { display: inline-flex; align-items: center; gap: 6px; }
 .ok-mark.no { color: var(--negative); }
 .stats-warn .icon { vertical-align: -2px; }
 .chip { gap: 4px; }
-.chip.done { border-color: var(--pill-positive-bg); background: var(--pill-positive-bg); color: var(--positive); }
+.chip.done { border-color: var(--pill-positive-bg); background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
 .chip.done .icon { color: var(--positive); }
 .chip.muted { color: var(--muted); border-style: dashed; }
 .stars { display: inline-flex; gap: 1px; vertical-align: -2px; color: var(--line); }
@@ -1535,3 +1535,19 @@ th button.sort-btn.is-sorted { color: var(--accent-ink); }
 .campaign-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; }
 .campaign-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .campaign-stat strong { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* Identidad del negocio: logo, colores y cómo se verá su chat. */
+.identity-logo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 16px; }
+.identity-logo-box { display: grid; place-items: center; width: 180px; height: 88px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: #fff; }
+.identity-logo-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.identity-logo-box .muted { color: #475467; }
+.identity-color { gap: 10px; align-items: center; }
+.identity-color input[type="color"] { width: 52px; height: 40px; padding: 3px; flex: none; }
+.identity-preview { max-width: 340px; border: 1px solid var(--line); border-radius: var(--radius-card); overflow: hidden; background: var(--surface); font-size: 14px; }
+.identity-preview-head { background: var(--raised); color: var(--text); display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 14px; }
+.identity-preview-head img { max-width: 96px; height: 30px; padding: 3px; object-fit: contain; border-radius: var(--radius-control, 8px); background: #fff; }
+.identity-preview-body { display: grid; gap: 8px; padding: 14px; }
+.identity-bubble { justify-self: start; max-width: 85%; padding: 8px 12px; border-radius: 14px; background: var(--raised); color: var(--text); }
+.identity-bubble.mine { justify-self: end; }
+.identity-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px); gap: 16px 24px; align-items: start; }
+@media (max-width: 800px) { .identity-card { grid-template-columns: minmax(0, 1fr); } }

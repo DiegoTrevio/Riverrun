@@ -29,6 +29,7 @@ import httpx
 import yaml
 
 from . import config as cfg
+from .public_net import PublicTransport
 
 # Tests inject an httpx.MockTransport here (the CLI has no --transport flag).
 TRANSPORT: httpx.BaseTransport | None = None
@@ -226,7 +227,7 @@ def _same_site(url: str, base: str) -> bool:
 
 
 def _client(transport, st: dict) -> httpx.Client:
-    return httpx.Client(transport=transport, timeout=float(st["timeout_seconds"]), follow_redirects=True,
+    return httpx.Client(transport=transport or PublicTransport(), timeout=float(st["timeout_seconds"]), follow_redirects=True,
                         headers={"User-Agent": st["user_agent"], "Accept-Language": "es-MX,es;q=0.9,en;q=0.5"})
 
 

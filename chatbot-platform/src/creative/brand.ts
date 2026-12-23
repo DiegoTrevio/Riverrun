@@ -3,10 +3,13 @@
  * contact.whatsapp…) está confirmado o no; editar un campo lo confirma. Al motor solo van los confirmados, así nada
  * que no revisó el negocio llega a sus anuncios.
  */
+import fs from 'node:fs/promises';
 import { z } from 'zod';
 import { HttpError } from '../access.js';
+import { attachmentAbsolutePath } from '../attachments.js';
 import { queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
+import { photoTypeOrThrow } from './files.js';
 import * as motor from './motor-client.js';
 import { PRODUCTS_PER_ACCOUNT } from './service.js';
 
@@ -146,9 +149,11 @@ export async function saveBrand(accountId: string, patch: BrandProfileT, o: { co
   return store({ ...cur, profile, confirmed });
 }
 
-export async function setLogo(accountId: string, relPath: string, motorName: string): Promise<BrandRow> {
+/** `pending`: el motor todavía no tiene el archivo (se guardó sin él); se le manda antes del siguiente envío de la marca. */
+export async function setLogo(accountId: string, relPath: string, motorName: string, pending = false): Promise<BrandRow> {
   const cur = await getBrand(accountId);
-  return store({ ...cur, logo_path: relPath, profile: withField(cur.profile, 'logo', motorName), confirmed: { ...cur.confirmed, logo: true } });
+  const { logo_pending: _was, ...sources } = cur.sources;
+  return store({ ...cur, sources: pending ? { ...sources, logo_pending: true } : sources, logo_path: relPath, profile: withField(cur.profile, 'logo', motorName), confirmed: { ...cur.confirmed, logo: true } });
 }
 
 /** Quita el logo: el perfil queda sin logo (y el motor lo quita en el siguiente envío). Devuelve el archivo que tenía. */
@@ -164,7 +169,16 @@ export async function clearLogo(accountId: string): Promise<{ brand: BrandRow; p
  * con lo que recibe, así nada que el negocio dejó de confirmar se queda en sus anuncios.
  */
 export async function pushBrand(accountId: string): Promise<void> {
-  await motor.putBrand(accountId, motorBrand(await getBrand(accountId)));
+  let brand = await getBrand(accountId);
+  if (brand.sources.logo_pending && brand.logo_path && brand.confirmed.logo) {
+    const buffer = await fs.readFile(attachmentAbsolutePath(brand.logo_path)).catch(() => null);
+    if (buffer) {
+      const type = photoTypeOrThrow(buffer, 'logo');
+      const r = await motor.uploadBrandLogo(accountId, { buffer, filename: `logo${type.ext}`, mime: type.mime });
+      brand = await setLogo(accountId, brand.logo_path, r.name || `logo${type.ext}`);
+    }
+  }
+  await motor.putBrand(accountId, motorBrand(brand));
 }
 
 /** Lo que trae el trabajo `marca` (brand.yaml del motor): entra como «por revisar», sin pisar lo ya confirmado. */

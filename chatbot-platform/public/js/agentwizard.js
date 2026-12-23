@@ -1,4 +1,5 @@
 import { discardDraft, draftModel } from './editing.js';
+import { chatPreview, colorFields, contactFields, identityFromSite, logoControl, saveIdentity, voiceFields } from './identity-form.js';
 import { importCard, importFrom, IMPORT_ACCEPT, SECTION_LABELS } from './importer.js';
 import { api, area, field, fill, h, select, state, text, toast, upgradeCard } from './core.js';
 import { icon } from './icons.js';
@@ -26,7 +27,7 @@ const ROLES = [
 ];
 const COLLECT = [['nombre', 'Nombre'], ['telefono', 'Teléfono (WhatsApp ya lo da)'], ['correo', 'Correo'], ['ciudad', 'Ciudad o zona'], ['interes', 'Qué le interesa'], ['presupuesto', 'Presupuesto'], ['fecha', 'Fecha o momento'], ['personas', 'Número de personas']];
 const SOURCES = [
-  ['url', 'Mi página web', 'Tu sitio, tu menú en línea o una hoja de Google Sheets compartida.'],
+  ['url', 'Mi página web', 'De ahí tomamos lo que vendes, tu horario, tu logo, tus colores y tu tono. También sirve tu menú en línea o una hoja de Google Sheets.'],
   ['file', 'Un archivo', 'PDF, foto de tu menú o lista de precios, o CSV. ¿Tienes Excel? Guárdalo como CSV o PDF.'],
   ['text', 'Lo escribo yo', 'Qué vendes y a qué precio, tu horario, dónde estás y lo que más te preguntan.'],
 ];
@@ -58,13 +59,39 @@ function model() {
     role_picked: false,
     personalized: false,
     prompt_override: null,
+    // Lo que se vio de su marca en la página (logo, colores, contacto): se revisa en la pantalla 2.
+    identity: null,
+    use_identity: null,
+    // La página no dio información: su identidad espera a que la persona escriba lo demás.
+    identity_waiting: false,
     request_id: '',
     // El horario de la cuenta: se propone ya elegido (leído de su información o el típico de su tipo de negocio).
     hours: { mode: '', open: '09:00', close: '18:00', detected: null, picked: false },
   });
   // Un borrador guardado antes de que existiera el horario lo recibe vacío.
   if (!w.hours) w.hours = { mode: '', open: '09:00', close: '18:00', detected: null, picked: false };
+  if (w.identity === undefined) { w.identity = null; w.use_identity = null; }
   return w;
+}
+
+/** Lo leído de su página: su identidad, su dirección y, si no lo ha elegido, su tipo de negocio y su trato. */
+async function learnIdentity(w, identity) {
+  if (!identity) {
+    // Otra fuente sin identidad: la de la página anterior ya no corresponde, salvo que esté esperando este texto.
+    if (!w.identity_waiting) Object.assign(w, { identity: null, use_identity: null });
+    w.identity_waiting = false;
+    return;
+  }
+  w.identity_waiting = false;
+  w.identity = await identityFromSite(identity);
+  w.use_identity = null;
+  if (!w.company.name.trim() && w.identity.name) w.company.name = w.identity.name;
+  if (!w.company.location.trim() && w.identity.contact.address) w.company.location = w.identity.contact.address;
+  if (identity.business_type && w.company.business_type === 'otro' && typeInfo(identity.business_type)) {
+    w.company.business_type = identity.business_type;
+    applyTypeDefaults(w, identity.business_type);
+  }
+  if (!w.personalized && ['tu', 'usted'].includes(w.identity.voice.formality)) w.style.formality = w.identity.voice.formality;
 }
 
 /** Al cambiar el tipo de negocio, sus valores por omisión (salvo lo que la persona ya eligió). */
@@ -128,8 +155,9 @@ function screenBusiness(w) {
   const next = h('button', { class: 'primary', onclick: () => learn() }, 'Siguiente →');
 
   async function learn() {
-    if (!w.company.name.trim()) return toast('Escribe el nombre de tu negocio', true);
     const mode = w.teach.mode;
+    // Con su página, el nombre se puede tomar de ahí.
+    if (!w.company.name.trim() && mode !== 'url') return toast('Escribe el nombre de tu negocio', true);
     const source = mode === 'url' ? w.teach.url.trim() : mode === 'file' ? file : w.teach.text.trim();
     const signature = mode === 'file' ? (file ? `file:${file.name}:${file.size}` : '') : `${mode}:${source}`;
     const enough = mode === 'text' ? source.length >= 20 : !!source;
@@ -141,13 +169,15 @@ function screenBusiness(w) {
     if (signature === w.learned_from && infoChars(w) >= MIN_INFO) { location.hash = '#/agentes/nuevo?paso=2'; return; }
     next.disabled = true;
     status.textContent = 'Leyendo tu información… puede tardar hasta un minuto.';
-    // Lo leído de una fuente anterior (u otro borrador) no se propone para esta.
-    w.hours.detected = null;
     try {
       const r = await importFrom(importEndpoint(w), mode === 'file' ? { file } : mode === 'url' ? { url: source } : { text: source });
+      await learnIdentity(w, r.identity);
+      if (r.needs_text) return withoutInfo(r.notice);
       w.knowledge = { sections: { ...EMPTY_SECTIONS, ...r.sections }, extra: '', sources: [r.source || 'tu información'] };
       if (r.description) w.company.description = r.description;
       w.truncated = !!r.truncated;
+      // Lo leído de una fuente anterior (u otro borrador) no se propone para esta.
+      w.hours.detected = null;
       learnedHours(w, r.hours);
     } catch (e) {
       if (mode !== 'text') {
@@ -156,6 +186,8 @@ function screenBusiness(w) {
         return toast(`${e.message} Si prefieres, elige «Lo escribo yo» y pega tu información.`, true);
       }
       // No se pudo ordenar el texto (IA ocupada o sin saldo): se usa tal cual lo escribió.
+      await learnIdentity(w, null);
+      w.hours.detected = null;
       w.knowledge = { sections: { ...EMPTY_SECTIONS }, extra: source, sources: ['lo que escribiste'] };
       w.truncated = false;
     }
@@ -164,20 +196,37 @@ function screenBusiness(w) {
     status.textContent = '';
     if (infoChars(w) < MIN_INFO) return toast('Encontramos muy poca información de tu negocio. Prueba con otra fuente o escríbela tú.', true);
     w.prompt_override = null;
+    if (!w.company.name.trim()) return toast('Escribe el nombre de tu negocio', true);
     location.hash = '#/agentes/nuevo?paso=2';
+  }
+
+  /** La página se abrió sin dar información: queda su identidad y lo que ya había aprendido; si no había nada, lo escribe. */
+  function withoutInfo(notice) {
+    if (infoChars(w) >= MIN_INFO) {
+      toast('Tu página no trae más información. Seguimos con lo que ya había aprendido.');
+      location.hash = '#/agentes/nuevo?paso=2';
+      return;
+    }
+    w.identity_waiting = true;
+    w.learned_from = '';
+    w.teach.mode = 'text';
+    toast(notice || (w.identity?.logo || w.identity?.colors.primary
+      ? 'Ya tomamos tu logo y tus colores. Falta la información de tu negocio: escríbela aquí.'
+      : 'Abrimos tu página, pero casi no tiene texto. Escribe aquí la información de tu negocio.'), true);
+    render();
   }
 
   const types = (state.meta.business_types || []).map((b) => [b.key, b.label]);
   const form = h('div', { class: 'card stack wizard-step' },
     accountPicker(w),
-    h('div', { class: 'grid' },
-      field('Nombre de tu negocio', text(w.company, 'name', { placeholder: 'Clínica Sonrisa', maxlength: 120, autocomplete: 'organization' })),
-      field('Tipo de negocio', select(w.company, 'business_type', types, (v) => applyTypeDefaults(w, v)))),
     h('fieldset', { class: 'field' },
       h('legend', {}, '¿De dónde aprende tu agente?'),
       h('p', { class: 'small muted', style: 'margin:0 0 8px' }, 'Solo responderá con lo que le enseñes; si algo no está, dirá que lo confirma con tu equipo.'),
       SOURCES.map(([mode, title, help]) => radioCard('teach-mode', w.teach.mode === mode, () => { w.teach.mode = mode; drawSource(); }, title, help)),
       sourceBox),
+    h('div', { class: 'grid' },
+      field('Nombre de tu negocio', text(w.company, 'name', { placeholder: 'Clínica Sonrisa', maxlength: 120, autocomplete: 'organization' })),
+      field('Tipo de negocio', select(w.company, 'business_type', types, (v) => applyTypeDefaults(w, v)))),
     h('div', { class: 'row between' }, status, next));
   // Al lado del formulario, lo que va a pasar con lo que escriba (en el celular queda abajo).
   return h('div', { class: 'wizard-layout' }, form,
@@ -185,6 +234,7 @@ function screenBusiness(w) {
       h('h2', { id: 'wizard-aside-title' }, 'Qué hace tu agente con esto'),
       h('ul', {},
         h('li', {}, h('strong', {}, 'Lo ordena por ti. '), 'Separa tus productos y precios, horario, ubicación y preguntas frecuentes; en el siguiente paso lo revisas.'),
+        h('li', {}, h('strong', {}, 'Toma tu identidad. '), 'De tu página web saca tu logo, tus colores, tu tono y tus datos, para tu chat web, tus reservas y tus cotizaciones. Tú los revisas antes de guardarlos.'),
         h('li', {}, h('strong', {}, 'No inventa. '), 'Solo contesta precios, horarios y enlaces que estén en tu información; si falta algo, dice que lo confirma con tu equipo.'),
         h('li', {}, h('strong', {}, 'Lo pruebas antes. '), 'Le escribes como si fueras un cliente y, cuando te guste, lo conectas a tu WhatsApp.'))));
 }
@@ -206,7 +256,7 @@ function screenRole(w) {
     chips,
     h('details', {}, h('summary', {}, 'Revisar o corregir lo que aprendió'),
       sections,
-      importCard({ endpoint: importEndpoint(w), title: 'Agregar otra fuente', button: 'Leer y agregar', intro: 'Lo que encontremos se agrega a lo que ya aprendió.', onResult: (r) => {
+      importCard({ endpoint: importEndpoint(w), title: 'Agregar otra fuente', button: 'Leer y agregar', intro: 'Lo que encontremos se agrega a lo que ya aprendió.', onResult: async (r) => {
         for (const k of Object.keys(EMPTY_SECTIONS)) {
           const add = (r.sections?.[k] || '').trim();
           if (add) w.knowledge.sections[k] = [w.knowledge.sections[k].trim(), add].filter(Boolean).join('\n\n');
@@ -214,8 +264,9 @@ function screenRole(w) {
         if (r.description && !w.company.description.trim()) w.company.description = r.description;
         w.knowledge.sources = [...w.knowledge.sources, r.source || 'documento'].slice(-10);
         if (!w.hours.detected) learnedHours(w, r.hours);
+        if (!w.identity && r.identity) await learnIdentity(w, r.identity);
         w.prompt_override = null;
-        toast('Listo: lo agregamos a lo que ya sabía');
+        toast(r.needs_text ? r.notice || 'Abrimos tu página, pero no encontramos información de tu negocio.' : 'Listo: lo agregamos a lo que ya sabía', !!r.needs_text);
         render();
       } }),
       field('Algo más que deba saber (opcional)', area(w.knowledge, 'extra', { maxlength: 20000, placeholder: 'Formas de pago, promociones vigentes, políticas…', oninput: drawChips }))));
@@ -260,6 +311,7 @@ function screenRole(w) {
     if (ask) fill(hoursBox, hoursCard(w));
   });
 
+  const identity = identityCard(w);
   const errorBox = h('div');
   const create = h('button', { class: 'primary', onclick: async () => {
     if (!w.company.name.trim()) return toast('Escribe el nombre de tu negocio', true);
@@ -267,10 +319,16 @@ function screenRole(w) {
     const badHours = askHours ? hoursProblem(w.hours) : null;
     if (badHours) return toast(badHours, true);
     if (infoChars(w) < MIN_INFO) return toast('Cuéntale un poco más de tu negocio en «Esto aprendió»: con tan poca información no podrá responder.', true);
+    const saveIt = await identity?.wanted();
+    const wrong = saveIt && identity.card.querySelector('input:invalid');
+    if (wrong) { wrong.closest('details').open = true; wrong.focus(); return toast('Revisa el correo: no parece una dirección completa.', true); }
     if (!w.request_id) w.request_id = newRequestId();
     create.disabled = true;
     fill(errorBox);
     try {
+      // Antes que el agente: así su chat web ya nace con su color. Se puede repetir sin problema si algo falla después.
+      // Un problema con el logo o un dato no detiene al agente: se avisa al final.
+      const lost = saveIt ? await saveIdentity({ ...w.identity, name: w.company.name, description: w.company.description.slice(0, 1000) }, accountQuery(w), { onlyFilled: true }).then(() => null, (e) => e) : null;
       const bot = await api('POST', '/api/chatbots/wizard', {
         company: w.company, scope: w.scope, style: w.style, knowledge: w.knowledge, request_id: w.request_id,
         ...(w.prompt_override ? { prompt_override: w.prompt_override } : {}),
@@ -281,6 +339,7 @@ function screenRole(w) {
       hoursAsked = { key: null, ask: null };
       state.bots = [];
       location.hash = `#/bot/${bot.id}/empezar`;
+      if (lost) toast(`Tu agente quedó creado, pero no se guardó toda tu identidad: ${lost.message} Complétala en Ajustes, Identidad.`, true);
     } catch (e) {
       create.disabled = false;
       const limit = e.issues?.includes('limit_reached');
@@ -291,6 +350,7 @@ function screenRole(w) {
 
   return h('div', { class: 'stack' },
     learned,
+    identity?.card,
     roles,
     hoursBox,
     personal,
@@ -299,13 +359,47 @@ function screenRole(w) {
     h('div', { class: 'row between' }, h('a', { class: 'btn', href: '#/agentes/nuevo' }, '← Atrás'), create));
 }
 
+const accountQuery = (w) => (isSuper() && w.account_id ? `?account_id=${encodeURIComponent(w.account_id)}` : acct());
+
+/** «Tu identidad»: lo que se tomó de su página, para corregirlo antes de guardarlo. Sin página, no aparece. */
+function identityCard(w) {
+  const m = w.identity;
+  if (!m) return null;
+  m.name = w.company.name;
+  const preview = chatPreview(m);
+  const body = h('div', { class: 'stack' },
+    h('div', { class: 'identity-card' },
+      h('div', {}, logoControl(m, preview.draw), colorFields(m, preview.draw)),
+      preview.box),
+    h('details', {}, h('summary', {}, 'Revisar cómo hablas y tus datos de contacto'), voiceFields(m, preview.draw), contactFields(m)));
+  const note = h('p', { class: 'small muted', style: 'margin:0' }, 'Lo tomamos de tu página. Se usa en tu chat web, tu página de reservas y tus cotizaciones; lo cambias cuando quieras en Ajustes, Identidad.');
+  const use = h('input', { type: 'checkbox', checked: w.use_identity !== false, onchange: (e) => { w.use_identity = e.target.checked; body.hidden = !e.target.checked; } });
+  body.hidden = w.use_identity === false;
+  // Si la cuenta ya tenía su identidad (este es otro agente), no se reemplaza sin que lo pida. Mientras la persona no
+  // elija, `use_identity` sigue en null: se decide al crear, con la respuesta en la mano.
+  const known = identityKnown(w).then((has) => {
+    if (has) note.textContent = 'Tu negocio ya tiene una identidad guardada. Márcalo solo si quieres reemplazarla con la de esta página.';
+    if (has && w.use_identity === null) { use.checked = false; body.hidden = true; }
+    return has;
+  });
+  const wanted = async () => { const has = await known; return w.use_identity ?? !has; };
+  const card = h('section', { class: 'card stack', 'aria-labelledby': 'wizard-identity' },
+    h('h2', { id: 'wizard-identity', style: 'margin:0' }, 'Tu identidad'), note,
+    h('label', { class: 'check' }, use, 'Usar este logo, colores y datos'),
+    body);
+  return { card, wanted };
+}
+
+/** ¿La cuenta ya guardó su identidad? Si no se puede saber, se cuenta como que sí: nunca se pisa por accidente. */
+const identityKnown = (w) => api('GET', `/api/brand-identity${accountQuery(w)}`).then((b) => !!(b.has_logo || b.profile.colors?.primary)).catch(() => true);
+
 /**
  * ¿Hay que preguntar el horario? Solo si la cuenta aún no lo guarda. Se recuerda en esta visita (volver a dibujar la
  * pantalla no lo pide otra vez); si no se puede saber, se pregunta: el servidor nunca pisa uno ya guardado.
  */
 let hoursAsked = { key: null, ask: null };
 function needsHours(w) {
-  const query = isSuper() && w.account_id ? `?account_id=${encodeURIComponent(w.account_id)}` : acct();
+  const query = accountQuery(w);
   if (hoursAsked.key !== query) {
     hoursAsked = { key: query, ask: api('GET', `/api/onboarding/setup${query}`).then((s) => s.sections?.find((x) => x.key === 'hours')?.state !== 'ok').catch(() => true) };
   }

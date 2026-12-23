@@ -4,7 +4,7 @@ import { h, LOCALE } from './core.js';
 import { icon } from './icons.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ROUTES = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones']);
+const ROUTES = new Set(['contact', 'conversation', 'bot', 'automation', 'pipeline', 'cotizaciones', 'agenda', 'cobros', 'contacts', 'conversations', 'consumo', 'plan', 'users', 'integraciones', 'agentes', 'ajustes', 'estadisticas', 'negocio', 'datos-clientes', 'contenido', 'publicidad', 'publicaciones', 'identidad']);
 
 /** Solo rutas del panel con ids o palabras simples (el servidor ya las filtra; aquí se vuelve a revisar). */
 export function safeHref(href) {

@@ -106,7 +106,7 @@ t('estado de la configuración en «Ajustes»: qué está listo, qué falta y ad
   };
   const states = (s: any) => Object.fromEntries(s.sections.map((x: any) => [x.key, x.state]));
   let s = await setup();
-  assert.deepEqual(states(s), { agents: 'todo', hours: 'todo', prices: 'optional', social: 'optional', team: 'optional' }, 'sin cobro en línea no se pide plan');
+  assert.deepEqual(states(s), { agents: 'todo', hours: 'todo', prices: 'optional', brand: 'optional', social: 'optional', team: 'optional' }, 'sin cobro en línea no se pide plan');
   assert.deepEqual([s.done_count, s.total, s.next.key, s.next.href], [0, 2, 'agents', '#/agentes/nuevo']);
 
   // Ver la página de horario (que guarda las llaves internas) no lo da por listo; guardarlo sí.

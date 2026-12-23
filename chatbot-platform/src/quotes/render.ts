@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { attachmentAbsolutePath } from '../attachments.js';
+import { quoteLook } from '../brand-identity.js';
 import * as astore from '../automation/store.js';
 import * as store from '../store/index.js';
 import * as qstore from '../store/quotes.js';
@@ -63,7 +64,7 @@ export function templateData(q: qstore.Quote, s: qstore.QuoteSettings, opts: { a
 /** Formato con que se cotiza; si la cuenta no subió ninguno, el del sistema. */
 export async function templateBuffer(accountId: string, templateId: string | null): Promise<{ buffer: Buffer; template: qstore.QuoteTemplate | null }> {
   const template = await qstore.resolveTemplate(accountId, templateId);
-  if (!template) return { buffer: exampleTemplate(), template: null };
+  if (!template) return { buffer: exampleTemplate(await quoteLook(accountId)), template: null };
   return { buffer: await fs.readFile(attachmentAbsolutePath(template.file_path)), template };
 }
 

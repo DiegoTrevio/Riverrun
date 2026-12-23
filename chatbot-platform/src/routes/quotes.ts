@@ -32,6 +32,7 @@ import { localDate, renderPdf, renderQuote, sampleData } from '../quotes/render.
 import * as astore from '../automation/store.js';
 import * as pstore from '../store/pipelines.js';
 import type { ChatService } from '../service.js';
+import { quoteLook } from '../brand-identity.js';
 import { exampleTemplate, inspectTemplate, KNOWN_TAGS, LINE_TAGS, REQUIRED_TAGS, TEMPLATE_MAX_BYTES } from '../quotes/template.js';
 import * as store from '../store/index.js';
 import * as qstore from '../store/quotes.js';
@@ -598,10 +599,11 @@ export async function quoteRoutes(api: FastifyInstance, service: ChatService) {
 
   /** Formato del sistema: para descargarlo y adaptarlo, o verlo en PDF con datos de ejemplo. */
   api.get('/api/quote-templates/example', admins, async (req: any, reply) => {
-    if (req.query.fmt !== 'pdf') return sendFile(reply, exampleTemplate(), 'Formato de cotizacion.docx', DOCX);
-    const accountId = await targetAccount(req.user, req.query.account_id);
+    const accountId = req.query.fmt === 'pdf' ? await targetAccount(req.user, req.query.account_id) : scopeAccount(req.user, req.query.account_id);
+    const example = exampleTemplate(accountId ? await quoteLook(accountId) : {});
+    if (req.query.fmt !== 'pdf' || !accountId) return sendFile(reply, example, 'Formato de cotizacion.docx', DOCX);
     const account = await store.getAccount(accountId);
-    const { pdf } = await renderPdf(exampleTemplate(), sampleData(await qstore.getQuoteSettings(accountId), account?.name ?? ''), accountId)
+    const { pdf } = await renderPdf(example, sampleData(await qstore.getQuoteSettings(accountId), account?.name ?? ''), accountId)
       .catch((e) => { throw new HttpError(502, `No se pudo generar el PDF: ${e.message}`); });
     return sendFile(reply, pdf, 'Vista previa.pdf', 'application/pdf', true);
   });
