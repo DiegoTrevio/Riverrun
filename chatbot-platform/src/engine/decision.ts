@@ -15,6 +15,7 @@ export const DecisionSchema = z.object({
   remember: z.array(z.string()).default([]),
   handoff_reason: z.string().default(''),
   info_not_found: z.boolean().default(false),
+  missing_question: z.string().default(''),
   intents: z.array(z.string()).default([]),
   flow_step: z.number().int().default(0),
   goal_completed: z.boolean().default(false),
@@ -45,7 +46,7 @@ export type Decision = z.infer<typeof DecisionSchema>;
 export const DECISION_JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['thinking', 'action', 'messages', 'image_ids', 'context_image_ids', 'saved_message_codes', 'save_data', 'remember', 'handoff_reason', 'info_not_found', 'intents', 'flow_step', 'goal_completed', 'new_request', 'booking', 'quote'],
+  required: ['thinking', 'action', 'messages', 'image_ids', 'context_image_ids', 'saved_message_codes', 'save_data', 'remember', 'handoff_reason', 'info_not_found', 'missing_question', 'intents', 'flow_step', 'goal_completed', 'new_request', 'booking', 'quote'],
   properties: {
     thinking: {
       type: 'string',
@@ -89,6 +90,7 @@ export const DECISION_JSON_SCHEMA = {
     },
     handoff_reason: { type: 'string', description: 'Motivo de la transferencia si action es handoff; si no, cadena vacía.' },
     info_not_found: { type: 'boolean', description: 'true si el cliente pidió un dato que NO está en la información del negocio.' },
+    missing_question: { type: 'string', description: 'Solo si info_not_found es true: la pregunta que no se pudo contestar, en una frase corta que se entienda sola y sin datos personales (p. ej. «¿Tienen estacionamiento?»). Si no, vacío.' },
     intents: {
       type: 'array',
       description: 'Identificadores de la lista "Intenciones a detectar" que expresa el cliente en sus mensajes nuevos, y de las columnas del "Pipeline" cuya situación se cumple con este intercambio. Vacío si ninguna.',

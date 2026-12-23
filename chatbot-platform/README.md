@@ -363,7 +363,7 @@ Para ver un ejemplo completo: `npm run seed:demo` (o `docker compose exec backen
 | **Facebook e Instagram (botón)** | Ser administrador de la página; Instagram profesional vinculado a ella | **Conectar con Facebook**: inicia sesión, elige páginas e Instagram y el agente. Requiere que la plataforma tenga su app de Meta (ver arriba). |
 | **Messenger (manual)** | Una app en Meta for Developers con el producto Messenger y una página de Facebook | Pega el token de la página y la clave secreta de la app. En la app de Meta configura el webhook con la **URL** y el **token de verificación** que muestra el panel, suscrito a `messages`, `messaging_postbacks` y `message_echoes`. Pulsa **Verificar y suscribir la página**. |
 | **Instagram** | Cuenta profesional de Instagram vinculada a la página, en la misma app de Meta | Igual que Messenger, en la sección Instagram de la app. |
-| **Chat web** | Nada | Personaliza título, color y bienvenida; copia el código `<script …>` en el sitio del cliente. Opcional: limita los dominios que pueden insertarlo. Hay una **vista previa** en el panel. |
+| **Chat web** | Nada | Personaliza título, color, bienvenida y hasta 5 preguntas rápidas que el visitante toca para empezar; copia el código `<script …>` en el sitio del cliente. Opcional: limita los dominios que pueden insertarlo. Hay una **vista previa** en el panel. |
 
 Detalles por plataforma:
 

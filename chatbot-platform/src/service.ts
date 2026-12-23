@@ -880,6 +880,7 @@ export class ChatService {
         action: result.plan?.action,
         thinking: (result.decision as any)?.thinking ?? '',
         info_not_found: result.plan?.infoNotFound ?? false,
+        missing_question: result.plan?.missingQuestion ?? '',
         fallback_used: result.fallbackUsed ?? false,
         attempts: result.attempts ?? [],
         error: result.error,

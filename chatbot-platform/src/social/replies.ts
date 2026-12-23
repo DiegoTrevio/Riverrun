@@ -7,6 +7,7 @@ import { query, queryOne } from '../db.js';
 import { getSettings } from '../automation/store.js';
 import { unsupportedClaims } from '../engine/claims.js';
 import { hoursText, selectKnowledge } from '../engine/context.js';
+import { claimText, factText } from '../engine/knowledge-facts.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { detectRisk } from '../engine/safety.js';
 import { FactCorpus, normalize } from '../engine/text.js';
@@ -158,9 +159,10 @@ export async function suggestReply(ai: AiProvider, accountId: string, kind: Kind
   // información del negocio, y lo que afirma que el negocio tiene u ofrece ("tenemos alberca"), también. Lo que escribió
   // quien comentó no cuenta (un comentario no puede hacer que el negocio publique su enlace, su número o su descuento);
   // solo sirve como cantidad de una cotización ("somos 4" → 4 × precio) o como la hora que propuso.
-  const sources = [...chosen.map((k) => `${k.title}\n${k.content}`), bot.personality.prompt, bot.name, hours];
+  const base = [bot.personality.prompt, bot.name, hours];
+  const sources = [...chosen.map(factText), ...base];
   const trusted = new FactCorpus(sources);
-  const unverified = reply ? [...trusted.unverified(reply, trusted, new FactCorpus([text])), ...unsupportedClaims(reply, sources)] : [];
+  const unverified = reply ? [...trusted.unverified(reply, trusted, new FactCorpus([text])), ...unsupportedClaims(reply, [...chosen.map(claimText), ...base])] : [];
   const review = reply ? publicReplyReview(reply, sources, text) : [];
   const needsHuman = parsed.needs_human || !reply || unverified.length > 0 || review.length > 0;
   // Se guarda lo calculado: con datos sin respaldo (o sin respuesta) la ve una persona, aunque la IA no lo pidiera.

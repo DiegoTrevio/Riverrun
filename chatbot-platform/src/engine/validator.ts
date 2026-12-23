@@ -22,6 +22,8 @@ export interface ExecutionPlan {
   remember: string[];
   handoffReason: string;
   infoNotFound: boolean;
+  /** La pregunta que no se pudo contestar, resumida por la IA (para enseñársela después; nunca va al cliente). */
+  missingQuestion: string;
   /** Intenciones detectadas (solo de la lista permitida). */
   intents: string[];
   /** Propuesta de agenda ya validada contra los horarios reales. */
@@ -1257,6 +1259,7 @@ export function validateDecision(input: ValidationInput): ValidationResult {
       remember,
       handoffReason: branchHandoff || d.handoff_reason.trim(),
       infoNotFound: d.info_not_found,
+      missingQuestion: d.missing_question.trim(),
       intents,
       booking,
       flowStep,
@@ -1310,7 +1313,7 @@ export function stripForeignScript(text: string, sources: string[], customer = '
 }
 
 export function emptyPlan(action: Action): ExecutionPlan {
-  return { action, messages: [], images: [], contextImages: [], saveData: {}, contactName: null, remember: [], handoffReason: '', infoNotFound: false, intents: [], booking: null, flowStep: 0, goalCompleted: false, savedCodes: [], question: null, questionLast: false, questionsCompleted: false };
+  return { action, messages: [], images: [], contextImages: [], saveData: {}, contactName: null, remember: [], handoffReason: '', infoNotFound: false, missingQuestion: '', intents: [], booking: null, flowStep: 0, goalCompleted: false, savedCodes: [], question: null, questionLast: false, questionsCompleted: false };
 }
 
 /** Agrega la pregunta como último mensaje (o al final del último, si ya se llegó al máximo de mensajes). */

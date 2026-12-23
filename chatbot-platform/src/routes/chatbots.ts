@@ -23,6 +23,7 @@ import { activationStatus } from '../engine/semantic-activation.js';
 import { knowledgeReadiness } from '../engine/knowledge-readiness.js';
 import { semanticPolicy } from '../engine/semantic-policy.js';
 import { validEmbedding } from '../ai/provider.js';
+import { dismissUnanswered, listUnanswered, QUESTION_MAX, teachAnswer } from '../engine/unanswered.js';
 import { selectKnowledge } from '../engine/context.js';
 import { reserveEmbeddingTokens } from '../engine/semantic-policy.js';
 import { mentionsPhotoCode, photoWarnings } from '../engine/photo-check.js';
@@ -519,6 +520,28 @@ export async function chatbotRoutes(api: FastifyInstance, service: ChatService) 
     const k = await knowledgeFor(req.user, req.params.kid);
     await store.deleteKnowledge(k.id);
     return { ok: true };
+  });
+
+  /* ------------------------------ Preguntas sin respuesta ------------------------------ */
+  const questionKeyField = z.string().trim().min(1).max(QUESTION_MAX);
+  api.get('/api/chatbots/:id/unanswered', admins, async (req: any) => ({ questions: await listUnanswered((await botFor(req.user, req.params.id)).id) }));
+
+  /** Enseña una respuesta: desde las preguntas pendientes, el simulador o lo que contestó una persona del equipo. */
+  api.post('/api/chatbots/:id/unanswered/teach', admins, async (req: any) => {
+    const bot = await botFor(req.user, req.params.id);
+    const b = parse(z.object({
+      question: z.string().trim().min(3, 'Escribe la pregunta').max(QUESTION_MAX),
+      answer: z.string().trim().min(1, 'Escribe la respuesta').max(5000),
+      key: questionKeyField.optional(),
+    }), req.body);
+    const r = await teachAnswer(bot.id, b);
+    await logEvent({ level: 'info', source: 'admin', message: r.updated ? 'Se actualizó una respuesta enseñada al agente' : 'Se enseñó una respuesta al agente', accountId: bot.account_id, chatbotId: bot.id, details: { knowledge_id: r.item.id } });
+    return r;
+  });
+
+  api.post('/api/chatbots/:id/unanswered/dismiss', admins, async (req: any) => {
+    const bot = await botFor(req.user, req.params.id);
+    return { dismissed: await dismissUnanswered(bot.id, parse(z.object({ key: questionKeyField }), req.body).key) };
   });
 
   /* ------------------------------- Imágenes ------------------------------- */

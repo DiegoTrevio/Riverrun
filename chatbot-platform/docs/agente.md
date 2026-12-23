@@ -30,6 +30,17 @@ El modelo **propone**; el backend **decide**. La IA devuelve una decisión en JS
 6. **Validador** (`validator.ts`). Revisa formato, longitud, trato (tú/usted), frases prohibidas, temas prohibidos, fotos (solo del catálogo), datos verificables (precios, números, enlaces, correos y teléfonos deben existir en el contexto), afirmaciones sin respaldo, datos del cliente (solo los que él dijo), acción coherente, intenciones, agenda, recorrido, datos sensibles, respuestas repetidas y preguntas sin respuesta. Si en el último intento sigue habiendo un dato no verificable, responde con el mensaje de respaldo o transfiere, según la configuración. Si la propuesta no es válida, no se envía nada.
 7. **Ejecución** (`engine.ts`). Guarda los datos y la memoria, valida y ejecuta la agenda, decide las fotos (las de reglas, las de la IA y las pendientes), envía (cada mensaje se guarda antes de enviarse y queda como fallido si la plataforma lo rechaza), transfiere si corresponde, avanza el recorrido, aplica los desactivadores, emite eventos para reglas y webhooks, y actualiza el resumen en segundo plano. Si el asistente prometió que el equipo dará seguimiento, el equipo recibe un aviso.
 
+## Lo que no supo contestar
+
+Cuando un cliente pide un dato que no está en la información del negocio (`info_not_found`), o la IA quiso dar uno sin respaldo y salió el mensaje de respaldo, el motor anota la pregunta (`unanswered.ts`, tabla `unanswered_questions`). La IA la resume en una frase que se entiende sola (`missing_question`); si no lo hace, se usa lo que escribió el cliente, sin teléfonos, correos ni enlaces.
+
+- **Dónde se ve:** aviso en **Agentes** y tarjeta «Lo que no supo contestar» en **Información**. Las preguntas con las mismas palabras importantes se juntan y muestran cuántas veces las hicieron. Se muestran las de los últimos 60 días.
+- **Enseñar:** el negocio escribe la respuesta una vez; queda como pregunta frecuente en Información y vale desde el siguiente mensaje. También se puede desde **Probar** (después de cada respuesta) y desde **Conversaciones** (debajo de lo que contestó una persona). Enseñar otra vez la misma pregunta actualiza su respuesta.
+- **Cero invenciones:** la pregunta es del cliente, no del negocio. Un título con «?» solo respalda cifras, ofertas y enlaces si la respuesta lo confirma con un «sí» sin peros, y solo respalda «tenemos X» si la respuesta no lo niega (`knowledge-facts.ts`). Vale para toda la Información, también en seguimientos con IA, comentarios y reportes.
+- **Privacidad:** la pregunta anotada se borra junto con el mensaje del cliente (retención y borrado de datos). El simulador no llena la lista.
+
+Pruebas: `unanswered.test.ts` y `npm run test:teach:ux`.
+
 ## Reglas generales
 
 Todas aplican a cualquier agente. Dónde se cumplen y cómo se prueban:

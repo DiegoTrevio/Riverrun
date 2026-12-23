@@ -3,6 +3,7 @@ import { api, fill, h, run, toast } from './core.js';
 import { icon } from './icons.js';
 import { render } from './main.js';
 import { aiLock, aiPaused } from './session.js';
+import { teachDialog } from './unanswered.js';
 
 const ACTION_LABEL = { paused: 'No respondió: el asistente no está activo en esta conversación', reply: 'Respondió', reply_with_image: 'Respondió con foto', handoff: 'Pasó la conversación a una persona', no_reply: 'No respondió', human: 'No respondió: la conversación está con una persona', inactive: 'No respondió: el asistente está apagado', error: 'Error' };
 
@@ -41,6 +42,22 @@ export async function tabPlayground(root, bot) {
   const input = h('textarea', { placeholder: 'Escribe como si fueras el cliente…', 'aria-label': 'Mensaje de prueba', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } } });
   const btn = h('button', { class: 'primary', onclick: () => send() }, 'Enviar');
 
+  /** Tras cada respuesta: corregirla ahí mismo y volver a preguntar, sin salir de la prueba. */
+  const teachRow = h('div', { class: 'teach-row', role: 'status' });
+  const drawTeach = (text, result) => {
+    const missing = result.info_not_found || result.fallback_used;
+    if (!missing && !['replied', 'handoff'].includes(result.status)) return fill(teachRow);
+    const teach = async () => {
+      if (!(await teachDialog(bot.id, { question: result.missing_question || text }))) return;
+      const again = aiLock(h('button', { class: 'small primary', onclick: () => { if (!sending) send({ text }); } }, 'Preguntar otra vez'));
+      fill(teachRow, h('span', { class: 'small' }, 'Ya lo aprendió. '), again);
+      again.focus?.();
+    };
+    return fill(teachRow,
+      h('span', { class: 'small' }, missing ? 'No tiene ese dato en su información. ' : '¿Debió contestar otra cosa? '),
+      h('button', { class: `small${missing ? ' primary' : ''}`, onclick: teach }, 'Enseñarle la respuesta'));
+  };
+
   /** Botones de un flujo: los del último mensaje se pueden tocar como lo haría el cliente; los anteriores solo se ven. */
   const buttonRow = (buttons, live) => h('div', { class: 'msg-buttons', role: 'group', 'aria-label': 'Botones del mensaje' }, buttons.map((b) => (b.kind === 'url'
     ? h('a', { class: 'chip', href: /^https:\/\//.test(b.url || '') ? b.url : '#', target: '_blank', rel: 'noopener noreferrer' }, icon('external', 14), b.label)
@@ -70,6 +87,7 @@ export async function tabPlayground(root, bot) {
     chat.scrollTop = chat.scrollHeight;
     btn.disabled = true;
     btn.textContent = 'Pensando…';
+    fill(teachRow);
     const r = await run(() => api('POST', `/api/chatbots/${bot.id}/playground`, { session, text, ...(tap?.button ? { button: tap.button } : {}) }));
     sending = false;
     btn.disabled = false;
@@ -84,6 +102,7 @@ export async function tabPlayground(root, bot) {
     if (r.result.status === 'paused') chat.append(bubble('notify', `(el asistente no responde: ${r.agent?.reason || 'en pausa'})`));
     if (r.result.status === 'error') chat.append(bubble('notify', `Error: ${r.result.error}`));
     chat.scrollTop = chat.scrollHeight;
+    drawTeach(text, r.result);
     const c = r.contact || {};
     const attempts = r.result.attempts || [];
     const fixes = attempts.flatMap((a) => a.fixes);
@@ -95,7 +114,7 @@ export async function tabPlayground(root, bot) {
     fill(debug,
       h('div', {}, h('strong', {}, 'Qué hizo: '), ACTION_LABEL[r.result.action] || ACTION_LABEL[r.result.status] || r.result.status,
         r.result.fallback_used ? h('div', { class: 'small' }, h('span', { class: 'badge orange' }, 'mensaje de respaldo'), ' La IA no logró una respuesta comprobable y se envió tu mensaje de respaldo.') : null,
-        r.result.info_not_found ? h('div', { class: 'small' }, h('span', { class: 'badge orange' }, 'dato no encontrado'), ' Le preguntaron algo que no está en "Conocimiento". Agrégalo si quieres que lo responda.') : null),
+        r.result.info_not_found ? h('div', { class: 'small' }, h('span', { class: 'badge orange' }, 'dato no encontrado'), ' Le preguntaron algo que no está en su Información.') : null),
       r.result.status === 'paused' ? null : h('div', {}, h('strong', {}, 'Revisión de reglas: '),
         !rejected.length && !fixes.length ? h('span', { class: 'badge green' }, 'cumplió todo a la primera') : null,
         rejected.length ? h('div', { class: 'small' }, h('span', { class: 'badge orange' }, `${rejected.length} ${rejected.length === 1 ? 'respuesta rehecha' : 'respuestas rehechas'}`), h('ul', { class: 'muted' }, [...new Set(rejected.flatMap((a) => a.retryable).map(explainIssue))].map((x) => h('li', {}, x))),
@@ -131,6 +150,7 @@ export async function tabPlayground(root, bot) {
         h('div', { class: 'row between' }, h('h2', { style: 'margin:0' }, 'Simulador'), h('button', { class: 'small', onclick: reset }, 'Reiniciar conversación')),
         h('p', { class: 'muted small' }, 'Escribe como si fueras un cliente: responde igual que en WhatsApp, aunque el agente esté apagado. Las fotos se muestran aquí en vez de enviarse.'),
         chat,
+        teachRow,
         h('div', { class: 'row', style: 'margin:8px 0;gap:6px;flex-wrap:wrap' }, h('span', { class: 'small muted' }, 'Prueba:'),
           TEST_IDEAS.map((q) => h('button', { class: 'small', onclick: () => { if (!sending) { input.value = q; send(); } } }, q))),
         h('div', { class: 'composer' }, input, aiLock(btn))),

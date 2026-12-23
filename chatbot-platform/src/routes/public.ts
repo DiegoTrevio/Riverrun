@@ -312,7 +312,7 @@ export async function publicRoutes(app: FastifyInstance, service: ChatService) {
   app.get('/webchat/:token/config', async (req: any, reply) => {
     const ch = await webchat(req, reply);
     if (!ch) return;
-    const { title, subtitle, color, welcome_message, launcher_text, theme } = ch.config;
+    const { title, subtitle, color, welcome_message, launcher_text, theme, quick_replies } = ch.config;
     // El widget habla el idioma con el que el negocio atiende a sus clientes (Ajustes → Idioma con tus clientes).
     const acc = await queryOne<{ language: string | null }>(`SELECT settings->>'language' AS language FROM accounts WHERE id = $1`, [ch.account_id]);
     const lang = langFrom(acc?.language);
@@ -320,7 +320,7 @@ export async function publicRoutes(app: FastifyInstance, service: ChatService) {
     const own = (key: keyof typeof WEBCHAT_DEFAULTS_EN, value: string) => (lang === 'en' && value === WEBCHAT_DEFAULTS_ES[key] ? WEBCHAT_DEFAULTS_EN[key] : value);
     return {
       title: own('title', title), subtitle: own('subtitle', subtitle), color, welcome_message: own('welcome_message', welcome_message),
-      launcher_text: own('launcher_text', launcher_text), theme: theme || 'auto', lang,
+      launcher_text: own('launcher_text', launcher_text), theme: theme || 'auto', lang, quick_replies: quick_replies ?? [],
     };
   });
 

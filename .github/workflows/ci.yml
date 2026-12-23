@@ -94,7 +94,7 @@ jobs:
       - name: Activación semántica en navegador y aislamiento de base
         run: npm run test:semantic:ux
       - name: Agent drafts, publication and Promptfoo UX
-        run: npm run test:agent:ux
+        run: npm run test:agent:ux && npm run test:teach:ux
       - name: Contact workspace and account AI budget UX
         run: npm run test:contact:ux
       - name: Cotizaciones en navegador

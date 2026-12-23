@@ -1510,4 +1510,12 @@ th button.sort-btn.is-sorted { color: var(--accent-ink); }
 }
 .social-pub-foot { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
 
-
+/* Lo que el agente no supo contestar (Información) y enseñarle desde Probar o desde un chat */
+.unanswered-list { list-style: none; margin: 0; padding: 0; }
+.unanswered-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.unanswered-row:first-child { border-top: 0; }
+.unanswered-text { min-width: 0; overflow-wrap: anywhere; }
+.unanswered-row > .row { flex-wrap: nowrap; }
+.teach-row { min-height: 32px; margin-top: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.teach-from-chat { display: block; margin: 4px 0 0 auto; }
+@media (max-width: 600px) { .unanswered-row { flex-direction: column; align-items: stretch; } }

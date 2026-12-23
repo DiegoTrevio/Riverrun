@@ -11,6 +11,7 @@ import { importCard, importPreview } from './importer.js';
 import { render } from './main.js';
 import { tabPlayground } from './playground.js';
 import { promptAssistant } from './prompt-assistant.js';
+import { unansweredCard } from './unanswered.js';
 import { quoteBuilderCard } from './quote-builder.js';
 import { accountName, isSuper, aiLock } from './session.js';
 
@@ -264,17 +265,20 @@ const catLabel = (c) => CAT_LABELS[c] || c.replace(/_/g, ' ');
 
 async function tabKnowledge(root, bot) {
   const [items, search] = await Promise.all([api('GET', `/api/chatbots/${bot.id}/knowledge`), api('GET', `/api/chatbots/${bot.id}/knowledge/index`)]);
+  root.append(await unansweredCard(bot, render));
   let index = search;
   const indexStatus = h('p', { class: 'help', role: 'status' });
   const updateIndex = () => { indexStatus.textContent = index.available ? `${index.indexed_items} temas preparados · ${index.pending_items ?? 0} pendientes · ${index.essential_items ?? 0} esenciales. Los cambios se preparan automáticamente.` : 'La preparación por significado no está disponible. Tu agente continúa usando la información por palabras.'; };
   updateIndex();
   poll(async () => { if (!index.enabled || !index.pending_items) return; index = await api('GET', `/api/chatbots/${bot.id}/knowledge/index`); updateIndex(); }, 10000, root);
-  if (search.enabled) root.appendChild(h('div', { class: 'card' },
+  // Cómo busca en la información: es técnico y opcional, va al final (primero, lo que el negocio llena).
+  const searchCards = h('div');
+  if (search.enabled) searchCards.append(h('div', { class: 'card' },
     h('strong', {}, search.available ? 'Búsqueda por significado' : 'Búsqueda por palabras'),
     indexStatus,
     h('a', { class: 'small', href: `#/logs?chatbot_id=${bot.id}` }, 'Ver detalles y errores de preparación'),
     search.available ? h('button', { class: 'small', onclick: async () => { if (await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge/index`, {}), 'Conocimiento actualizado')) render(); } }, 'Preparar todo ahora') : null));
-  root.appendChild(await semanticActivation(bot));
+  searchCards.append(await semanticActivation(bot));
   const cats = state.meta.knowledge_categories;
   const catOptions = cats.map((c) => [c, catLabel(c)]);
   const newItem = draftModel(`${bot.id}:knowledge-new`, { category: 'general', title: '', content: '', always_include: false });
@@ -352,6 +356,7 @@ async function tabKnowledge(root, bot) {
     ...cats.filter((c) => items.some((i) => i.category === c)).map((c) =>
       h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, catLabel(c)), items.filter((i) => i.category === c).map(itemView))),
     ...(items.some((i) => !cats.includes(i.category)) ? [h('div', { class: 'card' }, h('h2', {}, 'Otras'), items.filter((i) => !cats.includes(i.category)).map(itemView))] : []),
+    searchCards,
   );
 }
 

@@ -24,6 +24,7 @@ import { maybeSummarize } from './memory.js';
 import { briefReport } from './report-format.js';
 import { summarizeConversation } from './report.js';
 import { normalize } from './text.js';
+import { recordUnanswered, unansweredFrom } from './unanswered.js';
 import { FIXED_MESSAGES } from '../templates/business.js';
 import { CAPTION_MAX, libraryFile, sendsAnyFile, type OutgoingButton, type OutgoingFile, type OutgoingTemplate, type Transport } from './transport.js';
 import { emptyPlan, validateDecision, type AgendaValidation, type ExecutionPlan, type QuoteValidation, type ValidationInput } from './validator.js';
@@ -447,7 +448,7 @@ export class Engine {
       const v = validateDecision({ ...lastInput, final: attempt === MAX_ATTEMPTS });
       // Modo estricto: un modelo barato revisa que lo afirmado esté respaldado (solo si lo demás ya pasó).
       if (!v.retryable.length && bot.rules.verify_claims === 'estricto' && v.plan.messages.length) {
-        const unsupported = await this.judgeClaims(conv.account_id, bot.id, conv.id, ctx.claimSources, v.plan.messages.join('\n'), log);
+        const unsupported = await this.judgeClaims(conv.account_id, bot.id, conv.id, ctx.judgeSources, v.plan.messages.join('\n'), log);
         if (unsupported.length) {
           v.factIssues = true;
           v.retryable.push(`Afirmaste algo que la información del negocio no respalda o contradice: ${unsupported.join('; ')}. Quítalo o di con naturalidad que lo confirmas con el equipo.`);
@@ -511,6 +512,10 @@ export class Engine {
       }
       await log('warn', 'validator', 'Se usó la respuesta de respaldo tras fallar la validación', { issues: retryable, decision: lastRaw });
     }
+
+    // Lo que no supo contestar (el simulador no cuenta: ahí se enseña en el momento).
+    const unanswered = channel.type === 'playground' ? null
+      : unansweredFrom({ infoNotFound: plan.infoNotFound, blocked: fallbackUsed && factIssues, missingQuestion: plan.missingQuestion, customerText });
 
     // El backend hace cumplir la regla "si el dato no está, transferir".
     if (plan.infoNotFound && bot.rules.unknown_info_behavior === 'handoff' && plan.action !== 'handoff' && plan.action !== 'no_reply') {
@@ -761,6 +766,10 @@ export class Engine {
 
     // Keep the ownership session alive until dependent events settle. A crash before this commit retains inbound work.
     await this.ext.settleEvents?.(conv.id);
+    if (unanswered) {
+      await recordUnanswered({ messageId: lastPendingId, chatbotId: bot.id, conversationId: conv.id, ...unanswered })
+        .catch((e) => log('error', 'engine', `No se pudo anotar la pregunta sin respuesta: ${e?.message ?? e}`));
+    }
     await store.markProcessed(conv.id,lastPendingId);
 
     if (goalReached && !summarized) await this.summarizeFinal(conv);
