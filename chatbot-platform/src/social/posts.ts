@@ -8,6 +8,8 @@ import { zonedToUtc } from '../automation/time.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
 import { clientFor, clientForAccount, idOf, networkOf, ZernioError } from '../channels/zernio.js';
 import { query, queryOne, withTransaction } from '../db.js';
+import { unsupportedClaims } from '../engine/claims.js';
+import { FactCorpus } from '../engine/text.js';
 import { logEvent } from '../logs.js';
 import { hmac, safeEqual } from '../secret.js';
 import { assertLive } from './engagement.js';
@@ -88,6 +90,8 @@ export const PublicationInputSchema = z.object({
   date: dateStr('Elige la fecha').optional(),
   time: z.string().regex(/^\d{2}:\d{2}$/, 'Elige la hora').optional(),
   version: z.number().int().optional(),
+  /** La persona confirmó los datos que la IA escribió y no están en la información del negocio. */
+  facts_confirmed: z.boolean().optional(),
 });
 export type PublicationInput = z.infer<typeof PublicationInputSchema>;
 
@@ -155,6 +159,7 @@ interface PublicationRow {
   id: string; account_id: string; client_ref: string | null; status: string; text: string; media: any[]; scheduled_for: string | null; timezone: string;
   zernio_post_id: string | null; send_seq: number; sent_at: string | null; busy_until: string | null; version: number; error: string;
   notified_at: string | null; published_at: string | null; created_by: string | null; created_at: string; updated_at: string;
+  campaign_id: string | null; plan: { visual?: string; review?: string[] };
 }
 interface TargetRow {
   id: string; publication_id: string; social_account_id: string | null; zernio_account_id: string; platform: string; username: string;
@@ -171,6 +176,7 @@ function publicView(p: PublicationRow, targets: TargetRow[]) {
   return {
     id: p.id, status: p.status, text: p.text, media: (p.media ?? []).map((m) => ({ url: m.url, type: m.type, name: m.name ?? '', size: m.size ?? 0, token: m.token ?? '' })),
     scheduled_for: p.scheduled_for, published_at: p.published_at, created_at: p.created_at, error: p.error, version: p.version,
+    campaign_id: p.campaign_id, plan: { visual: p.plan?.visual ?? '', review: p.plan?.review ?? [] },
     targets: targets.map((t) => ({
       id: t.id, social_account_id: t.social_account_id, platform: t.platform, username: t.username, status: t.status, url: httpUrl(t.url), error: t.error,
       text: t.text_override, options: t.options ?? {}, published_at: t.published_at,
@@ -197,7 +203,7 @@ export async function getPublication(accountId: string, id: string) {
 }
 
 /** Cuentas del negocio donde se puede publicar (conectadas y de una red con publicaciones). */
-async function postableAccounts(accountId: string, ids?: string[]): Promise<TargetAccount[]> {
+export async function postableAccounts(accountId: string, ids?: string[]): Promise<TargetAccount[]> {
   const rows = await query<TargetAccount & { picture: string }>(
     `SELECT id, platform, username, display_name, picture, zernio_account_id FROM social_accounts
       WHERE account_id = $1 AND status = 'active' ${ids ? 'AND id = ANY($2::uuid[])' : ''} ORDER BY connected_at`, ids ? [accountId, ids] : [accountId]);
@@ -208,6 +214,15 @@ export const ListFilterSchema = z.object({
   /** Mes a mostrar (YYYY-MM, en el horario del negocio); sin él, lo próximo y lo reciente. */
   month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
 });
+
+/** Las publicaciones de una campaña, en el orden en que salen. */
+export async function campaignPublications(accountId: string, campaignId: string) {
+  const pubs = await query<PublicationRow>(
+    `SELECT * FROM social_publications WHERE account_id = $1 AND campaign_id = $2 ORDER BY scheduled_for NULLS LAST, created_at, id`, [accountId, campaignId]);
+  const targets = pubs.length ? await query<TargetRow>(`SELECT * FROM social_publication_targets WHERE publication_id = ANY($1::uuid[]) ORDER BY created_at, platform`, [pubs.map((p) => p.id)]) : [];
+  return pubs.map((p) => ({ ...publicView(p, targets.filter((t) => t.publication_id === p.id)), timezone: p.timezone }));
+}
+export type CampaignPublication = Awaited<ReturnType<typeof campaignPublications>>[number];
 
 export async function listPublications(accountId: string, f: z.infer<typeof ListFilterSchema>) {
   const tz = (await astore.getSettings(accountId)).timezone;
@@ -286,19 +301,39 @@ async function insertTargets(client: { query: (sql: string, params: unknown[]) =
   }
 }
 
+type Tx = Parameters<Parameters<typeof withTransaction>[0]>[0];
+
+/** Guarda la publicación con sus redes; null si ese formulario ya se había guardado. */
+async function insertPublication(client: Tx, accountId: string, userId: string | null, input: PublicationInput,
+  ready: { accounts: TargetAccount[]; scheduledFor: Date | null; tz: string }, campaign?: { id: string; plan: { visual: string; review: string[] } }): Promise<string | null> {
+  const row = await client.query<{ id: string }>(
+    `INSERT INTO social_publications (account_id, client_ref, text, media, scheduled_for, timezone, created_by, campaign_id, plan)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (account_id, client_ref) DO NOTHING RETURNING id`,
+    [accountId, input.client_ref ?? null, input.text, JSON.stringify(input.media), ready.scheduledFor, ready.tz, userId, campaign?.id ?? null, JSON.stringify(campaign?.plan ?? {})]);
+  if (!row.rows[0]) return null;
+  await insertTargets(client, accountId, row.rows[0].id, input, ready.accounts);
+  return row.rows[0].id;
+}
+
+/** Los borradores de una campaña, todos o ninguno: `begin` crea la campaña en la misma transacción y da su id. */
+export async function createCampaignDrafts(accountId: string, userId: string | null, posts: { input: unknown; plan: { visual: string; review: string[] } }[], begin: (client: Tx) => Promise<string>): Promise<string> {
+  await assertActiveAccount(accountId);
+  const inputs = posts.map((p) => ({ input: { ...valid(PublicationInputSchema, p.input), mode: 'draft' as const }, plan: p.plan }));
+  const ready = await Promise.all(inputs.map(async (p) => ({ ...p, ...(await prepare(accountId, p.input)) })));
+  return withTransaction(async (client) => {
+    const id = await begin(client);
+    for (const r of ready) await insertPublication(client, accountId, userId, r.input, r, { id, plan: r.plan });
+    return id;
+  });
+}
+
 export async function createPublication(accountId: string, userId: string | null, raw: unknown) {
   const input = valid(PublicationInputSchema, raw);
   await assertActiveAccount(accountId);
   if (input.mode !== 'draft') assertLive();
   const { accounts, warnings, scheduledFor, tz } = await prepare(accountId, input);
   const created = await withTransaction(async (client) => {
-    const row = await client.query<{ id: string }>(
-      `INSERT INTO social_publications (account_id, client_ref, text, media, scheduled_for, timezone, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (account_id, client_ref) DO NOTHING RETURNING id`,
-      [accountId, input.client_ref ?? null, input.text, JSON.stringify(input.media), scheduledFor, tz, userId]);
-    if (!row.rows[0]) return null;
-    await insertTargets(client, accountId, row.rows[0].id, input, accounts);
-    return row.rows[0].id;
+    return insertPublication(client, accountId, userId, input, { accounts, scheduledFor, tz });
   });
   if (!created) {
     const existing = (await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE account_id = $1 AND client_ref = $2`, [accountId, input.client_ref]))!;
@@ -324,6 +359,15 @@ const inputTargets = (input: PublicationInput, accounts: TargetAccount[]): BodyT
  * guarda aquí: si falla, la publicación queda como estaba en los dos lados. No se borra para volver a crearla (Zernio
  * borraría también sus archivos).
  */
+/** Datos por confirmar que siguen en los textos: agregar una foto o cambiar otra frase no los da por buenos. */
+function pendingFacts(review: string[], input: PublicationInput): string[] {
+  if (!review.length || input.facts_confirmed) return [];
+  const none = new FactCorpus([]);
+  const texts = [input.text, ...input.targets.flatMap((t) => [t.text ?? '', ...Object.values(t.options ?? {}).map((v) => String(v ?? ''))])].filter((t) => t.trim());
+  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unsupportedClaims(t, [])]));
+  return review.filter((r) => present.has(r));
+}
+
 export async function updatePublication(accountId: string, userId: string | null, id: string, raw: unknown) {
   const input = valid(PublicationInputSchema, raw);
   const { p, targets } = await loadPublication(accountId, id);
@@ -331,6 +375,8 @@ export async function updatePublication(accountId: string, userId: string | null
   if (!publicView(p, targets).can.edit) throw new HttpError(409, p.status === 'programada' ? 'Ya está por publicarse: no se puede cambiar' : 'Esta publicación ya no se puede cambiar');
   await assertActiveAccount(accountId);
   if (input.mode !== 'draft' || p.zernio_post_id) assertLive();
+  const facts = pendingFacts(publicView(p, targets).plan.review, input);
+  if (facts.length && input.mode !== 'draft') throw new HttpError(400, `Corrige o confirma los datos que no están en la información de tu negocio: ${facts.join(', ')}`);
   const { accounts, warnings, scheduledFor, tz } = await prepare(accountId, input);
   // Apartada mientras se cambia: dos cambios a la vez (o un cambio y un envío) no se pisan.
   const claimed = await queryOne<PublicationRow>(
@@ -338,8 +384,8 @@ export async function updatePublication(accountId: string, userId: string | null
       WHERE id = $1 AND version = $2 AND status IN ('borrador', 'programada') AND (busy_until IS NULL OR busy_until < now()) RETURNING *`, [p.id, p.version]);
   if (!claimed) throw new HttpError(409, 'Esta publicación se está enviando o alguien más la cambió: recarga la página');
   const saveLocal = () => withTransaction(async (client) => {
-    await client.query(`UPDATE social_publications SET text = $2, media = $3, scheduled_for = $4, timezone = $5, error = '', version = version + 1, updated_at = now() WHERE id = $1`,
-      [p.id, input.text, JSON.stringify(input.media), scheduledFor, tz]);
+    await client.query(`UPDATE social_publications SET text = $2, media = $3, scheduled_for = $4, timezone = $5, error = '', plan = CASE WHEN $6::jsonb = '[]'::jsonb THEN plan - 'review' ELSE jsonb_set(plan, '{review}', $6::jsonb) END, version = version + 1, updated_at = now() WHERE id = $1`,
+      [p.id, input.text, JSON.stringify(input.media), scheduledFor, tz, JSON.stringify(facts)]);
     await client.query(`DELETE FROM social_publication_targets WHERE publication_id = $1`, [p.id]);
     await insertTargets(client, accountId, p.id, input, accounts);
   });
@@ -362,6 +408,29 @@ export async function updatePublication(accountId: string, userId: string | null
   if (sendAfter) await send(accountId, p.id, input.mode === 'now');
   else await scheduleFollowUp(p.id);
   return { ...(await getPublication(accountId, p.id)), warnings };
+}
+
+/**
+ * Regresa a borrador una publicación programada, tal como está. No pide que sus redes sigan conectadas ni que la cuenta
+ * esté activa: detener debe servir justo cuando algo anda mal.
+ */
+export async function unschedulePublication(accountId: string, id: string) {
+  const { p, targets } = await loadPublication(accountId, id);
+  if (p.status !== 'programada' || !publicView(p, targets).can.cancel) throw new HttpError(409, 'Ya no se puede detener: está publicándose o ya salió');
+  const claimed = await queryOne<PublicationRow>(
+    `UPDATE social_publications SET busy_until = now() + interval '3 minutes'
+      WHERE id = $1 AND version = $2 AND status = 'programada' AND (busy_until IS NULL OR busy_until < now()) RETURNING *`, [p.id, p.version]);
+  if (!claimed) throw new HttpError(409, 'Esta publicación se está enviando; inténtalo en un momento');
+  try {
+    if (claimed.zernio_post_id) {
+      const body = { ...bodyOf(claimed, targets, 'draft'), isDraft: true };
+      await zcall(() => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
+    }
+    await query(`UPDATE social_publications SET status = 'borrador', version = version + 1, updated_at = now() WHERE id = $1`, [p.id]);
+    await query(`UPDATE social_publication_targets SET status = 'pendiente', updated_at = now() WHERE publication_id = $1`, [p.id]);
+  } finally {
+    await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [p.id]);
+  }
 }
 
 export async function cancelPublication(accountId: string, id: string) {

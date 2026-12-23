@@ -222,6 +222,9 @@ export interface AdResult {
   sales_other_currency: number;
 }
 
+/** El chat llegó por alguno de los anuncios de la campaña (los de Meta Ads MCP pueden tener varios). */
+const FROM_DRAFT = `r.account_id = d.account_id AND ((d.platform_ad_id <> '' AND r.platform_ad_id = d.platform_ad_id) OR r.platform_ad_id = ANY(d.platform_ad_ids))`;
+
 const REJECTED = /rejected|disapproved/i;
 
 /**
@@ -247,24 +250,25 @@ export async function adResults(accountId: string): Promise<AdResult[]> {
   const chats = await query<{ draft_id: string; chats: number }>(
     `SELECT d.id AS draft_id, count(DISTINCT r.conversation_id)::int AS chats
        FROM ad_whatsapp_drafts d
-       JOIN ad_referrals r ON r.account_id = d.account_id AND r.platform_ad_id = d.platform_ad_id
-      WHERE d.account_id = $1 AND d.id = ANY($2::uuid[]) AND d.platform_ad_id <> '' AND d.launched_at IS NOT NULL
+       JOIN ad_referrals r ON ${FROM_DRAFT}
+      WHERE d.account_id = $1 AND d.id = ANY($2::uuid[]) AND d.launched_at IS NOT NULL
         AND r.last_at >= greatest(d.launched_at, now() - make_interval(days => $3))
       GROUP BY d.id`, [accountId, ids, AD_WINDOW_DAYS]);
   // Ventas: tarjetas de esas conversaciones que entraron a una columna «ganado» después de que el anuncio trajo el chat.
+  // Cada tarjeta cuenta una vez, aunque el cliente haya tocado dos anuncios de la misma campaña.
   const sales = await query<{ draft_id: string; sales: number; value: string; other: number }>(
-    `SELECT d.id AS draft_id, count(pc.id)::int AS sales,
-            coalesce(sum(pc.value) FILTER (WHERE upper(p.currency) = upper(d.currency)), 0) AS value,
-            count(pc.id) FILTER (WHERE upper(p.currency) <> upper(d.currency))::int AS other
-       FROM ad_whatsapp_drafts d
-       JOIN ad_referrals r ON r.account_id = d.account_id AND r.platform_ad_id = d.platform_ad_id
-       JOIN pipeline_cards pc ON pc.conversation_id = r.conversation_id AND pc.account_id = d.account_id AND pc.stage_entered_at >= r.first_at
-       JOIN pipelines p ON p.id = pc.pipeline_id AND p.account_id = d.account_id
-      WHERE d.account_id = $1 AND d.id = ANY($2::uuid[]) AND d.platform_ad_id <> '' AND d.launched_at IS NOT NULL
-        AND r.last_at >= greatest(d.launched_at, now() - make_interval(days => $3))
-        AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.stages) = 'array' THEN p.stages ELSE '[]'::jsonb END) s
-                     WHERE s->>'id' = pc.stage_id AND s->>'kind' = 'won')
-      GROUP BY d.id`, [accountId, ids, AD_WINDOW_DAYS]);
+    `SELECT w.draft_id, count(*)::int AS sales, coalesce(sum(w.value) FILTER (WHERE w.same), 0) AS value, count(*) FILTER (WHERE NOT w.same)::int AS other
+       FROM (
+         SELECT DISTINCT d.id AS draft_id, pc.id, pc.value, upper(p.currency) = upper(d.currency) AS same
+           FROM ad_whatsapp_drafts d
+           JOIN ad_referrals r ON ${FROM_DRAFT}
+           JOIN pipeline_cards pc ON pc.conversation_id = r.conversation_id AND pc.account_id = d.account_id AND pc.stage_entered_at >= r.first_at
+           JOIN pipelines p ON p.id = pc.pipeline_id AND p.account_id = d.account_id
+          WHERE d.account_id = $1 AND d.id = ANY($2::uuid[]) AND d.launched_at IS NOT NULL
+            AND r.last_at >= greatest(d.launched_at, now() - make_interval(days => $3))
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.stages) = 'array' THEN p.stages ELSE '[]'::jsonb END) s
+                         WHERE s->>'id' = pc.stage_id AND s->>'kind' = 'won')
+       ) w GROUP BY w.draft_id`, [accountId, ids, AD_WINDOW_DAYS]);
   const chatsBy = new Map(chats.map((c) => [c.draft_id, c.chats]));
   const salesBy = new Map(sales.map((s) => [s.draft_id, s]));
   return rows.map((r) => {

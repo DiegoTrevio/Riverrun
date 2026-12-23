@@ -118,8 +118,11 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null }>(
-      `SELECT a.id, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; headline: string; body: string }>(
+      `SELECT a.id, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind,
+              -- El texto con que se hizo la pieza, para prellenar el anuncio (título de 60, texto de 1000).
+              left(coalesce(a.meta->'copy'->>'headline', ''), 60) AS headline,
+              left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body
          FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
         WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
   ]);

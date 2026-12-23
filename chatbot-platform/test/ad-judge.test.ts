@@ -139,6 +139,21 @@ t('los chats que llegan por el anuncio se ligan a él (una vez por conversación
   await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'paused' WHERE id = $1`, [d]);
 });
 
+t('una campaña con varios anuncios suma los chats y ventas de todos, cada conversación y tarjeta una sola vez', async () => {
+  await settings({ target_cost_per_chat: 100, target_cost_per_sale: null, auto_pause: false });
+  const d = await launched({ ad: 'pad_multi_1', campaign: 'cmp_multi', spend: 300, name: 'Varios anuncios' });
+  await pool.query(`UPDATE ad_whatsapp_drafts SET platform_ad_ids = ARRAY['pad_multi_1', 'pad_multi_2'] WHERE id = $1`, [d]);
+  await fromAd('5215500000021', 'pad_multi_1');
+  await fromAd('5215500000021', 'pad_multi_2', 'Vi también este');
+  await fromAd('5215500000022', 'pad_multi_2');
+  await fromAd('5215500000023', 'pad_de_otra_campana');
+  await h.idle();
+  await pool.query(`INSERT INTO pipeline_cards (account_id, pipeline_id, conversation_id, stage_id, value) VALUES ($1, $2, $3, 'ganado', 700)`, [h.accountId, pipelineMx, await convOf('5215500000021')]);
+  const res = (await owner('GET', '/api/ads/judge')).json().results.find((x: any) => x.draft_id === d);
+  assert.deepEqual([res.chats, res.cost_per_chat, res.sales, res.sales_value], [2, 150, 1, 700]);
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'paused' WHERE id = $1`, [d]);
+});
+
 t('pausa automática apagada: decide «pausar» y lo anota, pero no toca la campaña; repetir no anota de nuevo', async () => {
   await settings({ target_cost_per_chat: 100, auto_pause: false });
   const d = await launched({ ad: 'pad_caro', campaign: 'cmp_caro', spend: 1000, name: 'Caro' });

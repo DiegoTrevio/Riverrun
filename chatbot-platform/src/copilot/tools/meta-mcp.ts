@@ -8,9 +8,10 @@
  */
 import { z } from 'zod';
 import {
-  classifyMetaMcpTool, inspectMetaMcpTool, META_MCP_CATEGORIES, META_MCP_CATEGORY_LABELS, metaMcpEnabled,
-  type MetaMcpRisk,
+  classifyMetaMcpTool, inspectMetaMcpTool, META_MCP_CATEGORIES, META_MCP_CATEGORY_LABELS, metaMcpEnabled, previewMetaBudget,
+  type MetaBudgetCheck, type MetaMcpRisk,
 } from '../../ads/meta-mcp.js';
+import { budgetText } from '../../ads/meta-mcp-budget.js';
 import { config } from '../../config.js';
 import { ToolError } from '../executor.js';
 import { defineTool, type ToolDef } from '../registry.js';
@@ -46,6 +47,16 @@ const summarizeArgs = (args: Record<string, unknown>): string[] => {
     const val = typeof v === 'string' ? v : JSON.stringify(v);
     return `${k}: ${val.length > 400 ? `${val.slice(0, 400)}…` : val}`;
   });
+};
+
+/** Cuánto se gastaría al día, ya en la moneda de la cuenta (Meta lo recibe en centavos), o que no se pudo confirmar. */
+const budgetLines = (b: MetaBudgetCheck | null): string[] => {
+  if (!b) return [];
+  if (b.problem) return [b.problem];
+  return [
+    ...(b.perDay !== null ? [`Gasto por día: hasta ${budgetText(b.perDay, b.currency)} (tope de la instalación: ${budgetText(b.cap, b.currency)})`] : []),
+    ...(b.unconfirmed ? ['No pude confirmar el presupuesto que ya tiene en Meta: revísalo ahí antes de aprobar.'] : []),
+  ];
 };
 
 export const metaMcpCatalogo = defineTool({
@@ -179,6 +190,7 @@ export const metaMcpEjecutar = defineTool({
       lines: [
         ...(a.resumen ? [a.resumen] : []),
         `Categoría: ${META_MCP_CATEGORY_LABELS[info.category]} · Riesgo: ${RISK_LABEL[risk]}`,
+        ...budgetLines(await previewMetaBudget(ctx.accountId, a.herramienta, args, risk)),
         ...summarizeArgs(args),
       ],
     };

@@ -84,6 +84,24 @@ t('publicar ahora espera aprobación; nada sale a las redes', async () => {
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications`)).rows[0].n, 0);
 });
 
+t('un borrador de publicación se deshace desde el Copiloto; si ya se programó, no se borra', async () => {
+  const { rows: [sa] } = await pool.query(
+    `INSERT INTO social_accounts (account_id, zernio_account_id, platform, username, status) VALUES ($1, 'zer_undo', 'facebook', 'casas', 'active') RETURNING id`, [h.accountId]);
+  const undoLast = async () => {
+    const { rows: [a] } = await pool.query(`SELECT id FROM copilot_actions WHERE tool = 'publicar' AND status = 'done' ORDER BY created_at DESC LIMIT 1`);
+    return owner('POST', `/api/copilot/actions/${a.id}/undo`);
+  };
+  const first = await tool('publicar', { texto: 'Casa en Cumbres', redes: [sa.id], modo: 'borrador' });
+  assert.equal(first.data?.estado, 'hecho', first.content[0].text);
+  const undo = await undoLast();
+  assert.equal(undo.statusCode, 200, undo.body);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications`)).rows[0].n, 0);
+  await tool('publicar', { texto: 'Otra casa', redes: [sa.id], modo: 'borrador' });
+  await pool.query(`UPDATE social_publications SET status = 'programada'`);
+  assert.notEqual((await undoLast()).statusCode, 200);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications`)).rows[0].n, 1);
+});
+
 t('un trabajo de contenido no se pide desde el Copiloto sin el código; el estimado sí pasa esa revisión', async () => {
   // Con el motor «configurado» (sin motor real): la revisión del Copiloto va antes que hablar con él.
   const token = config.motor.token;

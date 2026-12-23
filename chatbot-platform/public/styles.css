@@ -1504,3 +1504,8 @@ th button.sort-btn.is-sorted { color: var(--accent-ink); }
 .social-pub-foot { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
 
 
+
+/* --- Campaña de redes: cómo va, en cifras --- */
+.campaign-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; }
+.campaign-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.campaign-stat strong { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }

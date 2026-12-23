@@ -278,7 +278,7 @@ export async function metaSalesOverview(accountId: string) {
       `SELECT a.id, a.status, a.value::text, a.currency, a.won_at, a.sent_at, a.attempts, a.last_error, a.test, a.platform_ad_id,
               coalesce(nullif(d.name, ''), nullif(r.headline, ''), a.platform_ad_id) AS ad_name
          FROM ad_conversions a
-         LEFT JOIN LATERAL (SELECT name FROM ad_whatsapp_drafts d WHERE d.account_id = a.account_id AND d.platform_ad_id = a.platform_ad_id
+         LEFT JOIN LATERAL (SELECT name FROM ad_whatsapp_drafts d WHERE d.account_id = a.account_id AND (d.platform_ad_id = a.platform_ad_id OR a.platform_ad_id = ANY(d.platform_ad_ids))
                              ORDER BY d.launched_at DESC NULLS LAST LIMIT 1) d ON true
          LEFT JOIN ad_referrals r ON r.conversation_id = a.conversation_id AND r.platform_ad_id = a.platform_ad_id
         WHERE a.account_id = $1 ORDER BY a.created_at DESC LIMIT 20`, [accountId]),

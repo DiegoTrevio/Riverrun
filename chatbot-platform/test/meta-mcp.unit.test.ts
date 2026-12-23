@@ -81,6 +81,12 @@ test('classifyMetaMcpTool y categorizeMetaMcpTool: cubren todas las categorías 
   assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', name: 'Nuevo nombre' }), 'write');
   assert.equal(classifyMetaMcpTool({ name: 'ads_create_campaign' }, { name: 'Demo', status: 'PAUSED', daily_budget: 30000 }), 'draft');
   // Activación y boost = spend
+  // Mover fechas acorta un presupuesto total; «destructiva» no quita los frenos de gasto; lo que no se puede leer se trata como gasto.
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', end_time: '2027-01-01' }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity', annotations: { destructiveHint: true } }, { entity_id: '1', daily_budget: 100 }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity', annotations: { destructiveHint: true } }, { entity_id: '1', name: 'x' }), 'delete');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: `{"status":"ACTIVE","x":"${'a'.repeat(21_000)}"}` }), 'spend');
+  assert.equal(classifyMetaMcpTool({ name: 'ads_update_entity' }, { entity_id: '1', fields: [{ name: 'status', value: 'ACTIVE' }] }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_activate_entity' }, { entity_id: '1' }), 'spend');
   assert.equal(classifyMetaMcpTool({ name: 'ads_boost_ig_post' }, { media_id: '1' }), 'spend');
   // Borrados y carga de clientes = delete
