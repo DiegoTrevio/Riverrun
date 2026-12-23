@@ -95,7 +95,8 @@ export async function socialPostRoutes(api: FastifyInstance) {
     if (size > ATTACHMENT_MAX_BYTES) throw new HttpError(400, `El archivo supera ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB`);
     await assertUploadAllowed(accountId, 0);
     try {
-      return await uploadMedia(accountId, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || 'jpg'}`);
+      const media = await uploadMedia(accountId, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || 'jpg'}`);
+      return { ...media, asset_id };
     } catch (e) {
       if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
       if (e instanceof ZernioError || /subir el archivo/.test(String((e as Error)?.message))) throw new HttpError(502, 'No se pudo subir el archivo a la red; inténtalo de nuevo.');

@@ -155,6 +155,33 @@ try {
   if (shots) await page.screenshot({ path: path.join(shots, 'actividad-celular.png'), fullPage: false });
   checks.push('Actividad: conectar y desconectar con quién lo hizo, campaña rechazada, gasto del día, filtro por tipo, «Ver más» y celular');
 
+  // Panorama: una unidad vendida que sigue anunciada; se ve, se pausa ahí mismo y deja de salir.
+  const item = (await pool.query(`INSERT INTO price_items (account_id, code, name, price_mode, price_min, status, location, status_changed_at) VALUES ($1, 'UX1', 'Casa Olivos', 'exact', 250000000, 'sold', 'Centro', now()) RETURNING id`, [h.accountId])).rows[0].id;
+  const product = (await pool.query(`INSERT INTO creative_products (account_id, title, price, currency, source, source_ref) VALUES ($1, 'Casa Olivos', '$2,500,000.00 MXN', 'MXN', 'inventario', $2) RETURNING id`, [h.accountId, item])).rows[0].id;
+  const job = (await pool.query(`INSERT INTO creative_jobs (account_id, product_id, kind, status, idempotency_key) VALUES ($1, $2, 'anuncios', 'done', 'ux-panorama-1') RETURNING id`, [h.accountId, product])).rows[0].id;
+  const piece = (await pool.query(`INSERT INTO creative_assets (account_id, job_id, product_id, kind, motor_output_id, file_path, sha256, bytes) VALUES ($1, $2, $3, 'image', 'ux-pano', 'x/creativo/p.png', $4, 10) RETURNING id`, [h.accountId, job, product, 'a'.repeat(64)])).rows[0].id;
+  zer.accounts.set('ads_ux_pano', { _id: 'ads_ux_pano', platform: 'metaads', profileId: q.get('profileId'), isActive: true });
+  const panoConn = (await pool.query(`INSERT INTO ad_connections (account_id, zernio_account_id, network, platform, display_name) VALUES ($1, 'ads_ux_pano', 'meta', 'metaads', 'Palmas') RETURNING id`, [h.accountId])).rows[0].id;
+  await pool.query(`INSERT INTO ad_whatsapp_drafts (account_id, connection_id, ad_account_id, asset_id, name, body, daily_budget, status, version, checked_version, platform_campaign_id, platform_ad_id, launched_at)
+    VALUES ($1, $2, 'act_1', $3, 'Casa en el centro', 'Escríbenos', 100, 'launched', 1, 1, 'camp_ux_pano', 'ad_ux_pano', now())`, [h.accountId, panoConn, piece]);
+  await pool.query(`INSERT INTO social_publications (account_id, status, text) VALUES ($1, 'borrador', 'Idea para enero')`, [h.accountId]);
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  await page.goto(`${base}/#/agentes`);
+  await page.getByRole('link', { name: 'Panorama', exact: true }).click();
+  await page.getByRole('heading', { name: 'Panorama', exact: true }).waitFor();
+  await page.getByText('Un anuncio sigue gastando en «Casa Olivos», que ya se vendió').waitFor();
+  await page.getByText('1 borrador de publicación').waitFor();
+  await page.getByRole('row', { name: /Casa Olivos.*Vendida/ }).waitFor();
+  await axeClean(page, 'panorama');
+  if (shots) await page.screenshot({ path: path.join(shots, 'panorama-escritorio.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 900 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Panorama sin desbordamiento a 390 px');
+  if (shots) await page.screenshot({ path: path.join(shots, 'panorama-celular.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Pausar anuncio: Casa en el centro' }).click();
+  await page.getByText('Todo cuadra:', { exact: false }).waitFor();
+  assert.equal((await pool.query(`SELECT status FROM ad_whatsapp_drafts WHERE platform_ad_id = 'ad_ux_pano'`)).rows[0].status, 'paused');
+  checks.push('Panorama: anuncio de una unidad vendida, pendientes, recorrido del producto, pausar desde ahí y celular');
+
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
 } finally {

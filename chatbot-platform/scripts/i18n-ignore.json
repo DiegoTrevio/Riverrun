@@ -150,5 +150,6 @@
  "badge accent",
  "badge ok",
  "badge warn",
- "viewActivity"
+ "viewActivity",
+ "viewPanorama"
 ]

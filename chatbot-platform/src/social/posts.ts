@@ -71,6 +71,8 @@ const MediaSchema = z.object({
   size: z.number().int().nonnegative().default(0),
   /** Firma del servidor: solo valen archivos subidos por este negocio. */
   token: z.string().max(200),
+  /** La pieza de Contenido o Publicidad de la que salió: así Panorama sabe si muestra algo que ya no se ofrece. */
+  asset_id: z.string().uuid().optional(),
 });
 const TargetSchema = z.object({
   social_account_id: z.string().uuid(),
@@ -169,7 +171,7 @@ function publicView(p: PublicationRow, targets: TargetRow[]) {
   const soon = p.scheduled_for ? Date.parse(p.scheduled_for) - Date.now() : Infinity;
   const margin = Math.max(...targets.map((t) => EDIT_MARGIN_MIN(t.platform)), 2) * 60_000;
   return {
-    id: p.id, status: p.status, text: p.text, media: (p.media ?? []).map((m) => ({ url: m.url, type: m.type, name: m.name ?? '', size: m.size ?? 0, token: m.token ?? '' })),
+    id: p.id, status: p.status, text: p.text, media: (p.media ?? []).map((m) => ({ url: m.url, type: m.type, name: m.name ?? '', size: m.size ?? 0, token: m.token ?? '', ...(m.asset_id ? { asset_id: m.asset_id } : {}) })),
     scheduled_for: p.scheduled_for, published_at: p.published_at, created_at: p.created_at, error: p.error, version: p.version,
     targets: targets.map((t) => ({
       id: t.id, social_account_id: t.social_account_id, platform: t.platform, username: t.username, status: t.status, url: httpUrl(t.url), error: t.error,
