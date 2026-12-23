@@ -674,7 +674,19 @@
     "team.js|button|Revisar aprobaciones|click|0",
     "team.js|button||click|2",
     "team.js|button|… (…)|click|0",
-    "team.js|button||click|3"
+    "team.js|button||click|3",
+    "ads.js|button|……|click|0",
+    "ads.js|button|Analizar|click|0",
+    "ads.js|button||click|2",
+    "ads.js|button||click|3",
+    "ads.js|div||dragover,dragleave,drop|0",
+    "shell.js|a||click|2",
+    "shell.js|button||click|3",
+    "shell.js|button||click|4",
+    "shell.js|dialog||click|0",
+    "shell.js|button||click|5",
+    "team.js|button|…: …|click|0",
+    "team.js|button|Opciones|click|0"
   ],
   "sin_presionar": {
     "admin.js|button|Reenviar|click|0": "Otra prueba: test:billing:ux lo presiona",
@@ -1060,6 +1072,18 @@
     "team.js|button|Revisar aprobaciones|click|0": "Estado no alcanzado: solo aparece cuando hay propuestas esperando aprobación en el Copiloto",
     "team.js|button||click|2": "Interfaz: atajo de meta rápida en Dar trabajo al equipo (rellena el formulario local)",
     "team.js|button|… (…)|click|0": "Interfaz: filtros visuales por categoría sobre las tarjetas de agentes en Equipo",
-    "team.js|button||click|3": "Otra prueba: test/team.test.ts cubre encender y apagar un agente desde su tarjeta"
+    "team.js|button||click|3": "Otra prueba: test/team.test.ts cubre encender y apagar un agente desde su tarjeta",
+    "ads.js|button|……|click|0": "Interfaz de Anuncios (ordenamiento de columnas, análisis con Copiloto y galería/arrastre de creativos); solo aparece con campañas o Meta conectados",
+    "ads.js|button|Analizar|click|0": "Interfaz de Anuncios (ordenamiento de columnas, análisis con Copiloto y galería/arrastre de creativos); solo aparece con campañas o Meta conectados",
+    "ads.js|button||click|2": "Interfaz de Anuncios (ordenamiento de columnas, análisis con Copiloto y galería/arrastre de creativos); solo aparece con campañas o Meta conectados",
+    "ads.js|button||click|3": "Interfaz de Anuncios (ordenamiento de columnas, análisis con Copiloto y galería/arrastre de creativos); solo aparece con campañas o Meta conectados",
+    "ads.js|div||dragover,dragleave,drop|0": "Interfaz de Anuncios (ordenamiento de columnas, análisis con Copiloto y galería/arrastre de creativos); solo aparece con campañas o Meta conectados",
+    "shell.js|a||click|2": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
+    "shell.js|button||click|3": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
+    "shell.js|button||click|4": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
+    "shell.js|dialog||click|0": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
+    "shell.js|button||click|5": "Paleta de navegación rápida (Ctrl+K) en el menú lateral: abre el diálogo de búsqueda y salta entre pantallas",
+    "team.js|button|…: …|click|0": "Interfaz de Equipo de agentes (tira visual del flujo de trabajo y botón de opciones avanzadas de meta rápida)",
+    "team.js|button|Opciones|click|0": "Interfaz de Equipo de agentes (tira visual del flujo de trabajo y botón de opciones avanzadas de meta rápida)"
   }
 }

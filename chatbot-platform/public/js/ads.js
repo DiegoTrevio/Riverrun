@@ -1,9 +1,11 @@
 import { ago, api, area, ask, confirmAction, field, fill, fmtDate, h, LOCALE, num, poll, run, state, text, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
-import { isSuper, withAcct } from './session.js';
+import { copilotAvailable, isSuper, withAcct } from './session.js';
 import { adsSetupNotice } from './module-setup.js';
 import { needAccount } from './admin.js';
+
+const askCopilot = (prompt) => import('./copilot.js').then((m) => m.openCopilotWithPrompt(prompt)).catch(() => false);
 
 /**
  * Anuncios: panel visual de campañas, Meta Ads MCP, anuncios a WhatsApp con vista previa en vivo,
@@ -211,13 +213,15 @@ export async function viewAds(root, params = new URLSearchParams()) {
     });
   }
 
-  const wantedTab = mcpCode ? 'mcp' : (params.get('tab') || savedAdsTab || 'resumen');
+  const preselectAsset = params.get('asset') || '';
+  const wantedTab = mcpCode ? 'mcp' : (preselectAsset ? 'whatsapp' : (params.get('tab') || savedAdsTab || 'resumen'));
   let currentTab = tabs.some((t) => t.id === wantedTab) ? wantedTab : 'resumen';
   savedAdsTab = currentTab;
 
   const tabBar = h('div', { class: 'view-tabs', role: 'tablist', 'aria-label': 'Secciones de anuncios' });
   const panelHost = h('div', { role: 'tabpanel' });
 
+  let usedPreselect = false;
   const renderPanel = (tabId) => {
     currentTab = tabId;
     savedAdsTab = tabId;
@@ -238,7 +242,9 @@ export async function viewAds(root, params = new URLSearchParams()) {
     } else if (tabId === 'mcp' && mcp?.enabled) {
       fill(panelHost, metaMcpBox(mcp));
     } else if (tabId === 'whatsapp' && wa) {
-      fill(panelHost, whatsappBox(wa));
+      const assetId = !usedPreselect ? preselectAsset : '';
+      usedPreselect = true;
+      fill(panelHost, whatsappBox(wa, assetId));
     } else if (tabId === 'revisor') {
       fill(panelHost, jd ? judgeBox(jd) : null, ms ? metaSalesBox(ms) : null);
     }
@@ -479,29 +485,66 @@ function connectionsBox(connections, d) {
       h('div', { style: 'margin-top:12px' }, connectBox(d, true))) : null);
 }
 
-/** Campañas de todas las redes, con buscador y filtros por red y estado. */
+/** Campañas de todas las redes, con buscador, filtros, ordenamiento y análisis con Copiloto. */
 function campaignsBox(campaigns, total) {
-  const filter = { network: '', status: 'active', q: '' };
+  const filter = { network: '', status: 'active', q: '', sortBy: 'spend', sortDir: 'desc' };
   const body = h('div', {});
   const shownBadge = h('span', { class: 'badge' });
   const networks = [...new Map(campaigns.map((c) => [c.network, c.network_label])).entries()];
+  const showCopilot = copilotAvailable();
+
+  const sortMetric = (c, key) => {
+    const m = c.metrics || {};
+    if (key === 'spend') return Number(m.spend ?? -1);
+    if (key === 'impressions') return Number(m.impressions ?? -1);
+    if (key === 'clicks') return Number(m.clicks ?? -1);
+    if (key === 'conversions') return Number(m.conversions ?? -1);
+    if (key === 'cpa') return Number(m.costPerConversion ?? -1);
+    return 0;
+  };
+  const toggleSort = (key) => {
+    if (filter.sortBy === key) filter.sortDir = filter.sortDir === 'desc' ? 'asc' : 'desc';
+    else { filter.sortBy = key; filter.sortDir = 'desc'; }
+    draw();
+  };
+  const sortTh = (label, key) => {
+    const active = filter.sortBy === key;
+    const arrow = active ? (filter.sortDir === 'desc' ? ' ↓' : ' ↑') : '';
+    return h('th', { scope: 'col', class: 'num', 'aria-sort': active ? (filter.sortDir === 'desc' ? 'descending' : 'ascending') : 'none' },
+      h('button', { type: 'button', class: `sort-btn${active ? ' is-sorted' : ''}`, onclick: () => toggleSort(key) }, `${label}${arrow}`));
+  };
 
   const draw = () => {
     const needle = filter.q.trim().toLowerCase();
-    const list = campaigns.filter((c) => (!filter.network || c.network === filter.network)
-      && (!filter.status || c.status === filter.status)
-      && (!needle || (c.name || '').toLowerCase().includes(needle) || (c.ad_account || '').toLowerCase().includes(needle)));
+    const list = campaigns
+      .filter((c) => (!filter.network || c.network === filter.network)
+        && (!filter.status || c.status === filter.status)
+        && (!needle || (c.name || '').toLowerCase().includes(needle) || (c.ad_account || '').toLowerCase().includes(needle)))
+      .sort((a, b) => {
+        const diff = sortMetric(a, filter.sortBy) - sortMetric(b, filter.sortBy);
+        return filter.sortDir === 'desc' ? -diff : diff;
+      });
     shownBadge.textContent = `${count(list.length)} ${list.length === 1 ? 'campaña' : 'campañas'}`;
     if (!list.length) { fill(body, h('p', { class: 'muted' }, 'No hay campañas con ese filtro.')); return; }
     const budget = (c) => (c.budget ? `${money(c.budget.amount, c.currency)} ${c.budget.type === 'daily' ? 'al día' : 'en total'}` : '—');
-    fill(body, h('div', { class: 'table-scroll' }, h('table', {},
+    fill(body, h('div', { class: 'table-scroll' }, h('table', { class: 'ads-camp-table' },
       h('caption', { class: 'sr-only' }, 'Campañas de todas tus redes'),
-      h('thead', {}, h('tr', {}, ['Campaña', 'Red', 'Estado', 'Presupuesto', 'Gasto', 'Impresiones', 'Clics', 'Resultados', 'Costo por resultado']
-        .map((t, i) => h('th', { scope: 'col', class: i > 3 ? 'num' : '' }, t)))),
+      h('thead', {}, h('tr', {},
+        h('th', { scope: 'col' }, 'Campaña'),
+        h('th', { scope: 'col' }, 'Red'),
+        h('th', { scope: 'col' }, 'Estado'),
+        h('th', { scope: 'col' }, 'Presupuesto'),
+        sortTh('Gasto', 'spend'),
+        sortTh('Impresiones', 'impressions'),
+        sortTh('Clics', 'clicks'),
+        sortTh('Resultados', 'conversions'),
+        sortTh('Costo por resultado', 'cpa'),
+        showCopilot ? h('th', { scope: 'col', class: 'num' }, 'Copiloto') : null)),
       h('tbody', {}, list.map((c) => {
         const [color, label] = STATUS[c.status] || ['', c.status || '—'];
         const m = c.metrics || {};
         const ctr = m.impressions > 0 && m.clicks != null ? `${((m.clicks / m.impressions) * 100).toFixed(2)} % CTR` : '';
+        const analyze = () => askCopilot(`Analiza mi campaña «${c.name || 'Sin nombre'}» en ${c.network_label} (estado: ${label}, gasto: ${money(m.spend ?? 0, c.currency)}, impresiones: ${count(m.impressions)}, clics: ${count(m.clicks)}, resultados: ${m.conversions ?? 0}) y dime si conviene mantenerla, pausarla o escalarla.`);
         return h('tr', {},
           h('td', {},
             h('div', { class: 'ads-camp-name' },
@@ -517,7 +560,8 @@ function campaignsBox(campaigns, total) {
           h('td', { class: 'num' }, count(m.impressions)),
           h('td', { class: 'num' }, h('div', {}, h('div', {}, count(m.clicks)), ctr ? h('div', { class: 'small muted' }, ctr) : null)),
           h('td', { class: 'num' }, m.conversions === undefined ? '—' : nf.format(m.conversions)),
-          h('td', { class: 'num' }, money(m.costPerConversion ?? null, c.currency)));
+          h('td', { class: 'num' }, money(m.costPerConversion ?? null, c.currency)),
+          showCopilot ? h('td', { class: 'row-action' }, h('button', { type: 'button', class: 'small ghost', onclick: analyze, title: 'Analizar con Copiloto' }, icon('wand', 14), 'Analizar')) : null);
       })))));
   };
 
@@ -551,7 +595,7 @@ const DRAFT = {
 };
 const EDITABLE = new Set(['draft', 'checked', 'failed']);
 
-function whatsappBox(w) {
+function whatsappBox(w, preselectAsset = '') {
   const section = h('section', { class: 'card', 'aria-labelledby': 'ads-wa-title' });
   const list = h('div', {});
   const formBox = h('div', {});
@@ -564,6 +608,9 @@ function whatsappBox(w) {
     : h('p', { class: 'muted' }, 'Todavía no armas anuncios a WhatsApp.'));
   drawList();
   const canBuild = w.ad_accounts.length > 0;
+  if (canBuild && preselectAsset) {
+    fill(formBox, draftForm(w, null, reload, preselectAsset));
+  }
   section.append(
     h('div', { class: 'row between', style: 'margin-bottom:6px' },
       h('div', {},
@@ -621,11 +668,12 @@ function draftRow(d, w, reload, edit) {
         editable ? h('button', { class: 'small', onclick: remove }, 'Borrar') : null)));
 }
 
-/** Estudio de creación de anuncio a WhatsApp con vista previa visual en tiempo real. */
-function draftForm(w, draft, reload) {
+/** Estudio de creación de anuncio a WhatsApp con vista previa visual en tiempo real y galería de miniaturas. */
+function draftForm(w, draft, reload, preselectAsset = '') {
   const first = w.ad_accounts[0];
+  const initialAsset = draft ? (draft.asset_id || '') : (preselectAsset && w.assets.some((a) => a.id === preselectAsset) ? preselectAsset : (w.assets[0]?.id || ''));
   const d = draft ? { ...draft, countries: (draft.countries || []).join(', ') } : {
-    account: `${first.connection_id}|${first.platform_id}`, asset_id: w.assets[0]?.id || '', name: '', headline: '', body: '',
+    account: `${first.connection_id}|${first.platform_id}`, asset_id: initialAsset, name: '', headline: '', body: '',
     daily_budget: 100, countries: 'MX', age_min: 18, age_max: 65, welcome_text: '', prefill_text: '',
   };
   if (draft) d.account = `${draft.connection_id}|${draft.ad_account_id}`;
@@ -682,36 +730,91 @@ function draftForm(w, draft, reload) {
   const assetLabel = (a, i) => (a.kind === 'video'
     ? (a.name ? `Video · ${a.name} · ${ago(a.created_at)}` : `Video ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`)
     : (a.name ? `Foto · ${a.name} · ${ago(a.created_at)}` : `Foto ${i + 1} · ${a.format || ''} ${a.platform || ''} · ${ago(a.created_at)}`)).trim();
-  const assetPick = h('select', { onchange: (e) => { d.asset_id = e.target.value; drawPreview(); } });
-  const fillAssets = () => fill(assetPick,
-    h('option', { value: '' }, 'Sin foto ni video'),
-    w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, assetLabel(a, i))));
+  const assetPick = h('select', { onchange: (e) => { d.asset_id = e.target.value; drawAssetsGrid(); drawPreview(); } });
+  const assetGrid = h('div', { class: 'ad-asset-grid', role: 'group', 'aria-label': 'Piezas visuales disponibles' });
+
+  const pickAsset = (id) => {
+    d.asset_id = id;
+    assetPick.value = id;
+    drawAssetsGrid();
+    drawPreview();
+  };
+
+  const drawAssetsGrid = () => {
+    if (!w.assets.length) { fill(assetGrid); assetGrid.hidden = true; return; }
+    assetGrid.hidden = false;
+    fill(assetGrid,
+      h('button', { type: 'button', class: 'ad-asset-thumb', 'aria-pressed': !d.asset_id ? 'true' : 'false', onclick: () => pickAsset('') },
+        h('span', { class: 'ad-asset-media' }, icon('x', 18)),
+        h('span', { class: 'ad-asset-cap' }, 'Sin pieza')),
+      w.assets.slice(0, 12).map((a, i) => {
+        const media = h('span', { class: 'ad-asset-media' });
+        const localUrl = localAssetUrls.get(a.id);
+        const src = localUrl || withAcct(`/api/creative/assets/${a.id}/file`);
+        if (a.kind === 'video') {
+          media.append(icon('video', 22));
+        } else {
+          const img = h('img', { src, alt: '', loading: 'lazy' });
+          img.onerror = () => fill(media, icon('image', 22));
+          media.append(img);
+        }
+        return h('button', { type: 'button', class: 'ad-asset-thumb', 'aria-pressed': d.asset_id === a.id ? 'true' : 'false', title: assetLabel(a, i), onclick: () => pickAsset(a.id) },
+          media,
+          h('span', { class: 'ad-asset-cap' }, a.name || (a.kind === 'video' ? `Video ${i + 1}` : `Foto ${i + 1}`)));
+      }));
+  };
+
+  const fillAssets = () => {
+    fill(assetPick,
+      h('option', { value: '' }, 'Sin foto ni video'),
+      w.assets.map((a, i) => h('option', { value: a.id, selected: d.asset_id === a.id }, assetLabel(a, i))));
+    drawAssetsGrid();
+  };
   fillAssets();
+
+  const uploadFile = async (file) => {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    const uploaded = await run(() => api('POST', withAcct('/api/ads/whatsapp/assets'), fd, true), 'Pieza subida');
+    if (!uploaded) return;
+    try { localAssetUrls.set(uploaded.id, URL.createObjectURL(file)); } catch { /* noop */ }
+    w.assets.unshift(uploaded);
+    d.asset_id = uploaded.id;
+    fillAssets();
+    drawPreview();
+  };
 
   const fileInput = h('input', {
     type: 'file', hidden: true, accept: 'image/jpeg,image/png,image/webp,video/mp4',
     onchange: async (e) => {
       const file = e.target.files?.[0];
       e.target.value = '';
-      if (!file) return;
-      const fd = new FormData();
-      fd.append('file', file);
-      const uploaded = await run(() => api('POST', withAcct('/api/ads/whatsapp/assets'), fd, true), 'Pieza subida');
-      if (!uploaded) return;
-      try { localAssetUrls.set(uploaded.id, URL.createObjectURL(file)); } catch { /* noop */ }
-      w.assets.unshift(uploaded);
-      d.asset_id = uploaded.id;
-      fillAssets();
-      drawPreview();
+      await uploadFile(file);
     },
   });
 
+  const dropzone = h('div', {
+    class: 'ad-dropzone',
+    ondragover: (e) => { e.preventDefault(); dropzone.classList.add('is-drag'); },
+    ondragleave: () => dropzone.classList.remove('is-drag'),
+    ondrop: async (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-drag');
+      await uploadFile(e.dataTransfer?.files?.[0]);
+    },
+  },
+  icon('upload', 20),
+  h('span', { class: 'small' }, 'Arrastra aquí una foto o video MP4, o usa el botón para elegir archivo'),
+  h('button', { type: 'button', class: 'small', onclick: () => fileInput.click() }, icon('upload', 14), 'Subir foto o video'));
+
   const liveInput = (el) => { el.addEventListener('input', drawPreview); return el; };
 
-  const assetRow = h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' },
-    assetPick,
+  const assetBox = h('div', {},
+    dropzone,
     fileInput,
-    h('button', { type: 'button', onclick: () => fileInput.click() }, icon('upload', 15), 'Subir foto o video'));
+    assetGrid,
+    h('div', { style: 'margin-top:8px' }, assetPick));
 
   const save = async () => {
     const [connection_id, ad_account_id] = d.account.split('|');
@@ -729,7 +832,7 @@ function draftForm(w, draft, reload) {
     h('div', { class: 'ad-studio-form' },
       h('h3', { style: 'margin-top:0' }, draft ? 'Editar anuncio' : 'Nuevo anuncio a WhatsApp'),
       field('Cuenta publicitaria de Meta', accountPick),
-      field('Foto o video', assetRow, 'Elige una pieza de Contenido y Publicidad o sube una foto (JPG, PNG, WEBP) o un video MP4 de hasta 100 MB.'),
+      field('Foto o video', assetBox, 'Elige una miniatura de Contenido/Publicidad o arrastra una foto (JPG, PNG, WEBP) o video MP4 de hasta 100 MB.'),
       h('div', { class: 'ad-studio-grid2' },
         field('Nombre interno', text(d, 'name', { maxlength: 120, placeholder: 'Promo verano' }), 'Solo lo ves tú.'),
         field('Título', liveInput(text(d, 'headline', { maxlength: 60, placeholder: 'Cotiza hoy por WhatsApp' })))),

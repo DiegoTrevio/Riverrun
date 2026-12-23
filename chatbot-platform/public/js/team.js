@@ -350,11 +350,38 @@ function setupCard(s) {
     h('p', { class: 'small muted', style: 'margin:14px 0 8px' }, 'Recomendados para empezar: ', s.recommended.map((r) => `${r.title}${state(r)}`).join(', '), '.'),
     pending && s.access.allowed ? h('div', { class: 'row' }, h('button', { class: 'primary', onclick: turnOn }, icon('zap', 15), 'Encender los recomendados')) : null);
 
-  return h('details', { class: 'card checklist', open: !allRequiredDone },
+  return h('details', { class: 'card checklist', style: 'margin-bottom:14px' },
     h('summary', { class: 'row between', style: 'list-style:none' },
-      h('span', { class: 'with-icon' }, icon('check', 16), 'Primeros pasos'),
+      h('span', { class: 'with-icon' }, icon('check', 16), 'Primeros pasos',
+        pending && s.access.allowed ? h('span', { class: 'small muted', style: 'font-weight:400;margin-left:6px' }, '· Haz clic para ver pasos y encender recomendados') : null),
       h('span', { class: `badge ${allRequiredDone ? 'ok' : ''}` }, `${doneCount}/${totalCount}`)),
     body);
+}
+
+/** Tira visual de cómo se pasan la estafeta los agentes principales (clic para filtrar por ese agente). */
+function teamFlowStrip(data, onPickAgent) {
+  const chain = ['jefe', 'contenido', 'revisor_marca', 'campana', 'auditor', 'vendedor'];
+  const byRole = new Map(data.agents.map((a) => [a.role, a]));
+  const items = [
+    h('span', { class: 'team-flow-node is-on' }, icon('sparkles', 13), 'Tu meta'),
+  ];
+  for (const role of chain) {
+    const a = byRole.get(role);
+    if (!a) continue;
+    const meta = ROLE_META[role] || { ico: 'bot' };
+    items.push(
+      h('span', { class: 'team-flow-arrow', 'aria-hidden': 'true' }, '→'),
+      h('button', {
+        type: 'button', class: `team-flow-node${a.enabled ? ' is-on' : ''}`,
+        title: `${a.title}: ${a.enabled ? 'Encendido' : 'Apagado'}`,
+        onclick: () => onPickAgent(a.title),
+      },
+      h('span', { class: `status-dot ${a.running ? 'live' : a.enabled ? 'ok' : ''}`, 'aria-hidden': 'true' }),
+      icon(meta.ico, 13),
+      a.title),
+    );
+  }
+  return h('div', { class: 'team-flow-strip', role: 'region', 'aria-label': 'Flujo de trabajo del equipo' }, ...items);
 }
 
 /** Gasto de IA del mes con barras horizontales visuales por agente. */
@@ -387,11 +414,30 @@ const GOAL_PRESETS = [
 function goalCard(data) {
   const kinds = data.owner_kinds.filter((k) => k.to.length);
   const f = { kind: kinds[0]?.kind || 'objetivo', to: kinds[0]?.to[0] || 'jefe', title: '', objetivo: '', pasos: [], mensaje: '', publico: '', canal: 'anuncio_whatsapp', producto: '', que: '', texto: '' };
+  let expanded = false;
   const fields = h('div', {});
   const toBox = h('div', {});
-  const about = h('p', { class: 'small muted', style: 'margin:0 0 12px' });
-  const kindSel = select(f, 'kind', kinds.map((k) => [k.kind, KIND[k.kind] || k.kind]), () => draw());
+  const about = h('p', { class: 'small muted', style: 'margin:0 0 10px' });
+  const moreBox = h('div', { class: 'team-quick-more', hidden: true });
+  const kindSel = select(f, 'kind', kinds.map((k) => [k.kind, KIND[k.kind] || k.kind]), () => { expanded = true; syncMore(); draw(); });
   const titleInput = text(f, 'title', { maxlength: 200, placeholder: 'Ventas de diciembre' });
+  const quickInput = h('input', {
+    type: 'text', maxlength: 400,
+    placeholder: '¿Qué quieres que logre tu equipo hoy? Ej.: Vender 10 motos este mes con anuncios a WhatsApp…',
+    'aria-label': 'Meta rápida para el equipo',
+    oninput: (e) => {
+      f.objetivo = e.target.value;
+      if (!f.title.trim()) f.title = e.target.value.slice(0, 80);
+      titleInput.value = f.title;
+    },
+    onkeydown: (e) => { if (e.key === 'Enter' && f.kind === 'objetivo' && quickInput.value.trim()) { e.preventDefault(); void send(); } },
+  });
+  const toggleBtn = h('button', { type: 'button', class: 'small ghost', onclick: () => { expanded = !expanded; syncMore(); } }, 'Opciones');
+
+  const syncMore = () => {
+    moreBox.hidden = !expanded;
+    toggleBtn.textContent = expanded ? 'Ocultar opciones' : 'Opciones';
+  };
 
   const draw = () => {
     const kind = kinds.find((k) => k.kind === f.kind) || kinds[0];
@@ -402,7 +448,7 @@ function goalCard(data) {
     about.textContent = kind.about;
     fill(toBox, labeled('Para', select(f, 'to', kind.to.map((r) => [r, who(data, r)]))));
     fill(fields,
-      f.kind === 'objetivo' ? labeled('¿Qué quieres lograr?', area(f, 'objetivo', { placeholder: 'Vender 10 motos 150cc este mes' })) : null,
+      f.kind === 'objetivo' ? labeled('Detalle de la meta', area(f, 'objetivo', { placeholder: 'Vender 10 motos 150cc este mes' })) : null,
       f.kind === 'plan' ? [labeled('Qué lograr', area(f, 'objetivo')), labeled('Pasos (uno por renglón)', lines(f, 'pasos'))] : null,
       f.kind === 'brief_creativo' ? h('div', { class: 'team-goal-row2' },
         labeled('Producto', text(f, 'producto', { placeholder: 'Moto 150cc' })),
@@ -418,12 +464,14 @@ function goalCard(data) {
     f.kind = p.kind;
     f.title = p.title || '';
     titleInput.value = f.title;
-    if (p.objetivo !== undefined) f.objetivo = p.objetivo;
-    if (p.mensaje !== undefined) f.mensaje = p.mensaje;
+    if (p.objetivo !== undefined) { f.objetivo = p.objetivo; quickInput.value = p.objetivo; }
+    if (p.mensaje !== undefined) { f.mensaje = p.mensaje; quickInput.value = p.title; }
     if (p.publico !== undefined) f.publico = p.publico;
     if (p.canal !== undefined) f.canal = p.canal;
-    if (p.que !== undefined) f.que = p.que;
+    if (p.que !== undefined) { f.que = p.que; quickInput.value = p.title; }
     if (p.texto !== undefined) f.texto = p.texto;
+    if (p.kind !== 'objetivo') expanded = true;
+    syncMore();
     draw();
   };
 
@@ -441,19 +489,22 @@ function goalCard(data) {
     }
   };
   draw();
-  const availablePresets = GOAL_PRESETS.filter((p) => kinds.some((k) => k.kind === p.kind));
-  return h('div', { class: 'card team-goal-card' },
-    h('h2', { class: 'with-icon', style: 'margin:0 0 4px' }, icon('sparkles', 18), 'Dar trabajo al equipo'),
-    h('p', { class: 'small muted', style: 'margin:0' }, 'Elige un atajo o escribe tu meta; los agentes se coordinan y te piden aprobación antes de gastar o publicar.'),
-    availablePresets.length ? h('div', { class: 'team-goal-presets' },
-      availablePresets.map((p) => h('button', { type: 'button', class: 'chip', onclick: () => applyPreset(p) }, p.label))) : null,
-    h('div', { class: 'team-goal-row2' },
-      labeled('Tipo', kindSel),
-      toBox),
+  moreBox.append(
+    h('div', { class: 'team-goal-row2' }, labeled('Tipo', kindSel), toBox),
     about,
     labeled('Título', titleInput),
-    fields,
-    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, icon('send', 15), 'Enviar tarea')));
+    fields);
+
+  const availablePresets = GOAL_PRESETS.filter((p) => kinds.some((k) => k.kind === p.kind));
+  return h('div', { class: 'card team-quick-card' },
+    h('div', { class: 'team-quick-row' },
+      quickInput,
+      toggleBtn,
+      h('button', { class: 'primary', onclick: send }, icon('send', 15), 'Enviar tarea')),
+    availablePresets.length ? h('div', { class: 'team-quick-presets' },
+      h('span', { class: 'small muted' }, 'Atajos:'),
+      availablePresets.map((p) => h('button', { type: 'button', class: 'chip', onclick: () => applyPreset(p) }, p.label))) : null,
+    moreBox);
 }
 
 /** Buscador y filtros por categoría sobre la rejilla visual de los 13 agentes. */
@@ -492,9 +543,19 @@ function agentsBrowser(data) {
       : h('div', { class: 'card', style: 'grid-column:1 / -1' }, h('p', { class: 'muted', style: 'margin:0' }, 'No hay agentes que coincidan con ese filtro.')));
   };
 
+  const pickFromFlow = (title) => {
+    filterCat = 'all';
+    savedAgentFilter = 'all';
+    query = query === title ? '' : title;
+    searchInput.value = query;
+    drawPills();
+    drawGrid();
+  };
+
   drawPills();
   drawGrid();
   host.append(
+    teamFlowStrip(data, pickFromFlow),
     h('div', { class: 'team-filter-bar' },
       h('h2', { id: 'team-agents-title', style: 'margin:0' }, 'Agentes'),
       h('div', { class: 'ads-camp-search' }, icon('search', 15), searchInput)),

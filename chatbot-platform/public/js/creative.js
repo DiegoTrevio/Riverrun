@@ -420,6 +420,7 @@ function piece(sectionKey, a, form) {
       h('span', { class: 'small' }, name, a.platform ? ` · ${a.platform}` : ''),
       rev && !rev.ok ? h('p', { class: 'banner warn small', role: 'note' }, rev.corregido ? 'Se corrigió solo. Tenía: ' : 'Revisa: ', rev.problemas.join('; '), rev.corregido ? '.' : '. Usa «Corregir» para arreglarlo.') : null,
       h('div', { class: 'row wrap', style: 'gap:6px' },
+        state.meta?.zernio_enabled ? h('a', { class: 'btn small primary', href: `#/anuncios?tab=whatsapp&asset=${encodeURIComponent(a.id)}`, 'aria-label': `Usar en anuncio: ${name}` }, icon('megaphone', 14), 'Usar en anuncio') : null,
         h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${name}` }, 'Descargar'),
         actions.map(([l, fn]) => h('button', { class: 'small secondary', onclick: fn, 'aria-label': `${l}: ${name}` }, l)))));
 }
