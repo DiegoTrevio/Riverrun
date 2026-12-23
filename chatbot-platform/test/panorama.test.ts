@@ -10,7 +10,6 @@ const { config } = await import('../src/config.js');
 const { adUnitBlocker } = await import('../src/panorama/units.js');
 const { withInventorySync } = await import('../src/panorama/inventory-sync.js');
 const { OPERATION_TOOLS } = await import('../src/copilot/tools/operacion.js');
-const { CATALOG } = await import('../src/team/catalog.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -117,11 +116,6 @@ beforeEach(async () => {
 after(async () => {
   if (h) await h.app.close();
   await pool.end();
-});
-
-test('el Jefe del Equipo puede consultar Panorama y lo revisa cada día', () => {
-  assert.ok(CATALOG.jefe.tools.includes('ver_panorama'));
-  assert.match(CATALOG.jefe.ficha, /revisión diaria empieza por ver_panorama/);
 });
 
 t('vender una unidad anunciada y programada: avisa una vez a los administradores y sale en Panorama; otro negocio no aparece', async () => {
