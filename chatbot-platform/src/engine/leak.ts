@@ -12,7 +12,7 @@ import { normalize } from './text.js';
 export const LEAK_RUN = 12;
 
 /** Los campos del JSON de decisión y los títulos del prompt (con su «#»: sin él son frases comunes) no llegan al cliente. */
-const MARKERS = /\b(save_data|image_ids|context_image_ids|saved_message_codes|info_not_found|flow_step|wants_final|qty_quote|item_code)\b|<\/?instrucciones>|#+ *(reglas que nunca se rompen|configuracion del agente|estado de la conversacion|orden de prioridad|quien eres|como responder)/;
+const MARKERS = /\b(save_data|image_ids|context_image_ids|saved_message_codes|info_not_found|missing_question|flow_step|wants_final|qty_quote|item_code)\b|<\/?instrucciones>|#+ *(reglas que nunca se rompen|configuracion del agente|estado de la conversacion|orden de prioridad|quien eres|como responder)/;
 
 const words = (s: string) => normalize(s).replace(/[^\p{L}\p{N}%$]+/gu, ' ').trim().split(' ').filter(Boolean);
 

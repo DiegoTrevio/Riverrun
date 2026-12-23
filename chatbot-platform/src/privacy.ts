@@ -32,7 +32,11 @@ export async function contactDataExport(contactId: string) {
        FROM quotes q WHERE q.contact_id = $1 OR q.conversation_id IN (SELECT id FROM conversations WHERE contact_id = $1) ORDER BY q.created_at`,
     [contactId],
   );
-  return { generated_at: new Date().toISOString(), contact, conversations, messages, appointments, tasks, quotes };
+  const unanswered = await query<any>(
+    `SELECT u.conversation_id, u.question, u.status, u.created_at FROM unanswered_questions u JOIN conversations cv ON cv.id = u.conversation_id WHERE cv.contact_id = $1 ORDER BY u.message_id`,
+    [contactId],
+  );
+  return { generated_at: new Date().toISOString(), contact, conversations, messages, appointments, tasks, quotes, unanswered };
 }
 
 /**

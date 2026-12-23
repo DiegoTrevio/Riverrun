@@ -66,6 +66,7 @@ function agentPanel(b, s, mine) {
         h('span', { class: `value${waiting ? ' alert' : ''}` }, waiting ? h('a', { href: `#/conversations?chatbot_id=${b.id}&status=human` }, String(waiting)) : '0'),
         h('span', { class: 'cap' }, waiting ? 'ahora mismo' : 'nadie por ahora'))),
     next ? h('p', { class: 'banner warn agent-panel-note', style: 'margin-top:16px' }, next[0], ' ', h('a', { href: next[1] }, next[2])) : null,
+    s.unanswered ? h('p', { class: 'banner agent-panel-note', style: 'margin-top:16px' }, s.unanswered === 1 ? 'Hay 1 pregunta de tus clientes que no supo contestar. ' : `Hay ${s.unanswered} preguntas de tus clientes que no supo contestar. `, h('a', { href: `#/bot/${b.id}/conocimiento` }, 'Enseñarle la respuesta')) : null,
     s.errors_24h ? h('p', { class: 'banner danger agent-panel-note', style: 'margin-top:16px' }, `${s.errors_24h} ${s.errors_24h === 1 ? 'error' : 'errores'} en las últimas 24 h. `, h('a', { href: `#/logs?chatbot_id=${b.id}&level=error` }, 'Ver qué pasó')) : null,
     mine.length ? h('ul', { class: 'phone-list', 'aria-label': `Conexiones de ${b.name}` }, mine.map((c) => phoneRow(b, c)))
       : h('p', { class: 'agent-panel-note muted', style: 'margin-top:16px' }, 'Todavía no tiene teléfono ni canales. ', h('a', { href: `#/bot/${b.id}/empezar` }, 'Conectar mi WhatsApp')),

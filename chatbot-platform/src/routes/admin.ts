@@ -8,6 +8,7 @@ import type { AlertPrefs } from '../types.js';
 import { aiBudgetRoutes } from './ai-budget.js';
 import { NETWORKS, ZERNIO_SECRET, zernioEnabled, zernioKey, zernioKeySource } from '../channels/zernio.js';
 import { adsLaunchSettings, launchOwnedByEnv, PANEL_MAX_BUDGET, saveAdsLaunchSettings } from '../ads/launch-settings.js';
+import { UNANSWERED_DAYS } from '../engine/unanswered.js';
 import { knowledgeMonitorReport } from '../engine/knowledge-monitor.js';
 import { operationalStatus } from '../engine/operations.js';
 import type { FastifyInstance } from 'fastify';
@@ -712,6 +713,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
           (SELECT count(*)::int FROM conversations cv JOIN channels c ON c.id = cv.channel_id WHERE cv.chatbot_id = b.id AND c.type <> 'playground') AS conversations,
           (SELECT count(*)::int FROM conversations cv WHERE cv.chatbot_id = b.id AND cv.status = 'human') AS waiting_human,
           (SELECT count(*)::int FROM messages m JOIN conversations cv ON cv.id = m.conversation_id WHERE cv.chatbot_id = b.id AND m.created_at > now() - interval '24 hours') AS messages_24h,
+          (SELECT count(DISTINCT u.question_key)::int FROM unanswered_questions u WHERE u.chatbot_id = b.id AND u.status = 'pendiente' AND u.created_at > now() - make_interval(days => ${UNANSWERED_DAYS})) AS unanswered,
           (SELECT coalesce(sum(input_tokens),0)::int FROM ai_runs r WHERE r.chatbot_id = b.id AND r.created_at > now() - interval '30 days') AS input_tokens_30d,
           (SELECT coalesce(sum(cached_tokens),0)::int FROM ai_runs r WHERE r.chatbot_id = b.id AND r.created_at > now() - interval '30 days') AS cached_tokens_30d,
           (SELECT coalesce(sum(output_tokens),0)::int FROM ai_runs r WHERE r.chatbot_id = b.id AND r.created_at > now() - interval '30 days') AS output_tokens_30d,

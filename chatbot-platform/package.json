@@ -37,6 +37,7 @@
     "test:ux": "node --import tsx scripts/test-ux.mts",
     "test:semantic:ux": "node --import tsx scripts/test-semantic-ux.mts",
     "test:agent:ux": "node --import tsx scripts/test-agent-quality-ux.mts",
+    "test:teach:ux": "node --import tsx scripts/test-teach-ux.mts",
     "test:contact:ux": "node --import tsx scripts/test-contact-budget-ux.mts",
     "test:quotes:ux": "node --import tsx scripts/test-quotes-ux.mts",
     "test:billing:ux": "node --import tsx scripts/test-billing-ux.mts",
