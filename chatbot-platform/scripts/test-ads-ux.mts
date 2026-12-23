@@ -211,7 +211,7 @@ try {
   await page.locator('.social-publication').first().getByRole('link', { name: 'Editar' }).click();
   await page.getByText('Idea para la foto o el video:', { exact: false }).waitFor();
   await page.getByText('Elegir de Contenido o Publicidad').click();
-  await page.getByText('Todavía no hay fotos ni videos en Contenido o Publicidad.').waitFor();
+  await page.getByRole('group', { name: 'Piezas de Contenido y Publicidad' }).getByRole('button', { name: 'Foto 1' }).waitFor(); // la pieza que creó el paso de Panorama
   await page.getByRole('button', { name: 'Guardar', exact: false }).click();
   await page.getByRole('button', { name: 'Programar las 3 listas' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Programar', exact: true }).click();
