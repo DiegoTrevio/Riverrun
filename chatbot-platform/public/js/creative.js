@@ -6,6 +6,7 @@ import { creativeSetup } from './module-setup.js';
 import { needAccount } from './admin.js';
 import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
 import { ideasCard, isIdeasFile } from './creative-ideas.js';
+import { libraryCard, pieceNetworkActions, pieceSchedule } from './creative-library.js';
 import { ANGLES, adFileName, adName, adTextBlock, adTexts } from './creative-ads.js';
 
 /**
@@ -27,8 +28,11 @@ export async function viewCreative(root, sectionKey, productId) {
   root.append(h('h1', {}, section.title));
   const superadmin = isSuper();
   const motor = creativeSetup(state.meta, { enabled: true }, { superadmin });
+  // Sin el motor (o sin el complemento) no se crean piezas, pero sí se guardan y se programan las propias.
+  const library = async () => { const card = await libraryCard(sectionKey); if (root.isConnected) root.append(card); };
   if (motor.state === 'motor') {
     root.append(h('p', { class: 'banner warn' }, motor.notice));
+    if (!needAccount(root)) await library();
     return;
   }
   // Cuenta maestra en «Todos los perfiles»: primero elige el negocio (la pantalla es de un perfil).
@@ -38,6 +42,7 @@ export async function viewCreative(root, sectionKey, productId) {
   const setup = creativeSetup(state.meta, addon, { superadmin });
   if (setup.state === 'addon') {
     root.append(h('p', { class: 'banner warn' }, setup.notice), setup.canEnable ? addonForm(addon) : null);
+    await library();
     return;
   }
   root.append(h('p', { class: 'muted' }, section.intro, ' ', addon.monthly_usd != null ? `Este mes llevas ${usd(addon.used_usd)} de ${usd(addon.monthly_usd)}.` : `Este mes llevas ${usd(addon.used_usd)}.`));
@@ -70,7 +75,7 @@ function addonForm(addon) {
 /* ------------------------------ Productos ------------------------------ */
 
 async function productList(root, sectionKey) {
-  const list = await api('GET', withAcct('/api/creative/products'));
+  const [list, library] = await Promise.all([api('GET', withAcct('/api/creative/products')), libraryCard(sectionKey)]);
   if (!root.isConnected) return;
   const grid = h('div', { class: 'cr-products' }, list.map((p) => h('a', { class: 'card cr-product', href: `#/${sectionKey}/${p.id}` },
     p.photos[0] ? h('img', { src: withAcct(p.photos[0].url), alt: '', loading: 'lazy' }) : h('span', { class: 'cr-noimg', 'aria-hidden': 'true' }, icon('image', 28)),
@@ -78,7 +83,7 @@ async function productList(root, sectionKey) {
     h('span', { class: 'muted small' }, `${p.photos.length} ${p.photos.length === 1 ? 'foto' : 'fotos'}`))));
   root.append(h('h2', {}, 'Tus productos'), inventoryCard(),
     list.length ? grid : h('div', { class: 'card empty' }, h('p', {}, 'Agrega tu primer producto con sus fotos para empezar.')),
-    productForm(null, (p) => { location.hash = `#/${sectionKey}/${p.id}`; }));
+    library, productForm(null, (p) => { location.hash = `#/${sectionKey}/${p.id}`; }));
 }
 
 /**
@@ -447,6 +452,7 @@ function adTextsBox(id, copy, name) {
 }
 
 function piece(sectionKey, a, form) {
+  const productId = a.product_id;
   const copy = a.meta?.copy || {};
   const name = adName(a) || copy.guion?.titulo || copy.title || copy.nombre || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
   // Las versiones de un mismo formato se llaman igual: el título del anuncio las distingue para quien usa lector de pantalla.
@@ -463,11 +469,11 @@ function piece(sectionKey, a, form) {
     h('figcaption', { class: 'stack' },
       h('span', { class: 'small' }, name, a.platform && !adName(a) ? ` · ${a.platform}` : ''),
       ANGLES[copy.angulo] ? h('span', { class: 'badge' }, ANGLES[copy.angulo]) : null,
+      pieceSchedule(a),
       adTextsBox(a.id, copy, label),
       rev && !rev.ok ? h('p', { class: 'banner warn small', role: 'note' }, rev.corregido ? 'Se corrigió solo. Tenía: ' : 'Revisa: ', rev.problemas.join('; '), rev.corregido ? '.' : '. Usa «Corregir» para arreglarlo.') : null,
       h('div', { class: 'row wrap', style: 'gap:6px' },
-        state.meta?.zernio_enabled ? h('a', { class: 'btn small primary', href: `#/anuncios?tab=whatsapp&asset=${encodeURIComponent(a.id)}`, 'aria-label': `Usar en anuncio: ${label}` }, icon('megaphone', 14), 'Usar en anuncio') : null,
-        state.meta?.zernio_enabled ? h('a', { class: 'btn small secondary', href: `#/publicaciones/nueva?pieza=${encodeURIComponent(a.id)}`, 'aria-label': `Publicar en redes: ${label}` }, 'Publicar en redes') : null,
+        pieceNetworkActions(a, label, `${sectionKey}/${productId}`),
         h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${label}` }, 'Descargar'),
         actions.map(([l, fn]) => h('button', { class: 'small secondary', onclick: fn, 'aria-label': `${l}: ${name}` }, l)))));
 }

@@ -2,6 +2,7 @@ import { api, check, confirmAction, field, fill, h, poll, run, state, toast, LOC
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { withAcct } from './session.js';
+import { originOf } from './creative-schedule.js';
 
 /**
  * Publicaciones en tus redes (Zernio): escribe una vez, elige las cuentas y publica ya o programa. Cada red muestra su
@@ -179,7 +180,8 @@ async function compose(root, id, params) {
   if (!root.isConnected) return;
   const tz = data.timezone;
   const rules = data.rules;
-  const back = id && existing?.campaign_id ? `#/publicaciones/campana/${existing.campaign_id}` : '#/publicaciones';
+  const origin = id ? null : originOf(params.get('desde'));
+  const back = origin ? origin.href : id && existing?.campaign_id ? `#/publicaciones/campana/${existing.campaign_id}` : '#/publicaciones';
   const editing = !!id;
   if (editing && !existing.can.edit) {
     root.append(h('a', { href: '#/publicaciones', class: 'breadcrumb' }, '← Publicaciones'), h('p', { class: 'banner warn' }, 'Esta publicación ya no se puede cambiar.'));
@@ -197,15 +199,15 @@ async function compose(root, id, params) {
     custom: Object.fromEntries((existing?.targets || []).map((t) => [t.social_account_id, t.text || ''])),
     options: Object.fromEntries((existing?.targets || []).map((t) => [t.social_account_id, { ...(t.options || {}) }])),
     // Un borrador de campaña se programa desde la campaña: aquí se guarda sin publicarlo.
-    mode: editing && existing.status === 'programada' ? 'schedule' : editing && existing.campaign_id ? 'draft' : 'now',
+    mode: editing && existing.status === 'programada' ? 'schedule' : editing && existing.campaign_id ? 'draft' : !editing && params.get('programar') === '1' ? 'schedule' : 'now',
     // Un borrador guarda su fecha solo si se eligió una (al programar o porque ya la tenía).
-    keepDate: !!(editing && existing.scheduled_for),
+    keepDate: !!(editing && existing.scheduled_for) || (!editing && params.get('programar') === '1'),
     uploading: 0,
     date: local ? inTz(local, { year: 'numeric', month: '2-digit', day: '2-digit' }) : inTz(new Date(Date.now() + 86400_000), { year: 'numeric', month: '2-digit', day: '2-digit' }),
     time: local ? `${pad(Number(inTz(local, { hour: '2-digit', hour12: false })) % 24)}:${inTz(local, { minute: '2-digit' }).padStart(2, '0')}` : '10:00',
   };
   if (!m.selected.size && data.accounts.length === 1) m.selected.add(data.accounts[0].id);
-  root.append(h('a', { href: back, class: 'breadcrumb' }, existing?.campaign_id && editing ? '← Campaña' : '← Publicaciones'), h('h1', {}, editing ? 'Editar publicación' : 'Nueva publicación'));
+  root.append(h('a', { href: back, class: 'breadcrumb' }, origin ? origin.label : existing?.campaign_id && editing ? '← Campaña' : '← Publicaciones'), h('h1', {}, editing ? 'Editar publicación' : 'Nueva publicación'));
   const gone = (existing?.targets || []).filter((t) => !data.accounts.some((a) => a.id === t.social_account_id));
   if (gone.length) root.append(h('p', { class: 'banner warn' }, `Ya no está conectada: ${gone.map((t) => `${networkLabel(t.platform)}${t.username ? ` @${t.username}` : ''}`).join(', ')}. Se quitará de esta publicación.`));
   if (copyFrom && existing?.status === 'cancelada' && existing.media.length) root.append(h('p', { class: 'small muted' }, 'Vuelve a subir las fotos o el video: los de una publicación cancelada ya no están disponibles.'));
