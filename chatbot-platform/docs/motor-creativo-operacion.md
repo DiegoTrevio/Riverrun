@@ -98,7 +98,7 @@ Los cambios en `motor-creativo/` también pasan por el CI antes de que `update` 
 | Trabajos con `higgsfield_balance` | Sin saldo en Higgsfield: recarga en tu cuenta |
 | Trabajos con `budget_exceeded` | El trabajo costaría más que lo apartado del presupuesto del negocio; es del lado del negocio, no del servidor |
 | `blocked_cutout` | El negocio debe aprobar el recorte de su producto antes del modo fiel |
-| El panel dice que Contenido y Publicidad no están activos | `MOTOR_TOKEN` vacío o el motor desactivado: `./riverrun motor estado`. La cuenta maestra ve siempre Contenido y Publicidad en el menú, con este paso; los demás administradores los ven solo con el motor activo |
+| El panel dice que crear fotos y videos con IA todavía no está activo | `MOTOR_TOKEN` vacío o el motor desactivado: `./riverrun motor estado`. La cuenta maestra ve siempre Contenido y Publicidad en el menú, con este paso; los demás administradores los ven solo con el motor activo |
 | «Este perfil todavía no tiene Contenido y Publicidad» | Con la cuenta maestra, dentro del perfil, abre Contenido y pulsa *Activar Contenido y Publicidad* con su tope de gasto al mes |
 | `./riverrun motor activar` falla al construir | Error de red al bajar dependencias o el modelo de recorte; no se cambió nada: reintenta |
 | Se queda sin memoria (`OOMKilled`) | Baja `MOTOR_WORKERS` a 1, sube `MOTOR_MEM_LIMIT` si el servidor lo permite, o usa `VIDIOS_CUTOUT_METHOD=colorkey` con fotos de fondo liso |

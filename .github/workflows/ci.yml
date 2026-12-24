@@ -111,6 +111,8 @@ jobs:
         run: npm run test:signup:ux
       - name: Contenido y Publicidad en navegador (video en modo cine, corregir un video, conceptos de anuncio)
         run: npm run test:creative:ux
+      - name: Tus piezas en navegador (guardar y programar fotos propias sin el motor creativo)
+        run: npm run test:library:ux
       - name: Identidad desde la página web en navegador (alta de una empresa, Ajustes, celular)
         run: npm run test:brand-identity:ux
       - name: Anuncios en navegador (conectar Google Ads, gasto por moneda, problemas y filtros de campañas)

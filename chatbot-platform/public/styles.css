@@ -1053,6 +1053,9 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 .cr-piece { margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .cr-piece img, .cr-piece video { width: 100%; border-radius: var(--radius, 8px); background: #000; }
 .cr-piece figcaption .badge { justify-self: start; align-self: flex-start; }
+.cr-piece-name { overflow-wrap: anywhere; }
+.cr-posts { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; justify-items: start; }
+.cr-posts a.badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; flex-wrap: wrap; }
 .cr-texts summary { cursor: pointer; font-size: .875rem; font-weight: 600; }
 .cr-texts dl { margin: 8px 0; display: grid; gap: 8px; }
 .cr-texts dt { font-size: .75rem; color: var(--muted); }

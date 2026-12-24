@@ -17,6 +17,9 @@ import { copilotGranted } from '../identity/copilot-grant.js';
 import { logEvent } from '../logs.js';
 import { assertUploadAllowed, assertWithinLimit } from '../billing/limits.js';
 import { BrandProfile, clearLogo, getBrand, publicBrand, pushBrand, saveBrand, setLogo, BRAND_FIELDS } from '../creative/brand.js';
+import { postsOfAssets, type AssetPost } from '../creative/library.js';
+import { AD_VIDEO_MAX_BYTES, deleteAdAsset, uploadAdAsset } from '../ads/whatsapp.js';
+import { withUploadSlot } from '../upload-slots.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
 import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, REFERENCE_VIDEO_MAX_BYTES, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
 import { AD_KINDS, CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob, sectionOf, type JobRow, type Section } from '../creative/jobs.js';
@@ -24,6 +27,7 @@ import * as motor from '../creative/motor-client.js';
 import { MotorError, NOT_CONFIGURED, motorConfigured } from '../creative/motor-client.js';
 import * as products from '../creative/service.js';
 import { IDEA_STATUSES, listIdeas, publicIdea, setIdeaStatus, STYLE_REFERENCE_MAX_BYTES, uploadStyleReference } from '../creative/studio.js';
+import { assertVerified } from './onboarding.js';
 import { dispositionHeader, parse, sendRanged } from './util.js';
 
 const HOUR = 3600_000;
@@ -74,16 +78,19 @@ async function spendingAccount(req: any, what: 'jobs' | 'estimates'): Promise<st
 }
 
 /** Lee el único archivo de un formulario, con el tope dado. */
-async function readFile(req: any, max: number): Promise<Buffer> {
+async function readNamedFile(req: any, max: number): Promise<{ buffer: Buffer; name: string }> {
   let buffer: Buffer | undefined;
+  let name = '';
   for await (const part of req.parts({ limits: { fileSize: max, files: 1 } })) {
     if (part.type !== 'file') continue;
     buffer = await part.toBuffer();
+    name = String(part.filename ?? '');
     if (part.file.truncated) throw new HttpError(400, 'El archivo es demasiado grande');
   }
   if (!buffer) throw new HttpError(400, 'Elige un archivo');
-  return buffer;
+  return { buffer, name };
 }
+const readFile = async (req: any, max: number) => (await readNamedFile(req, max)).buffer;
 
 function serve(req: FastifyRequest, reply: FastifyReply, relPath: string, mime: string, downloadName?: string) {
   const abs = attachmentAbsolutePath(relPath);
@@ -97,7 +104,7 @@ function serve(req: FastifyRequest, reply: FastifyReply, relPath: string, mime: 
 
 interface AssetRow { id: string; account_id: string; job_id: string | null; product_id: string | null; kind: string; platform: string; format: string; file_path: string; sha256: string; bytes: string; meta: Record<string, unknown>; created_at: Date }
 const PREFIX: Record<Section, string> = { creative: '/api/creative', advertising: '/api/advertising' };
-const publicAsset = (section: Section) => (a: AssetRow) => ({ id: a.id, job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `${PREFIX[section]}/assets/${a.id}/file` });
+const publicAsset = (section: Section, posts?: Map<string, AssetPost[]>) => (a: AssetRow) => ({ id: a.id, manual: !a.job_id, ...(posts ? { posts: posts.get(a.id) ?? [] } : {}), job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `${PREFIX[section]}/assets/${a.id}/file` });
 
 const WRONG_SECTION: Record<Section, string> = {
   creative: 'Los anuncios y el video de anuncio se piden en Publicidad.',
@@ -159,7 +166,7 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
     return publicJob(await cancelJob(accountId, id));
   });
 
-  /* Piezas: las de los trabajos de este apartado (y en Publicidad, las subidas a mano para anuncios). */
+  /* Piezas: las de los trabajos de este apartado y las que el negocio subió aquí (las de Anuncios viven en Publicidad). */
   api.get(`${base}/assets`, async (req: any) => {
     const accountId = await accountOf(req);
     const q = parse(z.object({ product_id: z.string().uuid().optional(), job_id: z.string().uuid().optional(), platform: z.string().max(40).optional(), kind: z.enum(['image', 'video', 'zip', 'csv', 'json']).optional() }),
@@ -167,11 +174,30 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
     const rows = await query<AssetRow>(
       `SELECT a.* FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
        WHERE a.account_id = $1 AND ($2::uuid IS NULL OR a.product_id = $2) AND ($3::uuid IS NULL OR a.job_id = $3) AND ($4::text IS NULL OR a.platform = $4) AND ($5::text IS NULL OR a.kind = $5)
-         AND (($7::boolean AND a.job_id IS NULL) OR (j.id IS NOT NULL AND (j.kind = ANY($6::text[])) = $7))
+         AND ((a.job_id IS NULL AND coalesce(a.meta->>'section', 'advertising') = $8) OR (j.id IS NOT NULL AND (j.kind = ANY($6::text[])) = $7))
        ORDER BY a.created_at DESC LIMIT 500`,
-      [accountId, q.product_id ?? null, q.job_id ?? null, q.platform ?? null, q.kind ?? null, [...AD_KINDS], ads],
+      [accountId, q.product_id ?? null, q.job_id ?? null, q.platform ?? null, q.kind ?? null, [...AD_KINDS], ads, section],
     );
-    return rows.map(publicAsset(section));
+    // En qué publicaciones va cada pieza: solo para quien administra las publicaciones.
+    const posts = req.user.role === 'agent' ? undefined : await postsOfAssets(accountId, rows.map((r) => r.id));
+    return rows.map(publicAsset(section, posts));
+  });
+
+  /** Guardar una foto o un video propio para usarlo o programarlo después: no pide el motor ni el complemento (no gasta). */
+  api.post(`${base}/assets`, { preHandler: admin }, async (req: any) => {
+    assertVerified(req.user);
+    const accountId = await accountOf(req);
+    if (!req.isMultipart?.()) throw new HttpError(400, 'Sube una foto o un video');
+    return withUploadSlot(accountId, Number(req.headers['content-length']), async () => {
+      const file = await readNamedFile(req, AD_VIDEO_MAX_BYTES);
+      return uploadAdAsset(accountId, { buffer: file.buffer, filename: file.name, section, mov: true });
+    });
+  });
+
+  /** Borrar una pieza subida por el negocio. Lo ya programado conserva su propia copia y sale igual. */
+  api.delete(`${base}/assets/:id`, { preHandler: admin }, async (req: any) => {
+    await deleteAdAsset(await accountOf(req), parse(Id, req.params).id, section);
+    return { ok: true };
   });
 
   api.get(`${base}/assets/:id/file`, async (req: any, reply) => {
@@ -180,7 +206,7 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
       `SELECT a.*, j.kind AS job_kind FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id WHERE a.id = $1 AND a.account_id = $2`,
       [parse(Id, req.params).id, accountId],
     );
-    if (!a || (a.job_kind ? sectionOf(a.job_kind) !== section : section !== 'advertising')) throw notFound('Pieza no encontrada');
+    if (!a || (a.job_kind ? sectionOf(a.job_kind) : a.meta?.section ?? 'advertising') !== section) throw notFound('Pieza no encontrada');
     const download = req.query.download === '1' || !['image', 'video'].includes(a.kind);
     return serve(req, reply, a.file_path, assetMime(a.file_path), download ? `${a.format || a.kind}-${a.id.slice(0, 8)}${a.file_path.slice(a.file_path.lastIndexOf('.'))}` : undefined);
   });

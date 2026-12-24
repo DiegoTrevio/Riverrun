@@ -33,7 +33,7 @@ export function adsSetupNotice(meta, { superadmin }) {
 export function creativeSetup(meta, addon, { superadmin }) {
   if (!meta?.creative_enabled) {
     return { state: 'motor', notice: superadmin
-      ? `Contenido y Publicidad todavía no están activos en esta instalación. ${MOTOR_STEP}`
+      ? `Crear fotos y videos con IA todavía no está activo en esta instalación. ${MOTOR_STEP}`
       : 'El servicio de fotos y videos no está activado en esta instalación. Pide al administrador de la plataforma que lo configure.' };
   }
   if (!addon?.enabled) {

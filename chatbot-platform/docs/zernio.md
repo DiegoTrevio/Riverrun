@@ -209,6 +209,21 @@ administradores), con lista por día y calendario del mes.
   al equipo. La revisión de cada publicación queda anotada antes de llamar a Zernio y no se rinde si Zernio falla.
 - En `OUTBOUND_MODE=sandbox` solo se guardan borradores. Un negocio suspendido o en pausa no publica.
 
+### Programar desde Contenido y Publicidad
+
+Cada apartado tiene **Tus piezas**: lo que se creó ahí y las fotos y videos que sube el negocio (JPG, PNG, WEBP, MP4 o
+MOV). Guardar piezas propias **no pide el motor creativo ni el complemento**; cuentan para el almacenamiento del plan.
+
+- **Programar** abre «Nueva publicación» con la pieza puesta y la fecha por elegir, y al terminar regresa al apartado. La
+  pieza muestra en qué publicaciones va y cuándo salen; los filtros separan lo que falta programar.
+- Programar pide Zernio activo y una red conectada. Sin Zernio, las piezas se guardan igual y la pantalla dice qué falta.
+- Borrar una pieza no toca lo programado: la publicación tiene su propia copia. Una pieza de un anuncio publicado no se borra.
+- Programa **publicaciones**, no anuncios pagados: esos se publican en *Anuncios*.
+- API: `GET`, `POST` y `DELETE /:id` en `/api/creative/assets` (Contenido) y `/api/advertising/assets` (Publicidad). Código:
+  `src/creative/library.ts`, `public/js/creative-library.js` y `creative-schedule.js`. Pruebas: `test/creative-library.test.ts`
+  y `npm run test:library:ux`. Sin migraciones; cambia `docker/Caddyfile` (videos de hasta 100 MB): después de actualizar,
+  `docker compose restart caddy`.
+
 ### Campaña de redes
 
 `src/social/campaigns.ts`, `src/social/campaign-ai.ts` y `src/routes/social-campaigns.ts`; en el panel, **Publicaciones ›
