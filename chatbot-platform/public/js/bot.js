@@ -13,7 +13,7 @@ import { tabPlayground } from './playground.js';
 import { promptAssistant } from './prompt-assistant.js';
 import { unansweredCard } from './unanswered.js';
 import { quoteBuilderCard } from './quote-builder.js';
-import { accountName, isSuper, aiLock } from './session.js';
+import { accountLabel, accountName, isSuper, aiLock } from './session.js';
 
 /* ------------------------------ Chatbot ------------------------------ */
 
@@ -178,7 +178,7 @@ async function tabGeneral(root, bot) {
     h('div', { class: 'row admin-actions' },
       restartConversationsButton(bot),
       h('span', { class: 'row', style: 'margin-left:auto' },
-        isSuper() ? h('span', { style: 'min-width:180px' }, named(select(dup, 'account_id', state.accounts.map((a) => [a.id, a.name])), 'Cuenta a la que se duplica')) : null,
+        isSuper() ? h('span', { style: 'min-width:180px' }, named(select(dup, 'account_id', state.accounts.map((a) => [a.id, accountLabel(a)])), 'Cuenta a la que se duplica')) : null,
         h('button', { onclick: async () => { const c = await run(() => api('POST', `/api/chatbots/${bot.id}/duplicate`, dup), 'Chatbot duplicado'); if (c) location.hash = `#/bot/${c.id}/general`; } }, isSuper() ? 'Duplicar en esa cuenta' : 'Duplicar'),
         h('button', { class: 'danger', onclick: async () => { if (await ask(`Escribe "${bot.name}" para eliminarlo (sus canales quedarán sin chatbot)`) === bot.name) { if (!(await run(() => api('DELETE', `/api/chatbots/${bot.id}`), 'Eliminado'))) return; location.hash = '#/'; } } }, 'Eliminar'))),
   );

@@ -2,13 +2,13 @@ import { pendingConnections } from './agent-connections.js';
 import { channelIcon, connectionBadge, connectionHref, networkLabel, poolsCard } from './channels.js';
 import { ago, api, area, field, fmtPhone, h, initialsOf, personTint, run, select, state, text, toast } from './core.js';
 import { icon } from './icons.js';
-import { accountName, acct, isAdmin, isSuper, withAcct } from './session.js';
+import { accountLabel, accountName, acct, isAdmin, isSuper, withAcct } from './session.js';
 
 /** Selector de cuenta al crear algo (solo superadmin; los demás usan la suya). */
 export function accountPicker(obj) {
   if (!isSuper()) return null;
   if (!obj.account_id) obj.account_id = state.accountId || state.accounts[0]?.id || '';
-  return field('Perfil asignado', select(obj, 'account_id', state.accounts.map((a) => [a.id, a.name])));
+  return field('Perfil asignado', select(obj, 'account_id', state.accounts.map((a) => [a.id, accountLabel(a)])));
 }
 
 /* ------------------------------ Dashboard ------------------------------ */

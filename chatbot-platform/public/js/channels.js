@@ -2,7 +2,7 @@ import { markDraftSaved, draftModel, draftNotice, draftVersion } from './editing
 import { saveBar } from './bot.js';
 import { api, area, check, clone, field, fill, fmtPhone, h, lines, run, select, state, text, toast, confirmAction, ask } from './core.js';
 import { render } from './main.js';
-import { accountName, acct, isSuper, isAdmin } from './session.js';
+import { accountLabel, accountName, acct, isSuper, isAdmin } from './session.js';
 import { metaChannelPanel } from './meta.js';
 import { socialConnector } from './social.js';
 import { whatsappConnector } from './whatsapp.js';
@@ -99,7 +99,7 @@ export async function viewChannels(root, params) {
   const createBox = h('div', { class: 'card', hidden: params.get('new') !== '1' });
   const picker = isSuper() ? (() => {
     if (!n.account_id) n.account_id = bots.find((b) => b.id === n.chatbot_id)?.account_id || state.accountId || state.accounts[0]?.id || '';
-    return field('Cuenta', select(n, 'account_id', state.accounts.map((a) => [a.id, a.name]), () => { n.chatbot_id = ''; drawBots(); }));
+    return field('Cuenta', select(n, 'account_id', state.accounts.map((a) => [a.id, accountLabel(a)]), () => { n.chatbot_id = ''; drawBots(); }));
   })() : null;
   drawBots();
   fill(createBox,

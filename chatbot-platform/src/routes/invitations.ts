@@ -80,6 +80,17 @@ async function assertRoomForInvite(accountId: string) {
   }
 }
 
+const inviteLink = (token: string) => `${linkBase()}/#/invitacion/${encodeURIComponent(token)}`;
+
+/**
+ * El enlace para que la cuenta maestra lo mande ella (por WhatsApp, por ejemplo) cuando el correo no salió. Solo ella: a
+ * un administrador no se le da, porque el enlace confirma el correo invitado y su ausencia diría quién ya está registrado.
+ */
+async function linkToShare(actor: Pick<User, 'role'>, inv: Invitation, token: string, mailSent: boolean): Promise<{ link?: string }> {
+  if (mailSent || actor.role !== 'superadmin' || (await store.getUserForLogin(inv.email))) return {};
+  return { link: inviteLink(token) };
+}
+
 /** Manda la invitación (texto fijo; el enlace va al dominio principal, con el token en la ruta). Dice si salió. */
 async function sendInvite(inv: Invitation, token: string, inviterName: string, lang: Lang = 'es'): Promise<boolean> {
   const acc = await store.getAccount(inv.account_id);
@@ -96,7 +107,7 @@ async function sendInvite(inv: Invitation, token: string, inviterName: string, l
         : `Hola,\n\n${inviterName || 'Alguien'} te invitó a unirte a "${acc?.name ?? ''}", pero tu correo ya tiene una cuenta y cada correo entra a una sola. Si quieres unirte, pide que inviten otro correo tuyo. Si no conoces esta invitación, ignora este mensaje.`,
     })) === 'sent';
   }
-  const link = `${linkBase()}/#/invitacion/${encodeURIComponent(token)}`;
+  const link = inviteLink(token);
   const mail = inviteMail({ inviter: inviterName, invitee: inv.name, account: acc?.name ?? '', role: ROLE_LABEL[inv.role], link, google: googleConfigured(), lang });
   // Quien recibe la invitación todavía no tiene cuenta: va en el idioma de quien invita.
   return (await deliverMail({ fromName, to: inv.email, ...mail, lang: 'as-is' })) === 'sent';
@@ -143,9 +154,10 @@ export async function createInvitation(
   actor: Pick<User, 'id' | 'role' | 'name' | 'email_verified_at' | 'account_id' | 'lang'>,
   accountId: string,
   b: { email: string; name: string; role: 'admin' | 'agent' },
-): Promise<{ inv: Invitation; mail_sent: boolean }> {
+): Promise<{ inv: Invitation; mail_sent: boolean; link?: string }> {
   await assertCanInvite(actor, accountId);
-  await assertInvitable(b.email, { taken: false });
+  // La cuenta maestra ya ve a todos los usuarios: a ella sí se le dice que el correo está ocupado.
+  await assertInvitable(b.email, { taken: actor.role === 'superadmin' });
   // La invitación de administrador pendiente es del dueño: nadie más la reemplaza (por ejemplo, por una de agente).
   if (!(await isAccountOwner(actor, accountId)) && (await queryOne(`SELECT 1 FROM account_invitations WHERE account_id = $1 AND lower(email) = $2 AND role = 'admin' AND ${PENDING}`, [accountId, b.email]))) {
     throw new HttpError(409, 'Ese correo ya tiene una invitación de administrador: solo el dueño de la cuenta la cambia');
@@ -163,7 +175,7 @@ export async function createInvitation(
   ))!;
   const mail_sent = await sendInvite(inv, token, inviterName(actor), actor.lang);
   await logEvent({ level: 'info', source: 'admin', message: `Invitación ${mail_sent ? 'enviada' : 'guardada (el correo no salió)'} a ${b.email} (${ROLE_LABEL[b.role]})`, accountId });
-  return { inv, mail_sent };
+  return { inv, mail_sent, ...(await linkToShare(actor, inv, token, mail_sent)) };
 }
 
 const out = (i: Invitation) => ({ id: i.id, email: i.email, name: i.name, role: i.role, expires_at: i.expires_at, created_at: i.created_at, expired: new Date(i.expires_at) <= new Date() });
@@ -200,9 +212,9 @@ export async function invitationRoutes(api: FastifyInstance) {
       await assertOwner(req, accountId);
       assertRecentMfa(req);
     }
-    const { inv, mail_sent } = await createInvitation(req.user, accountId, b);
+    const { inv, ...delivery } = await createInvitation(req.user, accountId, b);
     await recordSecurity({ kind: 'invite.created', accountId, ...actor(req), target: inv.email, details: { role: inv.role } });
-    return { ...out(inv), mail_sent };
+    return { ...out(inv), ...delivery };
   });
 
   /** Reenvía con un enlace nuevo (el anterior deja de servir) y otros 7 días. */
@@ -222,7 +234,7 @@ export async function invitationRoutes(api: FastifyInstance) {
     ))!;
     const mail_sent = await sendInvite(upd, token, inviterName(req.user), req.user.lang);
     await recordSecurity({ kind: 'invite.resent', accountId: inv.account_id, ...actor(req), target: inv.email, details: { role: inv.role } });
-    return { ...out(upd), mail_sent };
+    return { ...out(upd), mail_sent, ...(await linkToShare(req.user, upd, token, mail_sent)) };
   });
 
   api.delete('/api/invitations/:id', admins, async (req: any) => {

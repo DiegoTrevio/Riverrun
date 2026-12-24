@@ -1,7 +1,7 @@
 import { api, h, invalidateReads, state, toast } from './core.js';
 import { icon } from './icons.js';
 import { render } from './main.js';
-import { isSuper } from './session.js';
+import { accountLabel, isSuper } from './session.js';
 
 /*
  * Cambiar de perfil de negocio (solo la cuenta maestra): el selector con búsqueda del menú lateral, el aviso de en qué
@@ -122,7 +122,8 @@ export function accountPicker() {
     if (active >= options.length) active = Math.max(0, options.length - 1);
     list.replaceChildren(...options.map((a, i) => h('li', { id: `${listId}-${i}`, role: 'option', 'data-account': a.id, class: i === active ? 'active' : '', 'aria-selected': String(a.id === state.accountId),
       onmousedown: (e) => e.preventDefault(), onclick: () => choose(a.id) },
-    h('span', { class: 'name' }, a.name),
+    // Dos perfiles con el mismo nombre: debajo, su dueño (o cuándo se creó) para no entrar al equivocado.
+    h('span', { class: 'name' }, a.name, accountLabel(a) === a.name ? null : h('span', { class: 'small muted twin' }, accountLabel(a).slice(a.name.length + 3))),
     a.recent ? h('span', { class: 'small muted' }, 'reciente') : null,
     a.active === false ? h('span', { class: 'badge orange' }, 'inactiva') : null,
     a.id === state.accountId ? icon('check', 14) : null)));

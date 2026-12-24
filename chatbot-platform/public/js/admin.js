@@ -5,8 +5,8 @@ import { enterAccount, plainClick } from './account-switch.js';
 const plainTitle = (t) => String(t || '').replace(/^[\p{Extended_Pictographic}️‍\s]+/u, '');
 import { render } from './main.js';
 import { mfaSecurityCard } from './mfa.js';
-import { LANGS, currentLang, setLang } from './i18n.js';
-import { ROLE_LABEL, acct, isAdmin, isOwner, isSuper, ownerOnlyText, withAcct } from './session.js';
+import { LANGS, currentLang, setLang, t } from './i18n.js';
+import { ROLE_LABEL, accountLabel, accountName, acct, isAdmin, isOwner, isSuper, ownerOnlyText, withAcct } from './session.js';
 import { refreshBell } from './shell.js';
 import { usd } from './usage.js';
 
@@ -62,6 +62,55 @@ async function editMemberAlerts(u) {
 /** El correo de la invitación no salió (p. ej. sin SMTP): quedó guardada y se puede reenviar. */
 const MAIL_NOT_SENT = 'La invitación quedó guardada, pero no se pudo mandar el correo: revisa la configuración de correo (SMTP).';
 
+/**
+ * El correo no salió y la cuenta maestra recibió el enlace: lo copia o lo manda por WhatsApp. Se ve una sola vez (el
+ * servidor solo guarda su huella); con «Reenviar» sale uno nuevo.
+ */
+async function shareInvite({ email, link }, account) {
+  // Sin dominio, el panel vive en la dirección interna del servidor: ese enlace no abre en el teléfono del cliente.
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(link).hostname);
+  const input = h('input', { value: link, readonly: true, onfocus: (e) => e.target.select() });
+  const message = t(`Hola, este es tu acceso a la cuenta de ${account}. Abre el enlace y elige tu contraseña (vence en 7 días):`);
+  await dialog('Mándale su enlace de acceso', h('div', { class: 'stack' },
+    h('p', {}, `El correo no salió, así que mándale tú este enlace a ${email}. Con él elige su contraseña y entra solo a «${account}».`),
+    local ? h('p', { class: 'banner danger', role: 'alert' }, 'Este enlace solo abre en el propio servidor. Antes de mandarlo, ponle una dirección pública a tu Riverrun (un dominio o nip.io) y crea uno nuevo.') : null,
+    field('Enlace de acceso', input, 'Es personal y sirve una sola vez. Vence en 7 días.'),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('Enlace copiado'); } catch { input.select(); } } }, 'Copiar enlace'),
+      local ? null : h('a', { class: 'btn', href: `https://wa.me/?text=${encodeURIComponent(`${message}\n${link}`)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Mandar por WhatsApp'))),
+  'Listo', () => true, null);
+}
+
+/** Dice cómo quedó una invitación: el enlace para mandarla si el correo no salió, o el aviso de siempre. */
+async function inviteResult(r, account, sent) {
+  if (r.link) return shareInvite(r, account);
+  toast(r.mail_sent === false ? MAIL_NOT_SENT : sent, r.mail_sent === false);
+}
+
+/** Perfil sin dueño (se creó sin invitar a nadie): invita al cliente como administrador y, al aceptar, queda como dueño. */
+async function giveAccess(a) {
+  const inv = { name: '', email: '', role: 'admin' };
+  const email = text(inv, 'email', { type: 'email', required: true, autocomplete: 'off', placeholder: 'dueño@cliente.com' });
+  const body = h('div', {},
+    h('p', {}, 'Tendrá su propio usuario y contraseña, y solo verá este perfil. Tú lo sigues viendo con la cuenta maestra.'),
+    field('Nombre del dueño', text(inv, 'name', { autocomplete: 'off' })),
+    field('Correo', email, 'Con él entra al panel y recupera su contraseña: revisa que esté bien escrito. No puede ser uno que ya tenga usuario aquí.'));
+  if (!(await dialog(`Dar acceso al dueño de ${a.name}`, body, 'Crear acceso', () => email.reportValidity()))) return;
+  const r = await run(() => api('POST', `/api/invitations?account_id=${a.id}`, inv));
+  if (!r) return;
+  await inviteResult(r, a.name, `Invitación enviada a ${inv.email}`);
+  render();
+}
+
+/** El dueño ya está invitado y no ha entrado: un enlace nuevo (el anterior deja de servir), no una segunda invitación. */
+async function renewAccess(a) {
+  if (!(await confirmAction(`¿Crear un enlace nuevo para ${a.owner_invite.email}? El anterior deja de servir. Si el correo está mal, cancela la invitación en Usuarios.`, 'Crear enlace'))) return;
+  const r = await run(() => api('POST', `/api/invitations/${a.owner_invite.id}/resend?account_id=${a.id}`));
+  if (!r) return;
+  await inviteResult(r, a.name, 'Invitación reenviada');
+  render();
+}
+
 async function inviteCard() {
   // El superadmin invita a la cuenta que tenga elegida.
   if (isSuper() && !acct()) return null;
@@ -71,7 +120,7 @@ async function inviteCard() {
     e.preventDefault();
     const r = await run(() => api('POST', withAcct('/api/invitations'), inv));
     if (!r) return;
-    toast(r.mail_sent === false ? MAIL_NOT_SENT : `Invitación enviada a ${inv.email}`, r.mail_sent === false);
+    await inviteResult(r, accountName(state.accountId), `Invitación enviada a ${inv.email}`);
     render();
   };
   return h('section', { class: 'card', 'aria-labelledby': 'invite-title' },
@@ -89,7 +138,7 @@ async function inviteCard() {
       h('ul', { class: 'plain' }, pending.map((p) => h('li', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' },
         h('span', {}, h('strong', {}, p.email), ` · ${ROLE_LABEL[p.role]} · `, p.expired ? h('span', { class: 'badge orange' }, 'vencida') : h('span', { class: 'muted small' }, `vence ${fmtDate(p.expires_at)}`)),
         h('span', { class: 'row' },
-          h('button', { class: 'small', 'aria-label': `Reenviar invitación a ${p.email}`, onclick: async () => { const r = await run(() => api('POST', withAcct(`/api/invitations/${p.id}/resend`))); if (r) { toast(r.mail_sent === false ? MAIL_NOT_SENT : 'Invitación reenviada', r.mail_sent === false); render(); } } }, 'Reenviar'),
+          h('button', { class: 'small', 'aria-label': `Reenviar invitación a ${p.email}`, onclick: async () => { const r = await run(() => api('POST', withAcct(`/api/invitations/${p.id}/resend`))); if (r) { await inviteResult(r, accountName(state.accountId), 'Invitación reenviada'); render(); } } }, 'Reenviar'),
           h('button', { class: 'small danger', 'aria-label': `Cancelar invitación a ${p.email}`, onclick: async () => { if (await confirmAction(`¿Cancelar la invitación a ${p.email}?`) && (await run(() => api('DELETE', withAcct(`/api/invitations/${p.id}`)), 'Invitación cancelada'))) render(); } }, 'Cancelar'))))),
     ] : null);
 }
@@ -127,7 +176,7 @@ export async function viewUsers(root) {
                 if (await run(() => api('PUT', `/api/users/${u.id}`, { role: e.target.value }), 'Rol actualizado')) render(); else e.target.value = u.role;
               } },
                   [['agent', 'Operador del perfil'], ['admin', 'Administrador del perfil']].map(([v, l]) => h('option', { value: v, selected: u.role === v }, l)))),
-            isSuper() ? h('td', { class: 'small' }, u.role === 'superadmin' ? 'Todos los perfiles' : u.is_owner ? (state.accounts.find((a) => a.id === u.account_id)?.name || '—') : h('select', { 'aria-label': `Perfil de ${u.email}`, onchange: async (e) => { if (await run(() => api('PUT', `/api/users/${u.id}`, { account_id: e.target.value }), 'Perfil asignado')) render(); else e.target.value = u.account_id; } }, state.accounts.map((a) => h('option', { value: a.id, selected: u.account_id === a.id }, a.name)))) : null,
+            isSuper() ? h('td', { class: 'small' }, u.role === 'superadmin' ? 'Todos los perfiles' : u.is_owner ? (state.accounts.filter((a) => a.id === u.account_id).map(accountLabel)[0] || '—') : h('select', { 'aria-label': `Perfil de ${u.email}`, onchange: async (e) => { if (await run(() => api('PUT', `/api/users/${u.id}`, { account_id: e.target.value }), 'Perfil asignado')) render(); else e.target.value = u.account_id; } }, state.accounts.map((a) => h('option', { value: a.id, selected: u.account_id === a.id }, accountLabel(a))))) : null,
             h('td', { class: 'small muted' }, u.last_login_at ? fmtDate(u.last_login_at) : 'nunca'),
             h('td', {}, self ? h('span', { class: 'muted small' }, 'tú') : locked ? h('span', { class: 'muted small' }, ownerOnlyText()) : h('div', { class: 'row' },
               // Transferir la cuenta: a un administrador activo con su correo verificado (y su 2FA, si es obligatoria).
@@ -192,16 +241,23 @@ export async function viewAccounts(root) {
       ownerBox,
       h('button', { class: 'primary', onclick: async () => {
         const body = { name: n.name, ...(n.withOwner ? { owner: n.owner } : {}) };
-        const acc = await run(() => api('POST', '/api/accounts', body), n.withOwner ? `Cuenta creada: invitamos a ${n.owner.email}` : 'Cuenta creada');
-        if (acc) { state.accounts = [...state.accounts, acc]; await enterAccount(acc.id, { redraw: false }); state.me = null; render(); }
+        const created = await run(() => api('POST', '/api/accounts', body));
+        if (!created) return;
+        const { invitation, ...acc } = created;
+        if (invitation) await inviteResult(invitation, acc.name, `Cuenta creada: invitamos a ${n.owner.email}`);
+        else toast('Cuenta creada');
+        state.accounts = [...state.accounts, acc];
+        await enterAccount(acc.id, { redraw: false });
+        state.me = null;
+        render();
       } }, 'Crear perfil')),
     team ? teamOverviewCard(team) : null,
-    h('div', { class: 'card' },
-      h('table', {},
+    h('div', { class: 'card table-scroll' },
+      h('table', { class: 'profiles-table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Perfil'), h('th', {}, 'Estado'), h('th', {}, 'WhatsApp'), h('th', { class: 'num' }, 'Conversaciones (mes / total)'), h('th', { class: 'num' }, 'IA (mes)'), h('th', {}, 'Última actividad'), h('th', {}, 'Acciones'))),
         h('tbody', {}, accounts.map((a) => h('tr', {},
           h('td', {}, h('strong', {}, a.name),
-            a.owner_email ? h('div', { class: 'small muted' }, a.owner_email, a.owner_verified === false ? ' (sin confirmar)' : '') : null,
+            a.owner_email ? h('div', { class: 'small muted' }, a.owner_email, a.owner_verified === false ? ' (sin confirmar)' : '') : h('div', { class: 'small muted' }, a.owner_invite ? `Invitación pendiente: ${a.owner_invite.email}` : 'Sin dueño'),
             h('div', { class: 'small muted' }, `${a.chatbots} bots · ${a.channels} canales · ${a.users} usuarios${a.signup_source === 'signup' ? ' · registro propio' : ''}`)),
           h('td', {}, statusBadge(a),
             // Retención: cuándo se borra sola una cuenta en pausa, y la excepción del superadmin.
@@ -232,6 +288,9 @@ export async function viewAccounts(root) {
           h('td', { class: 'small' }, a.last_activity_at ? fmtDate(a.last_activity_at) : '—'),
           h('td', {}, h('div', { class: 'row' },
             h('button', { class: 'small', onclick: async () => { if (await enterAccount(a.id, { redraw: false })) location.hash = '#/'; } }, 'Abrir perfil'),
+            a.owner_user_id || a.has_admin ? null
+              : a.owner_invite ? h('button', { class: 'small', 'aria-label': `Nuevo enlace de acceso para ${a.name}`, onclick: () => renewAccess(a) }, 'Nuevo enlace de acceso')
+                : h('button', { class: 'small primary', 'aria-label': `Dar acceso al dueño de ${a.name}`, onclick: () => giveAccess(a) }, 'Dar acceso al dueño'),
             h('a', { class: 'btn small', href: '#/users', onclick: async (e) => { if (plainClick(e)) { e.preventDefault(); if (await enterAccount(a.id, { redraw: false })) location.hash = '#/users'; } } }, 'Usuarios'),
             a.status !== 'active' ? h('button', { class: 'small primary', onclick: async () => {
               const plan = await ask('Plan contratado (opcional)', a.plan || '');
@@ -382,7 +441,7 @@ export function needAccount(root) {
   const choice = { account_id: state.accounts.find((a) => a.active)?.id || state.accounts[0]?.id || '' };
   // Desde el router la pantalla aún no tiene título: el de esta elección (cada página tiene su h1).
   if (!root.querySelector('h1')) root.append(h('h1', {}, 'Elige un perfil'));
-  root.append(h('div', { class: 'card' }, h('h2', {}, '¿Qué perfil quieres gestionar?'), field('Perfil de negocio', select(choice, 'account_id', state.accounts.map((a) => [a.id, a.name]))), h('button', { class: 'primary', disabled: !choice.account_id, onclick: () => enterAccount(choice.account_id) }, 'Gestionar este perfil')));
+  root.append(h('div', { class: 'card' }, h('h2', {}, '¿Qué perfil quieres gestionar?'), field('Perfil de negocio', select(choice, 'account_id', state.accounts.map((a) => [a.id, accountLabel(a)]))), h('button', { class: 'primary', disabled: !choice.account_id, onclick: () => enterAccount(choice.account_id) }, 'Gestionar este perfil')));
   return true;
 }
 

@@ -246,6 +246,49 @@ try {
   assert.equal(await sa.page.locator('#profile-switch').innerText().then((t) => t.includes('Todos los perfiles')), true);
   checks.push('La cuenta maestra busca un perfil, entra con Intro, ve en qué negocio está y la entrada queda en la bitácora');
 
+  // Darle su propia cuenta a un cliente sin correo configurado: el enlace sale en pantalla y él solo ve su perfil.
+  await h.addAccount({ name: 'Taller Ñandú' });
+  // El arnés no tiene dirección pública: con ella, el enlace se puede mandar por WhatsApp.
+  const { config } = await import('../src/config.js');
+  const localUrl = 'http://127.0.0.1:3000';
+  await go(sa.page, 'accounts', 'Perfiles de negocio');
+  await sa.page.reload();
+  await sa.page.getByRole('button', { name: 'Dar acceso al dueño de Taller Ñandú' }).first().click();
+  const box = sa.page.locator('dialog');
+  await box.getByLabel('Nombre del dueño').fill('Ñico');
+  await box.getByLabel('Correo').fill('nico@cuenta-ux.mx');
+  await accessible(sa.page, 'Dar acceso al dueño');
+  config.publicBaseUrl = 'https://panel.ejemplo.mx';
+  await box.getByRole('button', { name: 'Crear acceso' }).click();
+  const access = await box.getByLabel('Enlace de acceso').inputValue();
+  const share = await box.getByRole('link', { name: 'Mandar por WhatsApp' }).getAttribute('href');
+  assert.ok(share!.startsWith('https://wa.me/?text=') && decodeURIComponent(share!).endsWith(access), 'WhatsApp lleva el mismo enlace');
+  await accessible(sa.page, 'Enlace de acceso');
+  if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/enlace.png` });
+  await box.getByRole('button', { name: 'Listo' }).click();
+  // Ya invitado: se ofrece un enlace nuevo, no otra invitación. Sin dirección pública avisa y no ofrece WhatsApp.
+  config.publicBaseUrl = localUrl;
+  await sa.page.getByText('Invitación pendiente: nico@cuenta-ux.mx').waitFor();
+  await sa.page.getByRole('button', { name: 'Nuevo enlace de acceso para Taller Ñandú' }).click();
+  await box.getByRole('button', { name: 'Crear enlace' }).click();
+  await box.getByText('Este enlace solo abre en el propio servidor.', { exact: false }).waitFor();
+  assert.equal(await box.getByRole('link', { name: 'Mandar por WhatsApp' }).count(), 0);
+  const renewed = await box.getByLabel('Enlace de acceso').inputValue();
+  assert.notEqual(renewed.split('#')[1], access.split('#')[1]);
+  await box.getByRole('button', { name: 'Listo' }).click();
+  await sa.page.locator('#profile-switch').click();
+  await search.fill('nandu');
+  const twins = await sa.page.locator('.account-switch-list .twin').allInnerTexts();
+  assert.equal(new Set(twins).size, 2, 'dos perfiles con el mismo nombre se distinguen');
+  assert.ok(twins.every((x) => /sin dueño, creado el/.test(x)), twins.join(' | '));
+  await accessible(sa.page, 'Perfiles con el mismo nombre');
+  if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/selector.png` });
+  await search.press('Escape');
+  const nico = await open();
+  await nico.page.goto(`${base}/${renewed.slice(renewed.indexOf('#'))}`);
+  await nico.page.getByRole('heading', { name: 'Únete a Taller Ñandú' }).waitFor();
+  checks.push('La cuenta maestra le da acceso al dueño de un perfil sin correo configurado: enlace para copiar o mandar por WhatsApp, y los perfiles con el mismo nombre se distinguen');
+
   assert.deepEqual(errors, []);
   assert.deepEqual(cspViolations, [], 'La CSP bloqueó algo del panel');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
