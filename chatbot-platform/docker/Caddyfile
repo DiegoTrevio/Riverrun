@@ -20,8 +20,8 @@
 (seguridad) {
 	# Tope del cuerpo de cada petición: cabe una subida de varios archivos (cada uno de hasta 16 MB); lo enorme ni llega
 	# al backend. Los videos de publicaciones y anuncios son de hasta 100 MB.
-	@videos path /api/social-media /api/ads/whatsapp/assets
-	@resto not path /api/social-media /api/ads/whatsapp/assets
+	@videos path /api/social-media /api/ads/whatsapp/assets /api/creative/assets /api/advertising/assets
+	@resto not path /api/social-media /api/ads/whatsapp/assets /api/creative/assets /api/advertising/assets
 	request_body @videos {
 		max_size 110MB
 	}

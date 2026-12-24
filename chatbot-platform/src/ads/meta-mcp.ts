@@ -909,7 +909,7 @@ export async function uploadAssetToMetaMcp(accountId: string, userId: string | n
   const buffer = await fs.promises.readFile(abs);
   const ext = asset.format || (asset.kind === 'video' ? 'mp4' : 'jpg');
   const filename = String(asset.meta?.original_name || asset.file_path.split('/').pop() || `pieza.${ext}`).slice(0, 120);
-  const mime = asset.kind === 'video' ? 'video/mp4' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  const mime = asset.kind === 'video' ? (ext === 'mov' ? 'video/quicktime' : 'video/mp4') : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
   const token = decryptToken(row);
   const form = new FormData();
   form.append('access_token', token);

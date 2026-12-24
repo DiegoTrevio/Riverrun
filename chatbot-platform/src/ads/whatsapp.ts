@@ -119,19 +119,19 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; headline: string; body: string }>(
-      `SELECT a.id, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind,
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; section: string; headline: string; body: string }>(
+      `SELECT a.id, coalesce(a.meta->>'section', '') AS section, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind,
               -- El texto con que se hizo la pieza, para prellenar el anuncio (título de 60, texto de 1000).
               left(coalesce(a.meta->'copy'->>'headline', ''), 60) AS headline,
               left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body
          FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
         WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
   ]);
-  // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano viven en Publicidad.
+  // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano, en el que se subieron (Publicidad si no dicen).
   const { sectionOf } = await import('../creative/jobs.js');
-  const withUrl = assets.map(({ job_kind, ...a }) => ({
+  const withUrl = assets.map(({ job_kind, section, ...a }) => ({
     ...a,
-    url: `/api/${job_kind && sectionOf(job_kind) === 'creative' ? 'creative' : 'advertising'}/assets/${a.id}/file`,
+    url: `/api/${(job_kind ? sectionOf(job_kind) : section) === 'creative' ? 'creative' : 'advertising'}/assets/${a.id}/file`,
   }));
   const launch = await adsLaunchSettings();
   return {
@@ -143,8 +143,8 @@ export async function whatsappAdsOverview(accountId: string) {
   };
 }
 
-/** Valida una foto (JPG, PNG, WEBP) o video MP4 por su firma real y su límite de tamaño para anuncios a WhatsApp. */
-export function identifyAdMedia(buffer: Buffer): { kind: 'image' | 'video'; ext: string; mime: string } {
+/** Valida una foto (JPG, PNG, WEBP) o un video MP4 (con `mov`, también MOV) por su firma real y su límite de tamaño. */
+export function identifyAdMedia(buffer: Buffer, o: { mov?: boolean } = {}): { kind: 'image' | 'video'; ext: string; mime: string } {
   if (!buffer.length) throw new HttpError(400, 'El archivo está vacío.');
   const photo = identifyPhoto(buffer, false);
   if (photo) {
@@ -154,21 +154,23 @@ export function identifyAdMedia(buffer: Buffer): { kind: 'image' | 'video'; ext:
     return { kind: 'image', ext: photo.ext, mime: photo.mime };
   }
   const vid = referenceVideoType(buffer);
-  if (vid && vid.ext === '.mp4') {
+  if (vid && (vid.ext === '.mp4' || (o.mov && vid.ext === '.mov'))) {
     if (buffer.length > AD_VIDEO_MAX_BYTES) {
       throw new HttpError(400, `El video supera ${Math.round(AD_VIDEO_MAX_BYTES / 1024 / 1024)} MB`);
     }
-    return { kind: 'video', ext: '.mp4', mime: 'video/mp4' };
+    return { kind: 'video', ext: vid.ext, mime: vid.mime };
   }
+  if (o.mov) throw new HttpError(400, 'Formato no válido o archivo dañado: usa una foto JPG, PNG o WEBP, o un video MP4 o MOV.');
   throw new HttpError(400, 'Formato no válido o archivo dañado: usa una foto JPG, PNG o WEBP, o un video MP4.');
 }
 
 /**
- * Sube una foto o video directo en Anuncios (sin depender del motor creativo): queda en `creative_assets` con
- * `job_id = NULL`, visible en Anuncios, en Publicidad y para los agentes del Equipo.
+ * Sube una foto o video propio (sin depender del motor creativo): queda en `creative_assets` con `job_id = NULL`, visible
+ * en Anuncios, en su apartado (`section`; Publicidad si no se dice) y para los agentes del Equipo.
  */
-export async function uploadAdAsset(accountId: string, o: { buffer: Buffer; filename?: string; productId?: string | null }) {
-  const media = identifyAdMedia(o.buffer);
+export async function uploadAdAsset(accountId: string, o: { buffer: Buffer; filename?: string; productId?: string | null; section?: 'creative' | 'advertising'; mov?: boolean }) {
+  const section = o.section ?? 'advertising';
+  const media = identifyAdMedia(o.buffer, { mov: o.mov });
   await assertUploadAllowed(accountId, o.buffer.length);
   const productId = o.productId || null;
   if (productId) {
@@ -185,11 +187,11 @@ export async function uploadAdAsset(accountId: string, o: { buffer: Buffer; file
       `INSERT INTO creative_assets (id, account_id, job_id, product_id, kind, platform, format, motor_output_id, motor_path, file_path, sha256, bytes, meta)
        VALUES ($1, $2, NULL, $3, $4, 'manual', $5, $6, '', $7, $8, $9, $10)
        RETURNING id, kind, format, platform, created_at`,
-      [id, accountId, productId, media.kind, media.ext.slice(1), `manual-${id}`, rel, sha256, o.buffer.length, JSON.stringify({ original_name: name, source: 'manual' })],
+      [id, accountId, productId, media.kind, media.ext.slice(1), `manual-${id}`, rel, sha256, o.buffer.length, JSON.stringify({ original_name: name, source: 'manual', section })],
     );
     return {
       id: row!.id, kind: row!.kind, format: row!.format, platform: row!.platform, name, manual: true,
-      bytes: o.buffer.length, created_at: row!.created_at, url: `/api/advertising/assets/${row!.id}/file`,
+      bytes: o.buffer.length, created_at: row!.created_at, url: `/api/${section}/assets/${row!.id}/file`,
     };
   } catch (e) {
     await removeRel(rel);
@@ -198,10 +200,10 @@ export async function uploadAdAsset(accountId: string, o: { buffer: Buffer; file
 }
 
 /** Borra una pieza subida a mano (nunca una del motor ni una usada por un anuncio publicado). */
-export async function deleteAdAsset(accountId: string, id: string): Promise<void> {
+export async function deleteAdAsset(accountId: string, id: string, section?: 'creative' | 'advertising'): Promise<void> {
   const row = await queryOne<{ id: string; file_path: string }>(
-    `SELECT id, file_path FROM creative_assets WHERE id = $1 AND account_id = $2 AND job_id IS NULL`,
-    [id, accountId],
+    `SELECT id, file_path FROM creative_assets WHERE id = $1 AND account_id = $2 AND job_id IS NULL AND ($3::text IS NULL OR coalesce(meta->>'section', 'advertising') = $3)`,
+    [id, accountId, section ?? null],
   );
   if (!row) throw new HttpError(404, 'Pieza no encontrada');
   const active = await queryOne(
