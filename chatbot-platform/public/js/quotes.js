@@ -1,7 +1,7 @@
 import { needAccount } from './admin.js';
 import { api, area, check, confirmAction, debounce, dialog, field, fill, fmtDate, h, run, select, settingsSection, state, text, toast, named, LOCALE } from './core.js';
 import { render } from './main.js';
-import { isAdmin, isSuper, withAcct } from './session.js';
+import { accountLabel, isAdmin, isSuper, withAcct } from './session.js';
 
 /* ============================== Cotizaciones ============================== */
 
@@ -366,7 +366,7 @@ async function copyDialog(c) {
   const m = { account_id: accounts[0].id, with_prices: true };
   const body = h('div', {},
     h('p', { class: 'small muted' }, 'La copia llega apagada, con su texto, para que esa cuenta la revise y la active en su agente.'),
-    field('Cuenta', select(m, 'account_id', accounts.map((a) => [a.id, a.name]))),
+    field('Cuenta', select(m, 'account_id', accounts.map((a) => [a.id, accountLabel(a)]))),
     check(m, 'with_prices', 'Copiar también sus precios'));
   if (!(await dialog(`Copiar «${c.name}» a otra cuenta`, body, 'Copiar'))) return;
   await run(() => api('POST', `/api/quote-calculators/${c.id}/copy`, m), `Copiada a «${accounts.find((a) => a.id === m.account_id)?.name}» (apagada)`);

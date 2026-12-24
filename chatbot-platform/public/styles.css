@@ -111,6 +111,7 @@ h3 { font-size: var(--font-size-base); line-height: 1.4; margin: 16px 0 8px; fon
 .account-switch-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
 .account-switch-list li { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text); }
 .account-switch-list li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-switch-list li .twin { display: block; white-space: normal; overflow-wrap: anywhere; font-weight: 400; }
 .account-switch-list li.active, .account-switch-list li:hover { background: var(--active); }
 .account-switch-list li[aria-selected="true"] { font-weight: 600; }
 .account-switch-empty { margin: 4px 6px; }
@@ -948,6 +949,9 @@ details.filters[open] > summary { margin-bottom: 12px; }
 
 /* Mis avisos: grupo × panel / WhatsApp / correo. */
 .table-scroll { overflow-x: auto; max-width: 100%; }
+/* Perfiles de negocio: el nombre y los interruptores no se parten letra por letra; si no cabe, la tabla se desliza. */
+.profiles-table :is(th, td):first-child { min-width: 170px; }
+.profiles-table :is(th, td):nth-child(2) { min-width: 150px; }
 /* El nombre de cada aviso baja de línea (los th no lo hacen): así las columnas de canales caben en un panel angosto. */
 .alert-prefs th[scope="row"] { font-weight: normal; text-align: left; white-space: normal; font-size: 14px; color: var(--text); min-width: 180px; }
 .alert-prefs td { text-align: center; min-width: 84px; overflow-wrap: normal; }

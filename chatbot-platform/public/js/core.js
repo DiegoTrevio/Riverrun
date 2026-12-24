@@ -443,7 +443,7 @@ export function errorCard(error, retry) {
 }
 
 /** Diálogo nativo compartido: cancelación, Escape y retorno de foco. */
-export function dialog(title, content, accept = 'Continuar', validate = () => true) {
+export function dialog(title, content, accept = 'Continuar', validate = () => true, cancel = 'Cancelar') {
   return new Promise((resolve) => {
     const previous = document.activeElement;
     const titleId = `dialog-${++fieldId}`;
@@ -451,7 +451,7 @@ export function dialog(title, content, accept = 'Continuar', validate = () => tr
     let closed = false;
     const close = (ok) => { if (closed) return; closed = true; box.close(); restoreToasts(); box.remove(); if (previous?.isConnected) previous.focus(); resolve(ok); };
     box.addEventListener('cancel', (e) => { e.preventDefault(); close(false); });
-    box.append(h('h2', { id: titleId }, title), content, h('div', { class: 'row dialog-actions' }, h('button', { onclick: () => close(false) }, 'Cancelar'), h('button', { class: 'primary', onclick: () => { if (validate()) close(true); } }, accept)));
+    box.append(h('h2', { id: titleId }, title), content, h('div', { class: 'row dialog-actions' }, cancel ? h('button', { onclick: () => close(false) }, cancel) : null, h('button', { class: 'primary', onclick: () => { if (validate()) close(true); } }, accept)));
     document.body.append(box); box.showModal();
   });
 }

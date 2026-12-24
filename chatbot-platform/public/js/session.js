@@ -1,4 +1,5 @@
-import { api, h, state } from './core.js';
+import { api, fmtDate, h, state } from './core.js';
+import { t } from './i18n.js';
 
 export function clearTimers() {
   state.timers.forEach((t) => typeof t === 'function' ? t() : clearInterval(t));
@@ -17,6 +18,17 @@ export const ownerOnlyText = () => `Solo el dueño de la cuenta (${state.me?.own
 
 /** Filtro de cuenta para listados (el superadmin puede elegir una o ver todas). */
 export const acct = (prefix = '?') => (isSuper() && state.accountId ? `${prefix}account_id=${state.accountId}` : '');
+
+/** El nombre de un perfil para elegirlo en una lista: si otro se llama igual, con su dueño (o cuándo se creó). */
+export function accountLabel(a) {
+  const twins = state.accounts.filter((x) => x.name === a.name && x.id !== a.id);
+  if (!twins.length) return a.name;
+  if (a.owner_email) return `${a.name} · ${a.owner_email}`;
+  const created = fmtDate(a.created_at);
+  // Creados en el mismo minuto: además, el inicio de su clave interna.
+  const same = twins.some((x) => !x.owner_email && fmtDate(x.created_at) === created);
+  return `${a.name} · ${t(`sin dueño, creado el ${created}`)}${same ? ` (${a.id.slice(0, 4)})` : ''}`;
+}
 
 export const accountName = (id) => state.accounts.find((a) => a.id === id)?.name || '';
 

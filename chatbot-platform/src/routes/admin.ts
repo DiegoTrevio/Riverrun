@@ -351,7 +351,9 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
   api.get('/api/accounts', async (req) => {
     const all = req.user.role === 'superadmin';
     if ((req.query as { view?: string }).view === 'selector') {
-      return query('SELECT id, name, active, business_type, copilot_enabled FROM accounts ' + (all ? '' : 'WHERE id = $1 ') + 'ORDER BY created_at DESC', all ? [] : [req.user.account_id]);
+      // Dueño y fecha: con ellos la cuenta maestra distingue dos perfiles que se llaman igual.
+      if (all) return query(`SELECT a.id, a.name, a.active, a.business_type, a.copilot_enabled, a.created_at, u.email AS owner_email FROM accounts a LEFT JOIN users u ON u.id = a.owner_user_id ORDER BY a.created_at DESC`);
+      return query('SELECT id, name, active, business_type, copilot_enabled FROM accounts WHERE id = $1', [req.user.account_id]);
     }
     const rows = await query(
       `SELECT a.*,
@@ -365,6 +367,10 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
          (SELECT max(cv.last_message_at) FROM conversations cv WHERE cv.account_id = a.id) AS last_activity_at,
          (SELECT u.email FROM users u WHERE u.id = a.owner_user_id) AS owner_email,
          (SELECT u.email_verified_at IS NOT NULL FROM users u WHERE u.id = a.owner_user_id) AS owner_verified,
+         -- Un administrador activo pasa a ser dueño solo (ver accountOwner): a ese perfil no se le ofrece «Dar acceso al dueño».
+         EXISTS (SELECT 1 FROM users u WHERE u.account_id = a.id AND u.role = 'admin' AND u.active) AS has_admin,
+         (SELECT json_build_object('id', i.id, 'email', i.email) FROM account_invitations i WHERE i.account_id = a.id AND i.role = 'admin'
+            AND i.accepted_at IS NULL AND i.revoked_at IS NULL ORDER BY i.created_at DESC LIMIT 1) AS owner_invite,
          (SELECT c.connection_state FROM channels c WHERE c.account_id = a.id AND c.type = 'whatsapp' ORDER BY c.created_at LIMIT 1) AS whatsapp_state
        FROM accounts a ${all ? '' : 'WHERE a.id = $1'} ORDER BY a.created_at DESC`,
       all ? [] : [req.user.account_id],
@@ -470,7 +476,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     team_override: z.boolean().optional(),
   });
 
-  api.post('/api/accounts', { preHandler: requireRole('superadmin'), ...stepUp }, async (req) => {
+  api.post('/api/accounts', { preHandler: requireRole('superadmin'), ...stepUp }, async (req: any) => {
     const b = parse(
       z.object({
         name: z.string().trim().min(1).max(120),
@@ -485,8 +491,11 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     if (b.owner) await assertInvitable(b.owner.email);
     const account = await store.createAccount(b.name, {});
     await logEvent({ level: 'info', source: 'admin', message: `Cuenta creada: ${account.name}`, accountId: account.id });
-    if (b.owner) await createInvitation(req.user, account.id, { ...b.owner, role: 'admin' });
-    return store.publicAccount(account);
+    if (!b.owner) return store.publicAccount(account);
+    // Si el correo no salió (servidor sin dominio o sin SMTP), va el enlace para que la cuenta maestra lo mande.
+    const { inv, mail_sent, link } = await createInvitation(req.user, account.id, { ...b.owner, role: 'admin' });
+    await recordSecurity({ kind: 'invite.created', accountId: account.id, ...actor(req), target: inv.email, details: { role: 'admin' } });
+    return { ...store.publicAccount(account), invitation: { email: inv.email, mail_sent, link } };
   });
 
   api.put('/api/accounts/:id', { preHandler: requireRole('superadmin'), ...stepUp }, async (req: any) => {
