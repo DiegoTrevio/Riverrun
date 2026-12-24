@@ -2,7 +2,7 @@
 # que usa el stack. En su propia etapa, porque Dependabot solo actualiza las líneas FROM (no un COPY --from=<imagen>).
 FROM redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 AS rediscli
 
-FROM postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+FROM postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
 # pg_dump/pg_restore 16 (misma versión que el servidor), cifrado autenticado con gpg (openssl para abrir los de antes) y copia a la nube con rclone.
 RUN apk add --no-cache bash coreutils tar gzip openssl gnupg rclone tzdata curl
 # redis-cli solo necesita libssl/libcrypto, que ya trae openssl.
