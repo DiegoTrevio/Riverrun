@@ -25,6 +25,7 @@ const PROBE_TESTS: Record<string, string> = {
   'test-ux': 'test:ux', 'test-semantic-ux': 'test:semantic:ux', 'test-agent-quality-ux': 'test:agent:ux', 'test-contact-budget-ux': 'test:contact:ux',
   'test-ads-ux': 'test:ads:ux', 'test-creative-ux': 'test:creative:ux', 'test-teach-ux': 'test:teach:ux',
   'test-quotes-ux': 'test:quotes:ux', 'test-billing-ux': 'test:billing:ux', 'test-public-ux': 'test:public:ux',
+  'test-account-ux': 'test:account:ux', 'test-library-ux': 'test:library:ux', 'test-brand-identity-ux': 'test:brand-identity:ux',
 };
 
 /**

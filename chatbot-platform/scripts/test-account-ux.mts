@@ -264,6 +264,10 @@ try {
   const share = await box.getByRole('link', { name: 'Mandar por WhatsApp' }).getAttribute('href');
   assert.ok(share!.startsWith('https://wa.me/?text=') && decodeURIComponent(share!).endsWith(access), 'WhatsApp lleva el mismo enlace');
   await accessible(sa.page, 'Enlace de acceso');
+  await sa.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await box.getByRole('button', { name: 'Copiar enlace' }).click();
+  await sa.page.getByText('Enlace copiado').waitFor();
+  assert.equal(await sa.page.evaluate(() => navigator.clipboard.readText()), access, '«Copiar enlace» copia el mismo enlace');
   if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/enlace.png` });
   await box.getByRole('button', { name: 'Listo' }).click();
   // Ya invitado: se ofrece un enlace nuevo, no otra invitación. Sin dirección pública avisa y no ofrece WhatsApp.

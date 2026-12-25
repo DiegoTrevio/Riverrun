@@ -108,6 +108,21 @@ try {
   if (process.env.LIBRARY_UX_SHOTS) await page.screenshot({ path: `${process.env.LIBRARY_UX_SHOTS}/celular.png`, fullPage: true });
   checks.push('En el celular (390 px) cabe sin desbordarse');
 
+  // Con más piezas de las que caben, «Ver más piezas» enseña las que faltan y luego se quita.
+  await pool.query(`INSERT INTO creative_assets (id, account_id, kind, platform, format, motor_output_id, motor_path, file_path, sha256, bytes, meta)
+    SELECT u.id, a.account_id, a.kind, a.platform, a.format, 'manual-' || u.id, a.motor_path, a.file_path, a.sha256, a.bytes, a.meta
+      FROM (SELECT * FROM creative_assets WHERE account_id = $1 AND meta->>'section' = 'creative' LIMIT 1) a,
+           (SELECT gen_random_uuid() AS id FROM generate_series(1, 30)) u`, [h.accountId]);
+  await page.reload();
+  const more = page.getByRole('button', { name: 'Ver más piezas' });
+  await more.waitFor();
+  const firstPage = await page.locator('.cr-piece').count();
+  await more.click();
+  await page.waitForFunction((n) => document.querySelectorAll('.cr-piece').length > n, firstPage);
+  while (await more.count()) await more.click();
+  assert.equal(await page.locator('.cr-piece').count(), 32);
+  checks.push('Con muchas piezas, «Ver más piezas» las enseña todas');
+
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
 } finally {
