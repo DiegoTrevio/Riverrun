@@ -795,7 +795,14 @@
     "identity.js|button|Guardar identidad|click|0",
     "agentwizard.js|input||change|3",
     "identity-form.js|button||click|1",
-    "identity-form.js|button|Quitar|click|0"
+    "identity-form.js|button|Quitar|click|0",
+    "admin.js|button|Copiar enlace|click|0",
+    "admin.js|button|Nuevo enlace de acceso|click|0",
+    "admin.js|button|Dar acceso al dueño|click|0",
+    "creative-library.js|button|Borrar|click|0",
+    "creative-library.js|button||click|0",
+    "creative-library.js|button|Ver más piezas|click|0",
+    "creative-library.js|input||change|0"
   ],
   "sin_presionar": {
     "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
@@ -1204,6 +1211,13 @@
     "identity.js|button|Guardar identidad|click|0": "Otra prueba: test:brand-identity:ux lo presiona",
     "agentwizard.js|input||change|3": "Otra prueba: test:brand-identity:ux lo presiona",
     "identity-form.js|button||click|1": "Estado no alcanzado: button solo aparece según haya o no un color elegido",
-    "identity-form.js|button|Quitar|click|0": "Estado no alcanzado: button solo aparece según haya o no un color elegido"
+    "identity-form.js|button|Quitar|click|0": "Estado no alcanzado: button solo aparece según haya o no un color elegido",
+    "admin.js|button|Copiar enlace|click|0": "Otra prueba: test:account:ux lo presiona",
+    "admin.js|button|Nuevo enlace de acceso|click|0": "Otra prueba: test:account:ux lo presiona",
+    "admin.js|button|Dar acceso al dueño|click|0": "Otra prueba: test:account:ux lo presiona",
+    "creative-library.js|button|Borrar|click|0": "Otra prueba: test:library:ux lo presiona",
+    "creative-library.js|button||click|0": "Otra prueba: test:library:ux lo presiona",
+    "creative-library.js|button|Ver más piezas|click|0": "Otra prueba: test:library:ux lo presiona",
+    "creative-library.js|input||change|0": "Otra prueba: test:library:ux lo presiona"
   }
 }
