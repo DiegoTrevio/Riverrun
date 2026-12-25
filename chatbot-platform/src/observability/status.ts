@@ -56,7 +56,7 @@ export const ACTIONS: Record<string, string[]> = {
   whatsapp: ['Revisa la llave de Evolution (EVOLUTION_API_KEY en .env) y ./riverrun logs evolution', 'Si Evolution pide licencia o rechaza la versión, vuelve a la versión verificada (docs/evolution-api.md)'],
   whatsapp_sessions: ['Vuelve a vincular los WhatsApp desconectados desde el panel', 'Si una instancia ya no existe en Evolution, no la recrees antes de revisar los respaldos'],
   ai: ['Revisa OPENROUTER_API_KEY y el saldo de la cuenta de OpenRouter', 'Revisa ./riverrun logs backend por errores del proveedor'],
-  models: ['Cambia el modelo que ya no existe (OPENROUTER_MODEL) antes de que deje de responder'],
+  models: ['Cambia en .env el modelo que ya no existe (el detalle dice cuál) y ejecuta ./riverrun restart'],
   backup: ['Ejecuta ./riverrun backup y luego ./riverrun status', 'Si la copia en la nube falla, revisa sus credenciales en .env'],
   disk: ['Libera espacio o amplía el disco antes de que los respaldos y las subidas fallen'],
   queue: ['Espera unos minutos: la cola se vacía sola si el backend funciona', 'Si los trabajos siguen atascados, reinicia con ./riverrun restart'],

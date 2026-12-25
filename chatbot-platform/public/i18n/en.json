@@ -1157,7 +1157,7 @@
  "Calificó mal la atención": "Rated the service poorly",
  "Cambia de columna en el pipeline": "Changes column in the pipeline",
  "Cambia de plan": "Change plan",
- "Cambia el modelo que ya no existe (OPENROUTER_MODEL) antes de que deje de responder": "Change the model that no longer exists (OPENROUTER_MODEL) before it stops responding",
+ "Cambia en .env el modelo que ya no existe (el detalle dice cuál) y ejecuta ./riverrun restart": "Change the model that no longer exists in .env (the detail says which one) and run ./riverrun restart",
  "Cambia el texto de servicios por los tuyos. El agente contesta lo demás.": "Replace the services text with your own. The agent answers everything else.",
  "Cambia la contraseña del usuario de PostgreSQL (ALTER USER … PASSWORD) y pon la nueva en POSTGRES_PASSWORD; no basta con cambiar .env: el volumen guarda la clave anterior.": "Change the PostgreSQL user's password (ALTER USER … PASSWORD) and put the new one in POSTGRES_PASSWORD; changing .env isn't enough: the volume keeps the old password.",
  "Cambia la contraseña del usuario de PostgreSQL y actualiza POSTGRES_PASSWORD (no basta con cambiar .env: el volumen guarda la clave anterior).": "Change the PostgreSQL user's password and update POSTGRES_PASSWORD (changing .env isn't enough: the volume keeps the old password).",

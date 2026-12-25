@@ -213,7 +213,7 @@ OPENROUTER_API_KEY=<tu clave de OpenRouter>
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=deepseek/deepseek-v4-flash-0731
 OPENROUTER_SUMMARY_MODEL=openai/gpt-4.1-mini
-OPENROUTER_TRANSCRIPTION_MODEL=google/gemini-2.5-flash
+OPENROUTER_TRANSCRIPTION_MODEL=google/gemini-3.5-flash-lite
 ```
 
 `OPENAI_API_KEY` sigue funcionando como variable de compatibilidad; una clave existente de OpenRouter puede quedarse ahí. Las variables `OPENROUTER_*` tienen prioridad sobre las equivalentes `OPENAI_*`. Docker transmite la clave, la URL y los modelos al backend. Después de actualizar y configurar, ejecuta `docker compose up -d --build backend` para recrearlo con los nuevos valores. No basta reiniciar el proceso si cambió el entorno del contenedor.
@@ -222,7 +222,7 @@ Los modelos antiguos de cada bot, como `gpt-4.1-mini`, se envían como `openai/g
 
 **Modelo por omisión.** El asistente contesta con `deepseek/deepseek-v4-flash-0731` (unas 8 veces más barato que `gpt-4.1-mini`, que queda de respaldo); los resúmenes siguen en `gpt-4.1-mini`. Cuentas y procedimiento en [escalar y modelos](docs/escalar-y-modelos.md).
 
-**Modelos de respaldo.** `OPENROUTER_FALLBACK_MODELS=openai/gpt-4.1-mini,google/gemini-2.5-flash` (máximo 2) hace que OpenRouter pruebe el siguiente modelo si el principal falla, está saturado o rechaza la petición; cada asistente puede definir los suyos en *Instrucciones → Opciones avanzadas*. Los modelos de respaldo deben soportar salidas estructuradas (JSON Schema). El consumo se registra con el modelo que realmente respondió. El panel (**Sistema**) consulta el catálogo público de OpenRouter y avisa si algún modelo configurado (global, de respaldo o de un asistente) **ya no existe**, antes de que los clientes se queden sin respuestas.
+**Modelos de respaldo.** `OPENROUTER_FALLBACK_MODELS=openai/gpt-4.1-mini,google/gemini-3.5-flash-lite` (máximo 2) hace que OpenRouter pruebe el siguiente modelo si el principal falla, está saturado o rechaza la petición; cada asistente puede definir los suyos en *Instrucciones → Opciones avanzadas*. Los modelos de respaldo deben soportar salidas estructuradas (JSON Schema). El consumo se registra con el modelo que realmente respondió. El panel (**Sistema**) consulta el catálogo público de OpenRouter y avisa si algún modelo configurado (global, de respaldo o de un asistente) **ya no existe**, antes de que los clientes se queden sin respuestas.
 
 **Elegir modelo con datos, no a ojo.** El modelo por defecto no se cambia sin medirlo. Las evaluaciones en vivo (`evals/`) están bloqueadas a propósito a `gpt-4.1-mini` y `deepseek/deepseek-v4-flash-0731` para controlar el gasto: probar otro modelo ahí exige primero revisar su precio en `evals/live-budget.mjs`. Mientras tanto, compara con un asistente duplicado que use el candidato (*Asistentes → Duplicar*), las mismas conversaciones en **Probar** y el costo y la latencia por respuesta en **Consumo de IA**. Procedimiento completo en [escalar y modelos](docs/escalar-y-modelos.md).
 
@@ -494,7 +494,7 @@ Menú **Cotizaciones** (administradores). Detalle en [docs/cotizaciones.md](docs
 
 ## Conversaciones
 
-**Lo que manda el cliente.** Fotos, documentos y videos se guardan tal como llegaron y se ven o descargan en la conversación (WhatsApp, Telegram y redes por Zernio). Con **Entender fotos y documentos del cliente** (encendido por defecto, en los ajustes de IA del agente), el asistente **ve la foto y lee el PDF** una sola vez al recibirlos (`OPENROUTER_MEDIA_MODEL`, por defecto `google/gemini-2.5-flash`; cuenta en el gasto de IA y respeta el presupuesto) y responde con base en lo que contienen (un comprobante, una receta, una cotización…); Word, TXT y CSV se leen directo, sin IA. El panel muestra «Lo que entendió el asistente» debajo del archivo. Los videos se guardan para el equipo; el asistente solo lee su texto.
+**Lo que manda el cliente.** Fotos, documentos y videos se guardan tal como llegaron y se ven o descargan en la conversación (WhatsApp, Telegram y redes por Zernio). Con **Entender fotos y documentos del cliente** (encendido por defecto, en los ajustes de IA del agente), el asistente **ve la foto y lee el PDF** una sola vez al recibirlos (`OPENROUTER_MEDIA_MODEL`, por defecto `google/gemini-3.5-flash-lite`; cuenta en el gasto de IA y respeta el presupuesto) y responde con base en lo que contienen (un comprobante, una receta, una cotización…); Word, TXT y CSV se leen directo, sin IA. El panel muestra «Lo que entendió el asistente» debajo del archivo. Los videos se guardan para el equipo; el asistente solo lee su texto.
 
 - Lista filtrable por chatbot, plataforma, canal, estado (bot / humano / cerrada) y búsqueda.
 - Detalle con el historial (imágenes incluidas), datos del cliente editables, notas y resumen de memoria.

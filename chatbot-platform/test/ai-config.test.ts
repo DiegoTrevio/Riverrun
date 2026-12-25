@@ -11,7 +11,7 @@ function settings(overrides: Record<string, string> = {}) {
 
 // El asistente contesta con DeepSeek V4 Flash 0731 (unas 8 veces más barato); los resúmenes y el juez del modo estricto siguen en gpt-4.1-mini.
 test('configuración por defecto usa OpenRouter con DeepSeek y acepta la variable anterior de clave', () => {
-  assert.deepEqual(settings({ OPENAI_API_KEY: 'TEST-KEY' }), { baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4-flash-0731', summaryModel: 'openai/gpt-4.1-mini', audioModel: 'google/gemini-2.5-flash', usesExpectedKey: true });
+  assert.deepEqual(settings({ OPENAI_API_KEY: 'TEST-KEY' }), { baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4-flash-0731', summaryModel: 'openai/gpt-4.1-mini', audioModel: 'google/gemini-3.5-flash-lite', usesExpectedKey: true });
 });
 
 test('variables OpenRouter tienen prioridad y se puede elegir OpenAI explícitamente', () => {

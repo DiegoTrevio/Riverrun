@@ -90,7 +90,7 @@ Lo que pasa cuando el asistente no puede contestar:
 - **Envío incierto** (el envío pudo haber llegado o no): nunca se repite solo para no duplicar mensajes. El equipo recibe un recordatorio cada 30 minutos mientras el cliente siga esperando, durante 24 horas, hasta que alguien lo atienda o lo confirme desde la conversación.
 - **Monitor**: un cliente con el asistente encendido que lleva más de 10 minutos sin respuesta pone la cola en **falla** (alerta al operador). Mientras eso pase, no se envía el latido (`HEARTBEAT_URL`), así que el servicio externo avisa aunque el servidor siga en pie. No cuentan las conversaciones que atiende una persona, los agentes apagados ni las cuentas en pausa.
 - **Reinicios y actualizaciones**: al apagarse, el servidor deja de tomar conversaciones nuevas de inmediato, y docker compose espera hasta 5 minutos (`stop_grace_period`) a que terminen las respuestas en curso. Lo que llegue mientras tanto queda guardado y se atiende al arrancar.
-- **Modelo de respaldo**: con OpenRouter, si el modelo principal falla, se usa `google/gemini-2.5-flash` (`OPENROUTER_FALLBACK_MODELS`; `none` lo desactiva).
+- **Modelo de respaldo**: con OpenRouter, si el modelo principal falla, se usa `openai/gpt-4.1-mini` (`OPENROUTER_FALLBACK_MODELS`; `none` lo desactiva).
 
 ## Que nada quede colgado ni desatendido
 

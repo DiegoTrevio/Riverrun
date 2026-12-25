@@ -34,6 +34,8 @@ export async function configuredModels(): Promise<{ id: string; where: string }[
     { id: o.defaultModel, where: 'OPENROUTER_MODEL' },
     { id: o.summaryModel, where: 'OPENROUTER_SUMMARY_MODEL' },
     { id: o.transcriptionModel, where: 'OPENROUTER_TRANSCRIPTION_MODEL' },
+    { id: o.mediaModel, where: 'OPENROUTER_MEDIA_MODEL' },
+    { id: config.quoteBuilder.model, where: 'OPENROUTER_QUOTE_BUILDER_MODEL' },
     ...o.fallbackModels.map((id) => ({ id, where: 'OPENROUTER_FALLBACK_MODELS' })),
     ...(config.copilot.enabled ? [
       { id: config.copilot.model, where: 'OPENROUTER_COPILOT_MODEL' },
