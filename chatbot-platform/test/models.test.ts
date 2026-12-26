@@ -79,6 +79,14 @@ t('configuredModels incluye los de los asistentes y normaliza nombres sueltos', 
   assert.ok(list.some((m) => m.where === 'OPENROUTER_MODEL'));
 });
 
+t('avisa también si se retira el modelo que lee fotos y PDF o el del cotizador escrito', async () => {
+  const all = (await models.configuredModels()).map((m) => m.id.split(':')[0]);
+  for (const [id, where] of [[config.openai.mediaModel, 'OPENROUTER_MEDIA_MODEL'], [config.quoteBuilder.model, 'OPENROUTER_QUOTE_BUILDER_MODEL']]) {
+    assert.ok((await models.configuredModels()).some((m) => m.where === where), `${where} no se revisa`);
+    assert.ok((await models.missingModels(new Set(all.filter((x) => x !== id && x !== `openai/${id}`))))!.length > 0, `${where} retirado sin aviso`);
+  }
+});
+
 t('el asistente acepta hasta 2 modelos de respaldo', async () => {
   assert.equal((await h.authed('PUT', `/api/chatbots/${h.botId}`, { ai: { fallback_models: ['a/b', 'c/d', 'e/f'] } })).statusCode, 400);
   const r = await h.authed('PUT', `/api/chatbots/${h.botId}`, { ai: { fallback_models: ['a/b', 'c/d'] } });

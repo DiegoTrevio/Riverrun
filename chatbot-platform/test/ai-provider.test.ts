@@ -58,7 +58,7 @@ test('OpenRouter: usa reasoning unificado y no envía temperature a modelos Open
 
 test('OpenRouter: transcribe OGG por chat completions usando input_audio, sin endpoint OpenAI', async () => {
   const old = config.openai.transcriptionModel;
-  config.openai.transcriptionModel = 'google/gemini-2.5-flash';
+  config.openai.transcriptionModel = 'google/gemini-3.5-flash-lite';
   try {
     await withApi(async (url, seen) => {
       const client = new OpenAiProvider('TEST', url, 1000, 'openrouter');
@@ -68,7 +68,7 @@ test('OpenRouter: transcribe OGG por chat completions usando input_audio, sin en
       assert.equal(result.cost_usd, 0.00003);
       assert.equal(result.usage.input_tokens, 20);
       assert.equal(seen[0].url, '/chat/completions');
-      assert.equal(seen[0].body.model, 'google/gemini-2.5-flash');
+      assert.equal(seen[0].body.model, 'google/gemini-3.5-flash-lite');
       assert.deepEqual(seen[0].body.messages[0].content[1], { type: 'input_audio', input_audio: { data: Buffer.from('OggS-test').toString('base64'), format: 'ogg' } });
       await assert.rejects(client.transcribe(Buffer.from('x'), 'application/octet-stream'), /Formato de audio/);
       assert.equal(seen.length, 1);
