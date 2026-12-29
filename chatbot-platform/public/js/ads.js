@@ -677,7 +677,7 @@ function draftRow(d, w, reload, edit) {
       h('span', { class: 'net-icon' }, networkIcon('whatsapp', 26)),
       h('div', { class: 'social-account-name' },
         h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${color}` }, label)),
-        h('div', { class: 'small muted' }, `${money(d.daily_budget, d.currency)} al día · ${audience}`),
+        h('div', { class: 'small muted' }, d.daily_budget == null ? `Meta no indica el presupuesto diario · ${audience}` : `${money(d.daily_budget, d.currency)} al día · ${audience}`),
         h('div', { class: 'small muted' }, d.headline ? `${d.headline} · ` : '', d.body.length > 90 ? `${d.body.slice(0, 90)}…` : d.body),
         editable ? fullAd(d, w) : null,
         (d.problems || []).map((p) => h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', p)),

@@ -6981,6 +6981,7 @@
  "¿Pausar «{0}»? Deja de mostrarse y de gastar hasta que lo reanudes.": "Pause \"{0}\"? It stops showing and spending until you resume it.",
  "{0} · {1}–{2} años": "{0} · ages {1}–{2}",
  "{0} al día · {1}": "{0} a day · {1}",
+ "Meta no indica el presupuesto diario · {0}": "Meta doesn't give a daily budget · {0}",
  "Publicado {0}": "Published {0}",
  "Meta lo revisó": "Meta checked it",
  "Reanudado": "Resumed",

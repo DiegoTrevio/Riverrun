@@ -63,7 +63,7 @@ function recentList(campaigns, ads) {
       badge: c.failed ? ['red', 'Con error'] : c.scheduled ? ['green', 'En marcha'] : c.drafts ? ['orange', 'Por revisar'] : ['', 'Terminada'],
     })),
     ...ads.map((a) => ({
-      at: a.created_at, ico: 'whatsapp', name: a.name, href: '#/anuncios?tab=whatsapp', detail: `Anuncio a WhatsApp · ${money(a.daily_budget, a.currency)} al día`, badge: AD[a.status] || ['', a.status],
+      at: a.created_at, ico: 'whatsapp', name: a.name, href: '#/anuncios?tab=whatsapp', detail: a.daily_budget == null ? 'Anuncio a WhatsApp' : `Anuncio a WhatsApp · ${money(a.daily_budget, a.currency)} al día`, badge: AD[a.status] || ['', a.status],
     })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, RECENT);
   if (!items.length) return h('p', { class: 'muted' }, 'Aquí verás tus campañas y anuncios en cuanto armes el primero.');

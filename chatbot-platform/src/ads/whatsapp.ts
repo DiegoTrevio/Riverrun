@@ -48,7 +48,7 @@ export interface AdDraftInput {
 
 export interface AdDraftRow {
   id: string; account_id: string; connection_id: string; ad_account_id: string; asset_id: string | null; name: string; headline: string;
-  body: string; daily_budget: string; currency: string; countries: string[]; age_min: number; age_max: number; welcome_text: string;
+  body: string; /** null: campaña traída de Meta sin presupuesto diario. */ daily_budget: string | null; currency: string; countries: string[]; age_min: number; age_max: number; welcome_text: string;
   prefill_text: string; status: string; version: number; checked_version: number | null; problems: string[]; warnings: string[]; error: string;
   media_url: string; media_asset_id: string | null; media_uploaded_at: string | null; platform_campaign_id: string; platform_ad_id: string; created_by: string | null;
   launched_by: string | null; launched_at: string | null; launch_started_at: string | null; created_at: string; updated_at: string;
@@ -108,7 +108,7 @@ export async function getDraft(accountId: string, id: string): Promise<AdDraftRo
 
 const publicDraft = (d: AdDraftRow) => ({
   ...d,
-  daily_budget: Number(d.daily_budget),
+  daily_budget: d.daily_budget === null ? null : Number(d.daily_budget),
   ready_to_launch: d.status === 'checked' && d.checked_version === d.version,
 });
 

@@ -126,6 +126,8 @@ let accountBId = '';
 
 let currentSessionId = 'meta-sess-1';
 let forceNextSessionExpire = false;
+/** Campañas que Meta manda en lugar de las de siempre (null: las de siempre). */
+let campaignsOverride: Record<string, unknown>[] | null = null;
 let useSseForNextCall = false;
 const recordedCalls: { tool: string; args: Record<string, unknown>; token: string }[] = [];
 const uploadedImages: { actId: string; token: string }[] = [];
@@ -237,6 +239,8 @@ before(async () => {
           payload = { data: [{ id: 'page_555', name: 'Tienda Demo' }] };
         } else if (tool === 'ads_get_ad_entities' && String(args.level).toUpperCase() === 'AD') {
           payload = { data: [{ id: 'ad_901', campaign_id: 'cmp_901', name: 'Anuncio WhatsApp Caro' }, { id: 'ad_903', campaign_id: 'cmp_901', name: 'Otra versión' }] };
+        } else if (tool === 'ads_get_ad_entities' && campaignsOverride) {
+          payload = { data: campaignsOverride };
         } else if (tool === 'ads_get_ad_entities') {
           const fiveDaysAgo = new Date(Date.now() - 5 * 86400_000).toISOString();
           payload = {
@@ -569,6 +573,45 @@ t('E2E Equipo de agentes: Campaña sube pieza, arma campaña/conjunto/creativo/a
   assert.equal(confirm.json().status, 'done', confirm.body);
   assert.equal(recordedCalls.at(-1)?.tool, 'ads_activate_entity');
   assert.equal(recordedCalls.at(-1)?.args.entity_id, 'cmp_701');
+});
+
+t('sin presupuesto diario en Meta no se inventa uno: ni en la lista ni en el revisor', async () => {
+  const camp = (budget: Record<string, unknown>) => ({
+    id: 'cmp_sin', name: 'Presupuesto en el conjunto', status: 'ACTIVE', effective_status: 'ACTIVE', objective: 'OUTCOME_ENGAGEMENT', currency: 'MXN',
+    created_time: new Date(Date.now() - 5 * 86400_000).toISOString(), insights: { data: [{ spend: '700', impressions: '5000', clicks: '90' }] }, ...budget,
+  });
+  const shown = async () => {
+    assert.equal(await syncMetaMcpSnapshot(h.accountId), true);
+    const draft = (await ownerA('GET', '/api/ads/whatsapp')).json().drafts.find((d: any) => d.platform_campaign_id === 'cmp_sin');
+    const judged = (await ownerA('GET', '/api/ads/judge')).json().results.find((r: any) => r.draft_id === draft.id);
+    return [draft.daily_budget, judged.daily_budget];
+  };
+  try {
+    campaignsOverride = [camp({})]; // el presupuesto está en el conjunto de anuncios
+    assert.deepEqual(await shown(), [null, null]);
+    campaignsOverride = [camp({ daily_budget: '30000' })];
+    assert.deepEqual(await shown(), [300, 300]);
+    campaignsOverride = [camp({ lifetime_budget: '500000' })]; // total de la campaña: no es lo que gasta al día
+    assert.deepEqual(await shown(), [null, null]);
+    // Reanudarla sigue bajo el tope diario: cuenta el total que Meta sí dio (5,000 contra 1,000).
+    const { setDraftRunning } = await import('../src/ads/whatsapp.js');
+    const prevAds = { launchEnabled: config.ads.launchEnabled, maxDailyBudget: config.ads.maxDailyBudget };
+    Object.assign(config.ads, { launchEnabled: true, maxDailyBudget: 1000 });
+    try {
+      await ownerA('PUT', '/api/ads/meta-mcp/settings', { allow_writes: true, allow_activate: true });
+      const { id } = (await pool.query(`SELECT id FROM ad_whatsapp_drafts WHERE account_id = $1 AND platform_campaign_id = 'cmp_sin'`, [h.accountId])).rows[0];
+      const before = recordedCalls.length;
+      await assert.rejects(setDraftRunning(h.accountId, id, true), /\$5,000 MXN al día.*tope diario/);
+      assert.equal(recordedCalls.length, before, 'nada llegó a Meta');
+    } finally {
+      Object.assign(config.ads, prevAds);
+    }
+    // Un borrador propio sí necesita su presupuesto.
+    await assert.rejects(pool.query(`UPDATE ad_whatsapp_drafts SET status = 'draft' WHERE account_id = $1 AND platform_campaign_id = 'cmp_sin'`, [h.accountId]), /check constraint/);
+  } finally {
+    campaignsOverride = null;
+    await pool.query(`DELETE FROM ad_connections WHERE account_id = $1 AND platform = 'meta_mcp'`, [h.accountId]);
+  }
 });
 
 t('100% sin Zernio: sincroniza KPIs, campañas, alertas y el Auditor de campañas pausa automáticamente vía Meta Ads MCP', async () => {

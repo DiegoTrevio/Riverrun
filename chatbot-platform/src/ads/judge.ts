@@ -65,8 +65,8 @@ export interface AdMetrics {
   days: number;
   chats: number;
   sales: number;
-  /** Presupuesto diario del anuncio (para la sugerencia de escalar). */
-  daily_budget: number;
+  /** Presupuesto diario del anuncio (para la sugerencia de escalar); null: Meta no lo da. */
+  daily_budget: number | null;
 }
 
 export interface Judgment {
@@ -160,7 +160,7 @@ export function judge(m: AdMetrics, s: JudgeSettings): Judgment {
   if (cpc <= SCALE_AT * T && chats >= SCALE_MIN_CHATS && salesOk) {
     const budget = Number(m.daily_budget) || 0;
     const suggested = budget > 0 ? round2(budget * (1 + SCALE_STEP)) : undefined;
-    const change = suggested ? ` Sugerencia: subir el presupuesto diario ${Math.round(SCALE_STEP * 100)} % (de ${money(budget)} a ${money(suggested)}).` : ` Sugerencia: subir el presupuesto diario ${Math.round(SCALE_STEP * 100)} %.`;
+    const change = suggested ? ` Sugerencia: subir el presupuesto diario ${Math.round(SCALE_STEP * 100)} % (de ${money(budget)} a ${money(suggested)}).` : ` Sugerencia: subir el presupuesto ${Math.round(SCALE_STEP * 100)} %.`;
     return out('escalar', 'escalar', `Funciona muy bien: ${money(cpc)} por chat (${plural(chats, 'chat', 'chats')} con ${money(spend)}), por debajo de tu meta de ${money(T)}.${change} El revisor nunca sube el presupuesto solo: lo decides tú.`,
       suggested ? { suggested_budget: suggested } : {});
   }
@@ -213,7 +213,8 @@ export interface AdResult {
   name: string;
   status: string;
   currency: string;
-  daily_budget: number;
+  /** null: Meta no da un presupuesto diario para la campaña. */
+  daily_budget: number | null;
   launched_at: string | null;
   metrics: AdMetrics;
   /** Suma del valor de las ventas (solo las de embudos en la moneda del anuncio). */
@@ -279,7 +280,7 @@ export async function adResults(accountId: string, only: string[] | null = null)
     const s = salesBy.get(r.id);
     const currency = String(r.currency || r.campaign_currency || '');
     return {
-      draft_id: r.id, name: r.name, status: r.status, currency, daily_budget: Number(r.daily_budget) || 0, launched_at: r.launched_at,
+      draft_id: r.id, name: r.name, status: r.status, currency, daily_budget: Number(r.daily_budget) || null, launched_at: r.launched_at,
       metrics: {
         connection_active: r.conn_status === 'active',
         sync_age_hours: r.sync_age_hours == null ? null : Number(r.sync_age_hours),
@@ -292,7 +293,7 @@ export async function adResults(accountId: string, only: string[] | null = null)
         days: r.days == null ? 0 : Math.max(0, Number(r.days)),
         chats: chatsBy.get(r.id) ?? 0,
         sales: s?.sales ?? 0,
-        daily_budget: Number(r.daily_budget) || 0,
+        daily_budget: Number(r.daily_budget) || null,
       },
       sales_value: s ? Number(s.value) || 0 : 0,
       sales_other_currency: s?.other ?? 0,
