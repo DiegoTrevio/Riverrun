@@ -50,11 +50,16 @@ const GENERIC = new Set(
    reservacion reservaciones desglose desgloses cotizacion cotizaciones presupuesto presupuestos calculo calculos resumen
    total totales subtotal validez vigencia vigente opcion economica actualizada actualizado aproximada aproximado
    detallada detallado completa completo final nueva nuevo
+   anotado anotada anotados anotadas apuntado apuntada apuntados apuntadas registrado registrada registrados registradas
+   fecha fechas guardado guardada guardados guardadas listo lista listos listas claro clara
+   entendido corregido corregida pausa posible seguimiento ajuste ajustes justo atenderte atenderle ayudarte ayudarle servirte servirle
+   cuesta cuestan vale valen queda quedan capacidad variedad tamano tamanos medida medidas presentacion presentaciones
    service services option options way ways thing things type types information info details detail help support pleasure
    time moment day days hour hours schedule week month place places people person customer customers team agent answer
    availability spot spots space spaces product products price prices cost costs rate rates payment payments more everything
    anything something other others now today tomorrow soon thanks quality experience account contact question questions
-   process step steps number name email phone quote quotes estimate estimates summary total subtotal valid new full`.split(/\s+/),
+   process step steps number name email phone quote quotes estimate estimates summary total subtotal valid new full
+   variety size sizes capacity noted written saved ready date dates`.split(/\s+/),
 );
 
 const STOP = new Set(
@@ -87,6 +92,9 @@ const CONJ = /,|\s(?:y|e|o|u|ni|and|or|nor|plus)\s/;
 const CLITIC = new Set(['te', 'le', 'les', 'me', 'nos', 'se', 'you', 'him', 'her', 'them', 'us', 'it']);
 const FIRST_PERSON = /(?:amos|emos|imos)$/;
 const PREPOSITION_START = /^(?:con|sin|para|por|de|del|en|a|al|desde|hasta|with|without|for|by|of|in|at|from|to|on)\s/;
+
+/** «… y otras marcas»: cierra una lista sin afirmar nada nuevo. «Marcas como X» sí afirma. */
+const OPEN_ENDED = /^(?:(?:muchas?|varias?)\s+)?(?:otras|otros|mas|other|more)\s+(?:marcas|modelos|brands|models)$/;
 
 const words = (s: string) => normalize(s).replace(/[’']/g, '').split(/[^a-z0-9ñ-]+/).filter(Boolean);
 const stemOf = (w: string) => {
@@ -140,7 +148,7 @@ export function claimedThings(reply: string): { sentence: string; things: string
       const end = CLAUSE_END.exec(' ' + object + ' ');
       if (end) object = (' ' + object + ' ').slice(0, end.index).trim();
       for (const p of object.split(CONJ).map((x) => x.trim()).filter(Boolean)) {
-        if (PREPOSITION_START.test(p)) continue;
+        if (PREPOSITION_START.test(p) || OPEN_ENDED.test(p)) continue;
         const raw = words(p);
         if (raw.some((w) => CLITIC.has(w))) continue;
         // Las palabras cortas no dicen nada por sí solas, salvo las de la lista de sinónimos ("spa", "gym").

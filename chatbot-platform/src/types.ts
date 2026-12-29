@@ -288,6 +288,8 @@ export interface KnowledgeItem {
   sort_order: number;
   /** Página web de la que se importó (para volver a sincronizar). */
   source_url?: string | null;
+  /** Solo al armar una respuesta: va una parte, porque el elemento completo no cabe. No se guarda. */
+  partial?: boolean;
 }
 
 /** Reglas de envío: momentos concretos y condiciones de contexto interpretadas por la IA. */

@@ -24,7 +24,7 @@ import { knowledgeReadiness } from '../engine/knowledge-readiness.js';
 import { semanticPolicy } from '../engine/semantic-policy.js';
 import { validEmbedding } from '../ai/provider.js';
 import { dismissUnanswered, listUnanswered, QUESTION_MAX, teachAnswer } from '../engine/unanswered.js';
-import { selectKnowledge } from '../engine/context.js';
+import { selectKnowledge } from '../engine/knowledge-search.js';
 import { reserveEmbeddingTokens } from '../engine/semantic-policy.js';
 import { mentionsPhotoCode, photoWarnings } from '../engine/photo-check.js';
 import { isSensitiveField } from '../engine/safety.js';
