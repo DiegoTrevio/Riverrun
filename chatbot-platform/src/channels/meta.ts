@@ -186,6 +186,8 @@ function parseEvent(ev: any): InboundMessage | null {
       displayName: '',
       fromMe,
       timestamp,
+      // «Responder»: Meta solo manda el id del mensaje citado.
+      ...(!fromMe && typeof m.reply_to?.mid === 'string' && m.reply_to.mid ? { quoted: { id: m.reply_to.mid } } : {}),
     };
     // Respuesta rápida tocada: el texto es su etiqueta y el identificador viene aparte (solo del cliente, no de un eco).
     const payload = !fromMe && typeof m.quick_reply?.payload === 'string' ? { payload: m.quick_reply.payload } : {};

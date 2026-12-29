@@ -114,6 +114,13 @@ export interface ValidationInput {
   customerSources?: string[];
   /** Mensajes originales del cliente para validar datos automáticos (sin resúmenes). */
   customerDataSources?: string[];
+  /**
+   * Todo lo que escribió en la solicitud, aunque ya no esté en el historial. Solo respalda un dato que aparece tal cual:
+   * las reglas flexibles (una fecha «parecida», una cifra suelta) en cientos de mensajes darían por bueno casi cualquiera.
+   */
+  olderCustomerSources?: string[];
+  /** Mensajes del negocio que el cliente citó con «Responder» en este turno («quiero esta»). */
+  quotedSources?: string[];
   /** Texto de los mensajes pendientes del cliente (para saber si pidió explícitamente una imagen). */
   customerText: string;
   /** AI-8: detecta respuestas que copian el prompt o las instrucciones privadas del negocio. */
@@ -796,7 +803,8 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     const sources = [input.customerText, ...(input.customerDataSources ?? input.customerSources ?? [])];
     // "A este mismo número": el teléfono con el que escribe también lo dio el cliente.
     if (f.type === 'phone' && input.contactPhone) sources.push(input.contactPhone);
-    if ((!configured || freeAnswer) && !customerProvided(f, clean, sources)) {
+    const saidBefore = !['number', 'date'].includes(f.type) && customerProvided(f, clean, input.olderCustomerSources ?? []);
+    if ((!configured || freeAnswer) && !saidBefore && !customerProvided(f, clean, sources)) {
       fixes.push(`Dato no proporcionado por el cliente ignorado: ${f.key}`);
       continue;
     }
@@ -806,7 +814,12 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     const confirmed = affirms(input.customerText) && (input.recentBotTexts ?? []).some((t) => customerGave(f, clean, [t]));
     // Un texto libre opcional puede venir resumido con otras palabras: basta con que salga de lo que dijo el cliente.
     const gave = customerGave(f, clean, sources) || (f.type === 'text' && !configured?.required && customerMentioned(clean, sources));
-    if (configured && !freeAnswer && !confirmed && !gave) {
+    // «Quiero esta», respondiendo a un mensaje que habla de una sola de las opciones.
+    const chosen = f.type === 'option' && !/[?¿]/.test(input.customerText) && (input.quotedSources ?? []).some((t) => {
+      const named = f.options.filter((o) => customerProvided({ ...f, type: 'text' }, o, [t]));
+      return named.length === 1 && normalize(named[0]) === normalize(clean);
+    });
+    if (configured && !freeAnswer && !confirmed && !gave && !saidBefore && !chosen) {
       if (!configured.required) {
         fixes.push(`Dato no proporcionado por el cliente ignorado: ${f.key}`);
         continue;

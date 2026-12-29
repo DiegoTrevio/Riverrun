@@ -162,6 +162,8 @@ function parseMessage(m: any): InboundMessage | null {
     displayName: [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || '',
     fromMe: false,
     timestamp: Number(m.date ?? Math.floor(Date.now() / 1000)),
+    // «Responder»: Telegram manda el mensaje citado y, si el cliente eligió solo una parte, ese fragmento.
+    ...(m.reply_to_message?.message_id ? { quoted: { id: String(m.reply_to_message.message_id), text: String(m.quote?.text ?? m.reply_to_message.text ?? m.reply_to_message.caption ?? '').slice(0, 1000) } } : {}),
   };
   if (typeof m.text === 'string') {
     // /start es el primer mensaje al abrir el bot

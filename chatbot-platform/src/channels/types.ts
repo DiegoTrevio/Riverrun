@@ -36,6 +36,8 @@ export interface InboundMessage {
   timestamp: number;
   /** El cliente tocó un botón: su identificador (el texto del mensaje es la etiqueta del botón). */
   payload?: string;
+  /** El cliente usó «Responder» sobre otro mensaje: el id de ese mensaje en la plataforma y, si lo manda, su texto. */
+  quoted?: { id?: string; text?: string };
   /** Referencia para descargar audio (transcripción). */
   media?: {
     id?: string;

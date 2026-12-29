@@ -28,7 +28,7 @@ export class InboundQueue {
     const ids=await withTransaction(async client=>{
       const inserted:number[]=[];
       for(const msg of messages) {
-        const payload=deepClean({...msg,text:maskSensitive(msg.text)});
+        const payload=deepClean({...msg,text:maskSensitive(msg.text),...(msg.quoted?{quoted:{...msg.quoted,text:maskSensitive(msg.quoted.text??'')}}:{})});
         const rows=(await client.query(`INSERT INTO inbound_receipts(channel_id,external_id,message_id,from_me,payload) VALUES($1,$2,$3,$4,$5)
           ON CONFLICT DO NOTHING RETURNING id`,[channel.id,msg.externalId,msg.messageId,msg.fromMe,JSON.stringify(payload)])).rows;
         inserted.push(...rows.map(r=>r.id));

@@ -23,6 +23,8 @@ import { INBOUND_MEDIA_MAX_BYTES, removeInboundFiles, saveInboundMedia, type Sto
 import { config } from './config.js';
 import { limited } from './identity/rate-limit.js';
 import { gate, pausedByEngine } from './engine/activation.js';
+import { requestUnfinished } from './engine/questions.js';
+import { quotedMeta, RESUME_UNFINISHED_DAYS } from './engine/thread-context.js';
 import { describeInbound, type InboundMessage } from './channels/types.js';
 import { describeWithMedia, understandMedia } from './engine/media-understanding.js';
 import { query, queryOne } from './db.js';
@@ -638,6 +640,8 @@ export class ChatService {
     if (mediaError) meta.media_error = mediaError;
     // Botón tocado: su identificador (las automatizaciones reconocen a qué botón de qué mensaje corresponde).
     if (msg.payload) meta.button = String(msg.payload).slice(0, 200);
+    const quoted = await this.quotedBy(conv.id, msg).catch(() => null);
+    if (quoted) meta.quoted = quoted;
     if (triggers) meta.receipt_ready = false;
     const inserted = await store.insertMessage({
       conversation_id: conv.id,
@@ -679,7 +683,11 @@ export class ChatService {
     const gapHours = bot?.flow.new_request_after_hours ?? 0;
     if (triggers && conv.status !== 'closed' && current.status === 'bot' && gapHours > 0) {
       const last = await store.lastActivityBefore(conv.id, inserted.id);
-      if (last && Date.now() - new Date(last).getTime() >= gapHours * 3600_000) {
+      const gap = last ? Date.now() - new Date(last).getTime() : 0;
+      // Se quedó a medias (dio respuestas y no terminó): si vuelve pronto se retoma con lo que ya dijo, en vez de volver
+      // a preguntarle todo. Si pide algo distinto, la IA abre la solicitud nueva.
+      const resumes = gap < RESUME_UNFINISHED_DAYS * 24 * 3600_000 && requestUnfinished(bot!, current, contact);
+      if (last && gap >= gapHours * 3600_000 && !resumes) {
         const n = await store.beginRequest(conv.id, { reason: 'tiempo', since: inserted.created_at });
         current = (await store.getConversation(conv.id)) ?? current;
         await logEvent({ level: 'info', source: 'engine', message: `Solicitud nueva (${n}.ª): el cliente volvió después de más de ${gapHours} h sin actividad`, ...logBase });
@@ -725,6 +733,14 @@ export class ChatService {
     // El cliente volvió a escribir: si su conversación quedó en revisión por una falla que se puede repetir, se reintenta.
     await this.queue.schedule(conv.id, bot!.ai.debounce_seconds * 1000, true);
     return { conversationId: conv.id, messageId: inserted.id };
+  }
+
+  /** El mensaje al que respondió el cliente: el de esta conversación si se reconoce; si no, el texto que mandó la plataforma. */
+  private async quotedBy(conversationId: string, msg: InboundMessage) {
+    if (!msg.quoted) return null;
+    const found = msg.quoted.id ? await store.findMessageByExternalId(conversationId, msg.quoted.id) : null;
+    const image = found?.image_id ? await store.getImage(found.image_id) : null;
+    return quotedMeta(found, image, maskSensitive(msg.quoted.text ?? ''));
   }
 
   /** Descarga la foto o el documento del cliente y lo guarda con sus bytes originales. Si el canal no puede o el archivo es muy grande, devuelve el motivo. */

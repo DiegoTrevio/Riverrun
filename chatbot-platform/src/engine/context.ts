@@ -13,6 +13,7 @@ import { contactNameKey, questionList, questionProgress, type Question, type Que
 import { keywords } from './text.js';
 import { claimText, factText, fullText } from './knowledge-facts.js';
 import { leakDetector, type LeakDetector } from './leak.js';
+import { buttonsLine, datedMessages, quotedLine, resumeLines } from './thread-context.js';
 
 export interface ContextInput {
   bot: Chatbot;
@@ -234,6 +235,8 @@ export const FIXED_PROMPT = [
   '- Responde primero exactamente lo que el cliente preguntó; si escribió varios mensajes seguidos, respóndelos juntos. No repitas lo que acaba de decir ni lo que ya explicaste.',
   '- Haz como máximo UNA pregunta por turno. Si el agente tiene lista de "Preguntas", es la que indica "Qué toca ahora".',
   '- Nunca vuelvas a pedir un dato que aparece en "Datos del cliente" o que el cliente ya dijo.',
+  '- Sigue el hilo: «el segundo», «ese», «el otro», «lo mismo» o un «sí» se refieren a lo último que ofreciste o preguntaste (las opciones cuentan en el orden en que las escribiste). «[Responde a…]» antes de un mensaje dice de cuál habla. Si puede ser más de una cosa, pregunta cuál.',
+  '- Si cambia de tema, atiende el nuevo sin perder lo anterior; cuando regrese, continúa con lo que ya había dicho. Si corrige algo, vale lo último.',
   '- No saludes de nuevo si ya saludaste ni te despidas en cada mensaje.',
   '- Evita listas y viñetas salvo que el cliente pida varias opciones; aun así, que sean breves. Para negritas usa *texto* (formato WhatsApp), nunca Markdown.',
   '- No digas que eres una IA, un bot o un asistente virtual salvo que el cliente lo pregunte directamente; si lo pregunta, sé honesto.',
@@ -466,6 +469,8 @@ function stateSection(input: ContextInput, questions: Question[], isFirstContact
   }
   if (input.pipeline?.stages.length) now.push(`Columna del pipeline: «${input.pipeline.current}»${input.pipeline.finished ? ' (ya terminó: no marques columnas)' : ''}.`);
   if ((input.requests?.length ?? 0) > 1) now.push(...requestLines(input));
+  const startedNow = !!conversation.flow_started_at && !!input.pending[0] && new Date(conversation.flow_started_at) >= new Date(input.pending[0].created_at);
+  now.push(...resumeLines(input.history, input.pending, { newRequest: startedNow }));
   if (questions.length) now.push(...questionProgressLines(questions, progress, input));
   const freeMissing = bot.data_fields.filter((f) => !f.question.trim() && !data[f.key]);
   if (freeMissing.length) now.push(`Datos a recopilar que aún faltan: ${freeMissing.map((f) => f.key).join(', ')}.`);
@@ -685,7 +690,7 @@ function historyLine(m: Message, imagesById: Map<string, ImageAsset>): string {
     const img = imagesById.get(m.image_id);
     return `[${KIND_NAME[m.type][0].toUpperCase()}${KIND_NAME[m.type].slice(1)} enviado: ${img ? `${img.code} - ${img.name}` : 'archivo'}]${m.content ? ` ${m.content}` : ''}`;
   }
-  return m.content;
+  return `${m.content}${buttonsLine(m)}`;
 }
 
 /** Construye el arreglo de mensajes para el modelo: system + historial reciente con roles. */
@@ -701,10 +706,12 @@ export function buildContext(input: ContextInput): BuiltContext {
 
   const messages: ChatMessage[] = [{ role: 'system', content: prompt }];
   const pendingIds = new Set(input.pending.map((m) => m.id));
+  const dated = datedMessages(input.history);
   for (const m of input.history) {
     if (m.sender === 'system') continue;
     const role: 'user' | 'assistant' = m.direction === 'in' ? 'user' : 'assistant';
     let text = historyLine(m, input.imagesById);
+    if (text && m.direction === 'in') text = `${dated.has(m.id) ? `[${formatDate(new Date(m.created_at), tzOf(input))}]\n` : ''}${quotedLine(m)}${text}`;
     if (m.sender === 'human') text = `[Mensaje de una persona del equipo] ${text}`;
     if (!text) continue;
     const last = messages[messages.length - 1];
@@ -715,8 +722,8 @@ export function buildContext(input: ContextInput): BuiltContext {
   for (const m of input.pending) {
     if (!input.history.some((h) => h.id === m.id)) {
       const last = messages[messages.length - 1];
-      if (last.role === 'user') last.content += `\n${m.content}`;
-      else messages.push({ role: 'user', content: m.content });
+      if (last.role === 'user') last.content += `\n${quotedLine(m)}${m.content}`;
+      else messages.push({ role: 'user', content: `${quotedLine(m)}${m.content}` });
     }
   }
   if (!pendingIds.size) {
