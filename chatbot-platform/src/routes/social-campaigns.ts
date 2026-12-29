@@ -7,6 +7,7 @@ import { zernioEnabled } from '../channels/zernio.js';
 import { queryOne } from '../db.js';
 import { limited } from '../identity/rate-limit.js';
 import { ApprovedSchema, CampaignInputSchema, confirmFacts, createCampaign, deleteCampaign, getCampaign, listCampaigns, scheduleCampaign, stopCampaign } from '../social/campaigns.js';
+import { campaignSetup, recentAds } from '../social/campaign-setup.js';
 import type { User } from '../types.js';
 import { parse } from './util.js';
 
@@ -34,6 +35,13 @@ export async function socialCampaignRoutes(api: FastifyInstance, ai: AiProvider)
   const admins = { preHandler: requireRole('admin') };
 
   api.get('/api/social-campaigns', admins, async (req: any) => listCampaigns(await targetAccount(req.user, req.query?.account_id)));
+
+  /** Pantalla «Campañas»: qué está listo para publicar y para anunciarse, y los últimos anuncios. */
+  api.get('/api/campaign-setup', admins, async (req: any) => {
+    const accountId = await targetAccount(req.user, parse(z.object({ account_id: z.string().uuid().optional() }), req.query ?? {}).account_id);
+    const [setup, ads] = await Promise.all([campaignSetup(accountId), recentAds(accountId)]);
+    return { ...setup, ads };
+  });
 
   api.post('/api/social-campaigns', admins, async (req: any) => {
     on();

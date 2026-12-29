@@ -229,6 +229,12 @@ MOV). Guardar piezas propias **no pide el motor creativo ni el complemento**; cu
 `src/social/campaigns.ts`, `src/social/campaign-ai.ts` y `src/routes/social-campaigns.ts`; en el panel, **Publicaciones ›
 Campañas** (`#/publicaciones/campana`, solo administradores).
 
+- **Entrada:** **Campañas** en el menú (`#/campanas`, `GET /api/campaign-setup`) ofrece publicar en las redes o hacer un
+  anuncio a WhatsApp, dice qué falta para cada uno y pone un solo botón para lo que sigue. Sale de lo que ya guarda la
+  cuenta (`src/social/campaign-setup.ts`; los pasos, en `public/js/campaign-steps.js`).
+- **Una sola pregunta obligatoria:** qué se quiere lograr. Las redes vienen elegidas (menos las que solo aceptan video),
+  la duración se elige con un toque (1 semana, 2 semanas o 1 mes) y pone fechas y cantidad; fechas exactas, hora, cantidad
+  y nombre se cambian aparte. Sin nombre, la campaña toma el de su objetivo.
 - **De un objetivo a varias publicaciones:** el negocio escribe qué quiere lograr, su oferta, las fechas (hasta 3 meses),
   la hora y las redes, y la IA escribe de 2 a 12 publicaciones con enfoques distintos (kind `social_campaign` en Consumo).
   Se guardan como **borradores** repartidos del primer al último día: crear la campaña no manda nada a las redes.

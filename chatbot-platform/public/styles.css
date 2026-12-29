@@ -1560,3 +1560,10 @@ th button.sort-btn.is-sorted { color: var(--accent-ink); }
 .identity-bubble.mine { justify-self: end; }
 .identity-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px); gap: 16px 24px; align-items: start; }
 @media (max-width: 800px) { .identity-card { grid-template-columns: minmax(0, 1fr); } }
+
+/* Campañas: dos caminos lado a lado, con su botón principal alineado abajo. */
+.campaign-path { display: flex; flex-direction: column; }
+.campaign-path h2 { margin-top: 0; }
+.campaign-path-go { margin-top: auto; padding-top: 18px; }
+.campaign-lengths { display: flex; flex-wrap: wrap; gap: 8px; }
+.campaign-lengths button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }

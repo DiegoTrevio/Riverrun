@@ -7,7 +7,7 @@ import { networkOf } from '../channels/zernio.js';
 import { dateStr } from '../dates.js';
 import { exclusively, query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
-import { MAX_CAMPAIGN_POSTS, writeCampaign } from './campaign-ai.js';
+import { fit, MAX_CAMPAIGN_POSTS, writeCampaign } from './campaign-ai.js';
 import {
   type CampaignPublication, campaignPublications, createCampaignDrafts, deletePublication, logFactsConfirmed, POST_RULES, postableAccounts, unschedulePublication, updatePublication, validatePublication,
 } from './posts.js';
@@ -24,7 +24,8 @@ const MAX_AHEAD_DAYS = 366;
 
 export const CampaignInputSchema = z.object({
   client_ref: z.string().uuid().optional(),
-  name: z.string().trim().min(1, 'Escribe el nombre de la campaña').max(120),
+  /** Vacío: sale de lo que se quiere lograr. */
+  name: z.string().trim().max(120).default(''),
   goal: z.string().trim().min(5, 'Escribe qué quieres lograr con la campaña').max(600),
   offer: z.string().trim().max(600).default(''),
   starts_on: dateStr('Elige cuándo empieza'),
@@ -34,6 +35,12 @@ export const CampaignInputSchema = z.object({
   accounts: z.array(z.string().uuid()).min(1, 'Elige al menos una red').max(20),
 });
 export type CampaignInput = z.infer<typeof CampaignInputSchema>;
+
+/** Nombre corto a partir del objetivo: su primera frase, sin partir palabras. */
+export function nameFromGoal(goal: string): string {
+  const first = goal.split(/[\n!?]|\.(?=\s|$)/).map((x) => x.trim()).find(Boolean) ?? goal.trim();
+  return fit(first, 60);
+}
 
 const dayNumber = (d: string) => Date.parse(`${d}T00:00:00Z`) / DAY_MS;
 const dayText = (n: number) => new Date(n * DAY_MS).toISOString().slice(0, 10);
@@ -87,7 +94,8 @@ async function checkInput(accountId: string, input: CampaignInput, tz: string) {
   return accounts;
 }
 
-export async function createCampaign(ai: AiProvider, accountId: string, userId: string | null, input: CampaignInput) {
+export async function createCampaign(ai: AiProvider, accountId: string, userId: string | null, raw: CampaignInput) {
+  const input = { ...raw, name: raw.name || nameFromGoal(raw.goal) };
   const { timezone: tz } = await getSettings(accountId);
   const accounts = await checkInput(accountId, input, tz);
   return writingSlot(() => alone(`social-campaign:${accountId}`, 'Ya se está escribiendo una campaña; espera a que termine', async () => {

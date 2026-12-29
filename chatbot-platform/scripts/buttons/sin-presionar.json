@@ -78,12 +78,15 @@
     "ads.js|button|Cancelar|click|0",
     "ads.js|button|Guardar metas|click|0",
     "ads.js|button|Revisar ahora|click|0",
-    "ads.js|button|Guardar|click|1",
     "ads.js|button|Preparar Meta|click|0",
     "ads.js|button|Mandar ahora|click|0",
     "ads.js|button|Conectar con Facebook (Meta MCP)|click|0",
     "ads.js|button|Conectar Meta Ads MCP|click|0",
     "ads.js|select||change|3",
+    "ads.js|select||change|4",
+    "ads.js|accountPick||change|0",
+    "ads.js|button|Guardar y revisar|click|0",
+    "ads.js|button|Guardar borrador|click|0",
     "ads.js|button|Guardar ajustes MCP|click|0",
     "ads.js|button|Actualizar herramientas|click|0",
     "ads.js|button|Desconectar Meta MCP|click|0",
@@ -679,6 +682,7 @@
     "social-campaigns.js|button|Son correctos|click|0",
     "social-campaigns.js|button|Programar solo esta|click|0",
     "social-campaigns.js|button||click|0",
+    "social-campaigns.js|button||click|1",
     "social-campaigns.js|button|Detener campaña|click|0",
     "social-campaigns.js|button|Borrar campaña|click|0",
     "social-inbox.js|button|Revisar ahora|click|0",
@@ -803,7 +807,8 @@
     "creative-library.js|button|Borrar|click|0",
     "creative-library.js|button||click|0",
     "creative-library.js|button|Ver más piezas|click|0",
-    "creative-library.js|input||change|0"
+    "creative-library.js|input||change|0",
+    "campaigns-home.js|button||click|0"
   ],
   "sin_presionar": {
     "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
@@ -827,7 +832,7 @@
     "ads.js|button|……|click|0": "Estado no alcanzado: button «……» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Analizar|click|0": "Estado no alcanzado: button «Analizar» solo aparece en un estado que el recorrido no prepara",
     "ads.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
-    "ads.js|button|Armar anuncio|click|0": "Estado no alcanzado: button «Armar anuncio» solo aparece en un estado que el recorrido no prepara",
+    "ads.js|button|Armar anuncio|click|0": "Otra prueba: test:ads:ux lo presiona",
     "ads.js|button|Revisar|click|0": "Estado no alcanzado: button «Revisar» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Publicar|click|0": "Estado no alcanzado: button «Publicar» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Pausar|click|0": "Estado no alcanzado: button «Pausar» solo aparece en un estado que el recorrido no prepara",
@@ -844,7 +849,6 @@
     "ads.js|button|Cancelar|click|0": "Estado no alcanzado: button «Cancelar» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Guardar metas|click|0": "Estado no alcanzado: button «Guardar metas» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Revisar ahora|click|0": "Estado no alcanzado: button «Revisar ahora» solo aparece en un estado que el recorrido no prepara",
-    "ads.js|button|Guardar|click|1": "Estado no alcanzado: button «Guardar» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Preparar Meta|click|0": "Estado no alcanzado: button «Preparar Meta» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Mandar ahora|click|0": "Estado no alcanzado: button «Mandar ahora» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Conectar con Facebook (Meta MCP)|click|0": "Estado no alcanzado: button «Conectar con Facebook (Meta MCP)» solo aparece en un estado que el recorrido no prepara",
@@ -1139,7 +1143,6 @@
     "social-campaigns.js|input||change|0": "Otra prueba: test:ads:ux lo presiona",
     "social-campaigns.js|button|Programar solo esta|click|0": "Otra prueba: test:ads:ux lo presiona",
     "social-campaigns.js|button|Son correctos|click|0": "Otra prueba: test:ads:ux lo presiona",
-    "social-campaigns.js|button||click|0": "Otra prueba: test:ads:ux lo presiona",
     "social-campaigns.js|button|Detener campaña|click|0": "Estado no alcanzado: button «Detener campaña» solo aparece en un estado que el recorrido no prepara",
     "social-campaigns.js|button|Borrar campaña|click|0": "Estado no alcanzado: button «Borrar campaña» solo aparece en un estado que el recorrido no prepara",
     "social-inbox.js|button|Responder en privado|click|0": "Estado no alcanzado: button «Responder en privado» solo aparece en un estado que el recorrido no prepara",
@@ -1220,6 +1223,11 @@
     "creative-library.js|button|Borrar|click|0": "Otra prueba: test:library:ux lo presiona",
     "creative-library.js|button||click|0": "Otra prueba: test:library:ux lo presiona",
     "creative-library.js|button|Ver más piezas|click|0": "Otra prueba: test:library:ux lo presiona",
-    "creative-library.js|input||change|0": "Otra prueba: test:library:ux lo presiona"
+    "creative-library.js|input||change|0": "Otra prueba: test:library:ux lo presiona",
+    "ads.js|accountPick||change|0": "Estado no alcanzado: la cuenta publicitaria (con varias conectadas) solo aparece en un estado que el recorrido no prepara",
+    "ads.js|button|Guardar y revisar|click|0": "Otra prueba: test:ads:ux lo presiona",
+    "ads.js|button|Guardar borrador|click|0": "Estado no alcanzado: button «Guardar borrador» solo aparece en un estado que el recorrido no prepara",
+    "ads.js|select||change|4": "Estado no alcanzado: select solo aparece en un estado que el recorrido no prepara",
+    "social-campaigns.js|button||click|1": "Otra prueba: test:ads:ux lo presiona"
   }
 }
