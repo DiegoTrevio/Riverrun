@@ -428,6 +428,7 @@ export class Engine {
         groundingSources: ctx.groundingSources,
         leak: ctx.leak,
         claimSources: ctx.claimSources,
+        statementSources: ctx.statementSources,
         customerSources: ctx.customerSources,
         // Solo lo que dijo en esta solicitud: una respuesta de una solicitud anterior (la fecha de la reserva pasada) no
         // contesta la pregunta de nuevo.

@@ -5,13 +5,15 @@
  * conversación; si no, no se envía (o se envía el texto de respaldo de la regla).
  */
 import { z } from 'zod';
+import { getSettings } from './store.js';
 import { accountAi } from '../ai/budget.js';
 import type { AiProvider } from '../ai/provider.js';
 import { config } from '../config.js';
 import { queryOne } from '../db.js';
 import { unsupportedClaims } from '../engine/claims.js';
-import { selectKnowledge } from '../engine/context.js';
-import { claimText, factText } from '../engine/knowledge-facts.js';
+import { unbackedStatements } from '../engine/unbacked.js';
+import { hoursText, selectKnowledge } from '../engine/context.js';
+import { claimText, factText, fullText } from '../engine/knowledge-facts.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { FactCorpus } from '../engine/text.js';
 import * as store from '../store/index.js';
@@ -106,12 +108,16 @@ export async function draftFollowUp(ai: AiProvider, bot: Chatbot, conversationId
   // cliente vale para nombres, fechas y cantidades, nunca para precios ni enlaces.
   const business = [bot.personality.prompt, bot.name, opts.instruction,
     ...history.filter((m) => m.sender === 'bot' || m.sender === 'human').map((m) => m.content)];
+  // El horario configurado respalda los días de apertura.
+  const st = await getSettings(bot.account_id);
+  const hours = Object.values(st.business_hours).some((w) => w.length > 0) ? hoursText({ timezone: st.timezone, hours: st.business_hours, holidays: st.holidays, openNow: false }) : '';
   const facts = [...chosen.map(factText), ...business];
   // Como en el validador: fechas, cantidades y nombres pueden venir del cliente; precios, ofertas, horas de apertura y
   // enlaces solo del negocio (`trusted`).
   const trusted = new FactCorpus(facts);
   const all = new FactCorpus([...facts, customerText]);
-  const unverified = [...all.unverified(text, trusted, new FactCorpus([customerText])), ...unsupportedClaims(text, [...chosen.map(claimText), ...business])];
+  const unverified = [...all.unverified(text, trusted, new FactCorpus([customerText])), ...unsupportedClaims(text, [...chosen.map(claimText), ...business]),
+    ...(bot.rules.verify_claims === 'apagado' ? [] : unbackedStatements(text, [...chosen.map(fullText), ...business, hours], { customer: [customerText] }))];
   return unverified.length ? { text: '', unverified } : { text, unverified: [] };
 }
 

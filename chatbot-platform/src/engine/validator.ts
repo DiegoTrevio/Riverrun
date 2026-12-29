@@ -3,6 +3,7 @@ import { affirms, automaticField, customerGave, customerMentioned, customerProvi
 import type { Chatbot, DataField, ImageAsset } from '../types.js';
 import { DecisionSchema, type Action, type Decision } from './decision.js';
 import { unsupportedClaims } from './claims.js';
+import { unbackedStatements } from './unbacked.js';
 import type { LeakDetector } from './leak.js';
 import { asksQuestion, contactNameKey, declines, isAnswered, questionList, questionProgress, repeatsQuestion, type QuestionProgress } from './questions.js';
 import { cardNumbersIn, isSensitiveField } from './safety.js';
@@ -110,6 +111,8 @@ export interface ValidationInput {
   groundingSources: string[];
   /** Solo lo que el negocio afirma (conocimiento, reglas, agenda y mensajes del equipo): respalda "sí tenemos X". */
   claimSources?: string[];
+  /** Lo mismo, con cada pregunta y su respuesta: respalda existencia, políticas, plazos y promesas (unbacked.ts). */
+  statementSources?: string[];
   /** Lo que escribió el cliente (vale para nombres, fechas o cantidades, pero no para precios). */
   customerSources?: string[];
   /** Mensajes originales del cliente para validar datos automáticos (sin resúmenes). */
@@ -749,6 +752,23 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     }
   }
 
+  // ---------- Existencia, políticas, plazos y promesas que el negocio no dijo (o que contradicen lo que dijo) ----------
+  const unbacked = (text: string): string[] =>
+    rules.verify_claims === 'apagado' || !input.statementSources ? [] : unbackedStatements(text, input.statementSources, {
+      customer: input.customerSources,
+      asked: input.customerText,
+      booked: d.booking.action === 'book',
+      agenda: !!input.agenda,
+      durations: input.groundingSources,
+    });
+  const statements = unbacked(messages.join('\n'));
+  if (statements.length) {
+    factIssues = true;
+    retryable.push(
+      `Afirmaste o negaste algo que la información del negocio no dice, o que la contradice: ${statements.slice(0, 5).join(', ')}. No lo des por hecho ni digas que no: contesta lo que sí sabes, di con naturalidad que esa parte no la tienes confirmada y marca info_not_found = true.`,
+    );
+  }
+
   // ---------- Fuga de instrucciones (AI-8) ----------
   if (input.leak && messages.length) {
     const leak = input.leak;
@@ -1037,7 +1057,8 @@ export function validateDecision(input: ValidationInput): ValidationResult {
         const notes = quoteNotes(q.notes, (sentence) =>
           !!input.leak?.leak(sentence)
           || (rules.verify_facts && all.unverified(sentence, trusted, customerCorpus).length > 0)
-          || (rules.verify_claims !== 'apagado' && !!input.claimSources && unsupportedClaims(sentence, input.claimSources).length > 0));
+          || (rules.verify_claims !== 'apagado' && !!input.claimSources && unsupportedClaims(sentence, input.claimSources).length > 0)
+          || unbacked(sentence).length > 0);
         if (notes.dropped.length) fixes.push(`Se quitó de las notas de la cotización lo que no tiene respaldo: ${notes.dropped.join(' · ').slice(0, 300)}`);
         quote = { lines, notes: notes.text, final: q.wants_final && qv.allowFinal && lines.every((l) => qv.items[l.code].exact) };
         if (q.wants_final && !quote.final) fixes.push('El cliente pidió una cotización final, pero no todos los precios son exactos (o el agente no envía finales): sale aproximada');
@@ -1114,7 +1135,8 @@ export function validateDecision(input: ValidationInput): ValidationResult {
         const notes = quoteNotes(q.notes, (sentence) =>
           !!input.leak?.leak(sentence)
           || (rules.verify_facts && all.unverified(sentence, trusted, customerCorpus).length > 0)
-          || (rules.verify_claims !== 'apagado' && !!input.claimSources && unsupportedClaims(sentence, input.claimSources).length > 0));
+          || (rules.verify_claims !== 'apagado' && !!input.claimSources && unsupportedClaims(sentence, input.claimSources).length > 0)
+          || unbacked(sentence).length > 0);
         if (notes.dropped.length) fixes.push(`Se quitó de las notas de la cotización lo que no tiene respaldo: ${notes.dropped.join(' · ').slice(0, 300)}`);
         quote = { lines: [], calculate: { inputs: raw }, notes: notes.text, final: false };
       }

@@ -21,7 +21,7 @@ const SYNONYMS: string[][] = [
   ['aire', 'climatizacion', 'clima', 'ac', 'air', 'conditioning'],
   ['mascota', 'mascotas', 'perro', 'perros', 'gato', 'gatos', 'pet', 'pets', 'dog', 'dogs', 'cat', 'cats', 'animal', 'animales', 'animals'],
   ['domicilio', 'envio', 'envios', 'entrega', 'entregas', 'delivery', 'reparto', 'shipping', 'deliveries'],
-  ['tarjeta', 'tarjetas', 'credito', 'debito', 'visa', 'mastercard', 'amex', 'card', 'cards', 'credit', 'debit'],
+  ['tarjeta', 'tarjetas', 'credito', 'debito', 'visa', 'mastercard', 'amex', 'terminal', 'card', 'cards', 'credit', 'debit'],
   ['transferencia', 'spei', 'deposito', 'clabe'],
   ['factura', 'facturas', 'facturacion', 'cfdi', 'fiscal', 'invoice', 'invoices', 'receipt'],
   ['reservacion', 'reservaciones', 'reserva', 'reservas', 'cita', 'citas', 'reservation', 'reservations', 'booking', 'bookings', 'appointment', 'appointments'],
@@ -98,6 +98,11 @@ const stemOf = (w: string) => {
   return canonical.get(t) ?? t;
 };
 const key = (stem: string) => stem.slice(0, 6);
+
+/** Llave con la que se comparan dos palabras: su raíz de 6 letras, con sinónimos («piscina» = «alberca»). */
+export const sourceKey = (w: string) => key(stemOf(w));
+/** Palabras que no nombran «algo que el negocio tiene» («opciones», «nuestro»). */
+export const isGenericWord = (w: string) => GENERIC.has(w) || GENERIC.has(stemOf(w)) || STOP.has(w);
 
 /** Índice de lo que dice el negocio: prefijos de 6 letras de sus palabras (con sinónimos). */
 export function buildIndex(sources: string[]): Set<string> {

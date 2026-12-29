@@ -254,7 +254,7 @@ t('no repetir: la misma respuesta a otra pregunta se corrige; si el cliente repi
   h.reset();
   const phone = '5215530000009';
   const answer = 'Con gusto te ayudo con eso, dime qué necesitas exactamente y lo vemos.';
-  const other = 'Los domingos sí abrimos; dime a qué hora te acomoda y lo revisamos.';
+  const other = 'Lo de los domingos lo reviso con el equipo; dime a qué hora te acomodaría.';
   h.setScript(() => ({ messages: [answer] }));
   await say('hola, buenas tardes', phone);
   const replies = [answer, other];
