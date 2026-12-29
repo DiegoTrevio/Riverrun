@@ -593,6 +593,9 @@ async function editSequence(root, id) {
 
 const CAMPAIGN_STATUS = { draft: ['', 'Borrador'], scheduled: ['orange', 'Programada'], sending: ['orange', 'Enviando'], sent: ['green', 'Enviada'], cancelled: ['red', 'Cancelada'] };
 
+/** Cómo le fue a cada persona de la campaña. */
+const RECIPIENT_STATUS = { pending: 'Pendiente', sent: 'Enviado', skipped: 'Omitido', failed: 'Falló' };
+
 async function listCampaigns(root) {
   const [camps, channels] = await Promise.all([api('GET', withAcct('/api/campaigns')), api('GET', withAcct('/api/channels'))]);
   const chName = Object.fromEntries(channels.map((c) => [c.id, c.name]));
@@ -705,8 +708,8 @@ async function editCampaign(root, id) {
           c.kind === 'sequence' && c.status === 'sent' ? h('button', { class: 'small danger', onclick: async () => { if (await confirmAction('¿Detener el flujo para todos los que siguen en él? Ya no recibirán sus mensajes siguientes.')) { if (!(await run(() => api('POST', `/api/campaigns/${id}/cancel`), 'Flujo detenido'))) return; render(); } } }, 'Detener el flujo') : null)),
       previewBox,
       c.stats.bounced || c.stats.complained ? h('p', { class: 'small' }, `${c.stats.bounced ?? 0} rebotaron · ${c.stats.complained ?? 0} lo marcaron como spam (ya no reciben campañas)`) : null,
-      recipients.length ? h('details', {}, h('summary', {}, `Destinatarios (${recipients.length}) · ${c.stats.sent ?? 0} enviados · ${c.stats.skipped ?? 0} omitidos`),
-        h('table', {}, h('tbody', {}, recipients.map((r) => h('tr', {}, h('td', {}, r.name || r.push_name || (r.phone ? `+${r.phone}` : r.channel_type === 'email' ? r.external_id : '—')), h('td', {}, r.status), h('td', { class: 'small muted' }, r.reason)))))) : null));
+      recipients.length ? h('details', {}, h('summary', {}, `Destinatarios (${recipients.length}) · ${c.stats.sent ?? 0} enviados · ${c.stats.skipped ?? 0} omitidos${c.stats.failed ? ` · ${c.stats.failed} fallaron` : ''}`),
+        h('table', {}, h('tbody', {}, recipients.map((r) => h('tr', {}, h('td', {}, r.name || r.push_name || (r.phone ? `+${r.phone}` : r.channel_type === 'email' ? r.external_id : '—')), h('td', {}, RECIPIENT_STATUS[r.status] || r.status), h('td', { class: 'small muted' }, r.reason)))))) : null));
   }
   root.append(
     h('a', { href: '#/automation/campaigns' }, '← Campañas'),

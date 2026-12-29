@@ -288,6 +288,95 @@ t('campañas: segmento por etiquetas, excluye bajas, ritmo controlado y estadís
   void c2;
 });
 
+const newCampaign = async (o: Record<string, unknown> = {}) =>
+  (await h.authed('POST', '/api/campaigns', { account_id: h.accountId, channel_id: h.channelId, name: 'Aviso de temporada', message: 'Ya abrimos la terraza', audience: { tags_any: ['interesado'] }, rate_per_minute: 60, ...o })).json();
+const campaignNow = async (id: string) => (await h.authed('GET', '/api/campaigns')).json().find((x: any) => x.id === id);
+
+t('campaña: un error pasajero al enviar se reintenta y la persona sí lo recibe', async () => {
+  const camp = await newCampaign();
+  const real = h.service.outbound.send.bind(h.service.outbound);
+  let failures = 1;
+  h.service.outbound.send = async (...a: Parameters<typeof real>) => { if (failures-- > 0) throw new Error('la base no respondió'); return real(...a); };
+  try {
+    h.reset();
+    await h.authed('POST', `/api/campaigns/${camp.id}/launch`);
+    await h.fastForward();
+    await h.fastForward();
+  } finally { h.service.outbound.send = real; }
+  assert.equal(h.sent.filter((s) => s.text.includes('terraza')).length, 2);
+  const now = await campaignNow(camp.id);
+  assert.deepEqual([now.status, now.stats.sent, now.stats.pending], ['sent', 2, 0]);
+});
+
+t('campaña: a quien no se le pudo enviar después de reintentar queda como fallido y la campaña termina', async () => {
+  const camp = await newCampaign();
+  const real = h.service.outbound.send.bind(h.service.outbound);
+  const target = (await convOf('5215510001001')).id;
+  h.service.outbound.send = async (...a: Parameters<typeof real>) => { if (a[0] === target) throw new Error('siempre falla'); return real(...a); };
+  try {
+    await h.authed('POST', `/api/campaigns/${camp.id}/launch`);
+    for (let i = 0; i < 3; i++) await h.fastForward();
+  } finally { h.service.outbound.send = real; }
+  const now = await campaignNow(camp.id);
+  assert.deepEqual([now.status, now.stats.sent, now.stats.failed, now.stats.pending], ['sent', 1, 1, 0]);
+  const failed = (await h.authed('GET', `/api/campaigns/${camp.id}/recipients`)).json().find((r: any) => r.status === 'failed');
+  assert.match(failed.reason, /no se pudo confirmar/);
+});
+
+t('campaña: si el servidor se cae antes de mandar, al volver se le envía a esa persona', async () => {
+  const camp = await newCampaign({ name: 'Se cayó' });
+  h.reset();
+  await h.authed('POST', `/api/campaigns/${camp.id}/launch`);
+  const conv = (await convOf('5215510001001')).id;
+  await pool.query(`UPDATE campaign_recipients SET reason = 'enviando' WHERE campaign_id = $1 AND conversation_id = $2`, [camp.id, conv]);
+  await pool.query(`UPDATE jobs SET status = 'running', attempts = 1, started_at = now() - interval '10 minutes' WHERE type = 'campaign_send' AND payload->>'campaign_id' = $1 AND payload->>'conversation_id' = $2`, [camp.id, conv]);
+  await h.fastForward(); // la tarea vuelve a la cola…
+  await h.fastForward(); // …y se hace
+  assert.equal(h.sent.filter((s) => s.text.includes('terraza')).length, 2);
+  assert.equal((await campaignNow(camp.id)).status, 'sent');
+});
+
+t('campaña: un envío que tardó demasiado no se manda dos veces; queda como fallido hasta que se confirme', async () => {
+  const camp = await newCampaign({ name: 'Lenta' });
+  await h.authed('POST', `/api/campaigns/${camp.id}/launch`);
+  const conv = (await convOf('5215510001001')).id;
+  await pool.query(`UPDATE campaign_recipients SET reason = 'enviando' WHERE campaign_id = $1 AND conversation_id = $2`, [camp.id, conv]);
+  h.reset();
+  await h.service.campaigns.sendOne({ campaign_id: camp.id, conversation_id: conv }, { attempts: 2, last_error: 'job_timeout' });
+  assert.equal(h.sent.length, 0);
+  const r = (await h.authed('GET', `/api/campaigns/${camp.id}/recipients`)).json().find((x: any) => x.conversation_id === conv);
+  assert.equal(r.status, 'failed');
+  await h.service.campaigns.cancel(camp.id);
+});
+
+t('campaña programada que no pudo salir a su hora: vuelve a borrador y se avisa al administrador', async () => {
+  const camp = await newCampaign({ name: 'No sale', scheduled_at: new Date(Date.now() + 86400_000).toISOString() });
+  assert.equal((await h.authed('POST', `/api/campaigns/${camp.id}/launch`)).json().status, 'scheduled');
+  const boss = await h.addUser({ account_id: h.accountId, email: 'jefa@hotel.mx', name: 'Jefa', password: 'Pz-132-Qx-332-Kv', role: 'admin' });
+  const start = h.service.campaigns.start;
+  h.service.campaigns.start = async () => { throw new Error('Tu plan permite 0 mensajes más este mes'); };
+  try { for (let i = 0; i < 3; i++) await h.fastForward(); } finally { h.service.campaigns.start = start; }
+  assert.equal((await campaignNow(camp.id)).status, 'draft');
+  const notes = (await pool.query(`SELECT title, body, link FROM notifications WHERE user_id = $1 AND title LIKE '%campaña%'`, [boss.id])).rows;
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].body, /No sale.*0 mensajes más/s);
+  assert.equal(notes[0].link, `#/automation/campaigns/${camp.id}`);
+});
+
+t('campaña: cancelar mientras se arma la lista gana; nadie recibe nada', async () => {
+  const camp = await newCampaign({ name: 'Se arrepintió', message: 'Mensaje que no debe salir' });
+  const c = (await pool.query(`SELECT * FROM campaigns WHERE id = $1`, [camp.id])).rows[0];
+  // Ya se había reclamado (enviando) y en ese momento se cancela, antes de anotar los envíos.
+  await pool.query(`UPDATE campaigns SET status = 'sending' WHERE id = $1`, [camp.id]);
+  await h.service.campaigns.cancel(camp.id);
+  h.reset();
+  const r = await (h.service.campaigns as any).startClaimed(c);
+  assert.equal(r.status, 'cancelled');
+  await h.fastForward();
+  assert.equal((await campaignNow(camp.id)).status, 'cancelled');
+  assert.ok(!h.sent.some((s) => s.text.includes('no debe salir')));
+});
+
 /* ------------------------------ Agenda ------------------------------ */
 let serviceId = '';
 t('agenda por IA: ofrece horarios reales, rechaza inventados, agenda, recuerda y avisa al equipo', async () => {

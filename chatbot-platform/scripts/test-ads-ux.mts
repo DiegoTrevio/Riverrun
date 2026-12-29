@@ -214,7 +214,12 @@ try {
   await page.getByText('Idea para la foto o el video:', { exact: false }).waitFor();
   await page.getByText('Elegir de Contenido o Publicidad').click();
   await page.getByRole('group', { name: 'Piezas de Contenido y Publicidad' }).getByRole('button', { name: 'Foto 1' }).waitFor(); // la pieza que creó el paso de Panorama
-  await page.getByRole('button', { name: 'Guardar', exact: false }).click();
+  // Su fecha se puede cambiar sin programarla.
+  const nextDay = new Date(Date.parse(`${await page.getByLabel('Fecha', { exact: true }).inputValue()}T12:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+  await page.getByLabel('Fecha', { exact: true }).fill(nextDay);
+  await page.getByRole('button', { name: 'Guardar borrador' }).click();
+  await page.getByRole('button', { name: 'Programar las 3 listas' }).waitFor();
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications WHERE status = 'borrador' AND campaign_id IS NOT NULL AND to_char(scheduled_for AT TIME ZONE timezone, 'YYYY-MM-DD') = $1`, [nextDay])).rows[0].n, 1, 'cambió su fecha y sigue en borrador');
   await page.getByRole('button', { name: 'Programar las 3 listas' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Programar', exact: true }).click();
   await page.getByRole('button', { name: 'Detener campaña' }).waitFor();

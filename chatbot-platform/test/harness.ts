@@ -55,6 +55,8 @@ export const zer = {
   redelivered: [] as Array<{ webhookId: string; eventId: string }>,
   /** Las siguientes N llamadas responden 429 (límite de la llave). */
   rateLimited: 0,
+  /** Los siguientes N cambios a una publicación (PUT /posts/:id) se aplican, pero la conexión se corta sin respuesta. */
+  putLost: 0,
   /** Plantillas de WhatsApp por cuenta conectada (las aprueba la prueba cambiando su estado). */
   templates: [] as any[],
   /** Ventas a Meta (POST /whatsapp/conversions) y conjuntos de datos pedidos (POST /whatsapp/dataset). `conversionReply`: la siguiente respuesta (por defecto, aceptada). */
@@ -281,7 +283,9 @@ const extServer = http.createServer((req, res) => {
         if (m === 'GET') return json(200, { post });
         if (m === 'PUT') {
           if (post.status === 'published') return json(400, { error: 'Published posts cannot be edited' });
-          Object.assign(post, { content: body.content, scheduledFor: body.scheduledFor, timezone: body.timezone });
+          Object.assign(post, { content: body.content, scheduledFor: body.scheduledFor, timezone: body.timezone, status: body.isDraft ? 'draft' : 'scheduled' });
+          // El cambio se aplicó, pero la respuesta se pierde en el camino.
+          if (zer.putLost > 0) { zer.putLost--; return res.destroy(); }
           return json(200, { post });
         }
         if (m === 'DELETE') {

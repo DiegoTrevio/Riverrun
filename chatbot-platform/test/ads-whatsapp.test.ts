@@ -293,6 +293,11 @@ t('pausar y reanudar la campaña en Meta; reanudar vuelve a gastar y pide el lan
   assert.deepEqual(zer.adStatusChanges.at(-1), { campaignId: campaign, status: 'paused', platform: 'facebook' });
   assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/resume`)).statusCode, 403, 'apagado: no se reanuda');
   await withLaunch(true, async () => {
+    await pool.query(`UPDATE ad_whatsapp_drafts SET daily_budget = 999999 WHERE id = $1`, [id]);
+    const over = await owner('POST', `/api/ads/whatsapp/${id}/resume`);
+    assert.equal(over.statusCode, 409, 'con un presupuesto arriba del tope no se reanuda');
+    assert.match(over.json().error, /pasa del tope/);
+    await pool.query(`UPDATE ad_whatsapp_drafts SET daily_budget = 150 WHERE id = $1`, [id]);
     assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/resume`)).json().status, 'launched');
   });
   assert.deepEqual(zer.adStatusChanges.at(-1), { campaignId: campaign, status: 'active', platform: 'facebook' });

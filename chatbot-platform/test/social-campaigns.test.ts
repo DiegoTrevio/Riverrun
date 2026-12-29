@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { createHarness, dbAvailable, ext, pool, zer } from './harness.js';
 const { anglesFor, fit, MAX_CAMPAIGN_POSTS } = await import('../src/social/campaign-ai.js');
 const { spreadDays } = await import('../src/social/campaigns.js');
+const { handlePostEvent } = await import('../src/social/posts.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -211,6 +212,96 @@ t('detener sirve aunque una red se haya desconectado, y avisa de lo que ya va en
   assert.ok(puts.every((x: any) => x.body.isDraft === true), 'en Zernio quedan como borrador');
   await pool.query(`UPDATE social_publications SET status = 'borrador' WHERE id = $1`, [campaign.posts[4].id]);
   await pool.query(`UPDATE social_accounts SET status = 'active' WHERE id = $1`, [nets.linkedin]);
+});
+
+const zpostOf = (id: string) => [...zer.publications.values()].find((x) => x.metadata?.publication_id === id);
+const scheduled = async (posts = 3) => {
+  const c = await create({ posts, accounts: [nets.linkedin], offer: 'Suite a $1,999 MXN por noche' });
+  const r = await owner('POST', `/api/social-campaigns/${c.id}/schedule`);
+  assert.equal(r.json().scheduled, posts, r.body);
+  return r.json().campaign;
+};
+const view = async (id: string) => (await owner('GET', `/api/social-campaigns/${id}`)).json();
+
+t('un aviso atrasado de «programada» no revive una campaña detenida; si de verdad salió, sí se ve', async () => {
+  const c = await scheduled(2);
+  assert.equal((await owner('POST', `/api/social-campaigns/${c.id}/stop`)).json().stopped, 2);
+  const [a, b] = c.posts.map((p: any) => zpostOf(p.id));
+  await handlePostEvent('post.scheduled', { post: { _id: a._id, status: 'scheduled' } });
+  await handlePostEvent('post.cancelled', { post: { _id: a._id, status: 'cancelled' } });
+  assert.deepEqual((await view(c.id)).posts.map((p: any) => p.status), ['borrador', 'borrador']);
+  await handlePostEvent('post.published', { post: { _id: b._id, status: 'published' } });
+  assert.deepEqual((await view(c.id)).posts.map((p: any) => p.status), ['borrador', 'publicada']);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  await pool.query(`DELETE FROM social_publications WHERE id = $1`, [c.posts[1].id]);
+});
+
+t('si la conexión se corta al detener una, las demás sí se detienen y se dice cuál faltó', async () => {
+  const c = await scheduled(3);
+  zer.putLost = 1;
+  const r = await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().stopped, r.json().problems.length], [2, 1]);
+  assert.match(r.json().problems[0].reason, /no respondió/);
+  // La revisión le pregunta a Zernio y descubre que esa también quedó detenida.
+  await h.fastForward();
+  assert.equal((await view(c.id)).summary.scheduled, 0);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('si la conexión se corta al volver a programar, no queda como borrador algo que sí va a salir', async () => {
+  const c = await scheduled(2);
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  zer.putLost = 1;
+  const r = await owner('POST', `/api/social-campaigns/${c.id}/schedule`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().scheduled, r.json().problems.length], [1, 1]);
+  await h.fastForward();
+  assert.deepEqual((await view(c.id)).posts.map((p: any) => p.status), ['programada', 'programada']);
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('si se corta al mover la fecha y Zernio sí la movió, el panel toma la fecha y el texto que van a salir', async () => {
+  const c = await scheduled(2);
+  const p = c.posts[0];
+  await pool.query(`UPDATE social_publications SET status = 'borrador', scheduled_for = now() - interval '3 days' WHERE id = $1`, [p.id]);
+  zer.putLost = 1;
+  const r = await owner('PUT', `/api/social-publications/${p.id}`, { mode: 'schedule', text: 'Nueva fecha para la suite', date: day(20), time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+  assert.ok(r.statusCode >= 500, r.body);
+  await h.fastForward();
+  const now = (await view(c.id)).posts.find((x: any) => x.id === p.id);
+  assert.deepEqual([now.status, now.text], ['programada', 'Nueva fecha para la suite']);
+  assert.ok(Date.parse(now.scheduled_for) > Date.now() + 18 * 86400_000);
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('con una red desconectada la publicación no aparece como lista: dice cuál hay que volver a conectar', async () => {
+  const c = await create({ posts: 2, offer: 'Suite a $1,999 MXN por noche' });
+  assert.equal(c.summary.ready, 2);
+  await pool.query(`UPDATE social_accounts SET status = 'needs_reconnect' WHERE id = $1`, [nets.linkedin]);
+  try {
+    const now = await view(c.id);
+    assert.equal(now.summary.ready, 0);
+    assert.match(now.posts[0].missing[0], /Vuelve a conectar.*LinkedIn \(@palmas_linkedin\)$/);
+  } finally {
+    await pool.query(`UPDATE social_accounts SET status = 'active' WHERE id = $1`, [nets.linkedin]);
+  }
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('lo programado que un día después nadie confirmó se marca como no salió y deja borrar la campaña', async () => {
+  const c = await scheduled(2);
+  await pool.query(`UPDATE social_publications SET scheduled_for = now() - interval '25 hours' WHERE id = $1`, [c.posts[0].id]);
+  await h.fastForward();
+  const now = await view(c.id);
+  assert.equal(now.posts[0].status, 'fallida');
+  assert.match(now.posts[0].error, /revisa en tus redes/);
+  assert.equal(now.posts[1].status, 'programada');
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  await pool.query(`DELETE FROM social_publications WHERE id = $1`, [c.posts[0].id]);
 });
 
 t('Instagram pide foto; agregarla no da por ciertos los datos marcados: hay que corregirlos o confirmarlos', async () => {

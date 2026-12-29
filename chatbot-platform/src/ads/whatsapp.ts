@@ -429,7 +429,12 @@ export async function launchDraft(accountId: string, id: string, userId: string 
 export async function setDraftRunning(accountId: string, id: string, running: boolean) {
   const d = await getDraft(accountId, id);
   if (!d.platform_campaign_id || !['launched', 'paused'].includes(d.status)) throw new HttpError(409, 'Este anuncio no está publicado.');
-  if (running && !(await adsLaunchSettings()).enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
+  if (running) {
+    const launch = await adsLaunchSettings();
+    if (!launch.enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
+    // El tope pudo bajar mientras estaba en pausa: reanudar gasta igual que lanzar.
+    if (Number(d.daily_budget) > launch.max_daily_budget) throw new HttpError(409, `El presupuesto diario pasa del tope de la instalación (${launch.max_daily_budget}).`);
+  }
   const unit = running ? await adUnitBlocker(accountId, d.asset_id) : null;
   if (unit) throw new HttpError(409, unit);
   const conn = await queryOne<{ platform: string }>(`SELECT platform FROM ad_connections WHERE id = $1 AND account_id = $2`, [d.connection_id, accountId]);

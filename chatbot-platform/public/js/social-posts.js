@@ -312,7 +312,8 @@ async function compose(root, id, params) {
       h('div', { class: 'row wrap', role: 'radiogroup', 'aria-label': 'Cuándo', style: 'gap:12px' },
         [['now', 'Publicar ahora'], ['schedule', 'Programar'], ['draft', 'Guardar como borrador']].map(([v, l]) => h('label', { class: 'check' },
           h('input', { type: 'radio', name: 'mode', value: v, checked: m.mode === v, onchange: () => { m.mode = v; if (v === 'schedule') m.keepDate = true; drawWhen(); } }), ` ${l}`))),
-      m.mode === 'schedule' ? h('div', { class: 'row wrap', style: 'gap:12px' },
+      // Un borrador que ya tiene fecha (los de una campaña) la puede cambiar sin programarse.
+      m.mode === 'schedule' || (m.mode === 'draft' && m.keepDate) ? h('div', { class: 'row wrap', style: 'gap:12px' },
         field('Fecha', h('input', { type: 'date', value: m.date, oninput: (e) => (m.date = e.target.value) })),
         field(`Hora (${tz})`, h('input', { type: 'time', value: m.time, oninput: (e) => (m.time = e.target.value) }))) : null,
       m.selected.size && chosen().some((a) => a.platform === 'tiktok') ? h('p', { class: 'small muted' }, 'TikTok: llega a la bandeja de tu cuenta de TikTok y lo terminas de publicar en la app.') : null);
