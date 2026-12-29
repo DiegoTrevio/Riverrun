@@ -1108,6 +1108,32 @@ export async function updateMessage(id: number, patch: { external_message_id?: s
   });
 }
 
+/** El eco de la red confirma un envío del que no hubo respuesta: queda como enviado. Null si ese eco no ha llegado. */
+export async function confirmEchoed(id: number): Promise<Message | null> {
+  const known = await queryOne<Message>('SELECT * FROM messages WHERE id = $1 AND external_message_id IS NOT NULL', [id]);
+  if (!known) return null;
+  await updateMessage(id, { status: 'ok' });
+  await query(`UPDATE delivery_attempts SET state = 'sent', updated_at = now() WHERE message_id = $1 AND state IN ('sending', 'uncertain')`, [id]);
+  return { ...known, status: 'ok' };
+}
+
+/**
+ * El turno que estaba en revisión por ese envío queda atendido, para no recordarle al equipo a un cliente que sí recibió
+ * su respuesta. Si queda otro envío sin confirmar, una cita a medias o un mensaje más nuevo, no cambia nada.
+ */
+export async function settleConfirmedTurn(conversationId: string, messageId: number) {
+  await query(`WITH turn AS (
+      SELECT d.operation_key, split_part(d.operation_key, ':', 3)::bigint AS last_id FROM delivery_attempts d
+        WHERE d.message_id = $2 AND d.operation_key LIKE 'turn:%'
+          AND NOT EXISTS (SELECT 1 FROM delivery_attempts o WHERE o.operation_key = d.operation_key AND o.state IN ('sending', 'uncertain'))
+          AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.conversation_id = $1 AND n.direction = 'in' AND NOT n.processed AND n.id > split_part(d.operation_key, ':', 3)::bigint)
+    ), work AS (
+      UPDATE conversation_work w SET state = 'done', reason = NULL, updated_at = now() FROM turn
+        WHERE w.conversation_id = $1 AND w.state = 'dead' AND w.reason = 'delivery_uncertain' RETURNING turn.last_id
+    )
+    UPDATE messages m SET processed = true FROM work WHERE m.conversation_id = $1 AND m.direction = 'in' AND NOT m.processed AND m.id <= work.last_id`, [conversationId, messageId]);
+}
+
 export async function findMessageByExternalId(conversationId: string, externalId: string) {
   return queryOne<Message>('SELECT * FROM messages WHERE conversation_id = $1 AND external_message_id = $2', [conversationId, externalId]);
 }

@@ -57,10 +57,11 @@ export class WhatsappTransport implements Transport {
   private dispatchGuard?:()=>Promise<void>;
   setDispatchGuard(guard:()=>Promise<void>){this.dispatchGuard=guard;}
   kind = 'whatsapp' as const;
+  textLimit = { max: 4096, unit: 'chars' } as const;
   private client: EvolutionClient;
   private instance: string;
 
-  constructor(channel: Channel, private number: string) {
+  constructor(private channel: Channel, private number: string) {
     if (!channel.config.instance) throw new Error('El canal de WhatsApp no tiene instancia de Evolution configurada');
     this.client = evolutionFor(channel);
     this.instance = channel.config.instance;
@@ -89,7 +90,11 @@ export class WhatsappTransport implements Transport {
     await this.dispatchGuard?.();
     const id = await this.client.sendMedia(this.instance, this.number, buf.toString('base64'), file.mime, file.name, caption, delayMs, file.kind);
     // WhatsApp no admite pie en un audio: el texto sale como mensaje aparte (su eco se reconoce por el texto).
-    if (file.kind === 'audio' && caption.trim()) await this.client.sendText(this.instance, this.number, caption, 0);
+    // El audio ya llegó: si el texto falla no cuenta como fallido (se reenviaría repetido).
+    if (file.kind === 'audio' && caption.trim()) {
+      await this.client.sendText(this.instance, this.number, caption, 0).catch(() =>
+        logEvent({ level: 'warn', source: 'channel', message: 'Audio entregado, pero su texto no se pudo enviar (WhatsApp)', accountId: this.channel.account_id, channelId: this.channel.id }));
+    }
     return id;
   }
 

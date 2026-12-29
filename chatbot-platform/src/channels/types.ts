@@ -106,6 +106,24 @@ export interface ChannelAdapter {
   configSchema: z.ZodType<Record<string, any>>;
 }
 
+/** Archivos que se leen de un mismo mensaje del cliente (las redes admiten hasta 10 fotos por envío). */
+const MAX_FILES_PER_MESSAGE = 10;
+
+/**
+ * Un mensaje con varios archivos: el primero conserva el identificador y el texto; los demás llegan como mensajes propios
+ * («id#2», «id#3»…). El eco de algo que envió el negocio sigue siendo un solo mensaje.
+ */
+export function withExtraFiles(first: InboundMessage, files: Pick<InboundMessage, 'type' | 'media'>[]): InboundMessage[] {
+  if (first.fromMe) return [first];
+  const { payload: _payload, ad: _ad, ...base } = first;
+  return [first, ...files.slice(0, MAX_FILES_PER_MESSAGE - 1).map((f, i) => ({ ...base, messageId: `${first.messageId}#${i + 2}`, text: '', type: f.type, media: f.media }))];
+}
+
+/** ¿Es el texto que se guarda cuando el cliente manda un archivo sin escribir nada? */
+export function isMediaPlaceholder(content: string): boolean {
+  return /^\[El cliente envió [^"\]]*\]$/.test(content.trim());
+}
+
 export function describeInbound(m: Pick<InboundMessage, 'type' | 'text'>): string {
   switch (m.type) {
     case 'text':

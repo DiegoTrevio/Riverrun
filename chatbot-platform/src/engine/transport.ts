@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { config } from '../config.js';
 import { signedImageUrl } from '../channels/media.js';
+import type { TextLimit } from '../channels/delivery.js';
 import type { ChannelType, ImageAsset } from '../types.js';
 
 /** Archivo listo para enviar (PDF, Word, audio, video…). La ruta ya se comprobó contra la cuenta. */
@@ -21,6 +22,8 @@ export interface Transport {
   typingSimulation?: boolean;
   startTyping?(): Promise<void>;
   setDispatchGuard?(guard:()=>Promise<void>):void;
+  /** Texto más largo que acepta la red. El motor divide lo que no cabe en varios mensajes (así cada eco se reconoce). */
+  textLimit?: TextLimit;
   /** Envía texto. `delayMs` = tiempo de "escribiendo…" sugerido (cada plataforma lo aplica si puede). */
   sendText(text: string, delayMs: number): Promise<string | null>;
   sendImage(image: ImageAsset, caption: string, delayMs: number): Promise<string | null>;

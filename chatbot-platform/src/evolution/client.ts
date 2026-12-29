@@ -1,3 +1,4 @@
+import { neverConnected } from '../channels/delivery.js';
 
 /** Eventos que Evolution envía al backend: mensajes, estado de conexión y QR nuevos. */
 export const WEBHOOK_EVENTS = ['MESSAGES_UPSERT', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'];
@@ -12,9 +13,6 @@ export class EvolutionError extends Error {
  * Cliente mínimo para Evolution API v2.
  * Documentación: https://doc.evolution-api.com/v2
  */
-/** Errores de conexión en los que la petición no llegó a salir: repetirla no duplica nada. */
-const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
-
 export class EvolutionClient {
   constructor(private baseUrl: string, private apiKey: string, private timeoutMs = 30000) {}
 
@@ -53,7 +51,9 @@ export class EvolutionClient {
       } catch (e: any) {
         if (e instanceof EvolutionError) throw e;
         lastErr = new EvolutionError(e?.name === 'AbortError' ? `Evolution ${path}: tiempo de espera agotado` : `Evolution ${path}: ${e?.message ?? e}`);
-        const notSent = NOT_SENT.has(String(e?.cause?.code ?? e?.code ?? ''));
+        const notSent = neverConnected(e);
+        // Quien envía necesita saber que no salió (se puede reintentar más tarde sin duplicar).
+        (lastErr as EvolutionError).cause = e?.cause ?? e;
         if (!(attempt < retries || (notSent && attempt === 0))) throw lastErr;
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
       } finally {
