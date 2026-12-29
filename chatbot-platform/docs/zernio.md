@@ -214,6 +214,10 @@ administradores), con lista por día y calendario del mes.
   *Reintentar*, y se avisa al equipo una vez; si Zernio confirma después que sí salió, se corrige sola. Un límite de
   llamadas (429) no decide nada: sigue *Enviando…* y se intenta después.
 - En `OUTBOUND_MODE=sandbox` solo se guardan borradores. Un negocio suspendido o en pausa no publica.
+- **Cuenta en pausa con publicaciones programadas:** cada minuto se retira de Zernio lo que saldría en las próximas 2
+  horas; vuelve a borrador (con su fecha, texto y archivos) con el motivo, y se avisa al equipo. Lo de más adelante sigue
+  programado: si la cuenta se reactiva antes, sale sin hacer nada. Lo que ya volvió a borrador se programa a mano. Lo que
+  estaba a menos de 2 minutos de salir (20 con YouTube) al pausar la cuenta ya no se alcanza a detener.
 
 ### Programar desde Contenido y Publicidad
 

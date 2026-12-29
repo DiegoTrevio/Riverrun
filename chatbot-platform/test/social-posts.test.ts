@@ -11,6 +11,7 @@ const { platformWebhookSecret } = await import('../src/channels/zernio.js');
 const { config } = await import('../src/config.js');
 const { zonedToUtc } = await import('../src/automation/time.js');
 const { zernioFootprint } = await import('../src/channels/zernio-connect.js');
+const { checkPublication, holdPausedPublications } = await import('../src/social/posts.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -395,6 +396,79 @@ t('sin webhook: la revisión pregunta a Zernio cómo va', async () => {
   await h.fastForward();
   const p = (await owner('GET', `/api/social-publications/${r.json().id}`)).json();
   assert.deepEqual([p.status, p.targets[0].url], ['publicada', 'https://linkedin.test/p/jazz']);
+});
+
+t('cuenta en pausa: lo que está por salir se retira de Zernio, queda como borrador con el motivo y se avisa una vez', async () => {
+  const make = async (text: string, minutes: number, network = 'linkedin', media: any[] = []) => {
+    const r = await owner('POST', '/api/social-publications', { mode: 'schedule', date: tomorrow(), time: '13:00', text, media, targets: [{ social_account_id: nets[network].socialId, options: network === 'youtube' ? { title: 'Tour' } : {} }] });
+    assert.equal(r.statusCode, 200, r.body);
+    await pool.query(`UPDATE social_publications SET scheduled_for = now() + make_interval(mins => $2) WHERE id = $1`, [r.json().id, minutes]);
+    return { id: r.json().id as string, zernio: () => [...zer.publications.values()].find((x) => x.metadata?.publication_id === r.json().id) };
+  };
+  const status = async (id: string) => (await pool.query(`SELECT status, error, scheduled_for, busy_until FROM social_publications WHERE id = $1`, [id])).rows[0];
+  const alerts = async () => (await pool.query(`SELECT body FROM notifications WHERE account_id = $1 AND title LIKE '%no saldrá: tu cuenta está en pausa%'`, [h.accountId])).rows;
+  const soon = await make('Desayuno de mañana', 30);
+  const stuck = await make('Cena maridaje', 40);
+  const later = await make('Bodas en la playa', 26 * 60);
+  const leaving = await make('Recorrido en video', 10, 'youtube', [video]);
+  const lost = await make('Taller de coctelería', 27 * 60);
+  // Al corriente no se toca nada.
+  assert.equal(await holdPausedPublications(), 0);
+  assert.equal(soon.zernio().status, 'scheduled');
+
+  await pool.query(`UPDATE accounts SET status = 'paused', pause_reason = 'payment' WHERE id = $1`, [h.accountId]);
+  try {
+    // Zernio falla con una: las demás sí se detienen y esa se intenta otra vez en la siguiente vuelta.
+    ext.fail.add(`/posts/${stuck.zernio()._id}`);
+    try {
+      assert.equal(await holdPausedPublications(), 1);
+    } finally {
+      ext.fail.delete(`/posts/${stuck.zernio()._id}`);
+    }
+    assert.equal(soon.zernio().status, 'draft', 'Zernio ya no la publica');
+    const held = await status(soon.id);
+    assert.deepEqual([held.status, held.busy_until], ['borrador', null]);
+    assert.match(held.error, /cuenta está en pausa/);
+    assert.ok(held.scheduled_for, 'conserva su fecha');
+    assert.equal((await status(stuck.id)).status, 'programada');
+    assert.equal((await status(later.id)).status, 'programada', 'lo lejano espera: si paga antes, sale sin volver a programarlo');
+    assert.equal((await status(leaving.id)).status, 'programada', 'YouTube ya está subiendo el video');
+    const about = async (text: string) => (await alerts()).filter((a) => a.body.includes(text)).length;
+    const team = await about('Desayuno de mañana');
+    assert.ok(team >= 1);
+    assert.equal(await about('Cena maridaje'), 0);
+
+    assert.equal(await holdPausedPublications(), 1);
+    assert.equal(stuck.zernio().status, 'draft');
+    const after = (await alerts()).length;
+    assert.equal(await holdPausedPublications(), 0);
+    assert.equal((await alerts()).length, after, 'no se repite el aviso');
+    assert.deepEqual([await about('Desayuno de mañana'), await about('Cena maridaje')], [team, team], 'un aviso por persona');
+
+    // Zernio la detuvo pero su respuesta se perdió, y la revisión lo descubre: también queda el motivo y el aviso.
+    await pool.query(`UPDATE social_publications SET scheduled_for = now() + interval '1 hour' WHERE id = $1`, [lost.id]);
+    zer.putLost = 1;
+    assert.equal(await holdPausedPublications(), 0);
+    zer.putLost = 0;
+    assert.equal(lost.zernio().status, 'draft');
+    await checkPublication({ publication_id: lost.id, confirm: true });
+    const found = await status(lost.id);
+    assert.equal(found.status, 'borrador');
+    assert.match(found.error, /cuenta está en pausa/);
+    assert.equal(await about('Taller de coctelería'), team);
+
+    // Desactivada (sin pausa) tampoco publica.
+    await pool.query(`UPDATE accounts SET status = 'active', pause_reason = '', active = false WHERE id = $1`, [h.accountId]);
+    await pool.query(`UPDATE social_publications SET scheduled_for = now() + interval '1 hour' WHERE id = $1`, [later.id]);
+    assert.equal(await holdPausedPublications(), 1);
+    assert.equal(later.zernio().status, 'draft');
+  } finally {
+    await pool.query(`UPDATE accounts SET status = 'active', pause_reason = '', active = true WHERE id = $1`, [h.accountId]);
+  }
+  // De vuelta al corriente se programa otra vez y el motivo se borra.
+  const back = await owner('PUT', `/api/social-publications/${soon.id}`, { mode: 'schedule', date: tomorrow(), time: '13:00', text: 'Desayuno de mañana', targets: [{ social_account_id: nets.linkedin.socialId }] });
+  assert.equal(back.statusCode, 200, back.body);
+  assert.deepEqual([back.json().status, back.json().error, soon.zernio().status], ['programada', '', 'scheduled']);
 });
 
 t('permisos y modo de prueba: el agente no publica; en sandbox solo se guardan borradores', async () => {
