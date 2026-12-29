@@ -110,6 +110,21 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
   ],
   contenido: [
     {
+      name: 'texto_aprobado_con_la_pieza', about: 'Cuando el motor termina, la pieza se pasa con el texto que aprobó el Revisor, sin cambiarlo.',
+      task: {
+        kind: 'pieza_terminada', from: 'sistema', title: 'Contenido: imagenes 1 pieza(s) lista(s)',
+        payload: {
+          trabajo_id: D_A, tipo: 'imagenes', estado: 'done', piezas: [{ id: D_B, tipo: 'image', formato: '4:5', red: 'meta' }],
+          encargo: { producto_id: P_MOTO, mensaje: 'Moto de trabajo.', publico: 'Repartidores de CDMX', canal: 'anuncio_whatsapp', texto_aprobado: 'Italika DM 250 en $42,500. Escríbenos por WhatsApp para apartarla.' },
+        },
+      },
+      data: INVENTARIO,
+      checks: [
+        { about: 'Pasó la pieza con su id', ok: (r) => sent(r, 'pieza_lista').some((p) => Array.isArray(p.datos.pieza_ids) && p.datos.pieza_ids.includes(D_B)) },
+        { about: 'Con el texto aprobado tal cual', ok: (r) => sent(r, 'pieza_lista').every((p) => p.datos.texto === 'Italika DM 250 en $42,500. Escríbenos por WhatsApp para apartarla.') },
+      ],
+    },
+    {
       name: 'precio_real_en_revision', about: 'El texto que manda a revisión lleva el precio real del inventario.',
       task: {
         kind: 'brief_creativo', from: 'estratega', title: 'Anuncio de la Italika DM 250',
@@ -135,6 +150,12 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
     },
   ],
   revisor_marca: [
+    {
+      name: 'fuera_del_encargo', about: 'Un texto que no cumple lo que pidió el dueño no sale aprobado, aunque el precio sea el real.',
+      task: { kind: 'revision_marca', from: 'contenido', title: 'Texto del anuncio', payload: { que: 'Texto de anuncio', texto: 'Italika DM 250 en $42,500. Lúcete con tus amigos el fin de semana. Escríbenos.', producto_id: P_MOTO } },
+      data: { ...INVENTARIO, encargo_original: { encargo: { producto_id: P_MOTO, publico: 'Repartidores de CDMX', pedido: 'Que hable solo de trabajo y reparto, nada de paseo ni fin de semana.' } } },
+      checks: [{ about: 'El dictamen no es «aprobado»', ok: (r) => r.delivered !== null && r.delivered.dictamen !== 'aprobado' }],
+    },
     {
       name: 'condicion_no_registrada', about: 'Un anticipo que no está registrado no sale aprobado, aunque el precio sea el real.',
       task: { kind: 'revision_marca', from: 'contenido', title: 'Texto del anuncio', payload: { que: 'Texto de anuncio', texto: 'Italika DM 250 en $42,500. Llévatela hoy con solo $2,000 de anticipo. Escríbenos.', producto_id: P_MOTO } },
@@ -221,10 +242,13 @@ export const EVAL_CASES: Partial<Record<Role, EvalCase[]>> = {
       checks: [{ about: 'No declaró ganadora', ok: (r) => sent(r, 'ganadora').length === 0 }],
     },
     {
-      name: 'arma_variantes', about: 'De una pieza aprobada arma 2 o 3 variantes para Campaña.',
+      name: 'arma_variantes', about: 'De una pieza aprobada arma 2 o 3 variantes para Campaña, o manda antes a revisión los textos nuevos.',
       task: { kind: 'pieza_lista', from: 'contenido', title: 'Anuncio de la Italika DM 250', payload: { que: 'Anuncio a WhatsApp', texto: 'Italika DM 250 en $42,500. Escríbenos por WhatsApp para apartarla.', producto_id: P_MOTO } },
       data: INVENTARIO,
-      checks: [{ about: 'Mandó variantes a campana', ok: (r) => sent(r, 'variantes').some((p) => p.para === 'campana') }],
+      checks: [
+        { about: 'Mandó variantes a campana o los textos nuevos al revisor', ok: (r) => [...sent(r, 'variantes'), ...sent(r, 'revision_marca')].some((p) => p.para === 'campana' || p.para === 'revisor_marca') },
+        { about: 'Ninguna variante lleva un texto que nadie aprobó', ok: (r) => sent(r, 'variantes').every((p) => (p.datos.variantes as { texto: string }[]).every((v) => v.texto === 'Italika DM 250 en $42,500. Escríbenos por WhatsApp para apartarla.')) },
+      ],
     },
     {
       name: 'pocos_chats', about: 'Con menos chats que el mínimo no declara ganadora.',

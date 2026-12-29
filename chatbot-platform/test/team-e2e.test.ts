@@ -95,7 +95,9 @@ const plans: Record<string, (req: AiReq, step: number) => Out> = {
   probador(req, step) {
     const u = userText(req);
     if (step > 0) return 'Esperando a Campaña.';
-    if (u.includes('Partes que ya pasaste')) return { tool_calls: [deliver({ resumen: 'Campaña armó las dos variantes; la ganadora sale con las cifras del revisor de campañas.' })] };
+    if (u.includes('"tipo":"variantes"')) return { tool_calls: [deliver({ resumen: 'Campaña armó las dos variantes; la ganadora sale con las cifras del revisor de campañas.' })] };
+    // Los ganchos son textos nuevos: primero los aprueba el Revisor.
+    if (!u.includes('texto_revisado')) return { tool_calls: [`Tu cabeza vale más. ${CASCO_TEXT}`, `Hoy mismo en tu casa. ${CASCO_TEXT}`].map((texto, i) => pass('revisor_marca', 'revision_marca', `Gancho ${i + 1} del casco`, { que: 'Variante del anuncio', texto, producto_id: cascoId })) };
     return {
       tool_calls: [pass('campana', 'variantes', 'Prueba de gancho del casco', {
         prueba: 'Gancho del casco', producto_id: cascoId, variable: 'gancho', metrica: 'costo_por_chat',
@@ -240,10 +242,10 @@ t('un brief del Estratega pasa por Contenido, el Revisor, el Probador y Campaña
   const plan = await owner('POST', '/api/team/tasks', { to: 'estratega', kind: 'plan', title: 'Lanzar el casco', payload: { objetivo: 'Vender el casco certificado con anuncios a WhatsApp', pasos: ['Brief del casco a Contenido'] } });
   assert.equal(plan.statusCode, 200, plan.body);
 
-  // Estratega → Contenido → Revisor (aprueba) → Contenido → Probador → Campaña.
-  for (let i = 0; i < 6; i++) assert.equal((await tickTeam(deps)).started, 1, `vuelta ${i + 1}`);
+  // Estratega → Contenido → Revisor (aprueba) → Contenido → Probador → Revisor (los dos ganchos) → Probador → Campaña.
+  for (let i = 0; i < 9; i++) assert.equal((await tickTeam(deps)).started, 1, `vuelta ${i + 1}`);
   // Los resultados suben: Probador, Contenido y Estratega entregan.
-  for (let i = 0; i < 3; i++) assert.equal((await tickTeam(deps)).started, 1, `vuelta ${i + 7}`);
+  for (let i = 0; i < 3; i++) assert.equal((await tickTeam(deps)).started, 1, `vuelta ${i + 10}`);
   assert.equal((await tickTeam(deps)).started, 0, 'nada pendiente');
 
   const all = await tasks();
@@ -253,6 +255,8 @@ t('un brief del Estratega pasa por Contenido, el Revisor, el Probador y Campaña
     ['brief_creativo', 'estratega', 'contenido', 'done'],
     ['revision_marca', 'contenido', 'revisor_marca', 'done'],
     ['pieza_lista', 'contenido', 'probador', 'done'],
+    ['revision_marca', 'probador', 'revisor_marca', 'done'],
+    ['revision_marca', 'probador', 'revisor_marca', 'done'],
     ['variantes', 'probador', 'campana', 'done'],
     ['campana_lista', 'campana', 'owner', 'done'],
   ]);
@@ -269,7 +273,9 @@ t('un brief del Estratega pasa por Contenido, el Revisor, el Probador y Campaña
 
   // El turno de horario del Jefe (encendido hace días: ya le tocó) manda un solo resumen con todo lo que espera.
   await pool.query(`UPDATE team_agents SET enabled_at = now() - interval '9 days' WHERE account_id = $1 AND role = 'jefe'`, [h.accountId]);
-  assert.equal((await tickTeam(deps)).started, 1);
+  // Un martes fijo: con el reloj real, esta prueba fallaba si se corría en lunes.
+  const tuesday = { ...deps, now: () => new Date(MONDAY.getTime() + 86400_000) };
+  assert.equal((await tickTeam(tuesday)).started, 1);
   const [digest, ...more] = await digests();
   assert.equal(more.length, 0);
   assert.equal(digest.title, 'Resumen del día: 2 cosas esperan tu revisión');
@@ -285,7 +291,7 @@ t('un brief del Estratega pasa por Contenido, el Revisor, el Probador y Campaña
   assert.equal(fake.jobs.size, 0);
   // No es lunes para este turno: no hay reporte. Ya corrió por este horario: no vuelve ni repite el resumen.
   assert.equal((await tasks()).filter((x: any) => x.kind === 'reporte').length, 0);
-  assert.equal((await tickTeam(deps)).started, 0);
+  assert.equal((await tickTeam(tuesday)).started, 0);
   assert.equal((await digests()).length, 1);
 });
 
