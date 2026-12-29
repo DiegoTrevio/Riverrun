@@ -112,7 +112,7 @@ try {
     copy: { video_id: 'v-1a2b3c4d-1', guion: { titulo: 'Tu noche', escenas: [{ visual: 'La botella', voz: 'Tu noche empieza aquí.' }], cierre: '' }, idioma: 'es', revision: { ok: false, problemas: ['tiene partes en negro'], corregido: false } } }] });
   await h.fastForward();
   await page.reload();
-  await page.getByText(/Revisa: tiene partes en negro/).waitFor();
+  await page.getByText(/tiene partes en negro/).waitFor();
   await page.getByRole('button', { name: 'Corregir: Tu noche' }).click();
   await page.getByLabel('Qué hay que corregir', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Qué hay que corregir', { exact: true }).inputValue(), 'Arregla esto: tiene partes en negro');
@@ -194,6 +194,30 @@ try {
   await page.getByLabel('Escribir textos distintos a los que ya tienes').check();
   if (process.env.ADS_UX_SHOT) await page.screenshot({ path: process.env.ADS_UX_SHOT, fullPage: true });
   checks.push('Los anuncios traen su enfoque y sus textos para copiar, y el trabajo se repite con cambios');
+
+  // Una pieza que no salió igual a la foto: no se ofrece para publicar hasta que alguien la compara y la confirma.
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Crear' }).click();
+  await createdOnMotor(page);
+  fake.finish(lastMotorJob().job_id, { spent: 0.12, outputs: [{ path: 'output/anuncios/meta/meta-feed-9.jpg', kind: 'image', data: PNG_1PX, platform: 'meta', format: 'meta-feed',
+    copy: { headline: 'Frasco dudoso', revision: { ok: false, problemas: ['inventado: un moño dorado'], revisada: true, producto: 'redibujado' } } }] });
+  await h.fastForward();
+  await page.reload();
+  const doubtful = page.locator('figure.cr-piece', { hasText: 'un moño dorado' });
+  await doubtful.getByText('No pasó la revisión y no se puede publicar todavía.', { exact: true }).waitFor();
+  await doubtful.getByText('Tu producto dibujado por IA', { exact: true }).waitFor();
+  assert.equal(await doubtful.getByRole('link', { name: /^(Programar|Publicar en redes|Usar en anuncio)/ }).count(), 0);
+  await axeClean(page, 'pieza por confirmar');
+  await page.locator('#cr-photo-input').setInputFiles({ name: 'frasco.png', mimeType: 'image/png', buffer: PNG_1PX });
+  await page.getByText('Fotos subidas', { exact: true }).waitFor();
+  await doubtful.getByRole('button', { name: /^Comparar con mi foto:/ }).click();
+  await page.getByRole('dialog').getByRole('img', { name: 'Tu foto del producto' }).first().waitFor();
+  await axeClean(page, 'comparar con mi foto');
+  if (process.env.FIDELITY_UX_SHOT) await page.screenshot({ path: process.env.FIDELITY_UX_SHOT });
+  await page.getByRole('dialog').getByRole('button', { name: 'Sí es mi producto' }).click();
+  await page.getByText('Confirmada por tu equipo', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /^Comparar con mi foto:/ }).count(), 0);
+  checks.push('Una pieza que no pasó la revisión no se puede publicar hasta compararla con la foto y confirmarla');
 
   // Contenido: personaje de marca (AI Influencer) y luego un video con ese personaje desde la galería.
   await page.goto(`${base}/#/contenido/${product.id}`);

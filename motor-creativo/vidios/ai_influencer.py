@@ -15,6 +15,7 @@ import json
 import re
 from pathlib import Path
 
+from . import truth
 from .service_work import ServiceError, describe_file
 
 ID_PREFIX = "pj-"
@@ -157,4 +158,6 @@ def run(ctx) -> list[dict]:
     state.set_take(cid, 1, status="completed")
     ctx.log(f"✓ {opts.nombre} quedó guardado: elígelo como presentador en «Video con presentador»")
     return [describe_file(project.dir, dest, "image", fmt=f"personaje-{cid}",
-                          copy={"personaje": cid, "nombre": opts.nombre})]
+                          copy={"personaje": cid, "nombre": opts.nombre,
+                                # the sheet shows the product drawn by the AI: a person compares it before using it
+                                **({"revision": truth.revision(truth.REDRAWN, None)} if opts.con_producto else {})})]

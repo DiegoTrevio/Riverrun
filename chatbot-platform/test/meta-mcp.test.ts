@@ -18,7 +18,7 @@ import { createHarness, dbAvailable, pool } from './harness.js';
 
 const { COPILOT_TOOLS } = await import('../src/copilot/tools/index.js');
 const { queueDueAdSyncs, syncAdConnection } = await import('../src/ads/ads.js');
-const { syncMetaMcpSnapshot } = await import('../src/ads/meta-mcp.js');
+const { syncMetaMcpSnapshot, uploadAssetToMetaMcp } = await import('../src/ads/meta-mcp.js');
 const { config } = await import('../src/config.js');
 const { runAgent } = await import('../src/team/runner.js');
 const { teamSetup } = await import('../src/team/setup.js');
@@ -512,6 +512,10 @@ t('E2E Equipo de agentes: Campaña sube pieza, arma campaña/conjunto/creativo/a
   };
   const outcome = await runAgent(deps, h.accountId, 'campana', 'tarea', { taskId: task.id });
   assert.equal(outcome.status, 'ok', outcome.reason);
+
+  // La misma pieza, si no pasó la revisión contra la foto del producto, ya no sube a Meta hasta que alguien la confirme.
+  await pool.query(`UPDATE creative_assets SET meta = meta || $2 WHERE id = $1`, [assetId, JSON.stringify({ copy: { revision: { ok: false, problemas: ['otro logotipo'], revisada: true, producto: 'redibujado' } } })]);
+  await assert.rejects(uploadAssetToMetaMcp(h.accountId, null, { asset_id: assetId, ad_account_id: 'act_123456' }), /no pasó la revisión/);
 
   // Verificar que la tarea terminó `done` y que se ejecutó TODO en pausa sin activar aún
   const finishedTask = (await pool.query(`SELECT status FROM team_tasks WHERE id = $1`, [task.id])).rows[0];

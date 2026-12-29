@@ -1089,6 +1089,12 @@ constraints: >-
   Keep the {noun} identical to the reference images in every frame: same shape, proportions, colors,
   materials, finish and details. No morphing, no warping, no melting or bent geometry, no duplicated
   objects, no added logos, no new text, no watermarks, no people unless described.
+# Nada que el cliente crea que compra y no exista. Va en toda imagen o video donde la IA dibuja el producto (también en
+# Ads Studio y Marketing Studio); la revisión (vidios/qc.py → invented) reprueba lo que se cuele.
+truth_rule: >-
+  Show only what the reference photos show of the {noun}: do not add accessories, parts, extra units, gifts,
+  packaging, features, badges, seals, awards or certifications, and do not make it look bigger, newer or more
+  complete than it is.
 
 # Anuncios (Fase 1). Compartido por el paquete de anuncios y el video de anuncio de 15 s.
 ads:

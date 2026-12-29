@@ -7,6 +7,7 @@ import { needAccount } from './admin.js';
 import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
 import { ideasCard, isIdeasFile } from './creative-ideas.js';
 import { libraryCard, pieceNetworkActions, pieceSchedule } from './creative-library.js';
+import { pieceFidelity } from './creative-fidelity.js';
 import { ANGLES, adFileName, adName, adTextBlock, adTexts } from './creative-ads.js';
 
 /**
@@ -107,12 +108,16 @@ function inventoryCard() {
     h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: bring }, 'Traer del inventario')));
 }
 
+/** Tipos de producto del motor (motor-creativo/config/subjects). Vacío: lo reconoce por sus fotos y su nombre. */
+const SUBJECTS = [['', 'Reconocerlo automáticamente'], ['producto', 'Producto en general'], ['inmueble', 'Casa, departamento o terreno'], ['carro', 'Auto o camioneta'], ['moto', 'Motocicleta'],
+  ['calzado', 'Calzado'], ['reloj', 'Reloj'], ['perfume', 'Perfume'], ['bebida', 'Bebida'], ['tecnologia', 'Tecnología']];
+
 /** Alta o edición de un producto. El precio se escribe tal cual se muestra: el motor nunca lo inventa. */
 function productForm(p, done) {
-  const v = { title: p?.title || '', price: p?.price || '', price_before: p?.price_before || '', description: p?.description || '', brief: p?.brief || '', copyTitle: p?.copy?.title || '', cta: p?.copy?.cta || '' };
+  const v = { title: p?.title || '', price: p?.price || '', price_before: p?.price_before || '', description: p?.description || '', brief: p?.brief || '', subject_type: p?.subject_type || '', copyTitle: p?.copy?.title || '', cta: p?.copy?.cta || '' };
   const input = (key, attrs = {}) => h(attrs.rows ? 'textarea' : 'input', { name: key, value: v[key], ...attrs, oninput: (e) => { v[key] = e.target.value; } });
   const save = () => run(async () => {
-    const body = { title: v.title, price: v.price, price_before: v.price_before, description: v.description, brief: v.brief, copy: { title: v.copyTitle, subtitle: p?.copy?.subtitle || '', cta: v.cta } };
+    const body = { title: v.title, price: v.price, price_before: v.price_before, description: v.description, brief: v.brief, subject_type: v.subject_type, copy: { title: v.copyTitle, subtitle: p?.copy?.subtitle || '', cta: v.cta } };
     const r = p ? await api('PUT', withAcct(`/api/creative/products/${p.id}`), body) : await api('POST', withAcct('/api/creative/products'), body);
     if (r.sync_error) toast(r.sync_error, true);
     done(r);
@@ -123,6 +128,9 @@ function productForm(p, done) {
     h('div', { class: 'grid' },
       field('Precio, tal como lo muestras', input('price', { maxlength: 60, placeholder: '$899 MXN' }), 'Vacío = los diseños no llevan precio. Nunca se inventa uno.'),
       field('Precio antes (opcional)', input('price_before', { maxlength: 60 }))),
+    field('Qué es', h('select', { name: 'subject_type', onchange: (e) => { v.subject_type = e.target.value; } },
+      SUBJECTS.map(([key, label]) => h('option', { value: key, selected: v.subject_type === key }, label))),
+    'Una casa, un departamento o un terreno solo usa tus fotos reales: la IA nunca lo dibuja.'),
     field('Descripción', input('description', { rows: 3, maxlength: 5000 })),
     h('div', { class: 'grid' },
       field('Título para los diseños', input('copyTitle', { maxlength: 200 })),
@@ -457,7 +465,6 @@ function piece(sectionKey, a, form) {
   const name = adName(a) || copy.guion?.titulo || copy.title || copy.nombre || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
   // Las versiones de un mismo formato se llaman igual: el título del anuncio las distingue para quien usa lector de pantalla.
   const label = adName(a) && copy.headline ? `${name}, ${copy.headline}` : name;
-  const rev = copy.revision;
   const actions = sectionKey !== 'contenido' ? []
     : a.kind === 'video' && copy.video_id ? videoActions(copy, form)
       : a.kind === 'image' && copy.personaje ? [['Hacer un video con este personaje', () => form.open('video_presentador', { presentador: copy.personaje })]]
@@ -471,7 +478,7 @@ function piece(sectionKey, a, form) {
       ANGLES[copy.angulo] ? h('span', { class: 'badge' }, ANGLES[copy.angulo]) : null,
       pieceSchedule(a),
       adTextsBox(a.id, copy, label),
-      rev && !rev.ok ? h('p', { class: 'banner warn small', role: 'note' }, rev.corregido ? 'Se corrigió solo. Tenía: ' : 'Revisa: ', rev.problemas.join('; '), rev.corregido ? '.' : '. Usa «Corregir» para arreglarlo.') : null,
+      pieceFidelity(a, label, `${SECTION[sectionKey].api}/assets`, () => render()),
       h('div', { class: 'row wrap', style: 'gap:6px' },
         pieceNetworkActions(a, label, `${sectionKey}/${productId}`),
         h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${label}` }, 'Descargar'),

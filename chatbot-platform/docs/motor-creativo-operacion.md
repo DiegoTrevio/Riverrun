@@ -36,7 +36,7 @@ definido (el backend ofrece el módulo; el motor no arranca sin token). `./river
 | Variable | Para qué | Dónde vive |
 |---|---|---|
 | `HF_API_KEY_ID`, `HF_API_KEY_SECRET` | API de Higgsfield (todas las piezas con costo). Se sacan de tu cuenta de Higgsfield, sección API | `.env` → solo el contenedor `motor` |
-| `ANTHROPIC_API_KEY` | Recomendada: el motor revisa la calidad de cada pieza y escribe los textos de los anuncios. Sin ella esas dos cosas no se hacen | `.env` → solo el contenedor `motor` |
+| `ANTHROPIC_API_KEY` | Recomendada: el motor revisa la calidad de cada pieza y escribe los textos de los anuncios. Sin ella esas dos cosas no se hacen, y cada imagen o video donde la IA redibuja tu producto espera a que la compares con tu foto antes de publicarla | `.env` → solo el contenedor `motor` |
 | `MOTOR_TOKEN` | Contraseña entre el backend y el motor. La genera el instalador; nunca se muestra | `.env` → `motor` y `backend` |
 
 El backend, el panel y los negocios **nunca** ven las llaves de Higgsfield ni de Anthropic; `./riverrun status` solo dice

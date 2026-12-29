@@ -1103,7 +1103,7 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
         brand[key] = here(brand.get(key))
     brand["partner_logos"] = [here(x) for x in brand.get("partner_logos") or []]
     brand["fonts"] = {k: here(v) for k, v in (brand.get("fonts") or {}).items()}
-    from .images import composite_cfg, selected_take, user_background
+    from .images import composite_cfg, product_over_photo, selected_take, user_background
 
     out = []
     dest = Path(out_dir) if out_dir else project.output_dir / "designs"
@@ -1120,9 +1120,7 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
         own = user_background(project, tpl)
         if own:
             # your real photo (e.g. the storefront) + the REAL product composited on it
-            from .cutout import product_cutout
-
-            bg, product = own, product_cutout(project)
+            bg, product = own, product_over_photo(project)
         elif take and take.get("scene_file") and (project.dir / take["scene_file"]).exists():
             # faithful mode: empty AI scene + the REAL product on its own layer (pixel-exact, editable)
             from .cutout import product_cutout

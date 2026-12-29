@@ -5,6 +5,8 @@
  * Leer: cualquier persona de la cuenta. Editar y gastar: administradores (y el superadmin con `account_id`).
  * Sin MOTOR_TOKEN el módulo responde 503; sin el complemento activo, 402 (`creative_disabled`).
  */
+import { confirmFaithful, fidelityHold } from '../creative/fidelity.js';
+import { teamPiecesConfirmed } from '../team/content.js';
 import fs from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -104,7 +106,7 @@ function serve(req: FastifyRequest, reply: FastifyReply, relPath: string, mime: 
 
 interface AssetRow { id: string; account_id: string; job_id: string | null; product_id: string | null; kind: string; platform: string; format: string; file_path: string; sha256: string; bytes: string; meta: Record<string, unknown>; created_at: Date }
 const PREFIX: Record<Section, string> = { creative: '/api/creative', advertising: '/api/advertising' };
-const publicAsset = (section: Section, posts?: Map<string, AssetPost[]>) => (a: AssetRow) => ({ id: a.id, manual: !a.job_id, ...(posts ? { posts: posts.get(a.id) ?? [] } : {}), job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `${PREFIX[section]}/assets/${a.id}/file` });
+const publicAsset = (section: Section, posts?: Map<string, AssetPost[]>) => (a: AssetRow) => ({ id: a.id, manual: !a.job_id, ...(posts ? { posts: posts.get(a.id) ?? [] } : {}), job_id: a.job_id, product_id: a.product_id, kind: a.kind, platform: a.platform, format: a.format, hold: fidelityHold(a.meta), sha256: a.sha256, bytes: Number(a.bytes), meta: a.meta, created_at: a.created_at, url: `${PREFIX[section]}/assets/${a.id}/file` });
 
 const WRONG_SECTION: Record<Section, string> = {
   creative: 'Los anuncios y el video de anuncio se piden en Publicidad.',
@@ -197,6 +199,22 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
   /** Borrar una pieza subida por el negocio. Lo ya programado conserva su propia copia y sale igual. */
   api.delete(`${base}/assets/:id`, { preHandler: admin }, async (req: any) => {
     await deleteAdAsset(await accountOf(req), parse(Id, req.params).id, section);
+    return { ok: true };
+  });
+
+  /**
+   * «Es mi producto»: una persona comparó con su foto una pieza que la IA redibujó y se puede publicar. Solo desde el
+   * panel: ni el Copiloto ni el Equipo ven la imagen junto a la foto, así que no pueden confirmarla por el negocio.
+   */
+  api.post(`${base}/assets/:id/confirm`, { preHandler: admin }, async (req: any) => {
+    if (fromCopilot(req)) throw new HttpError(403, 'Una persona tiene que comparar la pieza con la foto real y confirmarla en el panel.');
+    const accountId = await accountOf(req);
+    const id = parse(Id, req.params).id;
+    const a = await queryOne<{ job_kind: string | null }>(
+      `SELECT j.kind AS job_kind FROM creative_assets a JOIN creative_jobs j ON j.id = a.job_id WHERE a.id = $1 AND a.account_id = $2`, [id, accountId]);
+    if (!a?.job_kind || sectionOf(a.job_kind) !== section) throw notFound('Pieza no encontrada');
+    const { job_id } = await confirmFaithful(accountId, id, req.user.id);
+    if (job_id) await teamPiecesConfirmed(accountId, job_id);
     return { ok: true };
   });
 

@@ -155,6 +155,11 @@ def fit_sections(sections: list[tuple[str, str, float]], limit: int) -> str:
     return f"{' '.join(lines[:-1])[:room].rstrip()} {lines[-1]}"
 
 
+def truth_rule(project: Project) -> str:
+    """settings.truth_rule with the product's noun: nothing the customer could believe they are buying is invented."""
+    return fill(_clean(project.settings.get("truth_rule")), project)
+
+
 def constraints_for(project: Project, extra: str = "", still: bool = False, with_anti_ai: bool = True) -> str:
     """Global constraints + profile constraints + what the brief says to avoid + what keeps it from looking AI-made
     (`with_anti_ai=False` when the caller sends that part on its own, with its own priority)."""
@@ -169,7 +174,7 @@ def constraints_for(project: Project, extra: str = "", still: bool = False, with
     # Estilo dibujado: el producto se reconoce pero va dibujado (no «mismos materiales»); lo que delata un mal render
     # de ese estilo reemplaza a la lista anti-«look de IA» de la foto real.
     base = looks.text(project, "constraints", settings.get("constraints") or "")
-    parts = [base, extra_c, anti_ai(project, still) if with_anti_ai else "",
+    parts = [base, _clean(settings.get("truth_rule")), extra_c, anti_ai(project, still) if with_anti_ai else "",
              f"Avoid: {avoid.rstrip('.')}." if avoid else "", extra]
     return fill(_clean(" ".join(p for p in parts if p)), project)
 

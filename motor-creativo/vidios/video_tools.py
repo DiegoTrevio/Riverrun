@@ -38,6 +38,7 @@ import uuid
 from pathlib import Path
 
 from . import prompts, looks
+from . import truth
 from .assemble import DEFAULT_FPS, frame_rate
 from .service_work import ServiceError, describe_file
 
@@ -354,10 +355,20 @@ def run(kind: str, ctx) -> list[dict]:
         spec["duracion"] = int(base_spec["duracion"]) + int(opts.duracion)
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-1"]})
     ctx.log("✓ Video listo")
-    copy = {"video_id": f"{sid}-1", "herramienta": name, "fuente": spec["fuente"]}
+    copy = {"video_id": f"{sid}-1", "herramienta": name, "fuente": spec["fuente"],
+            "revision": _tool_revision(project, out, name, spec, ctx.log)}
     if base_spec.get("guion"):
         copy.update(guion=base_spec["guion"], idioma=base_spec.get("idioma"))
     return [describe_file(project.dir, out, "video", fmt=f"{sid}-1", copy=copy)]
+
+
+def _tool_revision(project, path: Path, name: str, spec: dict, log) -> dict:
+    """A restyled video doesn't look like the photos on purpose, so only a person can say if it is still the product."""
+    from .video_studio import studio_settings
+
+    problems, _, compared = ([], "", False) if name == "estilo" else _claude_problems(
+        project, path, spec, studio_settings().get("revision") or {}, log)
+    return {"ok": not problems, "problemas": problems, "corregido": False, "revisada": compared, "producto": truth.REDRAWN}
 
 
 def trimmed(src: Path, run_dir: Path, seconds: float) -> Path:
@@ -448,10 +459,11 @@ def technical_problems(path: Path, expect_sound: bool, cfg_rev: dict) -> list[st
     return problems
 
 
-def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tuple[list[str], str]:
-    """With ANTHROPIC_API_KEY: frames vs product photos. ([], '') when it passes, is off or cannot run."""
+def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tuple[list[str], str, bool]:
+    """With ANTHROPIC_API_KEY: frames vs product photos → (problems, hint, compared). compared = False when it is off or
+    cannot run: then nobody has looked at the product and Riverrun asks a person."""
     if not cfg_rev.get("revisar_con_ia", True) or not os.getenv("ANTHROPIC_API_KEY") or not project.references:
-        return [], ""
+        return [], "", False
     from . import video_scripts as vs
     from .media import extract_frames
     from .qc import HARD_FLOORS, review_take
@@ -467,13 +479,13 @@ def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tup
                              style_rule=looks.qc_rule(project))
     except Exception as exc:  # noqa: BLE001 - the review never stops a delivery
         log(f"  ⚠ no se pudo revisar con IA ({type(exc).__name__}); se entrega sin esa revisión")
-        return [], ""
+        return [], "", False
     if review.get("passed"):
-        return [], ""
+        return [], "", True
     fake = looks.is_real(project) and float(review.get("realism") or 0) < HARD_FLOORS["realism"]
     problems = review.get("problems") or ["se ve artificial, no como grabado de verdad" if fake
                                           else "no se parece lo suficiente al producto"]
-    return problems, review.get("fix_hint") or (LOOK_REAL if fake else "")
+    return problems, review.get("fix_hint") or (LOOK_REAL if fake else ""), True
 
 
 def _edit_cost(project, spec: dict) -> float:
@@ -500,7 +512,8 @@ def fix_cost(project, spec: dict) -> float:
 
 def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int], spec: dict, client,
                   retake: tuple[dict, dict] | None = None) -> dict:
-    """{n: {"ok": bool, "problemas": [...], "corregido": bool}} for the videos just made (see module doc).
+    """{n: {"ok", "problemas", "corregido", "revisada", "producto"}} for the videos just made (see module doc).
+    A corrected video is compared again: the correction may fix one thing and change the product.
 
     `retake` = (model, payload) the videos were made with. All corrections are sent first and collected after, so a
     job with several videos waits for Higgsfield once, not once per video.
@@ -509,14 +522,15 @@ def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int],
 
     cfg_rev = studio_settings().get("revision") or {}
     if not cfg_rev.get("activa", True):
-        return {}
+        return {n: {**truth.revision(truth.REDRAWN, None), "corregido": False} for n in done}
+    compared: dict[int, bool] = {}
     expect_sound = spec.get("voz") != "sin_voz"
     found: dict[int, tuple[list[str], str, str]] = {}
     for n in done:
         path = run_dir / f"{n}.mp4"
         problems, hint, how = technical_problems(path, expect_sound, cfg_rev), "", "repetir"
         if not problems:
-            problems, hint = _claude_problems(project, path, spec, cfg_rev, ctx.log)
+            problems, hint, compared[n] = _claude_problems(project, path, spec, cfg_rev, ctx.log)
             how = "editar"
         if problems:
             ctx.log(f"  ⚠ video {n}: {'; '.join(problems)}")
@@ -527,13 +541,16 @@ def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int],
             _submit_fix(ctx, project, state, fid, run_dir, n, spec, problems, hint, how, retake, client)
     out = {}
     for n in done:
-        if n not in found:
-            continue
-        problems = found[n][0]
-        fixed = _collect_fix(ctx, state, fid, run_dir, n, client)
+        problems = found[n][0] if n in found else []
+        fixed = n in found and _collect_fix(ctx, state, fid, run_dir, n, client)
         if fixed:
-            problems = technical_problems(run_dir / f"{n}.mp4", expect_sound, cfg_rev)
-        out[n] = {"ok": not problems, "problemas": problems, "corregido": fixed}
+            path = run_dir / f"{n}.mp4"
+            problems = technical_problems(path, expect_sound, cfg_rev)
+            compared[n] = False
+            if not problems:
+                problems, _, compared[n] = _claude_problems(project, path, spec, cfg_rev, ctx.log)
+        out[n] = {"ok": not problems, "problemas": problems, "corregido": fixed,
+                  "revisada": compared.get(n, False), "producto": truth.REDRAWN}
     return out
 
 

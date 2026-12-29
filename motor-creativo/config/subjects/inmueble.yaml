@@ -1,0 +1,17 @@
+# Perfil de inmueble: casa, departamento, terreno, local u oficina.
+# real_only: la IA nunca dibuja ni cambia una propiedad (ni muebles, ni vistas, ni acabados): sus piezas se arman solo
+# con las fotos que subió el negocio (vidios/truth.py). Lo que tendría que dibujarla se bloquea antes de gastar.
+label: Inmueble (casa, departamento, terreno, local u oficina)
+category: product
+real_only: true
+default_shotlist: producto-5-tomas
+campaign_styles: [atardecer-dorado]
+noun: property
+physics: >-
+  Real architecture and real estate photography: true proportions, straight vertical lines, natural daylight.
+physics_motion: >-
+  Only the camera moves; the building and everything around it stay still.
+interaction: >-
+  soft daylight moves slowly across the property
+sound: calm warm ambient music, soft room tone
+extra_constraints: keep the exact architecture, layout, finishes, furniture, views and surroundings of the property.

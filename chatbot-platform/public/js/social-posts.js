@@ -312,13 +312,13 @@ async function compose(root, id, params) {
     pieces.dataset.loaded = '1';
     const lists = await run(() => Promise.all(['creative', 'advertising'].map((s) => api('GET', withAcct(`/api/${s}/assets`)))));
     if (!lists) { delete pieces.dataset.loaded; return; }
-    const usable = lists.flat().filter((a) => a.kind === 'image' || a.kind === 'video').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 24);
+    const usable = lists.flat().filter((a) => (a.kind === 'image' || a.kind === 'video') && !a.hold).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 24);
     fill(piecesBox, usable.length ? h('div', { class: 'ad-asset-grid', role: 'group', 'aria-label': 'Piezas de Contenido y Publicidad' }, usable.map((a, i) => {
       const name = a.kind === 'video' ? `Video ${i + 1}` : `Foto ${i + 1}`;
       return h('button', { type: 'button', class: 'ad-asset-thumb', onclick: () => addPiece(a.id) },
         h('span', { class: 'ad-asset-media' }, a.kind === 'video' ? icon('video', 22) : h('img', { src: withAcct(a.url), alt: '', loading: 'lazy' })),
         h('span', { class: 'ad-asset-cap' }, name));
-    })) : h('p', { class: 'small muted' }, 'Todavía no hay fotos ni videos en Contenido o Publicidad.'));
+    })) : h('p', { class: 'small muted' }, 'Todavía no hay fotos ni videos listos en Contenido o Publicidad.'));
   } });
   const piecesBox = h('div', { style: 'margin-top:8px' });
   pieces.append(h('summary', {}, 'Elegir de Contenido o Publicidad'), piecesBox);

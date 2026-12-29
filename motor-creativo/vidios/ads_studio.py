@@ -44,23 +44,28 @@ def _run_id(job: dict) -> str:
     return "c-" + hashlib.sha256(str(job["job_id"]).encode()).hexdigest()[:8]
 
 
+def allowed_words(project, opts) -> list[str]:
+    copy = project.data.get("copy") or {}
+    return [str(copy.get(k)).strip() for k in ("title", "cta") if copy.get(k)] if opts.con_texto else []
+
+
 def build_prompt(project, opts) -> str:
     from .brief import _scrub, brief_of
 
     facts = vs.product_facts(project)
     noun = prompts.noun_of(project)
     ask = _scrub(opts.brief or brief_of(project) or "")
-    copy = project.data.get("copy") or {}
     parts = [f"Create {int(opts.cantidad)} distinct, scroll-stopping social media ad concepts for {facts['title']} "
              f"({noun}; {facts['description'][:300]}).",
              "Use the reference photos as the exact product: same shape, colors, label and proportions.",
+             prompts.truth_rule(project),
              f"What the business wants: {ask}." if ask else "",
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              f"{looks.adjective(project)}, premium, each concept with a different idea, setting and composition."
              + (f" {prompts.anti_ai(project, still=True)}" if looks.is_real(project)
                 else f" {looks.text(project, 'photo')}"), prompts.people_text(project, ask)]
-    words = [str(copy.get(k) or "").strip() for k in ("title", "cta") if copy.get(k)]
-    if opts.con_texto and words:
+    words = allowed_words(project, opts)
+    if words:
         parts.append("The only words allowed in the image are, written exactly: " +
                      " / ".join(f'"{w}"' for w in words) + ". No prices, numbers, discounts or other text.")
     else:
@@ -106,6 +111,7 @@ def run(ctx) -> list[dict]:
     from .pipeline import upload_references
     from .service_jobs import write_json_atomic
     from .service_kinds import with_brief
+    from .truth import review_new
     from .video_studio import _download
 
     project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
@@ -140,8 +146,10 @@ def run(ctx) -> list[dict]:
         dest = run_dir / f"{n}.png"
         if not dest.is_file():
             _download(client, item["url"], dest)
+        revision = review_new(project, dest, "a social media ad concept with the product as the hero", ctx.log,
+                              allowed_text=allowed_words(project, opts))
         outs.append(describe_file(project.dir, dest, "image", fmt=f"{rid}-{n}",
-                                  copy={"concepto": n, "con_texto": bool(opts.con_texto)}))
+                                  copy={"concepto": n, "con_texto": bool(opts.con_texto), "revision": revision}))
     if data.get("errors"):
         ctx.log(f"  ⓘ {len(data['errors'])} concepto(s) no salieron")
     write_json_atomic(run_dir / "meta.json", {"opts": opts.model_dump(), "files": [o["path"] for o in outs]})

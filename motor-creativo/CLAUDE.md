@@ -32,6 +32,9 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   cada take, reintentos guiados (`fix_hint` del QC → "Important fix:" en el prompt) hasta `qc.max_retries`,
   selección automática del mejor take (respeta `manual` si el usuario eligió con `elegir`), tope
   `budget.max_usd` (se cobra el estimado al enviar). En final/hd usa el borrador aprobado como `video_urls`.
+- `vidios/truth.py`: que ninguna pieza muestre algo falso. `copy.revision` {ok, problemas, revisada, producto real|redibujado}
+  en cada imagen; perfiles `real_only` (`config/subjects/inmueble.yaml`) que la IA nunca dibuja; `truth_rule` en settings.
+  Si agregas un trabajo que crea imágenes, entrega su `revision`. Pruebas: `tests/test_truth.py`.
 - `vidios/qc.py`: Claude compara cuadros vs fotos → vehicle_match/artifacts/realism/follows_shot, pisos duros en
   fidelidad (≥6) y artefactos (≥5). Un error de QC nunca detiene la corrida.
 - `vidios/media.py`: HEIC/enormes → JPEG (`refs_ready/`), extracción de cuadros para QC.

@@ -1,3 +1,4 @@
+import { assertFaithful } from '../creative/fidelity.js';
 import type { FastifyInstance } from 'fastify';
 import { assertUploadAllowed } from '../billing/limits.js';
 import { ipLimitKey, limited } from '../identity/rate-limit.js';
@@ -86,11 +87,12 @@ export async function socialPostRoutes(api: FastifyInstance) {
     const accountId = await targetAccount(req.user, req.query?.account_id ?? req.body?.account_id);
     const { asset_id } = parse(z.object({ asset_id: z.string().uuid() }), req.body ?? {});
     if (await limited(`social-media:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Subiste muchos archivos en la última hora; espera un poco.');
-    const asset = await queryOne<{ file_path: string; kind: string; format: string }>(
-      `SELECT file_path, kind, format FROM creative_assets WHERE id = $1 AND account_id = $2`, [asset_id, accountId],
+    const asset = await queryOne<{ file_path: string; kind: string; format: string; meta: unknown }>(
+      `SELECT file_path, kind, format, meta FROM creative_assets WHERE id = $1 AND account_id = $2`, [asset_id, accountId],
     );
     if (!asset) throw new HttpError(404, 'Pieza no encontrada');
     if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'Solo se publican fotos o videos');
+    assertFaithful(asset.meta);
     const abs = attachmentAbsolutePath(asset.file_path);
     const size = await fs.promises.stat(abs).then((st) => st.size).catch(() => -1);
     if (size < 0) throw new HttpError(404, 'El archivo de esa pieza ya no está guardado');
