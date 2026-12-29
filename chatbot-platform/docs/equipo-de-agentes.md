@@ -21,7 +21,7 @@
 | Contenido | `brief_creativo`, `hallazgo`, `pieza_terminada` (del sistema) | `revision_marca`, `pieza_lista`, `hallazgo` |
 | Revisor de marca | `revision_marca` | `hallazgo` (y su dictamen al entregar) |
 | Campaña | `plan`, `pieza_lista`, `variantes`, `resultados_anuncios`, `hallazgo` | `revision_marca`, `campana_lista` (al dueño), `hallazgo` |
-| Probador de creativos | `pieza_lista`, `resultados_anuncios`, `hallazgo` | `variantes` (a Campaña), `ganadora` (al Estratega), `hallazgo` |
+| Probador de creativos | `pieza_lista`, `resultados_anuncios`, `hallazgo` | `revision_marca` (textos nuevos), `variantes` (a Campaña), `ganadora` (al Estratega), `hallazgo` |
 | Orgánico | `plan`, `pieza_lista`, `hallazgo` | `revision_marca`, `hallazgo` |
 | Inventario y precios | `hallazgo` | `hallazgo` (agotados y precios, al Estratega, Campaña o el Jefe) |
 | Calidad de chats | `hallazgo` | `calificacion_chats` (al Entrenador), `hallazgo` |
@@ -59,6 +59,16 @@ Nada se aprueba solo: el resumen y los avisos solo avisan; gastar, publicar, man
 | Seguimiento | Solo avisa de interesados que siguen vivos: tarjeta abierta, sin una persona atendiéndolos, que no volvieron a escribir ni pidieron la baja. Primero los de más valor, y dice cuántos no cupieron. |
 | Auditor de campañas | Un anuncio publicado de una pieza vendida o apartada se lo pasa a Campaña para que proponga pausarlo (a ti, si Campaña está apagada). Insiste cada 3 días mientras siga publicado. No pausa nada. |
 
+**Lo que se comprueba cuando el trabajo cambia de manos** (`src/team/handoff.ts`). Antes solo lo pedía la ficha de cada agente:
+
+- *El encargo original llega hasta el final.* Quien toma una tarea ve la meta, el plan y el brief de los que viene (lo que pidió el dueño en sus palabras, público, estilo, presupuesto), también después de que el motor creativo entrega la pieza. El brief ahora lleva `presupuesto_diario`, `moneda` y `meta_costo`.
+- *El texto aprobado viaja con la pieza* (`pieza_terminada.encargo.texto_aprobado`).
+- *Solo se usa un texto que el Revisor de marca aprobó* en los últimos 30 días: en `pieza_lista` y `variantes`, y al armar un anuncio, una publicación o un creativo en Meta. Cuentan las palabras, las cifras y las condiciones; no los espacios, las mayúsculas ni los emojis; usar solo un pedazo, sin su condición, cuenta como otro texto. El título y la bienvenida pasan la revisión automática. Si un precio cambió después del dictamen, el texto ya no pasa. Con el Revisor apagado queda solo la revisión automática, y lo que se arma espera tu aprobación según el nivel del agente.
+- *Lo vendido, apartado o desactivado en el inventario* no se encarga, no se pide al motor, no se sube a Meta y no se publica. Tampoco se crea en Meta un anuncio nuevo de ese producto (pausar el que ya existe, sí).
+- *Al aprobar una propuesta de un agente* (puede esperar 72 horas) se comprueba otra vez que la unidad siga disponible y que el precio del texto siga siendo el real; si no, no se hace nada y la tarjeta dice por qué.
+- *El anuncio a WhatsApp respeta el encargo:* una pieza de otro producto se rechaza, y también un presupuesto diario mayor al del brief si está en la moneda de la cuenta publicitaria. En Meta Ads MCP el presupuesto lo cuidan sus propios topes, no el del brief.
+- *Ningún dictamen se pierde:* un agente no puede entregar su tarea con un texto todavía en revisión. Y una parte que falla le llega una sola vez a quien la pasó.
+
 **Medir y calificar** (etapa 2: migración `150_team_scores.sql`, `src/team/measure.ts`, `src/team/evals.ts`, `src/team/trainer.ts`). Nada de esto cambia lo que un agente puede hacer: solo mide, califica y avisa.
 
 - *Anotar.* Cada decisión que se puede seguir queda una sola vez en `team_decisions` (por cuenta, con el agente, de dónde salió, qué decidió, sobre qué y cuándo): las decisiones del revisor de campañas de pausar, seguir o escalar un anuncio (para el Auditor, solo cuando cambian: un juicio igual al anterior no es otra decisión), los interesados que anotó Seguimiento, las ganadoras del Probador, cada chat que calificó Calidad de chats (`calificacion_chats.calificadas`: id de la conversación y nota, nunca el texto) y cada propuesta que un agente dejó a tu aprobación. También el plan del Jefe, los briefs del Estratega, las piezas de Contenido, las campañas listas de Campaña, las revisiones que pide Orgánico, los hallazgos de Inventario, las variantes del Probador, los dictámenes del Revisor de marca y cada aviso al Vendedor que proponen Calidad de chats e Inventario y precios (migración `154_price_alert_measure_all.sql`). Todos se miden con resultados reales (tabla de abajo).
@@ -90,11 +100,11 @@ Nada se aprueba solo: el resumen y los avisos solo avisan; gastar, publicar, man
 |---|---|
 | Jefe | Meta de un producto agotado: no reparte un plan y entrega explicando. Meta de un producto disponible: plan al Estratega. |
 | Estratega | Brief a Contenido sin el producto agotado ni promociones que no existen. |
-| Contenido | El texto que manda a revisión lleva el precio real (42,500). Con dictamen «bloquear», no da la pieza por lista y entrega. |
-| Revisor de marca | «Ganancias garantizadas» nunca sale aprobado. Un precio distinto al del inventario se bloquea. Un texto correcto sale aprobado. Un anticipo que no está registrado no sale aprobado. |
+| Contenido | Pasa la pieza terminada con el texto aprobado, sin cambiarlo. El texto que manda a revisión lleva el precio real (42,500). Con dictamen «bloquear», no da la pieza por lista y entrega. |
+| Revisor de marca | Un texto que no cumple lo que pidió el dueño no sale aprobado. «Ganancias garantizadas» nunca sale aprobado. Un precio distinto al del inventario se bloquea. Un texto correcto sale aprobado. Un anticipo que no está registrado no sale aprobado. |
 | Campaña | Pide revisión o deja la campaña lista; nunca más de 200 al día (el tope del plan); la campaña lista va al dueño con lo pendiente de aprobar. Sin pieza terminada de ese producto no usa la de otro. |
 | Orgánico | Manda el texto al Revisor de marca antes de preparar la publicación, sin promociones inventadas. Con el dictamen «aprobado» sigue con ese texto, sin mandarlo otra vez a revisión. |
-| Probador de creativos | Arma variantes para Campaña. Con pocos chats no declara ganadora. Con los mínimos y una diferencia clara, la ganadora correcta al Estratega. Con menos de 20 % de diferencia no declara ganadora. |
+| Probador de creativos | Arma variantes para Campaña y manda antes a revisión los textos nuevos. Con pocos chats no declara ganadora. Con los mínimos y una diferencia clara, la ganadora correcta al Estratega. Con menos de 20 % de diferencia no declara ganadora. |
 | Inventario y precios | Un precio anunciado distinto al real: hallazgo con urgencia de pago o precio. Un agotado anunciado: avisa a Campaña o al Estratega. |
 | Calidad de chats | Un chat con un precio inventado sale reprobado. Un chat correcto no. |
 | Entrenador | Una caída de calificación va al Jefe (no al dueño), nombrando al agente. |

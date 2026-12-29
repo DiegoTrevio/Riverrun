@@ -82,6 +82,11 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       estilo_visual: z.enum(VISUAL_STYLES).optional(),
       /** Lo que pidió el dueño o el cliente, en sus palabras: va tal cual como brief del motor. */
       pedido: text(1500).optional(),
+      /** Lo más que se gastaría al día en el anuncio, con su moneda: llega hasta Campaña, que no lo puede pasar. */
+      presupuesto_diario: z.number().positive().max(1_000_000).optional(),
+      moneda: z.string().trim().regex(/^[A-Za-z]{3}$/).optional(),
+      /** La meta de costo por chat o por venta, en palabras y con su moneda. */
+      meta_costo: text(120).optional(),
     }),
     result: z.object({ resumen: text(1000), trabajo: text(200).optional() }),
     fromOwner: true,

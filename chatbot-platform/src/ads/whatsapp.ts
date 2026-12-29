@@ -119,12 +119,13 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; section: string; headline: string; body: string }>(
-      `SELECT a.id, coalesce(a.meta->>'section', '') AS section, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind,
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; section: string; product_id: string | null; product: string; headline: string; body: string }>(
+      `SELECT a.id, coalesce(a.meta->>'section', '') AS section, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind, a.product_id, coalesce(p.title, '') AS product,
               -- El texto con que se hizo la pieza, para prellenar el anuncio (título de 60, texto de 1000).
               left(coalesce(a.meta->'copy'->>'headline', ''), 60) AS headline,
               left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body
          FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
+         LEFT JOIN creative_products p ON p.id = a.product_id AND p.account_id = a.account_id
         WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
   ]);
   // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano, en el que se subieron (Publicidad si no dicen).

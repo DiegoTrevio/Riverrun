@@ -447,7 +447,7 @@ export const verAnunciosWhatsapp = defineTool({
         publicar_encendido: w.launch_enabled,
         tope_diario: w.max_daily_budget,
         cuentas_publicitarias: w.ad_accounts.map((a: any) => ({ conexion_id: a.connection_id, cuenta_id: a.platform_id, nombre: a.name, moneda: a.currency })),
-        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform, ...(a.name ? { nombre: a.name } : {}) })),
+        piezas: w.assets.slice(0, 20).map((a: any) => ({ id: a.id, tipo: a.kind === 'video' ? 'video' : 'foto', formato: a.format, red: a.platform, ...(a.name ? { nombre: a.name } : {}), ...(a.product_id ? { producto_id: a.product_id, producto: a.product } : {}) })),
         anuncios: w.drafts.slice(0, 30).map(adOut),
         nota: 'Publicar (gasta cada día) lo hace la persona en Anuncios, escribiendo el presupuesto y con su código.',
       },
