@@ -684,6 +684,8 @@ El superadmin crea **marcas** (**Marca blanca** en el menú) con nombre, color, 
 ## Cómo decide y valida (el núcleo)
 
 > **Nuevo — afirmaciones sin números.** Además de precios, teléfonos y enlaces, el sistema revisa lo que la respuesta *afirma que el negocio tiene o hace* ("sí tenemos alberca", "aceptamos mascotas", "incluye desayuno"): eso debe estar en la información cargada (o ser un sinónimo: alberca ≈ piscina, estacionamiento ≈ parking…). Lo que el cliente haya dicho **no** cuenta como respaldo, ni lo que el propio bot dijo antes. Si no está, se pide corregir y, si insiste, sale el mensaje seguro. Tres modos por asistente (*Reglas → No afirmar lo que no esté en tu información*): **rápido** (sin costo, por defecto), **estricto** (una segunda IA barata también juzga la respuesta; se registra como consumo `verify`) y **sin revisar**. Es deliberadamente conservador: prefiere dejar pasar una paráfrasis a bloquear una buena respuesta.
+>
+> **Lo que el negocio no dijo, ni sí ni no.** La misma opción revisa también lo que más compromete: existencia y disponibilidad, apartados y citas dadas por hechas, formas de pago, factura, cancelaciones, devoluciones, garantía, descuentos sin cifra, plazos («llega en 5 días») y días de apertura. Además frena contradecir la información («sí aceptamos mascotas» cuando dice que no) y negar algo que la información no menciona («no tenemos spa»): en ese caso el asistente contesta lo que sí sabe, dice que esa parte no la tiene confirmada, y la pregunta queda en *Preguntas sin respuesta* para enseñársela. Si un dato cambia seguido (existencia, promociones), escríbelo en Información o el asistente dirá que lo confirma con el equipo.
 
 La IA responde siempre con este JSON (structured outputs con JSON Schema vía OpenRouter):
 
@@ -754,6 +756,7 @@ src/
     memory.ts      resumen acumulado de la conversación
     queue.ts       cola por conversación (agrupar mensajes, sin respuestas cruzadas) + arrendamiento en PostgreSQL (varios procesos)
     claims.ts      verificación de afirmaciones sin números ("sí tenemos alberca") y juez de IA opcional
+    unbacked.ts    existencia, políticas, plazos, promesas y días de apertura que el negocio no dijo (ni sí ni no)
     transport.ts   interfaz de salida común y simulador
     text.ts        normalización, extracción de hechos, formato WhatsApp / texto plano
   automation/      reglas, secuencias, campañas, agenda, alertas, envíos proactivos y programador de tareas
@@ -828,4 +831,4 @@ Actualización desde la versión anterior: la migración `002` pasa automáticam
 - El cobro es automático con Stripe y/o Mercado Pago (ver arriba). Sin ninguno configurado, sigue siendo manual: activas el plan en **Cuentas**.
 - Los mensajes con más de 30 minutos de antigüedad (p. ej. al reconectar el teléfono) se guardan pero no se contestan automáticamente.
 - Una conversación **cerrada** se reabre (con su memoria) cuando el cliente vuelve a escribir.
-- La verificación cubre cifras, links, correos, teléfonos y afirmaciones de "tenemos / ofrecemos / incluye / aceptamos" (ver *Cómo decide y valida*). Lo que no sea una afirmación de ese tipo (tono, recomendaciones, matices) sigue dependiendo del prompt; el modo estricto añade un juez de IA para esos casos.
+- La verificación cubre cifras, links, correos, teléfonos y afirmaciones de "tenemos / ofrecemos / incluye / aceptamos", existencia, políticas, plazos, promesas y días de apertura (ver *Cómo decide y valida*). Lo que no sea una afirmación de ese tipo (tono, recomendaciones, matices) sigue dependiendo del prompt; el modo estricto añade un juez de IA para esos casos.

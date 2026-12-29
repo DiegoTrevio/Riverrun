@@ -6,8 +6,9 @@ import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { getSettings } from '../automation/store.js';
 import { unsupportedClaims } from '../engine/claims.js';
+import { unbackedStatements } from '../engine/unbacked.js';
 import { hoursText, selectKnowledge } from '../engine/context.js';
-import { claimText, factText } from '../engine/knowledge-facts.js';
+import { claimText, factText, fullText } from '../engine/knowledge-facts.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { detectRisk } from '../engine/safety.js';
 import { FactCorpus, normalize } from '../engine/text.js';
@@ -162,7 +163,8 @@ export async function suggestReply(ai: AiProvider, accountId: string, kind: Kind
   const base = [bot.personality.prompt, bot.name, hours];
   const sources = [...chosen.map(factText), ...base];
   const trusted = new FactCorpus(sources);
-  const unverified = reply ? [...trusted.unverified(reply, trusted, new FactCorpus([text])), ...unsupportedClaims(reply, [...chosen.map(claimText), ...base])] : [];
+  const unverified = reply ? [...trusted.unverified(reply, trusted, new FactCorpus([text])), ...unsupportedClaims(reply, [...chosen.map(claimText), ...base]),
+    ...unbackedStatements(reply, [...chosen.map(fullText), ...base], { customer: [text] })] : [];
   const review = reply ? publicReplyReview(reply, sources, text) : [];
   const needsHuman = parsed.needs_human || !reply || unverified.length > 0 || review.length > 0;
   // Se guarda lo calculado: con datos sin respaldo (o sin respuesta) la ve una persona, aunque la IA no lo pidiera.
