@@ -256,7 +256,11 @@ Campañas** (`#/publicaciones/campana`, solo administradores).
   marcado, y cuál, queda en los registros.
 - **Programar** manda solo las que están listas; **Detener** regresa a borrador lo que falta por salir,
   aunque una red se haya desconectado, y avisa si algo ya iba en camino. Cada una sigue las
-  mismas reglas de arriba (un solo envío, cambiar, reintentar).
+  mismas reglas de arriba (un solo envío, cambiar, reintentar). Si la conexión se corta con una, las demás siguen; al
+  minuto se le pregunta a Zernio cómo quedó esa y el panel muestra lo que de verdad va a salir.
+- **Red desconectada:** la publicación deja de estar lista y dice cuál hay que volver a conectar.
+- **Sin confirmar:** lo que un día después de su hora sigue programado se marca «No salió» y se avisa al equipo.
+- **Fecha:** un borrador con fecha la puede cambiar al editarlo, sin programarse.
 - **Seguimiento:** cuántas están listas, por completar, por salir, publicadas y con error, y los comentarios que trajo cada
   una. Borrar la campaña quita sus borradores; lo publicado se queda en Publicaciones.
 - Pruebas: `test/social-campaigns.test.ts` y `npm run test:ads:ux`.

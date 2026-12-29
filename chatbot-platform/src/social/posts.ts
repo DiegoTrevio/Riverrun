@@ -210,7 +210,12 @@ export async function campaignPublications(accountId: string, campaignId: string
   const pubs = await query<PublicationRow>(
     `SELECT * FROM social_publications WHERE account_id = $1 AND campaign_id = $2 ORDER BY scheduled_for NULLS LAST, created_at, id`, [accountId, campaignId]);
   const targets = pubs.length ? await query<TargetRow>(`SELECT * FROM social_publication_targets WHERE publication_id = ANY($1::uuid[]) ORDER BY created_at, platform`, [pubs.map((p) => p.id)]) : [];
-  return pubs.map((p) => ({ ...publicView(p, targets.filter((t) => t.publication_id === p.id)), timezone: p.timezone }));
+  const usable = new Set((await postableAccounts(accountId)).map((a) => a.id));
+  return pubs.map((p) => {
+    const view = publicView(p, targets.filter((t) => t.publication_id === p.id));
+    // `connected`: la red sigue conectada; si no, programar fallaría y hay que decirlo antes.
+    return { ...view, targets: view.targets.map((t) => ({ ...t, connected: !!t.social_account_id && usable.has(t.social_account_id) })), timezone: p.timezone };
+  });
 }
 export type CampaignPublication = Awaited<ReturnType<typeof campaignPublications>>[number];
 
@@ -399,7 +404,7 @@ export async function updatePublication(accountId: string, userId: string | null
       const media = await zcall(() => freshMedia(accountId, p.id, input.media));
       await keepClaim(p.id);
       const body = { ...bodyOf({ ...claimed, text: input.text, media, scheduled_for: scheduledFor, timezone: tz }, inputTargets(input, accounts), when), isDraft: when === 'draft' };
-      const r = await zcall(() => clientForAccount(accountId).call<any>('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
+      const r = await changeInZernio(p.id, () => clientForAccount(accountId).call<any>('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
       await saveLocal();
       await applyPost(p.id, r?.post ?? r, { event: 'update' });
       if (when === 'draft') await query(`UPDATE social_publications SET status = 'borrador' WHERE id = $1`, [p.id]);
@@ -433,7 +438,7 @@ export async function unschedulePublication(accountId: string, id: string) {
       const media = await freshMedia(accountId, p.id, claimed.media ?? []).catch((): PostMedia[] => claimed.media ?? []);
       await keepClaim(p.id);
       const body = { ...bodyOf({ ...claimed, media }, targets, 'draft'), isDraft: true };
-      await zcall(() => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
+      await changeInZernio(p.id, () => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
     }
     await query(`UPDATE social_publications SET status = 'borrador', version = version + 1, updated_at = now() WHERE id = $1`, [p.id]);
     await query(`UPDATE social_publication_targets SET status = 'pendiente', updated_at = now() WHERE publication_id = $1`, [p.id]);
@@ -557,6 +562,19 @@ async function zcall<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * Un cambio a lo que ya está en Zernio. Si la respuesta no llega no se sabe si lo aplicó (podría salir algo que aquí se
+ * ve como borrador): se anota una revisión que le pregunta cómo quedó.
+ */
+async function changeInZernio<T>(pubId: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!surelyNotSent(e)) await scheduleCheck(pubId, new Date(Date.now() + 60_000), { confirm: true });
+    throw explain(e);
+  }
+}
+
+/**
  * Envía a Zernio. Se aparta primero (dos clics o dos réplicas no la envían dos veces), se deja anotada la revisión antes
  * de llamar (si el proceso se reinicia a medio envío, la revisión lo retoma) y lleva Idempotency-Key: si la respuesta no
  * llega, queda "enviando" y la revisión la vuelve a mandar con la misma llave, que Zernio reconoce y no duplica.
@@ -611,7 +629,7 @@ const TARGET_STATUS: Record<string, string> = { pending: 'pendiente', processing
 
 /**
  * Guarda lo que dice Zernio de la publicación (respuesta o evento). Un evento no regresa una publicación terminada a
- * "programada" o "publicando" (llegó tarde); una respuesta a un envío, cambio o reintento sí manda.
+ * "programada" o "publicando" (llegó tarde), ni revive o cancela un borrador que se acaba de detener; una respuesta a un envío, cambio o reintento sí manda.
  */
 async function applyPost(pubId: string, post: any, o: { event: string; at?: string | null }) {
   if (!post || typeof post !== 'object') return;
@@ -622,6 +640,7 @@ async function applyPost(pubId: string, post: any, o: { event: string; at?: stri
     `UPDATE social_publications SET zernio_post_id = coalesce(zernio_post_id, nullif($2, '')),
         status = CASE WHEN $3::text IS NULL THEN status
                       WHEN NOT $4::boolean AND status IN ('publicada', 'parcial', 'fallida') AND $3 IN ('programada', 'publicando', 'borrador') THEN status
+                      WHEN NOT $4::boolean AND status = 'borrador' AND $3 IN ('programada', 'cancelada') THEN status
                       ELSE $3 END,
         published_at = CASE WHEN $3 IN ('publicada', 'parcial') THEN coalesce(published_at, now()) ELSE published_at END, updated_at = now()
       WHERE id = $1 AND status <> 'cancelada'`, [pubId, zid, status ?? null, fromResponse]);
@@ -703,21 +722,39 @@ export async function handlePostEvent(event: string, body: any) {
 
 /* ------------------------------ Revisión (si el webhook no llega) ------------------------------ */
 
-async function scheduleCheck(pubId: string, at: Date) {
+/** `confirm`: revisarla aunque aquí se vea como borrador (un cambio en Zernio quedó en duda). */
+async function scheduleCheck(pubId: string, at: Date, o: { confirm?: boolean } = {}) {
   const p = await queryOne<{ account_id: string }>(`SELECT account_id FROM social_publications WHERE id = $1`, [pubId]);
   if (!p) return;
-  await astore.scheduleJob({ account_id: p.account_id, type: 'social_post_check', payload: { publication_id: pubId }, run_at: at, dedupe_key: `social_post_check:${pubId}` });
+  await astore.scheduleJob({ account_id: p.account_id, type: 'social_post_check', payload: { publication_id: pubId, ...(o.confirm ? { confirm: true } : {}) }, run_at: at, dedupe_key: `social_post_check:${pubId}` });
+}
+
+/**
+ * Un cambio en duda que Zernio sí aplicó: aquí se había quedado la fecha y el texto de antes. Se toman los que de verdad
+ * van a salir, para que el panel no muestre otra cosa.
+ */
+async function adoptFromZernio(pubId: string, post: any) {
+  if (post?.status !== 'scheduled') return;
+  const at = typeof post.scheduledFor === 'string' && !Number.isNaN(Date.parse(post.scheduledFor)) ? new Date(post.scheduledFor) : null;
+  await query(`UPDATE social_publications SET scheduled_for = coalesce($2, scheduled_for), text = coalesce($3, text), version = version + 1, updated_at = now() WHERE id = $1 AND status = 'programada'`,
+    [pubId, at, typeof post.content === 'string' ? post.content : null]);
+}
+
+/** Un día después de su hora sigue «programada»: no salió, o nadie lo confirmó. Se dice, en lugar de dejarla por salir para siempre. */
+async function giveUp(pubId: string) {
+  await query(`UPDATE social_publications SET status = 'fallida', error = 'Zernio no confirmó la publicación: revisa en tus redes antes de volver a publicarla', updated_at = now() WHERE id = $1 AND status = 'programada'`, [pubId]);
+  await afterStatus(pubId);
 }
 
 /**
  * Revisión de una publicación: reenvía lo que no se confirmó (misma llave) o pregunta a Zernio cómo va. Nunca se rinde
  * en silencio: si algo falla, se vuelve a anotar (hasta un día después de su hora).
  */
-export async function checkPublication(payload: { publication_id?: string }) {
+export async function checkPublication(payload: { publication_id?: string; confirm?: boolean }) {
   const p = await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1`, [String(payload.publication_id ?? '')]);
-  if (!p || FINAL.includes(p.status) || p.status === 'borrador') return;
+  if (!p || FINAL.includes(p.status) || (p.status === 'borrador' && !(payload.confirm && p.zernio_post_id))) return;
   const until = (p.scheduled_for ? Date.parse(p.scheduled_for) : Date.parse(p.sent_at ?? p.created_at)) + 24 * 3600_000;
-  const again = () => (Date.now() < until ? scheduleCheck(p.id, new Date(Date.now() + 10 * 60_000)) : Promise.resolve());
+  const again = () => (Date.now() < until ? scheduleCheck(p.id, new Date(Date.now() + 10 * 60_000), { confirm: payload.confirm }) : giveUp(p.id));
   try {
     if (p.status === 'enviando' && !p.zernio_post_id) {
       // Zernio recuerda la llave 24 h: dentro de ese plazo, reenviar no duplica.
@@ -733,9 +770,10 @@ export async function checkPublication(payload: { publication_id?: string }) {
     if (!p.zernio_post_id) return;
     const r = await clientFor(null, 'background').call<any>('GET', `/posts/${enc(p.zernio_post_id)}`);
     await applyPost(p.id, r?.post ?? r, { event: 'check' });
+    if (payload.confirm) await adoptFromZernio(p.id, r?.post ?? r);
   } catch (e) {
     if (e instanceof ZernioError && e.status === 404) {
-      await query(`UPDATE social_publications SET status = 'cancelada' WHERE id = $1 AND status <> 'publicada'`, [p.id]);
+      await query(`UPDATE social_publications SET status = 'cancelada' WHERE id = $1 AND status NOT IN ('publicada', 'borrador')`, [p.id]);
       return;
     }
     // Rechazada al reenviar: ya quedó como borrador y se avisó.
@@ -744,7 +782,9 @@ export async function checkPublication(payload: { publication_id?: string }) {
     return again();
   }
   const after = await queryOne<{ status: string; scheduled_for: string | null }>(`SELECT status, scheduled_for FROM social_publications WHERE id = $1`, [p.id]);
-  if (after && !FINAL.includes(after.status) && after.status !== 'borrador' && Date.now() < until) {
+  if (after && !FINAL.includes(after.status) && after.status !== 'borrador') {
+    // Con la fecha de ahora: la revisión pudo descubrir que se movió.
+    if (after.scheduled_for ? Date.now() >= Date.parse(after.scheduled_for) + 24 * 3600_000 : Date.now() >= until) return giveUp(p.id);
     await scheduleCheck(p.id, new Date(Math.max(Date.now() + 10 * 60_000, after.scheduled_for ? Date.parse(after.scheduled_for) + 5 * 60_000 : 0)));
   }
 }

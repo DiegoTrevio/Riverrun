@@ -5,6 +5,8 @@ import * as astore from './store.js';
 import type { Job } from './store.js';
 import { assertOwnership, coordinated, DeliveryUncertain, interruptedOperation, operationScope } from '../engine/coordination.js';
 
+/** Lo que se sabe de una tarea que no se pudo hacer. */
+export type FailedJob = Pick<Job, 'id' | 'type' | 'account_id' | 'payload'>;
 export type JobHandler = (payload: any, job: Job) => Promise<unknown>;
 
 class JobTimeout extends Error { constructor() { super('job_timeout'); } }
@@ -25,7 +27,13 @@ export class Scheduler {
   private closing = false;
   private draining?: Promise<number>;
 
-  constructor(private handlers: Record<string, JobHandler>,private settle?:()=>Promise<void>) {}
+  /** `failed`: una tarea que ya no se va a reintentar (agotó sus intentos o no se sabe si alcanzó a enviar). */
+  constructor(private handlers: Record<string, JobHandler>, private settle?: () => Promise<void>, private failed?: (job: FailedJob, error: string) => Promise<void>) {}
+
+  /** Quien programó la tarea se entera de que no se hará; si eso falla, solo se registra. */
+  private async giveUp(job: FailedJob, error: string) {
+    await this.failed?.(job, error).catch((e) => logEvent({ level: 'error', source: 'system', message: `job_failed_followup: ${e?.message ?? e}`, accountId: job.account_id, details: { type: job.type, job_id: job.id } }));
+  }
 
   start(intervalMs: number) {
     this.timer = setInterval(() => void this.runDue(), intervalMs);
@@ -50,7 +58,7 @@ export class Scheduler {
     let total = 0;
     try {
       const result=await coordinated('scheduler','scheduler',async()=>{
-      await astore.recoverStaleJobs();
+      for (const dead of await astore.recoverStaleJobs()) await this.giveUp(dead, 'recovered_too_often');
       tick('scheduler');
       for (let i=0; i<limit && !this.closing; i++) {
         await assertOwnership();
@@ -91,6 +99,7 @@ export class Scheduler {
       } else {
         await astore.finishJob(job.id, 'failed', msg);
         await logEvent({ level: 'error', source: 'system', message: 'job_failed', accountId: job.account_id, details: {type:job.type,reason:code,error,job_id:job.id} });
+        await this.giveUp(job, error);
       }
     }
   }

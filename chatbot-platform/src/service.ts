@@ -160,7 +160,7 @@ export class ChatService {
       receivable_reminder: (p) => this.receivables.runReminder(p),
       receivable_overdue: (p) => this.receivables.runOverdue(p),
       campaign_start: (p) => this.campaigns.start(p.campaign_id),
-      campaign_send: (p) => this.campaigns.sendOne(p),
+      campaign_send: (p, job) => this.campaigns.sendOne(p, job),
       zernio_cleanup: (p) => zernioCleanup(p),
       // Contenido: una pasada del sondeo de un trabajo del motor creativo (se vuelve a programar sola mientras corre).
       creative_poll: (p) => pollCreativeJob(String(p.creative_job_id ?? '')),
@@ -175,7 +175,10 @@ export class ChatService {
         if (e instanceof AiBudgetBlocked) return;
         throw e;
       }),
-    },()=>this.automator.settleAll());
+    }, () => this.automator.settleAll(), async (job, error) => {
+      if (job.type === 'campaign_send') await this.campaigns.sendFailed(job.payload as { campaign_id: string; conversation_id: string });
+      if (job.type === 'campaign_start') await this.campaigns.startFailed(String(job.payload.campaign_id ?? ''), error);
+    });
   }
 
   summarize(conversationId: string) {

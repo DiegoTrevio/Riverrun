@@ -135,6 +135,8 @@ const networkName = (platform: string) => networkOf(platform)?.label ?? platform
 function checkDraft(p: CampaignPublication): { missing: string[]; warnings: string[] } {
   const gone = p.targets.filter((t) => !t.social_account_id);
   if (gone.length) return { missing: [`Ya no está conectada: ${gone.map((t) => networkName(t.platform)).join(', ')}`], warnings: [] };
+  const off = p.targets.filter((t) => !t.connected);
+  if (off.length) return { missing: [`Vuelve a conectar en Redes sociales: ${off.map((t) => `${networkName(t.platform)}${t.username ? ` (@${t.username})` : ''}`).join(', ')}`], warnings: [] };
   const { errors, warnings } = validatePublication(
     { text: p.text, media: p.media, targets: p.targets.map((t) => ({ social_account_id: t.social_account_id!, text: t.text, options: t.options })) },
     p.targets.map((t) => ({ id: t.social_account_id!, platform: t.platform, username: t.username, display_name: '', zernio_account_id: '' })));
@@ -207,7 +209,7 @@ const inputOf = (p: CampaignPublication, tz: string) => {
 };
 
 /** Aplica un cambio a cada publicación; la que no se pudo se queda como estaba y se dice por qué. */
-async function eachPost(posts: CampaignPublication[], fn: (p: CampaignPublication) => Promise<unknown>) {
+async function eachPost(accountId: string, posts: CampaignPublication[], fn: (p: CampaignPublication) => Promise<unknown>) {
   let done = 0;
   const problems: { id: string; reason: string }[] = [];
   for (const p of posts) {
@@ -215,8 +217,9 @@ async function eachPost(posts: CampaignPublication[], fn: (p: CampaignPublicatio
       await fn(p);
       done++;
     } catch (e) {
-      if (!(e instanceof HttpError)) throw e;
-      problems.push({ id: p.id, reason: e.message });
+      // Una falla inesperada (se cortó la conexión) tampoco deja a las demás a medias: sobre todo al detener.
+      if (!(e instanceof HttpError)) await logEvent({ level: 'warn', source: 'channel', message: `Campaña de redes: una publicación no se pudo cambiar: ${(e as Error)?.message ?? e}`, accountId });
+      problems.push({ id: p.id, reason: e instanceof HttpError ? e.message : 'La red no respondió con una publicación; revisa cómo quedó en unos minutos' });
     }
   }
   return { done, problems };
@@ -242,7 +245,7 @@ export async function scheduleCampaign(accountId: string, userId: string | null,
     const ready = wanted.filter((p) => !changed.includes(p) && isReady(p));
     if (!ready.length && changed.length) throw new HttpError(409, CHANGED);
     if (!ready.length) throw new HttpError(409, drafts.length ? 'Todavía no hay publicaciones listas: completa lo que les falta' : 'Esta campaña no tiene borradores por programar');
-    const { done, problems } = await eachPost(ready, (p) => updatePublication(accountId, userId, p.id, inputOf(p, timezone)));
+    const { done, problems } = await eachPost(accountId, ready, (p) => updatePublication(accountId, userId, p.id, inputOf(p, timezone)));
     if (done) await logEvent({ level: 'info', source: 'admin', message: `Campaña de redes «${c.name}»: ${done} publicación(es) programada(s)`, accountId });
     return { scheduled: done, incomplete: drafts.filter((p) => !isReady(p)).length, problems: [...problems, ...changed.map((p) => ({ id: p.id, reason: CHANGED }))], campaign: await getCampaign(accountId, id) };
   });
@@ -257,7 +260,7 @@ export async function stopCampaign(accountId: string, id: string) {
     // Lo que ya va en camino no se alcanza a detener: se dice, en lugar de dar todo por detenido.
     const leaving = posts.filter((p) => ['enviando', 'publicando'].includes(p.status)).map((p) => ({ id: p.id, reason: 'Una publicación ya se está enviando y no se puede detener' }));
     if (!waiting.length) throw new HttpError(409, 'Esta campaña no tiene publicaciones programadas');
-    const { done, problems } = await eachPost(waiting, (p) => unschedulePublication(accountId, p.id));
+    const { done, problems } = await eachPost(accountId, waiting, (p) => unschedulePublication(accountId, p.id));
     if (done) await logEvent({ level: 'info', source: 'admin', message: `Campaña de redes «${c.name}» detenida: ${done} publicación(es) volvieron a borrador`, accountId });
     return { stopped: done, problems: [...problems, ...leaving], campaign: await getCampaign(accountId, id) };
   });

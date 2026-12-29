@@ -148,6 +148,7 @@ async function campaign(root, id) {
   const act = async (method, path, done, body) => {
     const r = await run(() => api(method, withAcct(`/api/social-campaigns/${id}${path}`), body));
     if (!r) return;
+    // El mismo problema en varias publicaciones se dice una sola vez.
     for (const reason of new Set((r.problems || []).map((p) => p.reason))) toast(reason, true);
     done(r);
   };
@@ -158,7 +159,7 @@ async function campaign(root, id) {
   };
   const stop = async () => {
     if (!(await confirmAction('Lo que falta por salir volverá a borrador. Lo que ya se publicó se queda en tus redes.', 'Detener'))) return;
-    await act('POST', '/stop', (r) => { if (!r.problems.length) toast('Campaña detenida'); render(); });
+    await act('POST', '/stop', (r) => { if (!r.problems.length) toast('Campaña detenida'); else if (r.stopped) toast(r.stopped === 1 ? '1 publicación detenida' : `${r.stopped} publicaciones detenidas`); render(); });
   };
   const remove = async () => {
     if (!(await confirmAction('¿Borrar esta campaña y sus borradores? Lo que ya se publicó se queda.', 'Borrar'))) return;

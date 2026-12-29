@@ -225,8 +225,12 @@ try {
   await page.getByText('Idea para la foto o el video:', { exact: false }).waitFor();
   await page.getByText('Elegir de Contenido o Publicidad').click();
   await page.getByRole('group', { name: 'Piezas de Contenido y Publicidad' }).getByRole('button', { name: 'Foto 1' }).waitFor(); // la pieza que creó el paso de Panorama
-  await page.getByRole('button', { name: 'Guardar', exact: false }).click();
+  // Su fecha se puede cambiar sin programarla.
+  const nextDay = new Date(Date.parse(`${await page.getByLabel('Fecha', { exact: true }).inputValue()}T12:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+  await page.getByLabel('Fecha', { exact: true }).fill(nextDay);
+  await page.getByRole('button', { name: 'Guardar borrador' }).click();
   await page.getByRole('button', { name: 'Programar las 3 listas' }).waitFor();
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications WHERE status = 'borrador' AND campaign_id IS NOT NULL AND to_char(scheduled_for AT TIME ZONE timezone, 'YYYY-MM-DD') = $1`, [nextDay])).rows[0].n, 1, 'cambió su fecha y sigue en borrador');
   // Con fotos y una red con su propio texto se ve lo que sale en cada una. Se programa una sola y luego el resto.
   await pool.query(`UPDATE social_publications SET media = $2 WHERE account_id = $1 AND campaign_id IS NOT NULL AND text LIKE 'Reserva%'`, [h.accountId, JSON.stringify([{ url: 'https://media.zernio.test/suite.png', type: 'image', name: 'suite.png' }, { url: 'https://media.zernio.test/suite.mp4', type: 'video', name: 'suite.mp4' }])]);
   await pool.query(`INSERT INTO social_publication_targets (publication_id, account_id, social_account_id, zernio_account_id, platform, username, text_override)

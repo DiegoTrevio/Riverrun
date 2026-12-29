@@ -375,7 +375,7 @@ export async function automationRoutes(api: FastifyInstance, service: ChatServic
       // Reprogramar con los datos nuevos.
       await astore.cancelJobs('campaign_id', c.id);
       await astore.setCampaignStatus(c.id, 'draft');
-      await service.campaigns.launch(c.id);
+      await service.campaigns.launch(c.id).catch((e: any) => { throw new HttpError(400, `Se guardó, pero quedó en borrador y no saldrá: ${e?.message ?? e}`); });
     }
     return saved;
   });
