@@ -1,9 +1,10 @@
 /** Cada archivo, página o nota guarda lo suyo: subir otro no borra lo aprendido, y se puede actualizar o quitar completo. */
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanSourceUrl } from '../src/knowledge-import.js';
-import { sourceName } from '../src/knowledge-sources.js';
 import { createHarness, dbAvailable, pool } from './harness.js';
+
+const { cleanSourceUrl } = await import('../src/knowledge-import.js');
+const { sourceName } = await import('../src/knowledge-sources.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);

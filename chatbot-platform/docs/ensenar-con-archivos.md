@@ -28,7 +28,7 @@ Hasta 8 MB por archivo. De Word, Excel y PowerPoint se leen hasta 500,000 caract
 
 ## Cómo se guarda
 
-- Cada tema (`knowledge_items`) lleva `source_name` (migración 168) y, si es una página, `source_url`. Lo que ya existía queda sin fuente y no se toca.
+- Cada tema (`knowledge_items`) lleva `source_name` (migración 169) y, si es una página, `source_url`. Lo que ya existía queda sin fuente y no se toca.
 - Un tema de más de 4,000 caracteres se guarda en partes, por renglones completos, para que el agente use la que corresponde a la pregunta.
 - Horario y ubicación van siempre presentes; lo demás, mientras quepa en 12,000 caracteres entre todas las fuentes.
 - La dirección se guarda sin parámetros (pueden traer claves). De Google Sheets se conserva la pestaña.
