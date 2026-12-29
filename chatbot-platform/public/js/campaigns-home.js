@@ -54,12 +54,12 @@ function pathCard({ id, ico, title, about, steps, start }) {
     h('div', { class: 'campaign-path-go' }, p.ready ? h('a', { class: 'btn primary', href: start.href }, icon('plus', 16), start.label) : stepAction(p.next, true)));
 }
 
-/** Campañas de redes y anuncios en una sola lista, lo más nuevo primero. */
-function recentList(campaigns, ads) {
+/** Campañas de redes y anuncios en una sola lista, lo más nuevo primero. Las horas van en la zona del negocio (`timezone`). */
+function recentList(campaigns, ads, timezone) {
   const items = [
     ...campaigns.map((c) => ({
       at: c.created_at, ico: 'megaphone', name: c.name, href: `#/publicaciones/campana/${c.id}`,
-      detail: c.next_at ? `Próxima publicación: ${fmtDate(c.next_at)}` : c.total === 1 ? '1 publicación' : `${c.total} publicaciones`,
+      detail: c.next_at ? `Próxima publicación: ${fmtDate(c.next_at, timezone)}` : c.total === 1 ? '1 publicación' : `${c.total} publicaciones`,
       badge: c.failed ? ['red', 'Con error'] : c.scheduled ? ['green', 'En marcha'] : c.drafts ? ['orange', 'Por revisar'] : ['', 'Terminada'],
     })),
     ...ads.map((a) => ({
@@ -78,7 +78,7 @@ export async function viewCampaignsHome(root) {
   if (!root.isConnected) return;
   const who = { superadmin: isSuper() };
   const recent = h('div', {});
-  fill(recent, recentList(social.items, setup.ads));
+  fill(recent, recentList(social.items, setup.ads, social.timezone));
   root.append(
     h('h1', {}, 'Campañas'),
     h('p', { class: 'muted' }, 'Elige cómo quieres atraer clientes. Nada se publica ni se cobra hasta que tú lo apruebas.'),

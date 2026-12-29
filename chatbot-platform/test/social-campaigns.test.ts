@@ -226,6 +226,7 @@ t('programar manda solo lo listo; lo marcado espera a que una persona lo confirm
   const list = (await owner('GET', '/api/social-campaigns')).json();
   assert.deepEqual([list.items[0].total, list.items[0].scheduled, list.items[0].drafts], [5, 5, 0]);
   assert.ok(list.items[0].next_at);
+  assert.equal(list.timezone, 'America/Mexico_City', 'la hora de la próxima publicación se muestra en la zona del negocio');
 });
 
 t('detener regresa lo programado a borrador con su fecha; no se borra mientras algo está por salir', async () => {

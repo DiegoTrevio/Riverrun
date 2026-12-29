@@ -157,7 +157,7 @@ const inFlight = (status: string) => ['enviando', 'programada', 'publicando'].in
 const isOut = (status: string) => ['publicada', 'parcial'].includes(status);
 
 export async function listCampaigns(accountId: string) {
-  const rows = await query<CampaignRow & { total: number; drafts: number; scheduled: number; published: number; failed: number; next_at: string | null }>(
+  const [{ timezone }, rows] = await Promise.all([getSettings(accountId), query<CampaignRow & { total: number; drafts: number; scheduled: number; published: number; failed: number; next_at: string | null }>(
     `SELECT ${COLUMNS}, count(p.id)::int AS total,
             count(p.id) FILTER (WHERE p.status = 'borrador')::int AS drafts,
             count(p.id) FILTER (WHERE p.status IN ('enviando', 'programada', 'publicando'))::int AS scheduled,
@@ -165,8 +165,8 @@ export async function listCampaigns(accountId: string) {
             count(p.id) FILTER (WHERE p.status = 'fallida')::int AS failed,
             min(p.scheduled_for) FILTER (WHERE p.status = 'programada') AS next_at
        FROM social_campaigns c LEFT JOIN social_publications p ON p.campaign_id = c.id AND p.account_id = c.account_id
-      WHERE c.account_id = $1 GROUP BY c.id ORDER BY c.created_at DESC LIMIT 50`, [accountId]);
-  return { max_posts: MAX_CAMPAIGN_POSTS, items: rows.map(({ account_id: _a, ...c }) => c) };
+      WHERE c.account_id = $1 GROUP BY c.id ORDER BY c.created_at DESC LIMIT 50`, [accountId])]);
+  return { max_posts: MAX_CAMPAIGN_POSTS, timezone, items: rows.map(({ account_id: _a, ...c }) => c) };
 }
 
 export async function getCampaign(accountId: string, id: string) {
