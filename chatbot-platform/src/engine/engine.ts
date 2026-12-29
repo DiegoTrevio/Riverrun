@@ -697,7 +697,7 @@ export class Engine {
 
     }
     if (plan.action === 'handoff') {
-      await this.executeHandoff(bot, conv, contact, transport, plan.messages, plan.handoffReason || 'La IA decidió transferir');
+      await this.executeHandoff(bot, conv, contact, transport, plan.messages, plan.handoffReason || 'Necesita que lo atienda una persona');
     } else if (plan.action !== 'no_reply') {
       const failed = await this.sendPlan(bot, conv, transport, plan, meta, [...selectedRules, ...savedRules], sendable, quoteOut);
       for (const x of failed) owed.push({ image: x.image, reason: x.reason, delaySeconds: 45, repeat: sentImageIds.includes(x.image.id) });

@@ -13,7 +13,7 @@ import { tabPlayground } from './playground.js';
 import { promptAssistant } from './prompt-assistant.js';
 import { unansweredCard } from './unanswered.js';
 import { quoteBuilderCard } from './quote-builder.js';
-import { accountLabel, accountName, isSuper, aiLock } from './session.js';
+import { accountLabel, accountName, isSuper, aiLock, aiPaused } from './session.js';
 
 /* ------------------------------ Chatbot ------------------------------ */
 
@@ -47,11 +47,15 @@ export async function viewBot(root, id, tab, params = new URLSearchParams()) {
       h('div', { class: 'row' },
         tab === 'probar' ? null : h('a', { class: 'btn primary', href: `#/bot/${bot.id}/probar` }, 'Probar'),
         h('a', { class: 'btn', href: `#/conversations?chatbot_id=${bot.id}` }, 'Conversaciones'))),
-    await setupSteps(bot),
+    await setupSteps(bot, tab),
     pendingChanges(bot, versions),
     h('nav', { class: 'tabs agent-tabs', 'aria-label': 'Secciones del agente' }, TABS.map(([k, l]) => { const active = k === tab || (k === 'preguntas' && more); return h('a', { href: `#/bot/${id}/${k}`, class: active ? 'active' : '', 'aria-current': active ? 'page' : null }, l); })),
     more ? h('nav', { class: 'tabs sub-tabs', 'aria-label': 'Más ajustes' }, MORE_TABS.map(([k, l]) => h('a', { href: `#/bot/${id}/${k}`, class: k === tab ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, l))) : null,
   );
+  // En el celular las pestañas se deslizan: la abierta siempre queda a la vista.
+  const tabs = root.querySelector('.agent-tabs');
+  const current = tabs.querySelector('.active');
+  if (current) tabs.scrollLeft = current.offsetLeft - tabs.offsetLeft - 16;
   const guidance = {
     instrucciones: 'Escribe cómo debe atender tu agente, como se lo explicarías a un empleado nuevo.',
     conexiones: 'Conecta WhatsApp u otros canales. Cada teléfono tiene su propio código QR.',
@@ -82,7 +86,7 @@ function statusSwitch(bot) {
 }
 
 /** Lo que falta para que el agente atienda, en orden. Desaparece cuando todo está listo. */
-async function setupSteps(bot) {
+async function setupSteps(bot, tab) {
   const knowledge = await api('GET', `/api/chatbots/${bot.id}/knowledge`).catch(() => null);
   const connected = (bot.channels || []).some((c) => c.active && (c.type === 'whatsapp' ? c.connection_state === 'open' : c.type === 'zernio' ? !!c.config?.account_id && c.connection_state !== 'close' : c.connection_state !== 'close'));
   const steps = [
@@ -91,7 +95,7 @@ async function setupSteps(bot) {
     [connected, 'Conecta WhatsApp u otro canal', (bot.channels || []).some((c) => c.type === 'whatsapp') ? `#/bot/${bot.id}/conexiones?new=1` : `#/bot/${bot.id}/empezar`],
     [!!bot.active, bot.start_on_connect ? 'Se enciende solo al conectar WhatsApp' : 'Enciéndelo', null],
   ];
-  if (steps.every(([ok]) => ok)) return extraSteps(bot);
+  if (steps.every(([ok]) => ok)) return tab === 'instrucciones' ? extraSteps(bot) : null; // lo opcional, una sola vez: no en cada pestaña
   return h('div', { class: 'card setup-steps', 'aria-label': 'Para empezar a atender' },
     h('strong', {}, 'Para empezar a atender:'),
     h('ol', {}, steps.map(([ok, label, href], i) => h('li', { class: ok ? 'ok' : '' },
@@ -213,18 +217,23 @@ async function tabInstructions(root, bot) {
       return false;
     },
   });
+  // Con instrucciones ya escritas, lo normal es pedir el cambio en palabras: el texto completo queda a un clic (y abierto
+  // si todavía está vacío, si tiene cambios sin guardar o si la IA no está disponible para cambiarlo).
+  const writing = !bot.personality.prompt.trim() || JSON.stringify([p.prompt, f]) !== JSON.stringify([bot.personality.prompt, bot.flow]) || !!aiPaused();
+  const fullText = (content) => (writing ? content : [h('details', {}, h('summary', {}, 'Ver o editar las instrucciones completas'), content)]);
   root.append(
     h('div', { class: 'card' },
+      assistant,
       h('div', { class: 'grid' },
         field('Nombre del agente', text(m, 'name')),
         field('Nombre con el que se presenta (opcional)', text(p, 'assistant_name', { placeholder: 'Mario' }))),
-      assistant,
+      ...fullText([
       field('Cómo debe atender', promptArea,
         ['Los precios, horarios y productos van en ', h('a', { href: `#/bot/${bot.id}/conocimiento` }, 'Información'), '. Los datos del cliente (nombre, dirección, pedido…) se guardan solos.']),
       field('¿Qué debe lograr? (opcional)', area(f, 'goal', { placeholder: 'Ayudar al cliente a completar su pedido y pasarlo al equipo para confirmarlo.' })),
       h('details', {}, h('summary', { class: 'small' }, 'Clientes que regresan'),
         field(tag('Empezar una solicitud nueva después de (horas sin actividad)', guaranteed()), num(f, 'new_request_after_hours', { min: 0, max: 2160 }),
-          'Por omisión 24. Con 0, solo cuando el cliente pide otra vez algo ya resuelto. En cada solicitud nueva vuelven a contar el objetivo, las etapas, las preguntas, las fotos y los avisos «una vez».'))),
+          'Por omisión 24. Con 0, solo cuando el cliente pide otra vez algo ya resuelto. En cada solicitud nueva vuelven a contar el objetivo, las etapas, las preguntas, las fotos y los avisos «una vez».'))])),
     h('details', { class: 'card' }, h('summary', {}, 'Estilo de las respuestas'),
       h('div', { class: 'grid', style: 'margin-top:14px' },
         field('Trato', select(p, 'formality', [['tu', 'De tú'], ['usted', 'De usted']])),

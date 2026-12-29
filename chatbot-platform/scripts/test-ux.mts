@@ -164,6 +164,9 @@ try {
   const go = async (route: string) => { await page.goto(`${base}/#/${route}`); await page.locator('.main h1').waitFor(); await page.locator('.main [aria-busy="true"]').waitFor({ state: 'hidden' }); };
   await go(`bot/${h.botId}/instrucciones`);
   const instructions = page.getByLabel('Cómo debe atender', { exact: true });
+  // Con instrucciones ya escritas, el texto completo está plegado: lo primero es pedir el cambio en palabras.
+  assert.equal(await instructions.isVisible(), false);
+  await page.getByText('Ver o editar las instrucciones completas', { exact: true }).click();
   await instructions.fill('BORRADOR_CONSERVADO');
   await page.getByRole('link', { name: 'Más ajustes', exact: true }).first().click();
   await page.getByRole('link', { name: 'Instrucciones', exact: true }).click();
@@ -184,6 +187,11 @@ try {
   assert.equal(await knowledge.getByLabel('Título', { exact: true }).inputValue(), 'Información de prueba UX');
   checked('Cancelar conocimiento descarta la edición también al volver a abrir');
   await go(`conversation/${conv.id}`);
+  // La ficha primero se lee; los campos salen al pedir editarlos.
+  const known = page.locator('#customer-data .known-data');
+  await known.getByText('Ana', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Nombre', { exact: true }).isVisible(), false);
+  await page.getByText('Editar datos', { exact: true }).click();
   const name = page.getByLabel('Nombre', { exact: true }); await name.fill('Borrador del cliente');
   await page.locator('.composer textarea').focus(); await page.waitForTimeout(5600);
   assert.equal(await name.inputValue(), 'Borrador del cliente');
@@ -198,6 +206,7 @@ try {
   const mergedContact = (await h.authed('GET', `/api/conversations/${conv.id}`)).json().contact;
   assert.equal(mergedContact.name, 'Dato actualizado del cliente'); assert.equal(mergedContact.data.direccion, 'Calle nueva');
   checked('Conflicto del contacto revisado conserva datos nuevos del cliente');
+  await page.getByText('Agregar pendiente o nota', { exact: true }).click();
   await page.getByLabel('Pendiente o nota', { exact: true }).fill('Nota conservada entre actualizaciones');
   await page.locator('.composer textarea').focus(); await page.waitForTimeout(5500);
   assert.equal(await page.getByLabel('Pendiente o nota', { exact: true }).inputValue(), 'Nota conservada entre actualizaciones');
@@ -465,12 +474,16 @@ try {
     // La ficha: la fecha con su control de fecha y la opción con su lista.
     await page.goto(`${base}/#/conversation/${conv.id}`);
     const card = page.locator('#customer-data'); await card.waitFor();
+    await card.getByText('Editar datos', { exact: true }).click();
     const birthday = card.getByLabel('Cumpleaños');
     assert.equal(await birthday.getAttribute('type'), 'date');
     await birthday.fill('1990-05-15');
     await card.getByLabel('Plan contratado').selectOption('Premium');
     await card.getByRole('button', { name: 'Guardar datos' }).click();
     await page.getByText('Datos guardados', { exact: true }).waitFor();
+    // Al guardar se pliega el formulario y lo nuevo queda a la vista.
+    await card.locator('.known-data').getByText('Premium', { exact: true }).waitFor();
+    assert.equal(await birthday.isVisible(), false);
     const saved = (await pool.query(`SELECT data FROM contacts WHERE id = $1`, [conv.contact_id])).rows[0].data;
     assert.deepEqual([saved.cumpleanos, saved.plan_contratado], ['1990-05-15', 'Premium']);
     // La ayuda de variables de un mensaje: un clic inserta {{campo.cumpleanos}} donde está el cursor.

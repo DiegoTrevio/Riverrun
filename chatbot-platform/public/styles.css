@@ -445,7 +445,18 @@ ol.small li { margin-bottom: 6px; }
 .task-form { display: grid; gap: 6px; margin-top: 10px; }
 .task-form .field { margin-bottom: 8px; }
 .task-form textarea { min-height: 72px; height: 72px; }
-.side-link { margin: 0 0 12px; }
+/* Ficha junto al chat: lo que se sabe, para leerlo; los formularios quedan plegados. */
+.side-title { align-items: baseline; gap: 4px 12px; }
+.side-more { margin-top: 8px; }
+.side-more > summary { font-size: 14px; }
+.card > .side-more:last-child:not([open]) { margin-bottom: -8px; }
+.known-data { display: grid; grid-template-columns: minmax(80px, auto) minmax(0, 1fr); gap: 6px 12px; margin: 12px 0 0; font-size: 14px; }
+.known-data dt { color: var(--muted); }
+.known-data dd { margin: 0; overflow-wrap: anywhere; }
+/* Simulador: las preguntas de prueba, dentro del chat vacío y después arriba de la caja. */
+.test-ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chat-start { margin: auto; max-width: 440px; text-align: center; color: var(--muted); }
+.chat-start .test-ideas { justify-content: center; }
 /* Un desplegable como tarjeta («Nuevo cobro», «Privacidad»): cerrado mide lo que su título. */
 details.card:not([open]) { padding-top: 6px; padding-bottom: 6px; }
 
@@ -800,11 +811,16 @@ button.icon-only { min-width: 40px; justify-content: center; font-size: 18px; li
 .conv-assign { gap: 8px; margin: 10px 0 0; }
 select.compact { width: auto; max-width: 260px; min-height: 30px; padding: 3px 28px 3px 10px; font-size: 13px; }
 .chat-shortcuts { gap: 2px; margin: 8px 0 12px; }
+/* Pestañas del agente: aire arriba también cuando no hay nada entre el nombre y ellas. */
+.agent-head + .agent-tabs { margin-top: 16px; }
+/* Con la ficha al lado del chat, los atajos para llegar a ella sobran. */
+.inbox-detail .chat-shortcuts, .inbox-detail .side-back { display: none; }
+.inbox-detail .split { margin-top: 12px; }
 /* El hilo sin tarjeta alrededor (marco, hoja y tarjeta bastan): el chat en su tono y la caja de respuesta debajo. */
 .conv-thread { padding: 0; border: 0; background: transparent; }
 .conv-thread .composer { margin-top: 10px; }
 /* En la bandeja de tres paneles, el hilo mide lo que deja la ventana: la caja para responder siempre se ve. */
-.inbox-detail .conv-thread .chat { height: clamp(280px, calc(100vh - 460px), 1000px); }
+.inbox-detail .conv-thread .chat { height: clamp(280px, calc(100vh - 400px), 1000px); }
 
 /* Ficha del agente: encendido/pausa con un clic y pasos para empezar. */
 .status-switch { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 6px 14px; font-weight: 600; }
