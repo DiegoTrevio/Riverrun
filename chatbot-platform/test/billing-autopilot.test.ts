@@ -12,6 +12,7 @@ const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
 let h: Awaited<ReturnType<typeof createHarness>>;
 const { outbox } = await import('../src/mailer.js');
+const { paidUntil } = await import('../src/billing/mercadopago.js');
 const { cancelLongUnpaid, queueAction } = await import('../src/billing/service.js');
 const { MAX_ACTION_ATTEMPTS, checkWebhookSilence, processBillingActions, reconcileSubscriptions } = await import('../src/billing/autopilot.js');
 
@@ -168,6 +169,112 @@ t('conciliación: una suscripción que ya no existe en el proveedor se avisa una
   await reconcileOnly(a.accountId, new Date(Date.now() + DAY));
   assert.equal(await superNotices('Suscripción que no existe en el proveedor'), 1);
   assert.equal((await subOf(a.accountId)).status, 'active', 'no se cambia sola');
+});
+
+/* ------------------------------ Mercado Pago: cancelar sin haber pagado ------------------------------ */
+
+/** Un cobro de una suscripción de Mercado Pago. `status` es el del cobro; `paid`, el de su pago con la tarjeta. */
+function mpCharge(id: string, preId: string, status: string, paid: string, at: Date) {
+  fake.mp.payments[id] = { id, preapproval_id: preId, status, payment: { id: `p_${id}`, status: paid }, transaction_amount: 578.84, currency_id: 'MXN', date_created: at.toISOString(), debit_date: at.toISOString() };
+}
+const MONTHLY = { frequency: 1, frequency_type: 'months', transaction_amount: 578.84, currency_id: 'MXN' };
+const ago = (days: number) => new Date(Date.now() - days * DAY);
+
+t('Mercado Pago: un cobro que se está reintentando o que agotó sus intentos es pago pendiente', async () => {
+  const a = await paidMp('reintenta@cafe.mx', 'pre_reint', { auto_recurring: MONTHLY });
+  mpCharge('ap_reint', 'pre_reint', 'recycling', 'rejected', ago(1));
+  // El siguiente cobro, ya programado, no tapa al rechazado.
+  fake.mp.payments.ap_reint_sig = { id: 'ap_reint_sig', preapproval_id: 'pre_reint', status: 'scheduled', date_created: new Date().toISOString(), debit_date: periodEnd.toISOString() };
+  assert.equal((await mpHook('subscription_authorized_payment', 'ap_reint')).statusCode, 200);
+  assert.equal((await subOf(a.accountId)).status, 'past_due');
+  fake.mp.payments.ap_reint.payment.status = 'approved';
+  fake.mp.payments.ap_reint.status = 'processed';
+  await mpHook('subscription_authorized_payment', 'ap_reint');
+  assert.equal((await subOf(a.accountId)).status, 'active', 'al cobrarse vuelve a estar al corriente');
+  fake.mp.payments.ap_reint.payment.status = 'rejected';
+  await reconcileOnly(a.accountId);
+  assert.equal((await subOf(a.accountId)).status, 'past_due', '«processed» también es un cobro que agotó sus intentos');
+});
+
+t('Mercado Pago: cancelar con el último cobro rechazado no regala el periodo que no se pagó', async () => {
+  const a = await paidMp('debe@cafe.mx', 'pre_debe', { auto_recurring: MONTHLY, date_created: ago(40).toISOString() });
+  mpCharge('ap_debe1', 'pre_debe', 'processed', 'approved', ago(33));
+  mpCharge('ap_debe2', 'pre_debe', 'recycling', 'rejected', ago(2));
+  await mpHook('subscription_authorized_payment', 'ap_debe2');
+  outbox.length = 0;
+  assert.equal((await a.api('POST', '/api/billing/cancel', {})).statusCode, 200);
+  await mpHook('subscription_preapproval', 'pre_debe');
+  const s = await subOf(a.accountId);
+  assert.equal(s.status, 'canceled');
+  assert.ok(new Date(s.current_period_end) < new Date(), `lo pagado ya terminó: ${s.current_period_end}`);
+  assert.deepEqual(await accOf(a.accountId), { status: 'paused', pause_reason: 'payment', plan: 'pro' });
+  assert.ok(outbox.filter((m) => m.to === a.email).every((m) => !m.text.includes('sigue activo hasta')), 'no se le promete acceso');
+});
+
+t('Mercado Pago: cancelar sin que ningún cobro pasara deja el fin en la fecha del primer cobro', async () => {
+  const start = ago(5);
+  const a = await paidMp('nada@cafe.mx', 'pre_nada', { auto_recurring: { ...MONTHLY, start_date: start.toISOString() } });
+  mpCharge('ap_nada', 'pre_nada', 'processed', 'rejected', start);
+  fake.mp.preapprovals.pre_nada.status = 'cancelled';
+  await reconcileOnly(a.accountId);
+  const s = await subOf(a.accountId);
+  assert.equal(s.status, 'canceled');
+  assert.equal(new Date(s.current_period_end).getTime(), start.getTime());
+});
+
+t('Mercado Pago: quien sí pagó y cancela conserva lo pagado, aunque se anule el cobro siguiente', async () => {
+  const a = await paidMp('pago@cafe.mx', 'pre_pago', { auto_recurring: MONTHLY, date_created: ago(5).toISOString() });
+  mpCharge('ap_pago', 'pre_pago', 'processed', 'approved', ago(5));
+  fake.mp.payments.ap_pago_sig = { id: 'ap_pago_sig', preapproval_id: 'pre_pago', status: 'cancelled', date_created: new Date().toISOString(), debit_date: periodEnd.toISOString() };
+  await a.api('POST', '/api/billing/cancel', {});
+  await mpHook('subscription_preapproval', 'pre_pago');
+  const s = await subOf(a.accountId);
+  assert.equal(s.status, 'canceled');
+  assert.equal(new Date(s.current_period_end).getTime(), periodEnd.getTime());
+  assert.equal((await accOf(a.accountId)).status, 'active');
+});
+
+t('Mercado Pago: cancelar antes del primer cobro conserva los días que faltan para esa fecha', async () => {
+  const start = new Date(Date.now() + 10 * DAY);
+  const a = await paidMp('futuro@cafe.mx', 'pre_futuro', { auto_recurring: { ...MONTHLY, start_date: start.toISOString() }, next_payment_date: start.toISOString() });
+  fake.mp.payments.ap_futuro = { id: 'ap_futuro', preapproval_id: 'pre_futuro', status: 'cancelled', date_created: new Date().toISOString(), debit_date: start.toISOString() };
+  await a.api('POST', '/api/billing/cancel', {});
+  await mpHook('subscription_preapproval', 'pre_futuro');
+  assert.equal(new Date((await subOf(a.accountId)).current_period_end).getTime(), start.getTime());
+});
+
+t('Mercado Pago: anular un cobro que no se intentó no recorta lo pagado (cobro del día 31)', () => {
+  const paid = { status: 'processed', payment: { status: 'approved' }, debit_date: '2026-02-28T12:00:00Z' };
+  const voided = { status: 'cancelled', debit_date: '2026-03-31T12:00:00Z' };
+  const next = new Date('2026-03-31T12:00:00Z');
+  const p = { date_created: '2026-01-31T12:00:00Z', auto_recurring: MONTHLY };
+  assert.equal(paidUntil(p, [voided, paid], next, new Date('2026-03-05T12:00:00Z')), next);
+  // Con un cobro rechazado sí se recorta, y un mes después del 31 de enero es el último día de febrero.
+  const january = { ...paid, debit_date: '2026-01-31T12:00:00Z' };
+  const rejected = { status: 'recycling', payment: { status: 'rejected' }, debit_date: '2026-02-28T12:00:00Z' };
+  assert.equal(paidUntil(p, [voided, rejected, january], next, new Date('2026-03-05T12:00:00Z'))?.toISOString(), '2026-02-28T12:00:00.000Z');
+  return Promise.resolve();
+});
+
+t('Mercado Pago: cancelar con un cobro rechazado y contratar otra vez cobra de inmediato, aunque el aviso no llegue', async () => {
+  const a = await paidMp('vuelve@cafe.mx', 'pre_vuelve', { auto_recurring: MONTHLY, date_created: ago(40).toISOString() });
+  mpCharge('ap_vuelve', 'pre_vuelve', 'recycling', 'rejected', ago(2));
+  await mpHook('subscription_authorized_payment', 'ap_vuelve');
+  assert.equal((await a.api('POST', '/api/billing/cancel', {})).statusCode, 200);
+  fake.mp.nextId = 'pre_vuelve2';
+  assert.equal((await a.api('POST', '/api/billing/checkout', { plan: 'pro', provider: 'mercadopago' })).statusCode, 200);
+  const sent = fake.mp.requests.filter((r) => r.method === 'POST' && r.path === '/preapproval').at(-1)!.body;
+  assert.equal(sent.auto_recurring.start_date, undefined, 'el primer cobro no espera a una fecha que no se pagó');
+});
+
+t('Mercado Pago: la baja automática por falta de pago no deja un periodo pagado', async () => {
+  const a = await paidMp('baja@cafe.mx', 'pre_baja');
+  await pool.query(`UPDATE subscriptions SET status = 'past_due', past_due_since = now() - interval '40 days', access_ended_at = now() - interval '33 days' WHERE account_id = $1`, [a.accountId]);
+  await pool.query(`UPDATE accounts SET status = 'paused', pause_reason = 'payment' WHERE id = $1`, [a.accountId]);
+  await cancelLongUnpaid();
+  const s = await subOf(a.accountId);
+  assert.equal(s.status, 'canceled');
+  assert.ok(new Date(s.current_period_end) < new Date());
 });
 
 /* ------------------------------ Cancelación tras la pausa ------------------------------ */
