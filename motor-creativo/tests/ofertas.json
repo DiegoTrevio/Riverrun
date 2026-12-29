@@ -1,0 +1,43 @@
+{
+  "nota": "Casos comunes de vidios/offers.py y chatbot-platform/src/social/offer-checks.ts. negocio = lo que dice el negocio.",
+  "negocio": ["Silla ergonómica de oficina con soporte lumbar y malla transpirable. Precio $4,999. Aceptamos tarjetas de crédito y débito."],
+  "inventado": [
+    "Págala a meses sin intereses", "Sin enganche y con mensualidades cómodas", "A mitad de precio", "Paga en 12 mensualidades",
+    "Desde $4,999 al mes", "Llévatela en 12 pagos de $4,999", "$4,999 mensuales", "Precio especial por tiempo limitado", "Precios bajos todo el año",
+    "Ahorra en tu compra", "Aprovecha nuestro descuento", "No te pierdas nuestro descuento", "No tienes que esperar para aprovechar la promoción",
+    "Aprovecha el Buen Fin", "Cupón de bienvenida", "Tenemos financiamiento", "Llévatela a crédito", "Crédito inmediato",
+    "Rebajas de temporada", "El precio más bajo es el nuestro: la más barata", "A solo cuatro mil", "Desde mil quinientos", "Llévatela por mil quinientos pesos", "Aparta con un anticipo",
+    "Low monthly payments", "No money down", "Save big today", "Limited time only", "Half off this week",
+    "$4,999/mes", "Paga en abonos de $200", "Difiere a 12 meses", "Llévate 3 y paga 2", "El segundo a mitad del precio", "Enganche $0", "Sin un solo peso de enganche", "Todo en remate"
+  ],
+  "legitimo": [
+    "Una silla para trabajar mejor", "Ahorra tiempo cada mañana", "La silla cuesta $4,999", "Escríbenos y te damos el precio",
+    "Paga con tarjeta de crédito o débito", "No manejamos descuentos", "Sin promociones engañosas", "Descansa la espalda todo el mes",
+    "Trabaja meses enteros sin dolor", "Regresa a casa con energía", "Mil gracias por su preferencia", "El mejor momento para empezar es hoy",
+    "Conoce nuestra oferta educativa", "Con anticipación todo sale mejor", "Diseñada para durar", "Work better every day",
+    "Que tengas un buen fin de semana", "Ofertas de empleo", "El remate perfecto para tu look", "Cuesta menos trabajo sentarse bien",
+    "Ahorra hasta 3 horas al día", "Desde mil novecientos ochenta", "Una imagen vale por mil palabras"
+  ],
+  "respaldado": [
+    {"negocio": "Aceptamos 6 meses sin intereses con BBVA.", "texto": "Págala a meses sin intereses"},
+    {"negocio": "Aceptamos 6 meses sin intereses con BBVA.", "texto": "Mensualidades sin intereses"},
+    {"negocio": "Enganche del 20 % y mensualidades desde $900.", "texto": "Con enganche y $900 al mes"},
+    {"negocio": "Autos sin enganche.", "texto": "Estrena sin enganche"},
+    {"negocio": "Gimnasio. Mensualidad: $600.", "texto": "$600 al mes y entrena diario"},
+    {"negocio": "20% de descuento en diciembre.", "texto": "Aprovecha la promoción por tiempo limitado"},
+    {"negocio": "Sillas 2x1 en enero.", "texto": "Aprovecha esta oferta"},
+    {"negocio": "Damos financiamiento propio.", "texto": "Llévatelo a crédito con financiamiento"},
+    {"negocio": "¿Hay descuentos? Sí, en compras de mayoreo.", "texto": "Pregunta por el descuento de mayoreo"}
+  ],
+  "no_respalda": [
+    {"negocio": "No manejamos descuentos.", "texto": "Aprovecha el descuento"},
+    {"negocio": "¿Tienen descuentos? No, los precios son fijos.", "texto": "Aprovecha el descuento"},
+    {"negocio": "Nunca prometas meses sin intereses.", "texto": "Págala a meses sin intereses"},
+    {"negocio": "Enganche del 20 %.", "texto": "Estrena sin enganche"},
+    {"negocio": "Wifi y estacionamiento gratis.", "texto": "Aprovecha nuestro descuento"},
+    {"negocio": "¡Que tengas un buen fin de semana!", "texto": "Aprovecha nuestro descuento"},
+    {"negocio": "La liquidación del saldo se paga el día del evento.", "texto": "Aprovecha nuestro descuento"},
+    {"negocio": "Enganche del 20 %.", "texto": "Enganche $0 y sin pagar enganche"},
+    {"negocio": "Vigencia de la garantía: 1 año.", "texto": "A mitad de precio"}
+  ]
+}

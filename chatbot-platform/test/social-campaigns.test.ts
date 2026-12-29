@@ -110,7 +110,7 @@ t('crea los borradores con su fecha en el horario del negocio, texto corto para 
   const calls = h.calls.length;
   assert.equal((await create({ client_ref: ref })).id, campaign.id);
   assert.equal(h.calls.length, calls);
-  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ai_runs WHERE kind = 'social_campaign'`)).rows[0].n, 2, 'cinco publicaciones: dos llamadas');
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ai_runs WHERE kind = 'social_campaign'`)).rows[0].n, 3, 'cinco publicaciones: dos llamadas, y otra por la que trae un precio inventado');
 });
 
 t('lo que sale mal se pide una vez más, solo eso: cortado, repetido o con espacios por llenar', async () => {
@@ -150,6 +150,41 @@ t('las fechas de la campaña no quedan marcadas; otra fecha, un testimonio o una
     assert.equal(r.statusCode, 400);
     assert.match(r.json().error, /garantizada/);
     assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  } finally { scripted = null; }
+});
+
+t('una oferta inventada se escribe otra vez sin ella; si insiste, queda marcada y no se programa', async () => {
+  const asked: { nums: number[]; prompt: string }[] = [];
+  let stubborn = false;
+  scripted = (nums) => {
+    asked.push({ nums, prompt: String(h.calls.at(-1)?.messages.at(-1)?.content ?? '') });
+    return JSON.stringify({ posts: nums.map((n) => ({
+      number: n, title: 'La suite', short_text: `Corto ${n}`, visual: n === 1 ? 'La suite con un letrero de 50% de descuento' : 'La cama frente al mar',
+      text: n === 2 && (stubborn || asked.length === 1) ? 'Paga tu suite a meses sin intereses.' : `Idea ${n}. Ven a la suite.` })) });
+  };
+  try {
+    const c = await create({ posts: 2 });
+    assert.deepEqual(asked.map((a) => a.nums), [[1, 2], [2]], 'solo se repite la que inventó');
+    assert.equal(c.posts[1].text, 'Idea 2. Ven a la suite.');
+    assert.deepEqual(c.posts.map((p: any) => p.plan.review), [[], []]);
+    assert.deepEqual(c.posts.map((p: any) => p.plan.visual ?? ''), ['', 'La cama frente al mar'], 'la foto tampoco lleva un descuento inventado');
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+
+    stubborn = true;
+    const bad = await create({ posts: 2 });
+    const p = bad.posts[1];
+    assert.deepEqual(p.plan.review, ['«meses sin intereses»']);
+    assert.equal(p.ready, false);
+    const send = (text: string) => owner('PUT', `/api/social-publications/${p.id}`, { mode: 'schedule', version: p.version, text, date: day(13), time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+    const r = await send(`${p.text} Reserva.`);
+    assert.equal(r.statusCode, 400);
+    assert.match(r.json().error, /sin intereses/);
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${bad.id}`)).statusCode, 200);
+
+    // Con la oferta escrita por el negocio, es un dato suyo.
+    const own = await create({ posts: 2, offer: '6 meses sin intereses con cualquier tarjeta' });
+    assert.deepEqual(own.posts[1].plan.review, []);
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${own.id}`)).statusCode, 200);
   } finally { scripted = null; }
 });
 

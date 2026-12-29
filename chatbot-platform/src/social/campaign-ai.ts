@@ -7,8 +7,9 @@ import { config } from '../config.js';
 import { unsupportedClaims } from '../engine/claims.js';
 import { hoursText, selectKnowledge } from '../engine/context.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
-import { FactCorpus } from '../engine/text.js';
+import { extractMoney, FactCorpus } from '../engine/text.js';
 import * as store from '../store/index.js';
+import { unbackedOffers } from './offer-checks.js';
 import { cleanPost, openingOf, placeholderIn, spokenDates, unbackedPromises } from './text-checks.js';
 import type { Chatbot } from '../types.js';
 
@@ -41,6 +42,8 @@ const PER_CALL = 4;
 const MAX_TOKENS = 2048;
 /** Texto que cabe en las redes cortas (X sin plan de pago, Bluesky). */
 const SHORT_MAX = 270;
+/** Cuántos datos sin respaldo se le señalan a la IA al pedirle que reescriba (a la persona se le muestran todos). */
+const MAX_REVIEW = 10;
 
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['posts'],
@@ -65,6 +68,8 @@ const ResultSchema = z.object({ posts: z.array(z.object({ number: z.number().int
 type Written = z.infer<typeof ResultSchema>['posts'][number];
 
 export interface CampaignBrief { name: string; goal: string; offer: string; starts_on: string; ends_on: string }
+/** `avoid`: lo que inventó el primer intento y no debe repetir el segundo. */
+interface Angle { number: number; angle: string; avoid?: string[] }
 export interface CampaignPost { text: string; short_text: string; title: string; visual: string; review: string[] }
 
 /** Un texto que cabe en `max` sin partir una palabra. */
@@ -117,6 +122,12 @@ function usable(posts: Written[], kept: Map<number, Written>, o: { last?: boolea
   return out;
 }
 
+/** Los precios y las ofertas de un texto que el negocio no dio. */
+const offersIn = (text: string, trusted: FactCorpus, sources: string[]) => [
+  ...extractMoney(text).filter((m) => !trusted.hasMoney(m)), ...trusted.unsupportedOffers(text), ...unbackedOffers(text, sources),
+];
+const inventsOffer = (p: Written, trusted: FactCorpus, sources: string[]) => [p.text, p.short_text, p.title].some((t) => offersIn(t, trusted, sources).length > 0);
+
 const longDate = (day: string) => new Intl.DateTimeFormat('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
 
 /**
@@ -135,7 +146,7 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
     `Fechas: del ${longDate(brief.starts_on)} al ${longDate(brief.ends_on)}`,
   ].join('\n');
 
-  const angles = anglesFor(n).map((angle, i) => ({ number: i + 1, angle }));
+  const angles = anglesFor(n).map((angle, i): Angle => ({ number: i + 1, angle }));
   const provider = accountAi(ai, accountId, bot.id, 'social_campaign');
   const plan = angles.map((a) => `- Publicación ${a.number}: ${a.angle}`).join('\n');
   const writeBatch = async (batch: typeof angles, written: Written[]): Promise<Written[]> => {
@@ -147,7 +158,7 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
         { role: 'user', content: [
           data, `Plan completo de la campaña (para no repetir ideas):\n${plan}`,
           done ? `Ya están escritas y empiezan así; no las repitas:\n${done}` : '',
-          `Escribe solo estas publicaciones de la campaña de ${n}:\n${batch.map((a) => `${a.number}. ${a.angle}`).join('\n')}`,
+          `Escribe solo estas publicaciones de la campaña de ${n}:\n${batch.map((a) => `${a.number}. ${a.angle}${a.avoid?.length ? ` Sin decir ${a.avoid.join(', ')}: el negocio no ha dado ese dato.` : ''}`).join('\n')}`,
         ].filter(Boolean).join('\n\n') },
       ],
       json_schema: { name: 'social_campaign', schema: SCHEMA },
@@ -177,8 +188,20 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
   // Lo que el negocio escribió en la campaña (su oferta y sus fechas) también cuenta como información suya.
   const sources = [...chosen.map((k) => `${k.title}\n${k.content}`), bot.personality.prompt, bot.name, hours, topic, ...spokenDates(brief.starts_on), ...spokenDates(brief.ends_on)];
   const trusted = new FactCorpus(sources);
-  return posts.map((p) => {
-    const review = [p.text, p.short_text, p.title].filter(Boolean).flatMap((t) => [...trusted.unverified(t, trusted), ...unsupportedClaims(t, sources), ...unbackedPromises(t, sources)]);
-    return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual: p.visual, review: [...new Set(review)] };
+  const reviewOf = (p: Written) => [...new Set([p.text, p.short_text, p.title].filter(Boolean)
+    .flatMap((t) => [...trusted.unverified(t, trusted), ...unbackedOffers(t, sources), ...unsupportedClaims(t, sources), ...unbackedPromises(t, sources)]))];
+
+  // Lo que trae un precio o una oferta que el negocio no dio se escribe otra vez, una sola, sin eso. Si el segundo intento
+  // tampoco sale limpio (o falla), se queda el primero, marcado para que una persona lo corrija o lo confirme.
+  const invented = posts.filter((p) => inventsOffer(p, trusted, sources));
+  const again = invented.length
+    ? usable(await writeAll(invented.map((p) => ({ ...angles[p.number - 1], avoid: reviewOf(p).slice(0, MAX_REVIEW) })), posts.filter((p) => !invented.includes(p))).catch(() => []), new Map(), { last: true })
+    : new Map<number, Written>();
+  return posts.map((first) => {
+    const second = invented.includes(first) ? again.get(first.number) : undefined;
+    const p = second && !reviewOf(second).length ? second : first;
+    // La idea de foto no se publica, pero un letrero con «50 %» acabaría dentro de la imagen.
+    const visual = offersIn(p.visual, trusted, sources).length ? '' : p.visual;
+    return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual, review: reviewOf(p) };
   });
 }

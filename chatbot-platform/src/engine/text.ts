@@ -524,7 +524,7 @@ export class FactCorpus {
    * Ofertas de la respuesta que la información del negocio no tiene: porcentajes, promociones "2x1", algo gratis y montos
    * escritos con palabras. Lo que la respuesta niega ("no manejamos 2x1") no es una oferta.
    */
-  private unsupportedOffers(reply: string): string[] {
+  unsupportedOffers(reply: string): string[] {
     const bad: string[] = [];
     for (const clause of promosAsNx(fold(reply)).split(CLAUSE_SPLIT)) {
       if (!clause?.trim() || negated(clause)) continue;

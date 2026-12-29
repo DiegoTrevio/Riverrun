@@ -11,6 +11,7 @@ import { FactCorpus } from '../engine/text.js';
 import { logEvent } from '../logs.js';
 import { assertLive } from './engagement.js';
 import { freshMedia, mediaGone, type PostMedia, validMediaToken } from './media.js';
+import { unbackedOffers } from './offer-checks.js';
 import { placeholderIn, unbackedPromises } from './text-checks.js';
 
 /**
@@ -357,7 +358,7 @@ function pendingFacts(review: string[], input: PublicationInput): string[] {
   if (!review.length || input.facts_confirmed) return [];
   const none = new FactCorpus([]);
   const texts = [input.text, ...input.targets.flatMap((t) => [t.text ?? '', ...Object.values(t.options ?? {}).map((v) => String(v ?? ''))])].filter((t) => t.trim());
-  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unsupportedClaims(t, []), ...unbackedPromises(t, [])]));
+  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unbackedOffers(t, []), ...unsupportedClaims(t, []), ...unbackedPromises(t, [])]));
   return review.filter((r) => present.has(r));
 }
 

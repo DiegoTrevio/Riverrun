@@ -12,6 +12,7 @@ import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { adUnitBlocker } from '../panorama/units.js';
 import { MEDIA_MAX_AGE_MS, uploadMedia } from '../social/media.js';
+import { checkBrandText } from '../team/brand-check.js';
 import { queueAdSync } from './ads.js';
 import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js';
 
@@ -359,7 +360,10 @@ export async function checkDraft(accountId: string, id: string) {
     }
     viaZernioErr(e);
   }
+  const ownText = await checkBrandText(accountId, [d.headline, d.body, d.welcome_text].filter(Boolean).join('\n'));
   const warnings = [
+    // Primero lo del texto: un precio o una oferta que el negocio no tiene se corrige antes de gastar en el anuncio.
+    ...ownText.map((i) => clip(i.detalle, 240)),
     ...(Array.isArray(res?.warnings) ? res.warnings : []).map((w: unknown) => clip(typeof w === 'string' ? w : (w as any)?.message ?? JSON.stringify(w), 240)),
     ...(Array.isArray(res?.results) ? res.results : [])
       .filter((r: any) => r?.status === 'unverified')

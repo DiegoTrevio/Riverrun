@@ -170,6 +170,10 @@ t('«Revisar» manda el anuncio a Meta en modo de solo revisión: no crea nada n
   assert.equal(out.status, 'checked');
   assert.equal(out.ready_to_launch, true);
   assert.match(out.warnings.join(' '), /creative/, 'lo que Meta no pudo confirmar se dice');
+  assert.match(out.warnings[0], /«20%».*no está en la información del negocio/, 'primero, la promoción que el negocio no tiene');
+  await h.authed('POST', `/api/chatbots/${h.botId}/knowledge`, { category: 'promociones', title: 'Diciembre', content: 'Habitación doble con 20% de descuento en diciembre.' });
+  const known = (await owner('POST', `/api/ads/whatsapp/${d.id}/check`)).json();
+  assert.ok(!known.warnings.some((w: string) => w.includes('20%')), 'ya registrada, no se avisa');
   // La foto se sube una sola vez.
   const n = presigns();
   await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
