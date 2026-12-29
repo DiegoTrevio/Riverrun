@@ -143,10 +143,6 @@ export async function viewAds(root, params = new URLSearchParams()) {
     return;
   }
 
-  if (d.connections.some((c) => c.syncing)) {
-    poll(async () => { const n = await api('GET', withAcct('/api/ads')); if (!n.connections.some((c) => c.syncing)) render(); }, 5000, root);
-  }
-
   const activeCount = d.campaigns.filter((c) => c.status === 'active').length;
   const findingParts = [];
   if (d.connections.length) {
@@ -223,6 +219,12 @@ export async function viewAds(root, params = new URLSearchParams()) {
   const panelHost = h('div', { role: 'tabpanel' });
 
   let usedPreselect = false;
+  /** Campos que la persona ya tocó; al guardar, cancelar o cambiar de pestaña salen de la pantalla. Los filtros del resumen no cuentan. */
+  const touched = new Set();
+  panelHost.addEventListener('input', (e) => { if (currentTab !== 'resumen') touched.add(e.target); });
+  const writing = () => Boolean(panelHost.querySelector('.ad-studio') || document.querySelector('dialog[open]'))
+    || [...touched].some((el) => el.isConnected)
+    || (panelHost.contains(document.activeElement) && document.activeElement.matches('input, select, textarea'));
   const renderPanel = (tabId) => {
     currentTab = tabId;
     savedAdsTab = tabId;
@@ -251,6 +253,12 @@ export async function viewAds(root, params = new URLSearchParams()) {
     }
   };
 
+  /** La persona cambió de pestaña: la dirección lo recuerda, para que redibujar no la regrese a la del enlace con que entró. */
+  const openTab = (tabId) => {
+    history.replaceState(history.state, '', `#/anuncios?tab=${tabId}`);
+    renderPanel(tabId);
+  };
+
   // Desde «Campañas»: el formulario ya abierto.
   const openNew = params.get('nuevo') === '1';
 
@@ -259,7 +267,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
     headActions.append(h('button', {
       class: 'primary',
       onclick: () => {
-        renderPanel('whatsapp');
+        openTab('whatsapp');
         panelHost.querySelector('[data-wa-new]')?.click();
       },
     }, icon('plus', 16), 'Nuevo anuncio a WhatsApp'));
@@ -271,7 +279,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
         type: 'button', role: 'tab', id: `ads-tab-${t.id}`, class: 'view-tab', 'data-tab': t.id,
         'aria-selected': t.id === currentTab ? 'true' : 'false',
         'aria-controls': `ads-panel-${t.id}`,
-        onclick: () => renderPanel(t.id),
+        onclick: () => openTab(t.id),
       },
       t.dot ? h('span', { class: `status-dot ${t.dot}`, 'aria-hidden': 'true' }) : icon(t.ico, 16),
       t.label,
@@ -281,10 +289,21 @@ export async function viewAds(root, params = new URLSearchParams()) {
   }
   root.append(panelHost);
   renderPanel(currentTab);
-  if (openNew && currentTab === 'whatsapp') {
-    panelHost.querySelector('[data-wa-new]')?.click();
+  if ((openNew || preselectAsset) && currentTab === 'whatsapp') {
+    // Con una pieza elegida el formulario ya se abrió solo.
+    if (!preselectAsset) panelHost.querySelector('[data-wa-new]')?.click();
     // Se abre una vez: al redibujar la pantalla no vuelve a salir en blanco.
     history.replaceState(history.state, '', '#/anuncios?tab=whatsapp');
+  }
+
+  // Al terminar de actualizarse una red se redibuja la pantalla, pero nunca encima de lo que la persona está escribiendo:
+  // se espera a que guarde, cancele o cambie de pestaña.
+  if (d.connections.some((c) => c.syncing)) {
+    let synced = false;
+    poll(async () => {
+      if (!synced) synced = !(await api('GET', withAcct('/api/ads'))).connections.some((c) => c.syncing);
+      if (synced && root.isConnected && !writing()) render();
+    }, 5000, root);
   }
 }
 
