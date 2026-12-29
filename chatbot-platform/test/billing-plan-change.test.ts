@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 // Orden obligatorio: los simulados fijan las claves y URLs ANTES de que el arnés cargue la configuración.
-const { fake, mpEvent, stripeSub } = await import('./billing-fakes.js');
+const { fake, mpEvent, stripeEvent, stripeSub } = await import('./billing-fakes.js');
 const { createHarness, dbAvailable, pool } = await import('./harness.js');
 
 const ok = await dbAvailable();
@@ -62,6 +62,21 @@ const mpHook = (type: string, id: string) => {
   const e = mpEvent(type, id);
   return h.app.inject({ method: 'POST', url: e.url, payload: e.payload, headers: e.headers });
 };
+const stripeHook = (type: string, sub: unknown) => {
+  const e = stripeEvent(type, sub);
+  return h.app.inject({ method: 'POST', url: '/webhook/billing/stripe', payload: e.payload, headers: e.headers });
+};
+/** Cuenta de Stripe que canceló al final de su periodo y abrió el pago de Mercado Pago (`preId`), todavía sin autorizar. */
+async function leavingStripe(email: string, subId: string, preId: string) {
+  const a = await paidStripe(email, 'pro', subId);
+  assert.equal((await a.api('POST', '/api/billing/cancel', {})).statusCode, 200);
+  fake.mp.nextId = preId;
+  const co = await a.api('POST', '/api/billing/checkout', { plan: 'pro', provider: 'mercadopago' });
+  assert.equal(co.statusCode, 200, co.body);
+  fake.mp.preapprovals[preId] = { id: preId, status: 'pending', external_reference: `${a.accountId}:pro`, payer_id: 7 };
+  return a;
+}
+const accountStatus = async (id: string) => (await pool.query(`SELECT status FROM accounts WHERE id = $1`, [id])).rows[0].status;
 
 before(async () => {
   if (!ok) return;
@@ -489,4 +504,93 @@ t('Equipo de agentes: Stripe lo cobra en su propio concepto y Mercado Pago lo su
   fake.mp.preapprovals.pre_equipo.auto_recurring.transaction_amount = 4431.2;
   await mercadopago.setExtras({ ...mpSub, social_extras: 1, team_addon_billed: true }, plan, { social: 1, team: false });
   assert.deepEqual(mpPut(), { auto_recurring: { transaction_amount: 3039.2, currency_id: 'MXN' } }, 'sin el Equipo');
+});
+
+t('de Stripe a Mercado Pago: el fin de la suscripción vieja (o su cobro fallido) no pisa la nueva ni pausa la cuenta', async () => {
+  const { enforceAccess } = await import('../src/billing/service.js');
+  const a = await leavingStripe('cambio1@salon.mx', 'sub_cambio1', 'pre_cambio1');
+  Object.assign(fake.mp.preapprovals.pre_cambio1, { status: 'authorized', next_payment_date: periodEnd.toISOString() });
+  assert.equal((await mpHook('subscription_preapproval', 'pre_cambio1')).statusCode, 200);
+  assert.equal((await subOf(a.accountId)).provider_subscription_id, 'pre_cambio1');
+
+  const old = fake.stripe.subs.sub_cambio1;
+  const ended = Math.floor(Date.now() / 1000) - 60;
+  for (const [status, type] of [['past_due', 'customer.subscription.updated'], ['canceled', 'customer.subscription.deleted']]) {
+    Object.assign(old, { status, current_period_end: ended });
+    assert.equal((await stripeHook(type, old)).statusCode, 200);
+    await enforceAccess();
+    const sub = await subOf(a.accountId);
+    assert.deepEqual([sub.provider, sub.provider_subscription_id, sub.status], ['mercadopago', 'pre_cambio1', 'active'], status);
+    assert.equal(await accountStatus(a.accountId), 'active', status);
+  }
+  assert.ok(!outbox.some((m) => m.to === 'cambio1@salon.mx' && m.subject === 'Tu suscripción se canceló'), 'no se avisa una cancelación que no es de su plan');
+  // El fin de la suscripción vigente sí cuenta.
+  Object.assign(fake.mp.preapprovals.pre_cambio1, { status: 'cancelled', next_payment_date: new Date(Date.now() - DAY).toISOString() });
+  assert.equal((await mpHook('subscription_preapproval', 'pre_cambio1')).statusCode, 200);
+  assert.equal((await subOf(a.accountId)).status, 'canceled');
+  assert.notEqual(await accountStatus(a.accountId), 'active');
+});
+
+t('de Stripe a Mercado Pago: un pago abierto y abandonado no quita el periodo que ya pagó en Stripe', async () => {
+  const { enforceAccess } = await import('../src/billing/service.js');
+  const a = await leavingStripe('cambio2@salon.mx', 'sub_cambio2', 'pre_cambio2');
+  for (const status of ['pending', 'cancelled']) {
+    fake.mp.preapprovals.pre_cambio2.status = status;
+    assert.equal((await mpHook('subscription_preapproval', 'pre_cambio2')).statusCode, 200);
+    await enforceAccess();
+    const sub = await subOf(a.accountId);
+    assert.deepEqual([sub.provider, sub.provider_subscription_id, sub.status, sub.cancel_at_period_end], ['stripe', 'sub_cambio2', 'active', true], status);
+    assert.equal(await accountStatus(a.accountId), 'active', status);
+  }
+});
+
+t('ya cancelada pero con periodo pagado: un pago abandonado no lo recorta, y uno autorizado sí contrata', async () => {
+  const { enforceAccess } = await import('../src/billing/service.js');
+  const a = await paidMp('cambio3@cafe.mx', 'pro', 'pre_cambio3');
+  fake.mp.preapprovals.pre_cambio3.status = 'cancelled';
+  assert.equal((await mpHook('subscription_preapproval', 'pre_cambio3')).statusCode, 200);
+  assert.equal((await subOf(a.accountId)).status, 'canceled');
+  for (const status of ['pending', 'cancelled']) {
+    fake.mp.preapprovals.pre_cambio3b = { id: 'pre_cambio3b', status, external_reference: `${a.accountId}:pro`, payer_id: 7 };
+    assert.equal((await mpHook('subscription_preapproval', 'pre_cambio3b')).statusCode, 200);
+    await enforceAccess();
+    const sub = await subOf(a.accountId);
+    assert.deepEqual([sub.provider_subscription_id, sub.status, sub.current_period_end?.getTime()], ['pre_cambio3', 'canceled', periodEnd.getTime()], status);
+    assert.equal(await accountStatus(a.accountId), 'active', status);
+  }
+  fake.mp.preapprovals.pre_cambio3c = { id: 'pre_cambio3c', status: 'authorized', external_reference: `${a.accountId}:pro`, payer_id: 7, next_payment_date: periodEnd.toISOString() };
+  assert.equal((await mpHook('subscription_preapproval', 'pre_cambio3c')).statusCode, 200);
+  const sub = await subOf(a.accountId);
+  assert.deepEqual([sub.provider_subscription_id, sub.status], ['pre_cambio3c', 'active']);
+});
+
+t('de Stripe a Mercado Pago: un aviso de la vieja, que aún no termina, no pisa la nueva aunque también se haya cancelado', async () => {
+  const a = await leavingStripe('cambio4@salon.mx', 'sub_cambio4', 'pre_cambio4');
+  Object.assign(fake.mp.preapprovals.pre_cambio4, { status: 'authorized', next_payment_date: new Date(Date.now() + 90 * DAY).toISOString() });
+  assert.equal((await mpHook('subscription_preapproval', 'pre_cambio4')).statusCode, 200);
+  assert.equal((await a.api('POST', '/api/billing/cancel', {})).statusCode, 200);
+  const old = fake.stripe.subs.sub_cambio4;
+  assert.deepEqual([old.status, old.cancel_at_period_end], ['active', true]);
+  // Antes y después de que Mercado Pago confirme la cancelación.
+  for (const status of ['active', 'canceled']) {
+    assert.equal((await stripeHook('customer.subscription.updated', old)).statusCode, 200);
+    const sub = await subOf(a.accountId);
+    assert.deepEqual([sub.provider, sub.provider_subscription_id, sub.status], ['mercadopago', 'pre_cambio4', status]);
+    assert.equal((await mpHook('subscription_preapproval', 'pre_cambio4')).statusCode, 200);
+  }
+});
+
+t('abrir el pago con otro proveedor tras cancelar no mezcla el proveedor nuevo con la suscripción anterior', async () => {
+  const a = await paidStripe('cambio5@salon.mx', 'pro', 'sub_cambio5');
+  Object.assign(fake.stripe.subs.sub_cambio5, { status: 'canceled' });
+  assert.equal((await stripeHook('customer.subscription.deleted', fake.stripe.subs.sub_cambio5)).statusCode, 200);
+  fake.mp.nextId = 'pre_cambio5';
+  const co = await a.api('POST', '/api/billing/checkout', { plan: 'pro', provider: 'mercadopago' });
+  assert.equal(co.statusCode, 200, co.body);
+  let sub = await subOf(a.accountId);
+  assert.deepEqual([sub.provider, sub.provider_subscription_id, sub.checkout_provider], ['stripe', 'sub_cambio5', 'mercadopago']);
+  fake.mp.preapprovals.pre_cambio5 = { id: 'pre_cambio5', status: 'authorized', external_reference: `${a.accountId}:pro`, payer_id: 7, next_payment_date: periodEnd.toISOString() };
+  assert.equal((await a.api('POST', '/api/billing/confirm')).json().confirmed, true);
+  sub = await subOf(a.accountId);
+  assert.deepEqual([sub.provider, sub.provider_subscription_id, sub.status], ['mercadopago', 'pre_cambio5', 'active']);
 });
