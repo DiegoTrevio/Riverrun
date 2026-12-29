@@ -284,6 +284,12 @@ try {
   for (const name of ['Publicar', 'Revisar', 'Editar', 'Borrar', 'Pausar']) assert.equal(await doubt.getByRole('button', { name, exact: true }).count(), 0, name);
   await axeClean(page, 'anuncio sin confirmar');
   if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-sin-confirmar.png'), fullPage: true });
+  await doubt.getByRole('button', { name: 'Sí se publicó' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Sí, está publicado' }).click();
+  await doubt.getByText('Publicado', { exact: true }).waitFor();
+  assert.equal((await pool.query(`SELECT status FROM ad_whatsapp_drafts WHERE name = 'Visita la casa'`)).rows[0].status, 'launched');
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'unconfirmed' WHERE name = 'Visita la casa'`);
+  await page.reload();
   await doubt.getByRole('button', { name: 'No se publicó' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Ya revisé, no está' }).click();
   await doubt.getByRole('button', { name: 'Editar' }).waitFor();
