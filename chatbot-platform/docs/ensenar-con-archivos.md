@@ -4,7 +4,7 @@ El negocio le da a su agente lo que ya tiene (menú, lista de precios, política
 
 ## Cómo se usa
 
-1. **Enséñale a tu agente**: elige o arrastra hasta 10 archivos, pega enlaces (uno por renglón) o escribe una nota. Todo cabe en la misma tarjeta.
+1. **Enséñale a tu agente**: elige o arrastra hasta 10 archivos, pega enlaces (uno por renglón) o escribe una nota. Todo cabe en la misma tarjeta. Lo escrito y los archivos elegidos siguen ahí si usas otro botón o cambias de sección; se pierden al recargar la página o cerrar sesión.
 2. **Leer mi información** los lee de dos en dos. Si uno falla, se queda en la lista con su motivo y los demás siguen.
 3. **Revisa lo que aprendió**: cada fuente con sus secciones, para corregir. Nada se guarda hasta pulsar **Guardar y enseñar**; leer otro archivo se suma a la revisión. Dos fotos llamadas igual (`image.jpg`) se conservan las dos.
 4. **De dónde aprendió**: la lista de fuentes. Volver a subir un archivo con el mismo nombre reemplaza solo lo suyo; **Volver a leer** actualiza una página (no aparece si su dirección dependía de parámetros, como `menu.php?id=2`, porque no se guardan); **Quitar** borra todo lo que aprendió de ahí. Lo escrito a mano se conserva.

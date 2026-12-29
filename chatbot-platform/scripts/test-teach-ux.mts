@@ -194,6 +194,53 @@ try {
   await page.getByRole('button', { name: 'Contestar: ¿Qué formas de pago aceptan?' }).waitFor({ state: 'detached' });
   checks.push('«Le falta saber» se contesta ahí mismo');
 
+  // Lo escrito y los archivos elegidos siguen ahí al usar otro botón de la pantalla o cambiar de sección.
+  const box = page.locator('.import-card');
+  const note = box.getByLabel('O pega un enlace o escribe lo que deba saber');
+  const NOTE = 'El desayuno se sirve de 7 a 11 en la terraza y se puede pedir a la habitación.';
+  const kept = async (after: string) => {
+    assert.equal(await note.inputValue(), NOTE, `lo escrito sigue tras ${after}`);
+    assert.equal(await page.locator('.teach-list li', { hasText: 'politicas.docx' }).count(), 1, `el archivo elegido sigue tras ${after}`);
+  };
+  await box.getByRole('button', { name: 'Quitar roto.docx' }).click(); // el que falló arriba sigue con su motivo hasta quitarlo
+  await note.fill(NOTE);
+  await files.setInputFiles([wordFile]);
+  await page.getByRole('button', { name: 'Contestar: ¿Dónde están ubicados?' }).click();
+  await teach('Calle Palma 10, Cancún.');
+  await page.getByRole('button', { name: 'Contestar: ¿Dónde están ubicados?' }).waitFor({ state: 'detached' });
+  await note.waitFor();
+  await kept('contestar lo que le falta saber');
+  await page.goto(`${base}/#/bot/${h.botId}/probar`);
+  await page.getByLabel('Mensaje de prueba').waitFor();
+  await page.goto(`${base}/#/bot/${h.botId}/conocimiento`);
+  await note.waitFor();
+  await kept('cambiar de sección');
+  // Si la pantalla se redibuja mientras lee, lo leído llega a la revisión y la tarjeta queda vacía.
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/knowledge/import', async (route) => { await held; await route.continue(); });
+  await box.getByRole('button', { name: 'Leer mi información' }).click();
+  await page.getByLabel('Tema', { exact: true }).fill('Alberca');
+  await page.getByLabel('Contenido', { exact: true }).fill('Abre de 9 a 20 horas todos los días.');
+  await page.getByRole('button', { name: 'Agregar', exact: true }).click();
+  await page.getByText('Alberca', { exact: true }).first().waitFor();
+  assert.equal(await box.getByRole('button', { name: 'Leer mi información' }).isDisabled(), true, 'no se lee dos veces lo mismo');
+  release();
+  await page.getByRole('heading', { name: 'Revisa lo que aprendió' }).waitFor();
+  await page.unroute('**/knowledge/import');
+  assert.equal(await note.inputValue(), '');
+  assert.deepEqual(await page.locator('.teach-list li').allTextContents(), []);
+  await page.getByRole('button', { name: 'Descartar', exact: true }).click();
+  // Al cerrar sesión, quien entre después en la misma pestaña no ve lo que dejó la anterior.
+  await note.fill(NOTE);
+  await page.evaluate(async (path) => { const { state } = await import(path); window.dispatchEvent(new Event('sessionended')); state.me = null; }, '/js/core.js');
+  await page.goto(`${base}/#/bot/${h.botId}/probar`);
+  await page.getByLabel('Mensaje de prueba').waitFor();
+  await page.goto(`${base}/#/bot/${h.botId}/conocimiento`);
+  await note.waitFor();
+  assert.equal(await note.inputValue(), '', 'cerrar sesión borra lo escrito');
+  checks.push('Lo escrito y los archivos elegidos en «Enséñale a tu agente» no se pierden al usar otro botón, cambiar de sección o mientras lee');
+
   // Al crear un agente: varios archivos, y si uno falla se sigue con los demás.
   await page.goto(`${base}/#/agentes/nuevo`);
   await page.getByText('Mis archivos', { exact: true }).click();
