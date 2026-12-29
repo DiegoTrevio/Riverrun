@@ -8,6 +8,8 @@
  * No juzga lo que no puede saber: si el negocio no tiene ningún precio registrado en el inventario ni en Contenido, los
  * montos no se revisan aquí. Todo va por `account_id`.
  */
+import { brandVoice } from '../brand-identity.js';
+import { avoidedIn } from '../brand-words.js';
 import { query } from '../db.js';
 import { FactCorpus } from '../engine/text.js';
 import { unbackedOffers } from '../social/offer-checks.js';
@@ -76,7 +78,7 @@ function offersNotGiven(text: string, sources: string[]): string[] {
   return [...new Set([...figures, ...unbackedOffers(text, sources)])];
 }
 
-export interface BrandIssue { regla: 'precio' | 'oferta' | 'promesa'; detalle: string }
+export interface BrandIssue { regla: 'precio' | 'oferta' | 'promesa' | 'palabra'; detalle: string }
 
 /**
  * Lo que no cuadra en un texto, dados los precios registrados del negocio (vacío: no hay con qué comparar montos).
@@ -137,6 +139,7 @@ export async function offerSources(accountId: string): Promise<string[]> {
 
 /** La revisión automática del texto de una tarea `revision_marca` o de un anuncio. */
 export async function checkBrandText(accountId: string, text: string): Promise<BrandIssue[]> {
-  const [{ now, before }, sources] = await Promise.all([knownPrices(accountId), offerSources(accountId)]);
-  return brandIssues(text, now, before, sources);
+  const [{ now, before }, sources, voice] = await Promise.all([knownPrices(accountId), offerSources(accountId), brandVoice(accountId)]);
+  const words = avoidedIn(text, voice.words_avoid);
+  return [...brandIssues(text, now, before, sources), ...(words.length ? [{ regla: 'palabra' as const, detalle: `El texto usa palabras que el negocio no quiere usar: ${words.map((w) => `«${w}»`).join(', ')}.` }] : [])];
 }

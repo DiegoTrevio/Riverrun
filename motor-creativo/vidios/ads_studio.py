@@ -49,8 +49,12 @@ def allowed_words(project, opts) -> list[str]:
     return [str(copy.get(k)).strip() for k in ("title", "cta") if copy.get(k)] if opts.con_texto else []
 
 
+def _sentence(text: str) -> str:
+    return f"{text.rstrip('. ')}." if text else ""
+
+
 def build_prompt(project, opts) -> str:
-    from .brief import _scrub, brief_of
+    from .brief import _scrub, brief_of, guidelines_note
 
     facts = vs.product_facts(project)
     noun = prompts.noun_of(project)
@@ -60,6 +64,7 @@ def build_prompt(project, opts) -> str:
              "Use the reference photos as the exact product: same shape, colors, label and proportions.",
              prompts.truth_rule(project),
              f"What the business wants: {ask}." if ask else "",
+             _sentence(guidelines_note(project)),
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              f"{looks.adjective(project)}, premium, each concept with a different idea, setting and composition."
              + (f" {prompts.anti_ai(project, still=True)}" if looks.is_real(project)

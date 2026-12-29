@@ -162,5 +162,7 @@
  "El tipo de negocio que mejor corresponde, o \"\" si no queda claro",
  "viewCampaignsHome",
  "small secondary",
- "MX,US"
+ "MX,US",
+ "Número de la publicación",
+ "Cada lineamiento que no cumple, en una frase corta para el dueño del negocio. Vacío si los cumple todos"
 ]

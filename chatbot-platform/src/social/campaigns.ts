@@ -28,6 +28,8 @@ export const CampaignInputSchema = z.object({
   name: z.string().trim().max(120).default(''),
   goal: z.string().trim().min(5, 'Escribe qué quieres lograr con la campaña').max(600),
   offer: z.string().trim().max(600).default(''),
+  /** Cómo debe ser y qué no debe aparecer, solo en esta campaña. Lo de siempre va en Identidad. */
+  guidelines: z.string().trim().max(1000).default(''),
   starts_on: dateStr('Elige cuándo empieza'),
   ends_on: dateStr('Elige cuándo termina'),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Elige la hora'),
@@ -52,8 +54,8 @@ export function spreadDays(from: string, to: string, n: number): string[] {
   return Array.from({ length: n }, (_, i) => dayText(start + (n === 1 ? 0 : Math.round((i * span) / (n - 1)))));
 }
 
-interface CampaignRow { id: string; account_id: string; name: string; goal: string; offer: string; starts_on: string; ends_on: string; created_at: string }
-const COLUMNS = `c.id, c.account_id, c.name, c.goal, c.offer, to_char(c.starts_on, 'YYYY-MM-DD') AS starts_on, to_char(c.ends_on, 'YYYY-MM-DD') AS ends_on, c.created_at`;
+interface CampaignRow { id: string; account_id: string; name: string; goal: string; offer: string; guidelines: string; starts_on: string; ends_on: string; created_at: string }
+const COLUMNS = `c.id, c.account_id, c.name, c.goal, c.offer, c.guidelines, to_char(c.starts_on, 'YYYY-MM-DD') AS starts_on, to_char(c.ends_on, 'YYYY-MM-DD') AS ends_on, c.created_at`;
 
 async function loadCampaign(accountId: string, id: string): Promise<CampaignRow> {
   const c = await queryOne<CampaignRow>(`SELECT ${COLUMNS} FROM social_campaigns c WHERE c.id = $1 AND c.account_id = $2`, [id, accountId]);
@@ -117,11 +119,11 @@ export async function createCampaign(ai: AiProvider, accountId: string, userId: 
           };
         }),
       },
-      plan: { visual: p.visual, review: p.review },
+      plan: { visual: p.visual, review: p.review, rules: p.rules },
     }));
     const id = await createCampaignDrafts(accountId, userId, drafts, async (client) => (await client.query<{ id: string }>(
-      `INSERT INTO social_campaigns (account_id, client_ref, name, goal, offer, starts_on, ends_on, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [accountId, input.client_ref ?? null, input.name, input.goal, input.offer, input.starts_on, input.ends_on, userId])).rows[0].id);
+      `INSERT INTO social_campaigns (account_id, client_ref, name, goal, offer, starts_on, ends_on, created_by, guidelines) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [accountId, input.client_ref ?? null, input.name, input.goal, input.offer, input.starts_on, input.ends_on, userId, input.guidelines])).rows[0].id);
     await logEvent({ level: 'info', source: 'admin', message: `Campaña de redes creada: «${input.name}» (${posts.length} publicaciones en borrador)`, accountId });
     return getCampaign(accountId, id);
   }));
@@ -148,8 +150,8 @@ function checkDraft(p: CampaignPublication): { missing: string[]; warnings: stri
     warnings,
   };
 }
-/** Listo: no le falta nada y nadie tiene pendiente confirmar datos que escribió la IA. */
-const isReady = (p: CampaignPublication) => p.status === 'borrador' && !p.plan.review.length && !checkDraft(p).missing.length;
+/** Listo: no le falta nada y nadie tiene pendiente confirmar datos ni lineamientos de lo que escribió la IA. */
+const isReady = (p: CampaignPublication) => p.status === 'borrador' && !p.plan.review.length && !p.plan.rules.length && !checkDraft(p).missing.length;
 
 const inFlight = (status: string) => ['enviando', 'programada', 'publicando'].includes(status);
 const isOut = (status: string) => ['publicada', 'parcial'].includes(status);
@@ -185,7 +187,7 @@ export async function getCampaign(accountId: string, id: string) {
   const posts = pubs.map((p) => ({ ...p, ready: isReady(p), ...(p.status === 'borrador' ? checkDraft(p) : { missing: [], warnings: [] }), comments: commentsOf.get(p.id) ?? 0 }));
   const count = (f: (p: (typeof posts)[number]) => boolean) => posts.filter(f).length;
   return {
-    id: c.id, name: c.name, goal: c.goal, offer: c.offer, starts_on: c.starts_on, ends_on: c.ends_on, created_at: c.created_at, timezone, posts,
+    id: c.id, name: c.name, goal: c.goal, offer: c.offer, guidelines: c.guidelines, starts_on: c.starts_on, ends_on: c.ends_on, created_at: c.created_at, timezone, posts,
     summary: {
       total: posts.length,
       ready: count((p) => p.ready),
@@ -266,16 +268,17 @@ export async function stopCampaign(accountId: string, id: string) {
   });
 }
 
-/** Una persona confirmó los datos marcados de una publicación, tal como los leyó; queda en el registro quién y cuáles. */
+/** Una persona confirmó los datos marcados de una publicación, tal como los leyó, o que la quiere así aunque no siga un lineamiento; queda en el registro quién y cuáles. */
 export async function confirmFacts(accountId: string, userId: string | null, id: string, postId: string, version?: number) {
   await loadCampaign(accountId, id);
   const post = (await campaignPublications(accountId, id)).find((p) => p.id === postId && p.status === 'borrador');
   if (!post) throw new HttpError(404, 'Publicación no encontrada');
   if (version !== undefined && version !== post.version) throw new HttpError(409, CHANGED);
   const row = await queryOne(
-    `UPDATE social_publications SET plan = plan - 'review', updated_at = now() WHERE id = $1 AND account_id = $2 AND status = 'borrador' AND version = $3 RETURNING id`, [postId, accountId, post.version]);
+    `UPDATE social_publications SET plan = plan - 'review' - 'rules', updated_at = now() WHERE id = $1 AND account_id = $2 AND status = 'borrador' AND version = $3 RETURNING id`, [postId, accountId, post.version]);
   if (!row) throw new HttpError(409, CHANGED);
   await logFactsConfirmed(accountId, userId, postId, post.plan.review);
+  if (post.plan.rules.length) await logEvent({ level: 'info', source: 'admin', message: `Publicación: se aceptó aunque no siga un lineamiento: ${post.plan.rules.join('; ')}`.slice(0, 500), accountId, details: { publication: postId, user: userId } });
   return getCampaign(accountId, id);
 }
 

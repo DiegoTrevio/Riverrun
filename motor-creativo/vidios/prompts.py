@@ -690,7 +690,7 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
                     if view.get("camera") else ""), 8),
         ("Camera and lens", "" if view.get("camera") else camera_spec(p, job), 5),
         ("Lighting", style_value(p, "light"), 8),
-        ("Art direction", f"{art}; keep every prop out of the clear product area" if art else "", 7),
+        ("Art direction", f"{art}; keep every prop out of the clear product area" if art else "", 8.5),
         ("", (f"The key light must come from the same direction as on the product photo ({_clean(view.get('light'))}), so "
               "shadows on the floor fall the same way" if view.get("light") else ""), 8),
         ("Look", look_of(p, still=True), 3),
@@ -698,11 +698,12 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
         ("Edit request", _clean(job.get("edit")), 9),
         ("Important fix", _clean(fix_hint), 9),
         ("", anti_ai(p, still=True), 4),
-        ("Avoid", avoid, 7),
+        # one section, the last: what must not appear, in general and for this client, always arrives whole
         ("Constraints", (f"no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, no "
                          "logos, no watermarks; "
                          + ("a believable real location with natural perspective" if real
-                            else "a believable place drawn in that same style, with clear perspective")), 9),
+                            else "a believable place drawn in that same style, with clear perspective")
+                         + (f". Avoid: {avoid}" if avoid else "")), 9),
     ]
     return fit_sections(sections, int((model_cfg or {}).get("prompt_max_chars", 3000)))
 

@@ -3,7 +3,7 @@
  * se marca y no se programa hasta que una persona lo confirma; programar manda solo lo que está listo, detener lo regresa
  * a borrador, y solo la ve el administrador de su negocio.
  */
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createHarness, dbAvailable, ext, pool, zer } from './harness.js';
@@ -77,6 +77,8 @@ before(async () => {
     payload: Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="suite.png"\r\nContent-Type: application/octet-stream\r\n\r\n`), PNG, Buffer.from(`\r\n--${b}--\r\n`)]),
   })).json();
 });
+// Cada prueba empieza sin intentos gastados: juntas pasan de las 20 campañas por hora y las 60 llamadas a Zernio por minuto.
+beforeEach(async () => { if (ok) await pool.query(`DELETE FROM rate_limits WHERE key LIKE 'social-campaign:%' OR key LIKE 'zernio-acct:%'`); });
 after(async () => {
   if (h) await h.app.close();
   await pool.end();
@@ -470,4 +472,75 @@ t('solo el administrador del negocio: ni el agente ni otro negocio la ven o la c
   assert.deepEqual((await outsider('GET', '/api/social-campaigns')).json().items, []);
   // Ni usando las redes de otro negocio.
   assert.equal((await outsider('POST', '/api/social-campaigns', input())).statusCode, 400);
+});
+
+t('la campaña sigue los lineamientos: se le dicen a la IA, se revisan, se corrige una vez y lo que siga mal lo decide una persona', async () => {
+  await owner('PUT', '/api/brand-identity', { profile: { voice: { formality: 'usted', words_avoid: ['barato'] }, guidelines: 'Nunca menciones a la competencia' } });
+  const calls: any[] = [];
+  let reviewFails = false;
+  h.setScript((req: any) => {
+    calls.push(req);
+    const user = String(req.messages.at(-1).content);
+    if (req.json_schema?.name === 'campaign_guidelines') {
+      if (reviewFails) return '{"posts": [';
+      return JSON.stringify({ posts: JSON.parse(user.split('Publicaciones:\n')[1]).map((p: any) => ({ number: p.number, problems: /otros hoteles/.test(p.text) ? ['Menciona a la competencia'] : [] })) });
+    }
+    const asked = [...user.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    const fixing = user.includes('no cumplen lo que pidió el negocio');
+    return JSON.stringify({ posts: asked.map((n) => ({
+      number: n, short_text: '', title: '', visual: 'La terraza',
+      // La 1 se corrige al pedírselo; la 2 insiste en compararse.
+      text: n === 1 && !fixing ? 'Una noche nada barata frente al mar.' : n === 2 ? 'Mejor vista que otros hoteles.' : `Idea ${n}: le esperamos en la terraza.`,
+    })) });
+  });
+  const c = await create({ posts: 3, guidelines: 'Habla de la terraza' });
+  assert.equal(c.guidelines, 'Habla de la terraza');
+  const system = calls[0].messages[0].content;
+  for (const said of ['de usted', 'barato', 'Nunca menciones a la competencia', 'Habla de la terraza']) assert.ok(system.includes(said), said);
+  // Escribir, revisar, corregir solo las dos que fallaron y revisarlas otra vez.
+  assert.deepEqual(calls.map((x) => x.json_schema.name), ['social_campaign', 'campaign_guidelines', 'social_campaign', 'campaign_guidelines']);
+  assert.deepEqual([...String(calls[2].messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => m[1]), ['1', '2']);
+  assert.deepEqual(c.posts.map((p: any) => p.plan.rules), [[], ['Menciona a la competencia'], []]);
+  assert.match(c.posts[0].text, /terraza/);
+
+  // No está lista ni se programa hasta que alguien decide; guardar el borrador sin cambiar el texto no quita el aviso.
+  const same = await owner('PUT', `/api/social-publications/${c.posts[1].id}`, { text: c.posts[1].text, media: [], targets: [{ social_account_id: nets.linkedin }], mode: 'draft', date: day(8), time: '10:30', version: c.posts[1].version });
+  assert.equal(same.statusCode, 200, same.body);
+  let now = (await owner('GET', `/api/social-campaigns/${c.id}`)).json();
+  const second = () => now.posts.find((p: any) => p.id === c.posts[1].id);
+  assert.deepEqual(second().plan.rules, ['Menciona a la competencia']);
+  assert.deepEqual(now.posts.map((p: any) => [p.id === c.posts[1].id, p.ready]).sort(), [[false, true], [false, true], [true, false]]);
+  assert.equal((await owner('POST', `/api/social-campaigns/${c.id}/posts/${c.posts[1].id}/confirm`)).statusCode, 200);
+  now = (await owner('GET', `/api/social-campaigns/${c.id}`)).json();
+  assert.deepEqual(second().plan.rules, []);
+  assert.equal(second().ready, true);
+
+  // Si la revisión falla, no se da por buena.
+  reviewFails = true;
+  const blind = await create({ posts: 2, name: 'Otra', guidelines: 'Habla de la terraza' });
+  assert.ok(blind.posts.every((p: any) => p.plan.rules.some((r: string) => /No pudimos comprobar/.test(r))));
+});
+
+t('una publicación con un precio inventado y sin seguir un lineamiento se corrige de una sola vez; corregir un lineamiento no mete datos inventados', async () => {
+  await owner('PUT', '/api/brand-identity', { profile: { voice: { formality: 'usted', words_avoid: ['barato'] }, guidelines: '' } });
+  const prompts: string[] = [];
+  h.setScript((req: any) => {
+    const user = String(req.messages.at(-1).content);
+    prompts.push(user);
+    const asked = [...user.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    const again = prompts.length > 1;
+    return JSON.stringify({ posts: asked.map((n) => ({
+      number: n, short_text: '', title: '', visual: '',
+      text: n === 1 ? (again ? 'Una noche frente al mar.' : 'Lo más barato: páguelo a meses sin intereses.')
+        : n === 2 ? (again ? 'Reserve hoy por $1,999 MXN.' : 'Una suite barata frente al mar.') : `Idea ${n}: le esperamos.`,
+    })) });
+  });
+  const c = await create({ posts: 3 });
+  assert.equal(prompts.length, 2, 'una sola corrección, con todo junto');
+  assert.match(prompts[1], /Sin decir .*sin intereses/);
+  assert.match(prompts[1], /Usa palabras que tu negocio no usa: barato/);
+  assert.equal(c.posts[0].text, 'Una noche frente al mar.');
+  assert.deepEqual([c.posts[0].plan.review, c.posts[0].plan.rules], [[], []]);
+  assert.equal(c.posts[1].text, 'Una suite barata frente al mar.', 'el segundo intento traía un precio inventado: se queda el primero');
+  assert.deepEqual([c.posts[1].plan.review, c.posts[1].plan.rules], [[], ['Usa palabras que tu negocio no usa: barato']]);
 });

@@ -347,7 +347,7 @@ def put_brand(ws: Workspace, account_id: str, body) -> dict:
     old = cfg.load_yaml(bdir / "brand.yaml") if (bdir / "brand.yaml").exists() else {}
     given = body.model_dump()
     profile = brand_dna.empty_profile()
-    for key in ("name", "description", "website", "colors", "voice", "audience", "offer", "contact"):
+    for key in ("name", "description", "website", "colors", "voice", "audience", "offer", "contact", "guidelines"):
         profile[key] = given[key]
     fonts = given["fonts"]
     profile["web_fonts"] = [str(v) for v in (fonts.values() if isinstance(fonts, dict) else fonts) if str(v).strip()]

@@ -337,7 +337,7 @@ El reporte te llega en el momento (es para leerse ese día); todo lo demás, en 
 
 **Entrega.** Piezas terminadas (con id) al Revisor y luego al Probador/Campaña.
 
-**Reglas y límites.** `pedir_contenido` gasta: siempre pendiente de tu aprobación con el costo estimado. Pide pocas piezas buenas (3–4 por prueba, no 20). Revisa `ver_contenido` antes de pedir para no repetir.
+**Reglas y límites.** `pedir_contenido` gasta: siempre pendiente de tu aprobación con el costo estimado. Pide pocas piezas buenas (3–4 por prueba, no 20). Revisa `ver_contenido` antes de pedir para no repetir. Lo que pidió el dueño en el encargo (`pedido` y `estilo_visual`) se agrega solo al pedido del motor aunque el agente lo resuma u olvide (`src/team/order.ts`), y la tarjeta ya lo trae.
 
 **Métricas de éxito.** % de piezas que el Revisor aprueba a la primera; costo de motor por pieza usada en anuncio; tasa de clic y costo por chat de sus piezas.
 

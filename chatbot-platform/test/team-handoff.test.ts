@@ -9,7 +9,8 @@ import { createHarness, dbAvailable, pool, type Req as AiReq, type CopilotOut } 
 
 const { COPILOT_TOOLS } = await import('../src/copilot/tools/index.js');
 const { runAgent } = await import('../src/team/runner.js');
-const { teamContentFinished } = await import('../src/team/content.js');
+const { teamContentFinished, teamPiecesConfirmed } = await import('../src/team/content.js');
+const { confirmFaithful } = await import('../src/creative/fidelity.js');
 const { checkApproval, checkToolUse, originOf } = await import('../src/team/handoff.js');
 const ts = await import('../src/team/store.js');
 
@@ -253,4 +254,37 @@ t('una parte que falla le llega una sola vez a quien la pasó: en su tarea si si
   await ts.deliverTask(again, { resumen: 'Repartido.' });
   await ts.failTask(late, 'No se pudo.');
   assert.equal((await tasks('aviso')).length, 1);
+});
+
+t('con el Revisor apagado, una oferta que el negocio no dio o una palabra que no usa también frenan el anuncio', async () => {
+  await only();
+  const post = (texto: string) => checkToolUse(h.accountId, null, 'publicar', { texto });
+  await assert.rejects(post('Llévate tu moto sin enganche. Escríbenos.'), /sin enganche/);
+  await pool.query(`UPDATE creative_products SET description = 'Se entrega sin enganche' WHERE id = $1`, [free.product]);
+  try { await post('Llévate tu moto sin enganche. Escríbenos.'); } finally { await pool.query(`UPDATE creative_products SET description = '' WHERE id = $1`, [free.product]); }
+  await h.authed('PUT', `/api/brand-identity?account_id=${h.accountId}`, { profile: { voice: { words_avoid: ['barato'] } } });
+  await assert.rejects(post('La moto más barata. Escríbenos.'), /barato/);
+});
+
+t('una pieza por confirmar no pasa a Campaña; al confirmarla, el aviso trae otra vez el texto aprobado y el encargo', async () => {
+  await only('contenido', 'revisor_marca', 'campana');
+  const brief = await send('estratega', 'contenido', 'brief_creativo', { producto_id: free.product, mensaje: 'm', publico: 'p', canal: 'anuncio_whatsapp' });
+  await verdict(GOOD, 'aprobado', brief.id);
+  await ts.deliverTask((await ts.claimTask(h.accountId, 'contenido', brief.id))!, { resumen: 'Pedido.' });
+  const job = (await pool.query(`INSERT INTO creative_jobs (account_id, product_id, kind, status, idempotency_key, settled_at) VALUES ($1, $2, 'imagenes', 'done', 'llave-relevo-conf', now()) RETURNING id`, [h.accountId, free.product])).rows[0].id;
+  const asset = (await pool.query(`INSERT INTO creative_assets (account_id, job_id, product_id, kind, motor_output_id, file_path, sha256, bytes, meta) VALUES ($1, $2, $3, 'image', 'out-conf', 'out-conf', $4, 10, $5) RETURNING id`,
+    [h.accountId, job, free.product, 'e'.repeat(64), JSON.stringify({ copy: { revision: { ok: true, problemas: [], revisada: false, producto: 'redibujado' } } })])).rows[0].id;
+  const thread = (await pool.query(`INSERT INTO copilot_threads (account_id, user_id, title) VALUES ($1, $2, 'x') RETURNING id`, [h.accountId, userId])).rows[0].id;
+  const turn = (await pool.query(`INSERT INTO copilot_turns (thread_id, account_id, user_id, status) VALUES ($1, $2, $3, 'done') RETURNING id`, [thread, h.accountId, userId])).rows[0].id;
+  await pool.query(`INSERT INTO copilot_actions (thread_id, turn_id, account_id, user_id, tool, args, risk, status, title, preview, result) VALUES ($1, $2, $3, $4, 'pedir_contenido', '{}', 'confirm', 'done', 'x', $5, $6)`,
+    [thread, turn, h.accountId, userId, JSON.stringify({ title: 'x', lines: [], meta: { team_role: 'contenido', team_task_id: brief.id } }), JSON.stringify({ trabajo_id: job })]);
+  await teamContentFinished({ id: job, account_id: h.accountId, kind: 'imagenes', product_id: free.product }, 'done', null);
+  assert.equal((await tasks('pieza_terminada'))[0].payload.piezas[0].por_confirmar, true);
+  await assert.rejects(send('contenido', 'campana', 'pieza_lista', { que: 'Anuncio', texto: GOOD, pieza_ids: [asset] }), /compare con la foto real/);
+
+  await confirmFaithful(h.accountId, asset, userId);
+  await teamPiecesConfirmed(h.accountId, job);
+  const [, again] = await tasks('pieza_terminada');
+  assert.deepEqual([again.payload.piezas[0].por_confirmar, again.payload.encargo.texto_aprobado, again.payload.encargo.tarea_id], [undefined, GOOD, brief.id]);
+  await send('contenido', 'campana', 'pieza_lista', { que: 'Anuncio', texto: GOOD, pieza_ids: [asset] });
 });

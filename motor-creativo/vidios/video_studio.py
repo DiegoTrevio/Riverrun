@@ -400,6 +400,9 @@ def _closed(text: str) -> str:
     return text if not text or text.endswith((".", "!", "?", '"', ":")) else text + "."
 
 
+MIN_DIRECTION = 80           # menos que esto ya no dice nada del pedido
+
+
 def _scene_lines(spec: dict, speaker: str, lang: str) -> str:
     script, dur = spec["guion"], int(spec["duracion"])
     scenes = script["escenas"]
@@ -454,13 +457,30 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     if len(scenes) > room:                      # the spoken lines and the closing rules always stay whole
         scenes = scenes[:max(0, room)].rsplit(" ", 1)[0]
     parts += [scenes] + tail
+    from .brief import direction_of
+
+    # Lo que pidió el negocio va primero; si no cabe entero se recorta, y lo que no debe aparecer entra aunque no quepan
+    # las demás restricciones.
+    avoid = str(direction_of(project).get("avoid") or "").rstrip(". ")
+    never = f"Avoid: {avoid}" if avoid else ""
+    left = limit - len(" ".join(_closed(p) for p in parts + [never] if p)) - 2
+    asked = prompts.art_direction(project)
+    if asked and len(asked) > left:
+        asked = asked[:left].rsplit(" ", 1)[0] if left >= MIN_DIRECTION else ""
+    parts.append(asked)
+    # Las restricciones completas; si no caben, sin la lista contra el «look de IA»; si tampoco, lo que el negocio no quiere ver.
+    for extra in (prompts.constraints_for(project), prompts.constraints_for(project, with_anti_ai=False), never):
+        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:
+            parts.append(extra)
+            break
+    # Cómo se ven las personas y lo grabado de verdad, solo si queda lugar.
     settings = project.settings
     human = not actor or actor.get("tipo", "persona") == "persona"      # a brand character may be a cat or a dog
     visuals = " ".join(sc.get("visual") or "" for sc in spec["guion"]["escenas"])
     people = prompts.people_text(project, "person" if actor else visuals) if human else ""
     how = " ".join(str(settings.get("realism_phone" if phone else "realism") or "").split()) if real else ""
-    for extra in (prompts.art_direction(project), prompts.constraints_for(project), people, how):
-        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:   # brief/constraints only if they fit
+    for extra in (people, how):
+        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:
             parts.append(extra)
     return " ".join(_closed(p) for p in parts if p)[:limit]
 

@@ -8238,7 +8238,7 @@
  "Elige las fechas.": "Choose the dates.",
  "¿Cuánto dura?": "How long does it last?",
  "Se publica en": "Posts to",
- "Cambiar fechas, hora, cantidad o nombre": "Change dates, time, number of posts or name",
+ "Cambiar fechas, hora, cantidad, indicaciones o nombre": "Change dates, time, number of posts, instructions or name",
  "Solo lo ves tú. Si lo dejas vacío, sale de lo que quieres lograr.": "Only you see it. If you leave it empty, it comes from what you want to achieve.",
  "Meta lo aceptó. Podrás publicarlo cuando el administrador lo permita": "Meta accepted it. You can publish it once the administrator allows it",
  "Publicar está apagado en esta instalación: puedes armar y revisar anuncios, pero no publicarlos. El administrador lo enciende en Sistema › Publicar anuncios.": "Publishing is off in this installation: you can create and review ads, but not publish them. The administrator turns it on in System › Publish ads.",
@@ -8316,5 +8316,18 @@
  "{0} ({1}): la red rechazó {2} del asistente. Revisa que el canal siga conectado y contéstale desde la conversación.": "{0} ({1}): the network rejected {2} from the assistant. Check that the channel is still connected and reply from the conversation.",
  "{0} ({1}): el canal no está bien configurado y el asistente no puede contestar. Revisa la conexión del canal; puede haber otros clientes igual.": "{0} ({1}): the channel isn't set up correctly and the assistant can't reply. Check the channel's connection; other customers may be affected too.",
  "⏰ Llegaron mensajes con retraso": "⏰ Messages arrived late",
- "{0} ({1}) escribió hace {2}, pero el mensaje apenas llegó. El asistente no contesta solo lo que llega con más de 30 minutos de retraso. Puede haber otros clientes igual: revisa las conversaciones de este canal.": "{0} ({1}) wrote {2} ago, but the message has only just arrived. The assistant doesn't automatically answer messages that arrive more than 30 minutes late. Other customers may be affected too: check this channel's conversations."
+ "{0} ({1}) escribió hace {2}, pero el mensaje apenas llegó. El asistente no contesta solo lo que llega con más de 30 minutos de retraso. Puede haber otros clientes igual: revisa las conversaciones de este canal.": "{0} ({1}) wrote {2} ago, but the message has only just arrived. The assistant doesn't automatically answer messages that arrive more than 30 minutes late. Other customers may be affected too: check this channel's conversations.",
+ "Lineamientos": "Guidelines",
+ "Siempre: fondos claros y el producto al centro. Nunca: personas, animales ni comparaciones con otras marcas.": "Always: light backgrounds with the product in the center. Never: people, animals or comparisons with other brands.",
+ "Escribe lo que siempre debe llevar y lo que nunca debe aparecer. Si para una pieza pides algo distinto, gana lo que pidas en esa pieza.": "Write what must always be there and what must never appear. If you ask for something different for one piece, that request wins.",
+ "Lineamientos de tu marca": "Your brand guidelines",
+ "Los siguen tus campañas, anuncios, fotos, videos y tu equipo de agentes.": "Your campaigns, ads, photos, videos and your team of agents follow them.",
+ "Indicaciones para esta campaña (opcional)": "Instructions for this campaign (optional)",
+ "Habla de la terraza en todas. No menciones a la competencia. Fotos sin personas.": "Mention the terrace in every post. Don't mention competitors. Photos without people.",
+ "Cómo debe ser y qué no debe aparecer. Lo que vale siempre se escribe una sola vez en": "What it should be like and what must not appear. What always applies is written just once in",
+ "Publicación aceptada": "Post accepted",
+ "Los datos son correctos: usarla así": "The details are correct: use it as is",
+ "Puede que no siga tus lineamientos. Edítala, o úsala así si te parece bien:": "It may not follow your guidelines. Edit it, or use it as is if it looks good to you:",
+ "Usarla así": "Use it as is",
+ "Puede que no siga tus lineamientos. Cámbiala, o prográmala así si te parece bien:": "It may not follow your guidelines. Change it, or schedule it as is if it looks good to you:"
 }

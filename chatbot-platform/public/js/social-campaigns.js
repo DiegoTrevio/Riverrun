@@ -66,7 +66,7 @@ async function newCampaign(root) {
     return;
   }
   const start = addDays(dayKey(new Date().toISOString(), data.timezone), 1);
-  const c = { client_ref: crypto.randomUUID(), name: '', goal: '', offer: '', time: '10:00', ...lengthPlan('quincena', start) };
+  const c = { client_ref: crypto.randomUUID(), name: '', goal: '', offer: '', guidelines: '', time: '10:00', ...lengthPlan('quincena', start) };
   const selected = new Set(defaultNetworks(data.accounts, data.rules));
 
   const summary = h('p', { class: 'small muted', role: 'status', style: 'margin:0' });
@@ -109,13 +109,15 @@ async function newCampaign(root) {
       h('input', { type: 'checkbox', checked: selected.has(a.id), onchange: (e) => { if (e.target.checked) selected.add(a.id); else selected.delete(a.id); } }),
       ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`)))),
     h('details', {},
-      h('summary', {}, 'Cambiar fechas, hora, cantidad o nombre'),
+      h('summary', {}, 'Cambiar fechas, hora, cantidad, indicaciones o nombre'),
       h('div', { class: 'stack', style: 'margin-top:12px' },
         h('div', { class: 'row wrap', style: 'gap:12px' },
           field('Empieza', dates.starts_on),
           field('Termina', dates.ends_on),
           field(`Hora (${data.timezone})`, dates.time),
           field('Publicaciones', dates.posts, `De 2 a ${limits.max_posts}, repartidas en esas fechas.`)),
+        field('Indicaciones para esta campaña (opcional)', area(c, 'guidelines', { rows: 2, maxlength: 1000, placeholder: 'Habla de la terraza en todas. No menciones a la competencia. Fotos sin personas.' }),
+          h('span', {}, 'Cómo debe ser y qué no debe aparecer. Lo que vale siempre se escribe una sola vez en ', h('a', { href: '#/identidad' }, 'Identidad'), '.')),
         field('Nombre de la campaña', text(c, 'name', { maxlength: 120, placeholder: 'Promo de verano' }), 'Solo lo ves tú. Si lo dejas vacío, sale de lo que quieres lograr.'))),
     h('div', { class: 'row' }, create, h('a', { class: 'btn secondary', href: '#/campanas' }, 'Volver')),
     wait));
@@ -129,11 +131,17 @@ function campaignNotes(c, p, schedule) {
     return p.comments ? h('p', { class: 'small', style: 'margin:10px 0 0' }, h('a', { href: '#/comentarios' }, p.comments === 1 ? '1 comentario' : `${p.comments} comentarios`)) : null;
   }
   const confirm = async () => { if (await run(() => api('POST', withAcct(`/api/social-campaigns/${c.id}/posts/${p.id}/confirm`), { version: p.version }), 'Datos confirmados')) render(); };
+  const accept = async () => { if (await run(() => api('POST', withAcct(`/api/social-campaigns/${c.id}/posts/${p.id}/confirm`), { version: p.version }), 'Publicación aceptada')) render(); };
   return h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' },
     p.plan.visual && !p.media.length ? h('p', { class: 'small muted', style: 'margin:0' }, 'Idea para la foto o el video: ', h('span', { translate: 'no' }, p.plan.visual)) : null,
     p.plan.review.length ? h('div', { class: 'banner warn' },
       h('p', { style: 'margin:0 0 8px' }, 'Estos datos no están en la información de tu negocio. Corrígelos o confirma que son ciertos: ', h('strong', { translate: 'no' }, p.plan.review.join(', '))),
-      h('button', { class: 'small', onclick: confirm }, 'Son correctos')) : null,
+      p.plan.rules.length ? h('button', { class: 'small', onclick: accept }, 'Los datos son correctos: usarla así')
+        : h('button', { class: 'small', onclick: confirm }, 'Son correctos')) : null,
+    p.plan.rules.length ? h('div', { class: 'banner warn' },
+      h('p', { style: 'margin:0 0 8px' }, 'Puede que no siga tus lineamientos. Edítala, o úsala así si te parece bien:'),
+      h('ul', { style: 'margin:0 0 8px', translate: 'no' }, p.plan.rules.map((r) => h('li', {}, r))),
+      p.plan.review.length ? null : h('button', { class: 'small', onclick: accept }, 'Usarla así')) : null,
     p.missing.length ? h('ul', { class: 'small error', style: 'margin:0' }, p.missing.map((m) => h('li', {}, m))) : null,
     p.warnings.length ? h('ul', { class: 'small muted', style: 'margin:0' }, p.warnings.map((w) => h('li', {}, w))) : null,
     p.ready ? h('div', { class: 'row wrap', style: 'gap:10px;align-items:center' },

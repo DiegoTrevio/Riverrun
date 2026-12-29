@@ -112,6 +112,7 @@ class BrandBody(Strict):
     audience: Audience = Field(default_factory=Audience)
     offer: Offer = Field(default_factory=Offer)
     contact: Contact = Field(default_factory=Contact)
+    guidelines: str = Field(default="", max_length=1000)      # what every piece must always or never have
 
     @field_validator("fonts")
     @classmethod

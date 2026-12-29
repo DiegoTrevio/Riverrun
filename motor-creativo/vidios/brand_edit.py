@@ -75,6 +75,7 @@ FIELD_META: dict[str, tuple[str, str, str, str]] = {
     "contact.hours": ("contacto", "Horario", "text", ""),
     "contact.website": ("contacto", "Sitio de contacto", "url", ""),
     "contact.socials": ("contacto", "Redes sociales", "socials", "una por línea: instagram: https://…"),
+    "guidelines": ("voz", "Lineamientos (siempre y nunca)", "long", "para todos los textos, fotos y videos"),
 }
 
 _LOCK = threading.Lock()

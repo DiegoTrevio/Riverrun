@@ -12,6 +12,8 @@ import os
 import re
 from pathlib import Path
 
+from .voice import avoided_in
+
 MAX_IMAGES = 6
 MAX_BYTES = 4_500_000
 
@@ -171,8 +173,12 @@ FALLBACK_SLIDES = {
 }
 
 
+def _voice_line(voice: str) -> str:
+    return f"\nBrand voice to follow: {voice}" if voice and voice != "—" else ""
+
+
 def write_slides(description: str, noun: str, n: int, language: str = "es", model: str = "claude-sonnet-5-5",
-                 brand_name: str = "", client=None) -> list[dict]:
+                 brand_name: str = "", client=None, voice: str = "", avoid: list[str] | None = None) -> list[dict]:
     """Benefit slides for a carousel (cached by the caller). Falls back to safe generic text without Claude."""
     import json
 
@@ -190,7 +196,7 @@ def write_slides(description: str, noun: str, n: int, language: str = "es", mode
 
             client = anthropic.Anthropic()
         prompt = SLIDES.format(language=LANG_NAMES.get(language, language), description=description or noun,
-                               noun=noun, n=n, brand=f" by {brand_name}" if brand_name else "")
+                               noun=noun, n=n, brand=f" by {brand_name}" if brand_name else "") + _voice_line(voice)
         msg = client.messages.create(model=model, max_tokens=500, messages=[{"role": "user", "content": prompt}])
         raw = "".join(getattr(b, "text", "") for b in msg.content)
         m = re.search(r"\{.*\}", raw, re.S)
@@ -200,6 +206,8 @@ def write_slides(description: str, noun: str, n: int, language: str = "es", mode
     out = []
     for i in range(n):
         sl = slides[i] if i < len(slides) and isinstance(slides[i], dict) else fallback()[i]
+        if avoided_in([sl.get("title"), sl.get("subtitle")], avoid or []):
+            sl = fallback()[i]
         slide = {"title": _short(sl.get("title"), 5), "subtitle": _short(sl.get("subtitle"), 16)}
         out.append(slide if slide["title"] else fallback()[i])
     return out
@@ -220,7 +228,7 @@ FALLBACK_COPY = {
 
 
 def write_copy(description: str, noun: str, language: str = "es", model: str = "claude-sonnet-5-5",
-               brand_name: str = "", client=None) -> dict:
+               brand_name: str = "", client=None, voice: str = "", avoid: list[str] | None = None) -> dict:
     """Headline / subtitle / CTA for designs. Falls back to neutral copy when Claude is unavailable."""
     import json
 
@@ -232,7 +240,7 @@ def write_copy(description: str, noun: str, language: str = "es", model: str = "
 
         client = anthropic.Anthropic()
     prompt = COPY.format(language=LANG_NAMES.get(language, language), description=description or noun, noun=noun,
-                         brand=f", brand {brand_name}" if brand_name else "")
+                         brand=f", brand {brand_name}" if brand_name else "") + _voice_line(voice)
     try:
         msg = client.messages.create(model=model, max_tokens=200,
                                      messages=[{"role": "user", "content": prompt}])
@@ -243,5 +251,6 @@ def write_copy(description: str, noun: str, language: str = "es", model: str = "
         return fallback
     out = {}
     for key, limit in (("title", 6), ("subtitle", 14), ("cta", 3)):
-        out[key] = _short(data.get(key), limit) or fallback[key]
+        text = _short(data.get(key), limit)
+        out[key] = text if text and not avoided_in(str(data.get(key)), avoid or []) else fallback[key]
     return out

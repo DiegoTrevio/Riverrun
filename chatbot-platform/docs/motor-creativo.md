@@ -18,6 +18,10 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   palabras) y cada trabajo puede traer el suyo. El motor lo vuelve dirección de arte (lugar, luz, ambiente, utilería,
   paleta y qué evitar) para fotos, escenas, primeros cuadros y tomas de video, y el control de calidad revisa que se
   cumpla. Si el pedido cambia, lo hecho con el pedido anterior cuenta como pendiente (se rehace y se cobra en el estimado).
+- **Lineamientos de la marca:** `guidelines` del perfil (máx. 1000 letras, *Ajustes → Identidad*) dice lo que siempre y lo que
+  nunca debe aparecer, y llega a todas las fotos, videos y textos; si el pedido de una pieza dice otra cosa, gana el pedido.
+  Las palabras que el negocio no usa se revisan en los textos del motor (`vidios/voice.py`). Cambiar los lineamientos deja
+  pendientes las piezas hechas con los anteriores.
   La foto de catálogo con fondo limpio no cambia con el pedido. La IA nunca escribe textos, precios ni logos en la imagen.
 - **Estilo visual elegible y consistente:** `imagenes`, `disenos`, `variaciones`, `clonar`, `comercial`, `video_guion`,
   `video_presentador`, `video_clonar`, `video_variaciones`, `anuncios` y `conceptos` aceptan

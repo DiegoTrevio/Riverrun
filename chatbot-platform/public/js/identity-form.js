@@ -54,7 +54,7 @@ export async function toPng(src, brandColor = '') {
   return boxed.toDataURL('image/png');
 }
 
-const EMPTY = { name: '', description: '', website: '', colors: {}, web_fonts: [], voice: {}, contact: {} };
+const EMPTY = { name: '', description: '', website: '', guidelines: '', colors: {}, web_fonts: [], voice: {}, contact: {} };
 
 /**
  * Lo que se revisa en pantalla. `logo` es una imagen nueva (PNG en texto) o ''; `logo_saved` la dirección de la ya
@@ -83,7 +83,7 @@ export function identityPatch(m, { onlyFilled = false } = {}) {
   const keep = onlyFilled ? filled : (o) => o;
   const { primary, accent } = m.colors;
   const patch = {
-    name: m.name, description: m.description, website: m.website, web_fonts: m.web_fonts,
+    name: m.name, description: m.description, website: m.website, guidelines: m.guidelines, web_fonts: m.web_fonts,
     colors: keep({ primary, accent }),
     voice: keep({ formality: m.voice.formality, tone: listOf(m.voice.tone, MAX_TONES), words_use: listOf(m.voice.words_use, MAX_WORDS), words_avoid: listOf(m.voice.words_avoid, MAX_WORDS) }),
     contact: keep({ ...m.contact }),
@@ -181,6 +181,10 @@ export const voiceFields = (m, onchange = () => {}) => [
     field('Palabras que sí usas (separadas por comas)', text(m.voice, 'words_use', { maxlength: 600, placeholder: 'sonrisa, consulta' })),
     field('Palabras que no quieres usar (separadas por comas)', text(m.voice, 'words_avoid', { maxlength: 600, placeholder: 'barato, oferta loca' }))),
 ];
+
+/** Lo que siempre y lo que nunca: lo siguen las campañas, los anuncios, las fotos y los videos. */
+export const guidelinesField = (m) => field('Lineamientos', area(m, 'guidelines', { maxlength: 1000, rows: 4, placeholder: 'Siempre: fondos claros y el producto al centro. Nunca: personas, animales ni comparaciones con otras marcas.' }),
+  'Escribe lo que siempre debe llevar y lo que nunca debe aparecer. Si para una pieza pides algo distinto, gana lo que pidas en esa pieza.');
 
 export const contactFields = (m) => [
   h('div', { class: 'grid' },

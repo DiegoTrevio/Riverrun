@@ -34,6 +34,7 @@ import { classifyMetaMcpTool } from '../ads/meta-mcp.js';
 import { teamAccess } from './access.js';
 import { CATALOG, COMMON_RULES, type Role } from './catalog.js';
 import { CONTRACTS } from './contracts.js';
+import { completeOrder } from './order.js';
 import { flushDigest, tellOwner } from './digest.js';
 import { runPendingEvals } from './evals.js';
 import { activeLessonTexts, lessonsSection } from './lesson-rules.js';
@@ -414,7 +415,7 @@ async function runModel(deps: TeamDeps, o: {
       try { raw = JSON.parse(call.arguments || '{}'); } catch { return err('datos_invalidos', 'Los argumentos no son un JSON válido.'); }
       const parsed = tool.schema.safeParse(raw);
       if (!parsed.success) return JSON.stringify({ error: 'datos_invalidos', detalles: parsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.') || 'argumentos'}: ${i.message}`) });
-      const args = parsed.data;
+      const args = completeOrder(tool.name, parsed.data, task);
       const key = `${tool.name}:${cs.stableJson(args)}`;
       const prior = done.get(key);
       if (prior !== undefined) return JSON.stringify({ estado: 'ya_hecho', resultado_anterior: prior });

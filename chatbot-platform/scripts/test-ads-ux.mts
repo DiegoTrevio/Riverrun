@@ -188,8 +188,10 @@ try {
     await pool.query(`INSERT INTO social_accounts (account_id, zernio_account_id, platform, username, display_name) VALUES ($1, $2, $3, 'hotelpalmas', 'Hotel Palmas')`, [h.accountId, `ux_${platform}`, platform]);
     zer.accounts.set(`ux_${platform}`, { _id: `ux_${platform}`, platform, profileId: 'p', username: 'hotelpalmas', displayName: 'Hotel Palmas', isActive: true });
   }
-  h.setScript((req: any) => JSON.stringify({ posts: [...String(req.messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => ({
-    number: Number(m[1]), text: m[1] === '2' ? 'Reserva la suite hoy por $1,999 MXN.' : m[1] === '3' ? `${'Despierta frente al mar y desayuna sin prisa. '.repeat(8)}Aparta tu fecha.` : 'Despierta frente al mar en nuestra suite. Escríbenos y aparta tu fecha.', short_text: 'Despierta frente al mar.', title: 'La suite', visual: 'La suite al amanecer, con la ventana abierta' })) }));
+  h.setScript((req: any) => (req.json_schema?.name === 'campaign_guidelines'
+    ? JSON.stringify({ posts: [1, 2, 3].map((number) => ({ number, problems: number === 1 ? ['No habla de la terraza'] : [] })) })
+    : JSON.stringify({ posts: [...String(req.messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => ({
+    number: Number(m[1]), text: m[1] === '2' ? 'Reserva la suite hoy por $1,999 MXN.' : m[1] === '3' ? `${'Despierta frente al mar y desayuna sin prisa. '.repeat(8)}Aparta tu fecha.` : 'Despierta frente al mar en nuestra suite. Escríbenos y aparta tu fecha.', short_text: 'Despierta frente al mar.', title: 'La suite', visual: 'La suite al amanecer, con la ventana abierta' })) })));
   // Desde «Campañas» del menú: una sola pregunta obligatoria; las redes ya vienen elegidas.
   await page.goto(`${base}/#/agentes`);
   await page.getByRole('link', { name: 'Campañas', exact: true }).click();
@@ -202,7 +204,8 @@ try {
   await page.getByLabel(/Instagram/).uncheck();
   await page.getByText(/^6 publicaciones, del /).waitFor();
   // Una fecha a medias no rompe la pantalla.
-  await page.getByText('Cambiar fechas, hora, cantidad o nombre').click();
+  await page.getByText('Cambiar fechas, hora, cantidad, indicaciones o nombre').click();
+  await page.getByLabel('Indicaciones para esta campaña (opcional)').fill('Habla de la terraza en todas');
   await page.getByLabel('Empieza', { exact: true }).fill('');
   await page.getByText('Elige las fechas.').waitFor();
   await page.getByRole('button', { name: '1 semana' }).click();
@@ -210,12 +213,14 @@ try {
   await axeClean(page, 'campaña nueva');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-nueva.png'), fullPage: true });
   await page.getByRole('button', { name: 'Armar campaña' }).click();
-  await page.getByRole('button', { name: 'Programar las 2 listas' }).waitFor();
+  await page.getByText('Puede que no siga tus lineamientos.', { exact: false }).waitFor();
   await page.getByText('Estos datos no están en la información de tu negocio.', { exact: false }).waitFor();
   // Lo que se aprueba se lee completo, también lo que pasa de 280 letras.
   assert.ok(await page.getByText(/Despierta frente al mar y desayuna.*Aparta tu fecha\.$/).isVisible(), 'texto completo en la campaña');
   await axeClean(page, 'campaña');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-escritorio.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Usarla así' }).click();
+  await page.getByRole('button', { name: 'Programar las 2 listas' }).waitFor();
   await page.getByRole('button', { name: 'Son correctos' }).click();
   await page.getByRole('button', { name: 'Programar las 3 listas' }).waitFor();
   // Editar un borrador de la campaña: se guarda sin publicar y regresa a la campaña.
@@ -257,7 +262,7 @@ try {
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Campaña sin desbordamiento a 390 px');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-celular.png'), fullPage: true });
-  checks.push('Campaña de redes: armar, confirmar un dato, ver completo lo que sale en cada red, editar sin publicar, programar una o todas y celular');
+  checks.push('Campaña de redes: armar, confirmar un dato, aceptar una que no sigue los lineamientos, ver completo lo que sale en cada red, editar sin publicar, programar una o todas y celular');
 
   // Un anuncio listo para publicar se lee completo antes de pagarlo.
   const longAd = `${'Casa con jardín y terraza en el centro. '.repeat(5)}Agenda tu visita.`;
