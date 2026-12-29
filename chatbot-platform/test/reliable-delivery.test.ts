@@ -250,3 +250,81 @@ test('el formato de una nota de voz sale de sus bytes: Instagram las manda como 
   assert.equal(audioMime(Buffer.from('RIFF....WAVEfmt '), ''), 'audio/wav');
   assert.equal(audioMime(Buffer.from('desconocido'), 'audio/ogg; codecs=opus'), 'audio/ogg');
 });
+
+/** Hace fallar la recepción de los mensajes con este texto las veces que se pidan (después entran bien). */
+async function withFailingReceipt(text: string, times: number, fn: () => Promise<void>) {
+  const handle = h.service.handleIncoming;
+  let left = times;
+  h.service.handleIncoming = (async (channel: any, msg: any) => {
+    if (msg.text === text && left-- > 0) throw new Error('fallo simulado al recibir');
+    return handle(channel, msg);
+  }) as typeof handle;
+  try { await fn(); } finally { h.service.handleIncoming = handle; config.queue.retryMs = 50; }
+}
+const receipt = async (id: string) => (await pool.query('SELECT state, attempts, run_at > now() AS waiting FROM inbound_receipts WHERE message_id = $1', [id])).rows[0];
+const received = async (phone: string) => (await pool.query(`SELECT m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN contacts k ON k.id = c.contact_id
+  WHERE k.external_id LIKE $1 AND m.direction = 'in' ORDER BY m.id`, [`${phone}%`])).rows.map((r) => r.content);
+
+t('si el primer mensaje falla al recibirse y la persona vuelve a escribir, entran en orden y sin esperar el minuto del reintento', async () => {
+  const phone = '5215500000021';
+  h.reset();
+  h.setScript(() => ({ messages: ['Claro'] }));
+  config.queue.retryMs = 60_000;
+  await withFailingReceipt('quiero una mesa', 1, async () => {
+    await h.webhook('quiero una mesa', { phone, id: 'orden-1' });
+    await waitFor(async () => { const r = await receipt('orden-1'); return r?.attempts === 1 && r.state === 'pending'; });
+    await h.webhook('para cuatro', { phone, id: 'orden-2' });
+    await waitFor(async () => (await received(phone)).length === 2);
+    await h.idle();
+  });
+  assert.deepEqual(await received(phone), ['quiero una mesa', 'para cuatro']);
+});
+
+t('el segundo mensaje espera al primero mientras le queden intentos; si el primero se da por perdido, el segundo se contesta', async () => {
+  const phone = '5215500000022';
+  h.reset();
+  h.setScript(() => ({ messages: ['Claro'] }));
+  config.queue.retryMs = 60_000;
+  await withFailingReceipt('mensaje dañado', 99, async () => {
+    await h.webhook('mensaje dañado', { phone, id: 'orden-3' });
+    await waitFor(async () => (await receipt('orden-3'))?.state === 'pending' && (await receipt('orden-3')).attempts === 1);
+    await h.webhook('¿me ayudan?', { phone, id: 'orden-4' });
+    await waitFor(async () => { const r = await receipt('orden-3'); return r.attempts === 2 && r.state === 'pending'; });
+    // Insistir no gasta el último intento: ese respeta su espera.
+    await h.webhook('¿hola?', { phone, id: 'orden-5' });
+    // Otra persona no espera.
+    await h.webhook('hola', { phone: '5215500000023', id: 'orden-6' });
+    await waitFor(() => h.sent.some((s) => s.to === '5215500000023'));
+    assert.deepEqual(await receipt('orden-3'), { state: 'pending', attempts: 2, waiting: true });
+    assert.equal((await receipt('orden-4')).state, 'pending');
+    assert.deepEqual(await received(phone), []);
+    await pool.query(`UPDATE inbound_receipts SET run_at = now() WHERE message_id = 'orden-3'`);
+    await waitFor(() => h.sent.some((s) => s.to === phone));
+    await h.idle();
+  });
+  assert.equal((await receipt('orden-3')).state, 'dead');
+  assert.deepEqual(await received(phone), ['¿me ayudan?', '¿hola?']);
+});
+
+t('si la persona ya había escrito otra cosa cuando falla el primero, el reintento llega en segundos y en orden', async () => {
+  const phone = '5215500000024';
+  h.reset();
+  h.setScript(() => ({ messages: ['Claro'] }));
+  config.queue.retryMs = 60_000;
+  const handle = h.service.handleIncoming;
+  let failed = false;
+  h.service.handleIncoming = (async (channel: any, msg: any) => {
+    if (msg.text === 'busco cuarto' && !failed) {
+      failed = true;
+      await h.webhook('para el sábado', { phone, id: 'orden-8' });
+      throw new Error('fallo simulado al recibir');
+    }
+    return handle(channel, msg);
+  }) as typeof handle;
+  try {
+    await h.webhook('busco cuarto', { phone, id: 'orden-7' });
+    await waitFor(async () => (await received(phone)).length === 2, 9000);
+    await h.idle();
+  } finally { h.service.handleIncoming = handle; config.queue.retryMs = 50; }
+  assert.deepEqual(await received(phone), ['busco cuarto', 'para el sábado']);
+});
