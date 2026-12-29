@@ -73,6 +73,12 @@ export const zer = {
   publications: new Map<string, any>(),
   idem: new Map<string, string>(),
   postFail: new Map<string, string>(),
+  /** Las siguientes N altas (POST /posts) se crean, pero se contesta un error del servidor y se suelta la llave (como hace Zernio con un 5xx). */
+  postLost: 0,
+  /** Si está, toda alta (POST /posts) se rechaza con esta respuesta. */
+  postReject: null as null | { status: number; body: any },
+  /** La lista de publicaciones (GET /posts) no contesta. */
+  postListFail: false,
   /** Salud por cuenta (GET /accounts/health) y estadísticas: seguidores, métricas diarias y Google; sin el complemento, 402/403. */
   health: new Map<string, any>(),
   followers: new Map<string, any[]>(),
@@ -249,7 +255,10 @@ const extServer = http.createServer((req, res) => {
       if (p === '/inbox/reviews' && m === 'GET') return json(200, { success: true, data: zer.reviews.filter((r) => r.accountId === url.searchParams.get('accountId')), pagination: { hasMore: false } });
       if (seg[1] === 'inbox' && seg[2] === 'reviews' && seg[4] === 'reply' && m === 'POST') return json(200, { success: true, reply: { id: `rr_${++ext.n}`, text: body.message } });
       // Publicaciones: crear (ya o programada; la misma llave devuelve la misma), consultar, cambiar, borrar y reintentar.
+      if (p === '/posts' && m === 'GET' && zer.postListFail) return json(503, { error: 'unavailable' });
+      if (p === '/posts' && m === 'GET') return json(200, { posts: [...zer.publications.values()].filter((x) => x.externalId === url.searchParams.get('externalId')), pagination: { page: 1, pages: 1 } });
       if (p === '/posts' && m === 'POST') {
+        if (zer.postReject) return json(zer.postReject.status, zer.postReject.body);
         const key = String(req.headers['idempotency-key'] ?? '');
         if (key && zer.idem.has(key)) return json(200, { post: zer.publications.get(zer.idem.get(key)!), message: 'Idempotent replay' });
         for (const pl of body.platforms ?? []) {
@@ -267,8 +276,9 @@ const extServer = http.createServer((req, res) => {
           };
         });
         const status = !now ? 'scheduled' : platforms.every((x: any) => x.status === 'published') ? 'published' : platforms.some((x: any) => x.status === 'published') ? 'partial' : 'failed';
-        const post = { _id: id, content: body.content, status, scheduledFor: body.scheduledFor ?? null, timezone: body.timezone ?? null, platforms, metadata: body.metadata ?? {} };
+        const post = { _id: id, content: body.content, status, scheduledFor: body.scheduledFor ?? null, timezone: body.timezone ?? null, platforms, metadata: body.metadata ?? {}, externalId: body.externalId };
         zer.publications.set(id, post);
+        if (zer.postLost > 0) { zer.postLost--; return json(500, { error: { message: 'fallo después de crearla' } }); }
         if (key) zer.idem.set(key, id);
         return json(status === 'partial' || status === 'failed' ? 207 : 201, { post, message: 'ok' });
       }
