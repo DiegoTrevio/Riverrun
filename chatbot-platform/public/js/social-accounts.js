@@ -31,7 +31,7 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
   const [data, bots] = await Promise.all([api('GET', withAcct('/api/social-accounts')), api('GET', withAcct('/api/chatbots'))]);
   if (!root.isConnected) return;
   const code = params.get('zernio');
-  const notice = RETURN[code] ? h('p', { class: `banner ${code === 'ok' ? '' : 'warn'}`, role: code === 'ok' ? 'status' : 'alert' }, RETURN[code]) : null;
+  const notice = RETURN[code] ? h('p', { class: `banner ${code === 'ok' ? '' : 'warn'}`, role: code === 'ok' ? 'status' : 'alert' }, RETURN[code], code === 'ok' ? [' ', h('a', { href: '#/campanas' }, 'Crear una campaña')] : null) : null;
   const byId = Object.fromEntries(networks.map((n) => [n.id, n]));
 
   /**

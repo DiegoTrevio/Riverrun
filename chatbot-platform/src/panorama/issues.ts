@@ -95,16 +95,22 @@ export async function salesNotMarked(accountId: string): Promise<Issue[]> {
   return rows.map((r) => ({ kind: 'sale_not_marked', id: r.id, name: '', unit: r.unit, at: new Date(r.at).toISOString(), link: '#/cotizaciones/precios' }));
 }
 
-/** Anuncios a WhatsApp gastando sin ningún agente encendido con un WhatsApp conectado: los chats llegan y nadie contesta. */
-export async function adsWithoutAnswer(accountId: string): Promise<Issue[]> {
-  const r = await queryOne<{ ads: number; live: boolean }>(
-    `SELECT (SELECT count(*)::int FROM ad_whatsapp_drafts WHERE account_id = $1 AND status = 'launched') AS ads,
-            EXISTS (SELECT 1 FROM channels c JOIN chatbots b ON b.id = c.chatbot_id AND b.account_id = c.account_id
+/** Hay un agente encendido con un WhatsApp conectado: contesta a quien escribe (también desde un anuncio). */
+export async function answersWhatsapp(accountId: string): Promise<boolean> {
+  const r = await queryOne<{ live: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM channels c JOIN chatbots b ON b.id = c.chatbot_id AND b.account_id = c.account_id
                      WHERE c.account_id = $1 AND c.active AND b.active
                        AND ((c.type = 'whatsapp' AND c.connection_state = 'open')
                          OR (c.type = 'zernio' AND c.config->>'platform' = 'whatsapp' AND coalesce(c.config->>'account_id', '') <> '' AND c.connection_state IS DISTINCT FROM 'close'))) AS live`,
     [accountId]);
-  return r && r.ads > 0 && !r.live ? [{ kind: 'ads_no_answer', id: '', name: '', unit: '', count: r.ads, link: '#/agentes' }] : [];
+  return !!r?.live;
+}
+
+/** Anuncios a WhatsApp gastando sin ningún agente encendido con un WhatsApp conectado: los chats llegan y nadie contesta. */
+export async function adsWithoutAnswer(accountId: string): Promise<Issue[]> {
+  const r = await queryOne<{ ads: number }>(`SELECT count(*)::int AS ads FROM ad_whatsapp_drafts WHERE account_id = $1 AND status = 'launched'`, [accountId]);
+  if (!r?.ads || await answersWhatsapp(accountId)) return [];
+  return [{ kind: 'ads_no_answer', id: '', name: '', unit: '', count: r.ads, link: '#/agentes' }];
 }
 
 /** Todo lo que no cuadra, lo que cuesta dinero primero. */

@@ -1,12 +1,12 @@
-/** Anuncios, Contenido y Publicidad en el menú: la cuenta maestra los ve siempre y cada pantalla dice qué falta. */
+/** Campañas, Anuncios, Contenido y Publicidad en el menú: la cuenta maestra los ve siempre y cada pantalla dice qué falta. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MOTOR_STEP, ZERNIO_STEP, adsSetupNotice, creativeSetup, setupMenu } from '../public/js/module-setup.js';
 
 const OFF = { zernio_enabled: false, creative_enabled: false };
 const ON = { zernio_enabled: true, creative_enabled: true };
-const ALL = { anuncios: true, contenido: true, publicidad: true };
-const NONE = { anuncios: false, contenido: false, publicidad: false };
+const ALL = { campanas: true, anuncios: true, contenido: true, publicidad: true };
+const NONE = { campanas: false, anuncios: false, contenido: false, publicidad: false };
 
 test('la cuenta maestra ve Anuncios, Contenido y Publicidad aunque el servidor aún no los tenga', () => {
   assert.deepEqual(setupMenu(OFF, { admin: true, superadmin: true }), ALL);
@@ -15,7 +15,7 @@ test('la cuenta maestra ve Anuncios, Contenido y Publicidad aunque el servidor a
 test('un administrador de negocio solo los ve cuando el servidor ya los ofrece', () => {
   assert.deepEqual(setupMenu(OFF, { admin: true, superadmin: false }), NONE);
   assert.deepEqual(setupMenu(ON, { admin: true, superadmin: false }), ALL);
-  assert.deepEqual(setupMenu({ zernio_enabled: true, creative_enabled: false }, { admin: true, superadmin: false }), { anuncios: true, contenido: false, publicidad: false });
+  assert.deepEqual(setupMenu({ zernio_enabled: true, creative_enabled: false }, { admin: true, superadmin: false }), { campanas: true, anuncios: true, contenido: false, publicidad: false });
 });
 
 test('un agente nunca los ve', () => {

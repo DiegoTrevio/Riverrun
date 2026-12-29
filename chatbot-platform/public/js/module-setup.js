@@ -9,11 +9,11 @@
 export const ZERNIO_STEP = 'Pega la llave de Zernio en Ajustes → Sistema → Redes sociales y pulsa «Guardar y probar».';
 export const MOTOR_STEP = 'En la consola del servidor, dentro de la carpeta de Riverrun, corre ./riverrun motor activar (pide las llaves de Higgsfield).';
 
-/** Entradas del menú: `{ anuncios, contenido, publicidad }` en true si se muestran. */
+/** Entradas del menú: `{ campanas, anuncios, contenido, publicidad }` en true si se muestran. */
 export function setupMenu(meta, { admin, superadmin }) {
   const ads = !!admin && (!!meta?.zernio_enabled || !!meta?.meta_mcp_enabled || !!superadmin);
   const creative = !!admin && (!!meta?.creative_enabled || !!superadmin);
-  return { anuncios: ads, contenido: creative, publicidad: creative };
+  return { campanas: !!admin && (!!meta?.zernio_enabled || !!superadmin), anuncios: ads, contenido: creative, publicidad: creative };
 }
 
 /** Aviso de Anuncios cuando Zernio no está configurado; null si ya lo está. */

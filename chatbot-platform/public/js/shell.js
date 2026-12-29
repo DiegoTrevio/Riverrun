@@ -73,6 +73,7 @@ const SECTIONS = {
   agenda: ['agenda'],
   pipeline: ['pipeline'],
   comentarios: ['comentarios'],
+  campanas: ['campanas'],
   publicaciones: ['publicaciones'],
   anuncios: ['anuncios'],
   panorama: ['panorama'],

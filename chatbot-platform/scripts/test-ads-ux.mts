@@ -190,14 +190,19 @@ try {
   }
   h.setScript((req: any) => JSON.stringify({ posts: [...String(req.messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => ({
     number: Number(m[1]), text: m[1] === '2' ? 'Reserva la suite hoy por $1,999 MXN.' : 'Despierta frente al mar en nuestra suite. Escríbenos y aparta tu fecha.', short_text: 'Despierta frente al mar.', title: 'La suite', visual: 'La suite al amanecer, con la ventana abierta' })) }));
-  await page.goto(`${base}/#/publicaciones`);
+  // Desde «Campañas» del menú: una sola pregunta obligatoria; las redes ya vienen elegidas.
+  await page.goto(`${base}/#/agentes`);
   await page.getByRole('link', { name: 'Campañas', exact: true }).click();
-  await page.getByText('Todavía no hay campañas.').waitFor();
-  await page.getByRole('link', { name: '+ Nueva campaña' }).click();
-  await page.getByLabel('Nombre de la campaña').fill('Verano en la suite');
+  await page.getByRole('heading', { name: 'Publicar en mis redes' }).waitFor();
+  await axeClean(page, 'campañas');
+  if (shots) await page.screenshot({ path: path.join(shots, 'campanas-escritorio.png'), fullPage: true });
+  await page.getByRole('link', { name: 'Crear campaña' }).click();
   await page.getByLabel('¿Qué quieres lograr?').fill('Que más familias reserven la suite');
-  await page.getByLabel(/LinkedIn/).check();
-  await page.getByRole('spinbutton', { name: 'Publicaciones' }).fill('3');
+  assert.equal(await page.getByLabel(/LinkedIn/).isChecked(), true, 'las redes conectadas vienen elegidas');
+  await page.getByLabel(/Instagram/).uncheck();
+  await page.getByText(/^6 publicaciones, del /).waitFor();
+  await page.getByRole('button', { name: '1 semana' }).click();
+  await page.getByText(/^3 publicaciones, del /).waitFor();
   await axeClean(page, 'campaña nueva');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-nueva.png'), fullPage: true });
   await page.getByRole('button', { name: 'Armar campaña' }).click();
@@ -223,6 +228,43 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Campaña sin desbordamiento a 390 px');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-celular.png'), fullPage: true });
   checks.push('Campaña de redes: armar, confirmar un dato, editar sin publicar, programar todas y celular');
+
+  // Anuncio a WhatsApp desde «Campañas»: sin cuenta publicitaria se dice qué falta; con ella, el formulario abre ya listo.
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  await page.goto(`${base}/#/campanas`);
+  await page.getByText('Meta ya está conectado y tus cuentas llegan en unos minutos.', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Crear anuncio' }).count(), 0);
+  await pool.query(`INSERT INTO ad_accounts (connection_id, account_id, platform_id, name, currency) VALUES ($1, $2, 'act_1', 'Palmas MX', 'MXN')`, [panoConn, h.accountId]);
+  await page.reload();
+  await page.getByRole('link', { name: 'Crear anuncio' }).click();
+  await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).waitFor();
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await page.locator('.ad-studio input[type=file]').setInputFiles({ name: 'suite.png', mimeType: 'image/png', buffer: png });
+  await page.getByText('Pieza subida').waitFor();
+  await page.getByLabel('Título', { exact: true }).fill('Aparta tu suite');
+  await page.getByLabel('Texto del anuncio').fill('Escríbenos y aparta tu fecha.');
+  assert.equal(await page.getByLabel('Presupuesto diario').inputValue(), '100');
+  await page.getByText(/son unos \$3,000\.00 al mes/).waitFor();
+  await page.locator('.wa-preview-card', { hasText: 'Aparta tu suite' }).waitFor();
+  assert.equal(await page.getByLabel('Cuenta publicitaria de Meta').count(), 0, 'con una sola cuenta no se pregunta');
+  await page.getByText('Cambiar países, edades, mensaje inicial o nombre').click();
+  await page.getByLabel('Códigos de país').waitFor({ state: 'hidden' });
+  await page.getByLabel('País donde se muestra').selectOption('otros');
+  await page.getByLabel('Códigos de país').waitFor();
+  await page.getByLabel('País donde se muestra').selectOption('MX');
+  await axeClean(page, 'anuncio nuevo');
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-escritorio.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 900 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Anuncio nuevo sin desbordamiento a 390 px');
+  await page.getByRole('button', { name: 'Guardar y revisar' }).click();
+  await page.getByText('Meta lo aceptó.', { exact: false }).waitFor();
+  const ad = (await pool.query(`SELECT name, status, countries, daily_budget::int AS budget FROM ad_whatsapp_drafts WHERE headline = 'Aparta tu suite'`)).rows;
+  assert.deepEqual(ad, [{ name: 'Aparta tu suite', status: 'checked', countries: ['MX'], budget: 100 }]);
+  await page.goto(`${base}/#/campanas`);
+  await page.getByRole('link', { name: 'Aparta tu suite' }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Campañas sin desbordamiento a 390 px');
+  if (shots) await page.screenshot({ path: path.join(shots, 'campanas-celular.png'), fullPage: true });
+  checks.push('Campañas: qué falta, crear un anuncio a WhatsApp con foto, revisarlo con Meta en un solo paso y celular');
 
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');

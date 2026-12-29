@@ -10,14 +10,14 @@ test('un administrador con todo activo ve los tres apartados, con la publicidad 
   const meta = { zernio_enabled: true, creative_enabled: true, receivables_enabled: true };
   assert.deepEqual(keys(navSections(meta, { admin: true, superadmin: false })), {
     'Conversaciones y ventas': ['agentes', 'conversations', 'contacts', 'comentarios', 'agenda', 'pipeline', 'cotizaciones', 'cobros', 'automation'],
-    Publicidad: ['anuncios', 'contenido', 'publicidad', 'publicaciones'],
+    Publicidad: ['campanas', 'anuncios', 'contenido', 'publicidad', 'publicaciones'],
     General: ['panorama', 'equipo', 'actividad', 'estadisticas'],
   });
 });
 
 test('la cuenta maestra ve el apartado de Publicidad aunque el servidor aún no tenga Zernio ni el motor', () => {
   const sections = keys(navSections({ zernio_enabled: false, creative_enabled: false }, { admin: true, superadmin: true }));
-  assert.deepEqual(sections.Publicidad, ['anuncios', 'contenido', 'publicidad']);
+  assert.deepEqual(sections.Publicidad, ['campanas', 'anuncios', 'contenido', 'publicidad']);
   assert.ok(!sections['Conversaciones y ventas'].includes('comentarios'));
   assert.ok(!sections['Conversaciones y ventas'].includes('cobros'));
 });
