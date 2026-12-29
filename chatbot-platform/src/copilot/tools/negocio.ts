@@ -196,7 +196,8 @@ export const verContenido = defineTool({
     } else if (a.que === 'piezas') {
       rows = ((await ctx.call.get<any[]>(`${base}/assets${qs({ product_id: a.producto_id, job_id: a.trabajo_id })}`)) ?? [])
         .map((x) => ({ id: x.id, trabajo_id: x.job_id, producto_id: x.product_id, tipo: x.kind, red: x.platform, formato: x.format, creada: x.created_at,
-          ...adCopy(x.meta?.copy) }));
+          ...adCopy(x.meta?.copy),
+          ...(x.hold ? { por_confirmar: 'El dueño tiene que compararla con la foto real y confirmarla en el panel antes de usarla.', problemas: x.hold.problems } : {}) }));
     } else {
       rows = ((await ctx.call.get<any[]>(`${base}/jobs${qs({ product_id: a.producto_id, status: a.estado })}`)) ?? [])
         .map((j) => ({ id: j.id, tipo: j.kind, producto_id: j.product_id, estado: j.status, avance: j.progress, estimado_usd: j.estimate_usd, gastado_usd: j.charged_usd ?? j.spent_usd, error: j.error?.message, pedido: j.created_at }));
@@ -325,7 +326,7 @@ export const traerInventarioAContenido = defineTool({
       data: {
         nuevos: r.created, actualizados: r.updated, fotos_copiadas: r.photos_added, producto_ids: r.product_ids,
         omitidos: r.skipped?.length ? r.skipped.slice(0, 20).map((x: any) => ({ unidad_id: x.item_id, nombre: x.name, motivo: x.reason })) : undefined,
-        siguiente: 'Con producto_id se piden fotos o videos con pedir_contenido (gasta, con código) y el anuncio con preparar_anuncio_whatsapp.',
+        siguiente: 'Una propiedad (casa, departamento, terreno) solo usa sus fotos reales: diseños, anuncios o video_anuncio. Con producto_id se piden fotos o videos con pedir_contenido (gasta, con código) y el anuncio con preparar_anuncio_whatsapp.',
       },
     };
   },

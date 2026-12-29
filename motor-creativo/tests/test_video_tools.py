@@ -228,7 +228,7 @@ def test_content_problems_use_video_edit_and_all_fixes_are_sent_before_waiting(e
 
     env.product(n_photos=1)
     env.fake.video_bytes = clip5
-    monkeypatch.setattr(video_tools, "_claude_problems", lambda *a, **k: (["el producto se deforma"], "keep the label straight"))
+    monkeypatch.setattr(video_tools, "_claude_problems", lambda *a, **k: (["el producto se deforma"], "keep the label straight", True))
     opts = {"guion": GUION, "duracion": 6, "cantidad": 2}
     est = env.estimate("video_guion", opts)
     job = env.run("video_guion", opts, budget=est["worst_usd"])
@@ -236,7 +236,9 @@ def test_content_problems_use_video_edit_and_all_fixes_are_sent_before_waiting(e
     edits = submits(env, "video-edit")
     assert len(edits) == 2 and all("keep the label straight" in body["prompt"] for _, body in edits)
     assert all("video-edit" in u for u, _ in env.fake.submits[-2:])        # both fixes sent after the two takes
-    assert all(o["copy"]["revision"]["corregido"] for o in job["outputs"])
+    # the corrected video is compared again: here it still fails, so a person decides
+    assert all(o["copy"]["revision"] == {"ok": False, "problemas": ["el producto se deforma"], "corregido": True,
+                                         "revisada": True, "producto": "redibujado"} for o in job["outputs"])
     assert job["spent_usd"] <= est["worst_usd"] + 1e-6
 
 
@@ -249,7 +251,8 @@ def test_without_budget_for_it_the_video_is_delivered_with_its_problems(env, bla
     assert job["status"] == "done", job
     assert not submits(env, "video-edit")
     rev = job["outputs"][0]["copy"]["revision"]
-    assert rev == {"ok": False, "problemas": ["tiene partes en negro"], "corregido": False}
+    assert rev == {"ok": False, "problemas": ["tiene partes en negro"], "corregido": False,
+                   "revisada": False, "producto": "redibujado"}
 
 
 def test_a_good_video_passes_the_review_without_extra_cost(env, clip5):

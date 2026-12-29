@@ -76,6 +76,10 @@ def background_shot(project: Project, template_name: str, template: dict) -> dic
 def user_background(project: Project, template: dict) -> Path | None:
     """A real photo the user supplies for this design (e.g. their storefront: brand/fachada.jpg). No AI, no cost,
     no invented signage: the product is composited on it exactly like on an AI scene."""
+    from .truth import own_photo, real_only
+
+    if real_only(project):               # a property is never drawn: its own photo is the whole picture
+        return own_photo(project)
     pattern = (template.get("background") or {}).get("user_photo")
     if not pattern:
         return None
@@ -83,6 +87,14 @@ def user_background(project: Project, template: dict) -> Path | None:
 
     hits = sorted(p for p in project.dir.glob(pattern) if p.suffix.lower() in IMAGE_EXTS)
     return hits[0] if hits else None
+
+
+def product_over_photo(project: Project) -> Path | None:
+    """The cut-out to place on a `user_background`; None for a real_only product (the photo already shows it)."""
+    from .cutout import product_cutout
+    from .truth import real_only
+
+    return None if real_only(project) else product_cutout(project)
 
 
 def job_mode(project: Project, job: dict) -> str:

@@ -1,3 +1,4 @@
+import { assertFaithful, fidelityHold } from '../creative/fidelity.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -119,17 +120,19 @@ export async function whatsappAdsOverview(accountId: string) {
          FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
         WHERE a.account_id = $1 AND c.network = 'meta' AND c.platform <> 'meta_mcp' AND c.status = 'active'
         ORDER BY c.connected_at, a.name`, [accountId]),
-    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; section: string; headline: string; body: string }>(
+    query<{ id: string; kind: string; format: string; platform: string; name: string; manual: boolean; created_at: string; job_kind: string | null; section: string; headline: string; body: string; meta: unknown }>(
       `SELECT a.id, coalesce(a.meta->>'section', '') AS section, a.kind, a.format, a.platform, coalesce(a.meta->>'original_name', '') AS name, (a.job_id IS NULL) AS manual, a.created_at, j.kind AS job_kind,
               -- El texto con que se hizo la pieza, para prellenar el anuncio (título de 60, texto de 1000).
               left(coalesce(a.meta->'copy'->>'headline', ''), 60) AS headline,
-              left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body
+              left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body, a.meta
          FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
         WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
   ]);
   // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano, en el que se subieron (Publicidad si no dicen).
   const { sectionOf } = await import('../creative/jobs.js');
-  const withUrl = assets.map(({ job_kind, section, ...a }) => ({
+  // Las que esperan a que alguien las compare con la foto real no se ofrecen, salvo la que ya trae un borrador.
+  const inDraft = new Set(drafts.map((d) => d.asset_id));
+  const withUrl = assets.filter((a) => inDraft.has(a.id) || !fidelityHold(a.meta)).map(({ job_kind, section, meta: _meta, ...a }) => ({
     ...a,
     url: `/api/${(job_kind ? sectionOf(job_kind) : section) === 'creative' ? 'creative' : 'advertising'}/assets/${a.id}/file`,
   }));
@@ -225,9 +228,10 @@ async function resolveInput(accountId: string, input: AdDraftInput): Promise<{ c
     [input.connection_id, accountId, input.ad_account_id]);
   if (!acct) throw new HttpError(400, 'Elige una cuenta publicitaria de Meta conectada en Anuncios.');
   if (input.asset_id) {
-    const asset = await queryOne<{ kind: string }>(`SELECT kind FROM creative_assets WHERE id = $1 AND account_id = $2`, [input.asset_id, accountId]);
+    const asset = await queryOne<{ kind: string; meta: unknown }>(`SELECT kind, meta FROM creative_assets WHERE id = $1 AND account_id = $2`, [input.asset_id, accountId]);
     if (!asset) throw new HttpError(400, 'Esa pieza de Publicidad no existe.');
     if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
+    assertFaithful(asset.meta);
   }
   if (input.age_max < input.age_min) throw new HttpError(400, 'La edad máxima no puede ser menor que la mínima.');
   if (input.welcome_text && !input.prefill_text) throw new HttpError(400, 'Con mensaje de bienvenida, escribe también el texto que el cliente ya trae escrito.');
@@ -276,10 +280,11 @@ export interface AdMedia { url: string; type: 'image' | 'video' }
 /** Sube la foto o el video a Zernio una vez por pieza (Meta lo toma de una dirección pública) y lo recuerda en el borrador. */
 async function ensureMedia(d: AdDraftRow): Promise<AdMedia> {
   if (!d.asset_id) throw new HttpError(400, 'Elige una foto o un video para el anuncio.');
-  const asset = await queryOne<{ file_path: string; kind: string; format: string }>(
-    `SELECT file_path, kind, format FROM creative_assets WHERE id = $1 AND account_id = $2`, [d.asset_id, d.account_id]);
+  const asset = await queryOne<{ file_path: string; kind: string; format: string; meta: unknown }>(
+    `SELECT file_path, kind, format, meta FROM creative_assets WHERE id = $1 AND account_id = $2`, [d.asset_id, d.account_id]);
   if (!asset) throw new HttpError(400, 'La pieza de este anuncio ya no existe; elige otra.');
   if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
+  assertFaithful(asset.meta);
   const kind = asset.kind as AdMedia['type'];
   // Zernio borra a los 7 días lo que se sube: un borrador de hace más se vuelve a subir.
   const fresh = !!d.media_uploaded_at && Date.now() - new Date(d.media_uploaded_at).getTime() < MEDIA_MAX_AGE_MS;

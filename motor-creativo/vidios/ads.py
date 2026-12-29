@@ -115,7 +115,7 @@ def backgrounds_needed(project: Project, platforms: list[str]) -> list[str]:
 def _background(project: Project, fmt: str, tpl: dict) -> tuple[Path | None, Path | None]:
     """(background image, real product cut-out or None) for a format, like design.render_designs."""
     from .design import background_id
-    from .images import selected_image, selected_take, user_background
+    from .images import product_over_photo, selected_image, selected_take, user_background
 
     src = tpl.get("background_from") or fmt
     bid = background_id(project, src)
@@ -125,9 +125,7 @@ def _background(project: Project, fmt: str, tpl: dict) -> tuple[Path | None, Pat
         take = selected_take(project, bid)
     own = user_background(project, tpl)
     if own:
-        from .cutout import product_cutout
-
-        return own, product_cutout(project)
+        return own, product_over_photo(project)
     if take and take.get("scene_file") and (project.dir / take["scene_file"]).exists():
         from .cutout import product_cutout
 

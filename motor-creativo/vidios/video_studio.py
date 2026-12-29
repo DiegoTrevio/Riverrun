@@ -722,9 +722,7 @@ def run_videos(ctx, project, kind: str) -> list[dict]:
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-{n}" for n in done]})
     outs = []
     for n in done:
-        copy = {"video_id": f"{sid}-{n}", "guion": spec["guion"], "idioma": spec["idioma"]}
-        if n in review:
-            copy["revision"] = review[n]
+        copy = {"video_id": f"{sid}-{n}", "guion": spec["guion"], "idioma": spec["idioma"], "revision": review[n]}
         outs.append(describe_file(project.dir, run_dir / f"{n}.mp4", "video", fmt=f"{sid}-{n}", copy=copy))
     return outs
 

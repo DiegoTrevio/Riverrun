@@ -99,6 +99,11 @@ def art_direction(project: Project) -> str:
     return fill(_clean(art_direction_text(direction_of(project))), project)
 
 
+def truth_rule(project: Project) -> str:
+    """settings.truth_rule with the product's noun: nothing the customer could believe they are buying is invented."""
+    return fill(_clean(project.settings.get("truth_rule")), project)
+
+
 def constraints_for(project: Project, extra: str = "") -> str:
     """Global constraints + profile constraints + what the brief says to avoid + the anti-'AI look' list."""
     from .brief import direction_of
@@ -112,7 +117,7 @@ def constraints_for(project: Project, extra: str = "") -> str:
     # Estilo dibujado: el producto se reconoce pero va dibujado (no «mismos materiales»); lo que delata un mal render
     # de ese estilo reemplaza a la lista anti-«look de IA» de la foto real.
     base = looks.text(project, "constraints", settings.get("constraints") or "")
-    parts = [base, extra_c, looks.text(project, "avoid", _clean(settings.get("anti_ai_look"))),
+    parts = [base, _clean(settings.get("truth_rule")), extra_c, looks.text(project, "avoid", _clean(settings.get("anti_ai_look"))),
              f"Avoid: {avoid.rstrip('.')}." if avoid else "", extra]
     return fill(_clean(" ".join(p for p in parts if p)), project)
 
