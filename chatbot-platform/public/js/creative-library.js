@@ -2,6 +2,7 @@ import { api, confirmAction, fill, fmtDate, h, run, state, toast } from './core.
 import { icon } from './icons.js';
 import { isSuper, withAcct } from './session.js';
 import { adName } from './creative-ads.js';
+import { pieceFidelity } from './creative-fidelity.js';
 import { ZERNIO_STEP } from './module-setup.js';
 import { LIBRARY_FILTERS, composeLink, matchesFilter, postLabel } from './creative-schedule.js';
 
@@ -24,9 +25,9 @@ export function pieceSchedule(asset) {
   }));
 }
 
-/** Programar, publicar o anunciar una pieza (solo con las redes activadas en la instalación). `from`: a dónde regresar. */
+/** Programar, publicar o anunciar una pieza que ya se puede usar (solo con las redes activadas en la instalación). `from`: a dónde regresar. */
 export function pieceNetworkActions(asset, label, from) {
-  if (!state.meta?.zernio_enabled) return [];
+  if (!state.meta?.zernio_enabled || asset.hold) return [];
   return [
     h('a', { class: 'btn small primary', href: composeLink(asset.id, { from, schedule: true }), 'aria-label': `Programar: ${label}` }, icon('clock', 14), 'Programar'),
     h('a', { class: 'btn small secondary', href: composeLink(asset.id, { from }), 'aria-label': `Publicar en redes: ${label}` }, 'Publicar en redes'),
@@ -59,6 +60,7 @@ export async function libraryCard(sectionKey) {
       h('figcaption', { class: 'stack' },
         h('span', { class: 'small cr-piece-name' }, name),
         pieceSchedule(a),
+        pieceFidelity(a, name, base, load),
         h('div', { class: 'row wrap', style: 'gap:6px' },
           pieceNetworkActions(a, name, sectionKey),
           h('a', { class: 'btn small secondary', href: withAcct(`${a.url}?download=1`), download: '', 'aria-label': `Descargar ${name}` }, 'Descargar'),

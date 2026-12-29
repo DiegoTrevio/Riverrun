@@ -137,6 +137,7 @@ try {
   await page.getByRole('heading', { name: 'Identidad de tu negocio' }).waitFor();
   assert.equal(await page.getByLabel('Color principal', { exact: true }).inputValue(), '#7a1fa2');
   await page.getByAltText('Logo de tu negocio').evaluate((img: HTMLImageElement) => img.decode());
+  await page.getByLabel('Lineamientos', { exact: true }).fill('Siempre fondos claros. Nunca personas.');
   await axeClean(page, 'Identidad');
   await shot(page, '3-ajustes-identidad');
   await page.getByLabel('Dirección de tu página', { exact: true }).fill(`${site.base}/casera/`);

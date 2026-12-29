@@ -19,7 +19,7 @@ import json
 import time
 from pathlib import Path
 
-from . import prompts
+from . import looks, prompts
 from . import video_scripts as vs
 from .service_work import ServiceError, describe_file
 
@@ -170,18 +170,25 @@ def _ad_words(project) -> list[str]:
 
 
 def build_prompt(project, kind: str, opts, n: int) -> str:
-    from .brief import _scrub, brief_of
+    from .brief import _scrub, brief_of, guidelines_note
 
     studio = studio_of(project, kind)
     facts = vs.product_facts(project)
     product = f"{facts['title']} ({prompts.noun_of(project)})"
     style = style_of(project, kind, opts.estilo)
+    rules = guidelines_note(project)
     ask = _scrub(opts.brief or brief_of(project) or "")
     parts = [str(studio.get("pedido", "Campaign image of {product}.")).format(product=product).strip(),
+             prompts.truth_rule(project),
              f"Style: {style['nota']}." if style and style.get("nota") else "",
              f"What the business wants: {ask}." if ask else "",
+             f"{rules.rstrip('. ')}." if rules else "",
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              VARIATIONS[(n - 1) % len(VARIATIONS)]]
+    if kind != "anuncios_graficos" and looks.is_real(project):                       # a graphic ad is a design; these two are photographs
+        nota = str((style or {}).get("nota") or "")
+        parts += ["It must pass for a photograph taken with a real camera.", prompts.anti_ai(project, still=True),
+                  prompts.people_text(project, nota, ask)]
     words = _ad_words(project)
     if kind == "anuncios_graficos" and getattr(opts, "con_texto", False) and words:
         parts.append("The only words allowed in the image are, written exactly: " + " / ".join(f'"{w}"' for w in words)
@@ -246,6 +253,7 @@ def run(kind: str, ctx) -> list[dict]:
     from .pipeline import upload_references
     from .service_jobs import write_json_atomic
     from .service_kinds import with_brief
+    from .truth import review_new
     from .video_studio import _download
 
     project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
@@ -301,9 +309,13 @@ def run(kind: str, ctx) -> list[dict]:
                 continue
             _download(client, urls[0], dest)
         state.set_take(rid, n, status="completed")
+        with_text = kind == "anuncios_graficos" and bool(getattr(opts, "con_texto", False))
+        revision = review_new(project, dest, f"a commercial image of the product ({name})", ctx.log,
+                              allowed_text=_ad_words(project) if with_text else None)
         outs.append(describe_file(project.dir, dest, "image", fmt=f"{rid}-{n}",
                                   copy={"estudio": kind, "estilo": opts.estilo or "",
-                                        "con_texto": bool(getattr(opts, "con_texto", False))}))
+                                        "con_texto": bool(getattr(opts, "con_texto", False)),
+                                        "revision": revision}))
     if not outs:
         raise ServiceError("motor_error", f"{name}: ninguna imagen quedó lista; intenta de nuevo")
     write_json_atomic(run_dir / "meta.json", {"opts": opts.model_dump(), "files": [o["path"] for o in outs]})

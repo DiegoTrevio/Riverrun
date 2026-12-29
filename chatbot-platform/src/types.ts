@@ -189,7 +189,7 @@ export const AiSettingsSchema = z.object({
       required_fields: z.array(z.string().max(60)).max(20).default([]),
       /** Calculadora de la cuenta con que se cotiza ('' = la lista simple: la IA elige conceptos y cantidades). */
       calculator_id: z.string().max(40).default(''),
-      /** Con calculadora: mandar el desglose (conceptos, IVA y total) en el chat. */
+      /** Mandar el desglose (conceptos, IVA y total) en el chat. */
       send_summary: z.boolean().default(true),
       /** Mandar el PDF con el formato del negocio. */
       send_pdf: z.boolean().default(true),
@@ -288,6 +288,10 @@ export interface KnowledgeItem {
   sort_order: number;
   /** Página web de la que se importó (para volver a sincronizar). */
   source_url?: string | null;
+  /** Solo al armar una respuesta: va una parte, porque el elemento completo no cabe. No se guarda. */
+  partial?: boolean;
+  /** Archivo, página o nota de la que se aprendió; vacío si se escribió a mano. */
+  source_name?: string | null;
 }
 
 /** Reglas de envío: momentos concretos y condiciones de contexto interpretadas por la IA. */
@@ -416,6 +420,8 @@ export interface Conversation {
   flow_step?: number;
   /** Cuándo se cumplió el objetivo de la conversación (null = aún no). */
   goal_completed_at?: Date | null;
+  /** Cuándo terminó las preguntas de la lista en este recorrido (null = aún no). */
+  questions_done_at?: Date | null;
   /** Inicio del recorrido actual (al reabrir o borrar la memoria); las fotos "una sola vez" se cuentan desde aquí. */
   flow_started_at?: Date | null;
   /** Asistente en pausa en esta conversación (null = no), por qué y hasta cuándo (null = hasta reactivarlo). */

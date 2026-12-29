@@ -585,17 +585,18 @@ export async function upsertKnowledge(chatbotId: string, item: Partial<Knowledge
     const rows = await rowsOf(client,
       `UPDATE knowledge_items SET category = COALESCE($2, category), title = COALESCE($3, title), content = COALESCE($4, content),
          always_include = COALESCE($5, always_include), active = COALESCE($6, active), sort_order = COALESCE($7, sort_order),
-         source_url = CASE WHEN $9::boolean THEN $10 ELSE source_url END, updated_at = now()
+         source_url = CASE WHEN $9::boolean THEN $10 ELSE source_url END,
+         source_name = CASE WHEN $11::boolean THEN $12 ELSE source_name END, updated_at = now()
        WHERE id = $1 AND chatbot_id = $8 RETURNING *`,
-      [item.id, item.category ?? null, item.title ?? null, item.content ?? null, item.always_include ?? null, item.active ?? null, item.sort_order ?? null, chatbotId, item.source_url !== undefined, item.source_url ?? null],
+      [item.id, item.category ?? null, item.title ?? null, item.content ?? null, item.always_include ?? null, item.active ?? null, item.sort_order ?? null, chatbotId, item.source_url !== undefined, item.source_url ?? null, item.source_name !== undefined, item.source_name ?? null],
     );
     if (!rows[0]) throw new Error('Elemento no encontrado');
     return rows[0];
   }
   const rows = await rowsOf(client,
-    `INSERT INTO knowledge_items (chatbot_id, category, title, content, always_include, active, sort_order, source_url)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [chatbotId, item.category ?? 'general', item.title ?? '', item.content ?? '', item.always_include ?? false, item.active ?? true, item.sort_order ?? 0, item.source_url ?? null],
+    `INSERT INTO knowledge_items (chatbot_id, category, title, content, always_include, active, sort_order, source_url, source_name)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [chatbotId, item.category ?? 'general', item.title ?? '', item.content ?? '', item.always_include ?? false, item.active ?? true, item.sort_order ?? 0, item.source_url ?? null, item.source_name ?? null],
   );
   return rows[0];
 }
@@ -989,9 +990,30 @@ export async function markHandoff(contactId: string, userId: string | null, via:
   await query('UPDATE contacts SET handoff_at = now(), handoff_by = $2, handoff_via = $3 WHERE id = $1', [contactId, userId, via]);
 }
 
-export async function updateSummary(id: string, summary: string, untilId: number, expectedVersion?: number) {
-  await query(`UPDATE conversations SET summary = $2, summary_until_id = $3 WHERE id = $1
-    AND summary_until_id <= $3 AND ($4::bigint IS NULL OR data_version = $4)`, [id, summary, untilId, expectedVersion ?? null]);
+/**
+ * Guarda el resumen si nadie lo movió mientras se escribía (otro resumen o «Reiniciar conversación» cambian
+ * `summary_until_id`). No depende de `data_version`: esa cambia con cada mensaje entregado y con cada dato guardado, y en
+ * una plática activa el resumen se descartaba una y otra vez.
+ */
+export async function updateSummary(id: string, summary: string, untilId: number, expectedUntilId: number): Promise<boolean> {
+  const row = await queryOne(`UPDATE conversations SET summary = $2, summary_until_id = $3 WHERE id = $1
+    AND summary_until_id = $4 AND $3 > $4 RETURNING id`, [id, summary, untilId, expectedUntilId]);
+  return !!row;
+}
+
+/**
+ * Lo que escribió el cliente en la solicitud actual, aunque ya haya salido del historial que ve la IA: un dato que dio
+ * al principio de una plática larga sigue siendo suyo y no se le vuelve a pedir.
+ */
+export async function customerMessagesInRequest(conversationId: string, limit = 300): Promise<Message[]> {
+  const rows = await query<Message>(
+    `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE m.conversation_id = $1 AND m.direction = 'in' AND m.type <> 'reaction' AND m.id > COALESCE(c.restarted_after_id, 0)
+       AND (c.flow_started_at IS NULL OR m.created_at >= c.flow_started_at)
+     ORDER BY m.id DESC LIMIT $2`,
+    [conversationId, limit],
+  );
+  return rows.reverse();
 }
 
 export async function saveConversationReport(id: string, summary: string, untilId: number, expectedVersion: number, captures: { field: string; value: string; messageId: number }[] = [], analysis: Record<string, unknown> = {}) {
@@ -1085,6 +1107,32 @@ export async function updateMessage(id: number, patch: { external_message_id?: s
       await client.query('UPDATE conversations SET data_version = data_version + 1 WHERE id = $1', [previous.conversation_id]);
     }
   });
+}
+
+/** El eco de la red confirma un envío del que no hubo respuesta: queda como enviado. Null si ese eco no ha llegado. */
+export async function confirmEchoed(id: number): Promise<Message | null> {
+  const known = await queryOne<Message>('SELECT * FROM messages WHERE id = $1 AND external_message_id IS NOT NULL', [id]);
+  if (!known) return null;
+  await updateMessage(id, { status: 'ok' });
+  await query(`UPDATE delivery_attempts SET state = 'sent', updated_at = now() WHERE message_id = $1 AND state IN ('sending', 'uncertain')`, [id]);
+  return { ...known, status: 'ok' };
+}
+
+/**
+ * El turno que estaba en revisión por ese envío queda atendido, para no recordarle al equipo a un cliente que sí recibió
+ * su respuesta. Si queda otro envío sin confirmar, una cita a medias o un mensaje más nuevo, no cambia nada.
+ */
+export async function settleConfirmedTurn(conversationId: string, messageId: number) {
+  await query(`WITH turn AS (
+      SELECT d.operation_key, split_part(d.operation_key, ':', 3)::bigint AS last_id FROM delivery_attempts d
+        WHERE d.message_id = $2 AND d.operation_key LIKE 'turn:%'
+          AND NOT EXISTS (SELECT 1 FROM delivery_attempts o WHERE o.operation_key = d.operation_key AND o.state IN ('sending', 'uncertain'))
+          AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.conversation_id = $1 AND n.direction = 'in' AND NOT n.processed AND n.id > split_part(d.operation_key, ':', 3)::bigint)
+    ), work AS (
+      UPDATE conversation_work w SET state = 'done', reason = NULL, updated_at = now() FROM turn
+        WHERE w.conversation_id = $1 AND w.state = 'dead' AND w.reason = 'delivery_uncertain' RETURNING turn.last_id
+    )
+    UPDATE messages m SET processed = true FROM work WHERE m.conversation_id = $1 AND m.direction = 'in' AND NOT m.processed AND m.id <= work.last_id`, [conversationId, messageId]);
 }
 
 export async function findMessageByExternalId(conversationId: string, externalId: string) {

@@ -42,6 +42,11 @@ export async function tabPlayground(root, bot) {
   const input = h('textarea', { placeholder: 'Escribe como si fueras el cliente…', 'aria-label': 'Mensaje de prueba', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } } });
   const btn = h('button', { class: 'primary', onclick: () => send() }, 'Enviar');
 
+  /** Preguntas para empezar con un toque: dentro del chat vacío y, ya con mensajes, arriba de la caja de escribir. */
+  const ideas = h('div', { class: 'test-ideas', role: 'group', 'aria-label': 'Preguntas de prueba' }, TEST_IDEAS.map((q) => h('button', { class: 'small', onclick: () => { if (sending) return; if (aiPaused()) return toast(aiPaused(), true); input.value = q; send(); } }, q)));
+  const ideasBelow = h('div');
+  const emptyChat = () => { fill(chat, h('div', { class: 'chat-start' }, h('p', {}, 'Toca una pregunta o escribe la tuya, como si fueras un cliente.'), ideas)); };
+
   /** Tras cada respuesta: corregirla ahí mismo y volver a preguntar, sin salir de la prueba. */
   const teachRow = h('div', { class: 'teach-row', role: 'status' });
   const drawTeach = (text, result) => {
@@ -69,6 +74,13 @@ export async function tabPlayground(root, bot) {
   const load = async () => {
     const d = await api('GET', `/api/chatbots/${bot.id}/playground/${session}`);
     const last = d.messages.at(-1);
+    if (!last) return emptyChat();
+    if (ideas.parentNode !== ideasBelow) {
+      // Mover los botones les quita el foco: pasa a la caja de escribir, no al inicio de la página.
+      const focused = ideas.contains(document.activeElement);
+      ideasBelow.append(ideas);
+      if (focused) input.focus({ preventScroll: true });
+    }
     fill(chat, ...d.messages.map((m) => bubble(m.sender === 'system' ? 'notify' : m.direction === 'in' ? 'in' : 'out', m.content, m.image_id ? { id: m.image_id, code: m.image_code } : null,
       Array.isArray(m.meta?.buttons) && m.meta.buttons.length ? buttonRow(m.meta.buttons, m === last) : m.meta?.choice ? h('div', { class: 'small' }, `Eligió: ${m.meta.choice}`) : null)));
     chat.scrollTop = chat.scrollHeight;
@@ -148,15 +160,15 @@ export async function tabPlayground(root, bot) {
     h('div', { class: 'split' },
       h('div', { class: 'card' },
         h('div', { class: 'row between' }, h('h2', { style: 'margin:0' }, 'Simulador'), h('button', { class: 'small', onclick: reset }, 'Reiniciar conversación')),
-        h('p', { class: 'muted small' }, 'Escribe como si fueras un cliente: responde igual que en WhatsApp, aunque el agente esté apagado. Las fotos se muestran aquí en vez de enviarse.'),
+        h('p', { class: 'muted small' }, 'Responde igual que en WhatsApp, aunque el agente esté apagado. Aquí no se le envía nada a nadie.'),
         chat,
         teachRow,
-        h('div', { class: 'row', style: 'margin:8px 0;gap:6px;flex-wrap:wrap' }, h('span', { class: 'small muted' }, 'Prueba:'),
-          TEST_IDEAS.map((q) => h('button', { class: 'small', onclick: () => { if (!sending) { input.value = q; send(); } } }, q))),
+        ideasBelow,
         h('div', { class: 'composer' }, input, aiLock(btn))),
       h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Datos guardados automáticamente'), savedData, h('details', {}, h('summary', {}, 'Detalles de la respuesta'), debug)),
     ),
   );
+  emptyChat();
   load().catch(() => undefined);
 
 }

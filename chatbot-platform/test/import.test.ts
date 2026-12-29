@@ -152,11 +152,11 @@ t('PDF y fotos se envían al modelo como archivo adjunto', async () => {
   assert.equal((h.calls.at(-1)!.messages[1].content as any[])[1].type, 'image_url');
 });
 
-t('errores claros: Excel, sin datos, página vacía y respuesta sin información', async () => {
+t('errores claros: Excel dañado, sin datos, página vacía y respuesta sin información', async () => {
   const xl = multipart({}, { name: 'lista.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: Buffer.from('x') });
   const r = await h.app.inject({ method: 'POST', url: `/api/chatbots/${h.botId}/knowledge/import`, ...xl });
   assert.equal(r.statusCode, 400);
-  assert.match(r.json().error, /CSV|PDF/);
+  assert.match(r.json().error, /dañado|contraseña/);
   assert.equal((await h.authed('POST', `/api/chatbots/${h.botId}/knowledge/import`, {})).statusCode, 400);
   assert.equal((await h.authed('POST', `/api/chatbots/${h.botId}/knowledge/import`, { url: `${base}/vacia` })).statusCode, 400);
   assert.equal((await h.authed('POST', `/api/chatbots/${h.botId}/knowledge/import`, { url: `${base}/no-existe` })).statusCode, 400);

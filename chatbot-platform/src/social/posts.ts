@@ -11,6 +11,7 @@ import { FactCorpus } from '../engine/text.js';
 import { logEvent } from '../logs.js';
 import { assertLive } from './engagement.js';
 import { freshMedia, mediaGone, type PostMedia, validMediaToken } from './media.js';
+import { unbackedOffers } from './offer-checks.js';
 import { placeholderIn, unbackedPromises } from './text-checks.js';
 
 /**
@@ -149,7 +150,7 @@ interface PublicationRow {
   id: string; account_id: string; client_ref: string | null; status: string; text: string; media: any[]; scheduled_for: string | null; timezone: string;
   zernio_post_id: string | null; send_seq: number; sent_at: string | null; busy_until: string | null; version: number; error: string;
   notified_at: string | null; published_at: string | null; created_by: string | null; created_at: string; updated_at: string;
-  campaign_id: string | null; plan: { visual?: string; review?: string[] };
+  campaign_id: string | null; plan: { visual?: string; review?: string[]; rules?: string[] };
 }
 interface TargetRow {
   id: string; publication_id: string; social_account_id: string | null; zernio_account_id: string; platform: string; username: string;
@@ -166,7 +167,7 @@ function publicView(p: PublicationRow, targets: TargetRow[]) {
   return {
     id: p.id, status: p.status, text: p.text, media: (p.media ?? []).map((m) => ({ url: m.url, type: m.type, name: m.name ?? '', size: m.size ?? 0, token: m.token ?? '', ...(m.asset_id ? { asset_id: m.asset_id } : {}) })),
     scheduled_for: p.scheduled_for, published_at: p.published_at, created_at: p.created_at, error: p.error, version: p.version,
-    campaign_id: p.campaign_id, plan: { visual: p.plan?.visual ?? '', review: p.plan?.review ?? [] },
+    campaign_id: p.campaign_id, plan: { visual: p.plan?.visual ?? '', review: p.plan?.review ?? [], rules: p.plan?.rules ?? [] },
     targets: targets.map((t) => ({
       id: t.id, social_account_id: t.social_account_id, platform: t.platform, username: t.username, status: t.status, url: httpUrl(t.url), error: t.error,
       text: t.text_override, options: t.options ?? {}, published_at: t.published_at,
@@ -210,7 +211,12 @@ export async function campaignPublications(accountId: string, campaignId: string
   const pubs = await query<PublicationRow>(
     `SELECT * FROM social_publications WHERE account_id = $1 AND campaign_id = $2 ORDER BY scheduled_for NULLS LAST, created_at, id`, [accountId, campaignId]);
   const targets = pubs.length ? await query<TargetRow>(`SELECT * FROM social_publication_targets WHERE publication_id = ANY($1::uuid[]) ORDER BY created_at, platform`, [pubs.map((p) => p.id)]) : [];
-  return pubs.map((p) => ({ ...publicView(p, targets.filter((t) => t.publication_id === p.id)), timezone: p.timezone }));
+  const usable = new Set((await postableAccounts(accountId)).map((a) => a.id));
+  return pubs.map((p) => {
+    const view = publicView(p, targets.filter((t) => t.publication_id === p.id));
+    // `connected`: la red sigue conectada; si no, programar fallaría y hay que decirlo antes.
+    return { ...view, targets: view.targets.map((t) => ({ ...t, connected: !!t.social_account_id && usable.has(t.social_account_id) })), timezone: p.timezone };
+  });
 }
 export type CampaignPublication = Awaited<ReturnType<typeof campaignPublications>>[number];
 
@@ -295,7 +301,7 @@ type Tx = Parameters<Parameters<typeof withTransaction>[0]>[0];
 
 /** Guarda la publicación con sus redes; null si ese formulario ya se había guardado. */
 async function insertPublication(client: Tx, accountId: string, userId: string | null, input: PublicationInput,
-  ready: { accounts: TargetAccount[]; scheduledFor: Date | null; tz: string }, o: { campaignId?: string; plan?: { visual?: string; review?: string[] } } = {}): Promise<string | null> {
+  ready: { accounts: TargetAccount[]; scheduledFor: Date | null; tz: string }, o: { campaignId?: string; plan?: { visual?: string; review?: string[]; rules?: string[] } } = {}): Promise<string | null> {
   const row = await client.query<{ id: string }>(
     `INSERT INTO social_publications (account_id, client_ref, text, media, scheduled_for, timezone, created_by, campaign_id, plan)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (account_id, client_ref) DO NOTHING RETURNING id`,
@@ -306,7 +312,7 @@ async function insertPublication(client: Tx, accountId: string, userId: string |
 }
 
 /** Los borradores de una campaña, todos o ninguno: `begin` crea la campaña en la misma transacción y da su id. */
-export async function createCampaignDrafts(accountId: string, userId: string | null, posts: { input: unknown; plan: { visual: string; review: string[] } }[], begin: (client: Tx) => Promise<string>): Promise<string> {
+export async function createCampaignDrafts(accountId: string, userId: string | null, posts: { input: unknown; plan: { visual: string; review: string[]; rules: string[] } }[], begin: (client: Tx) => Promise<string>): Promise<string> {
   await assertActiveAccount(accountId);
   const inputs = posts.map((p) => ({ input: { ...valid(PublicationInputSchema, p.input), mode: 'draft' as const }, plan: p.plan }));
   const ready = await Promise.all(inputs.map(async (p) => ({ ...p, ...(await prepare(accountId, p.input)) })));
@@ -336,6 +342,7 @@ export async function createPublication(accountId: string, userId: string | null
     return { ...(await getPublication(accountId, existing.id)), warnings };
   }
   await logEvent({ level: 'info', source: 'admin', message: `Publicación ${input.mode === 'draft' ? 'guardada como borrador' : input.mode === 'now' ? 'enviada a publicar' : 'programada'} (${accounts.length} red${accounts.length === 1 ? '' : 'es'})`, accountId });
+  if (input.facts_confirmed) await logFactsConfirmed(accountId, userId, created, copied?.plan?.review ?? []);
   if (input.mode !== 'draft') await send(accountId, created, input.mode === 'now');
   return { ...(await getPublication(accountId, created)), warnings };
 }
@@ -351,8 +358,13 @@ function pendingFacts(review: string[], input: PublicationInput): string[] {
   if (!review.length || input.facts_confirmed) return [];
   const none = new FactCorpus([]);
   const texts = [input.text, ...input.targets.flatMap((t) => [t.text ?? '', ...Object.values(t.options ?? {}).map((v) => String(v ?? ''))])].filter((t) => t.trim());
-  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unsupportedClaims(t, []), ...unbackedPromises(t, [])]));
+  const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unbackedOffers(t, []), ...unsupportedClaims(t, []), ...unbackedPromises(t, [])]));
   return review.filter((r) => present.has(r));
+}
+
+/** Queda registrado quién dio por ciertos los datos marcados y cuáles eran. */
+export async function logFactsConfirmed(accountId: string, userId: string | null, publicationId: string, facts: string[]) {
+  if (facts.length) await logEvent({ level: 'info', source: 'admin', message: `Publicación: se confirmó como cierto ${facts.join(', ')}`, accountId, details: { publication: publicationId, user: userId } });
 }
 
 function assertFactsReady(facts: string[], mode: PublicationInput['mode']) {
@@ -374,6 +386,9 @@ export async function updatePublication(accountId: string, userId: string | null
   if (input.mode !== 'draft' || p.zernio_post_id) assertLive();
   const facts = pendingFacts(publicView(p, targets).plan.review, input);
   assertFactsReady(facts, input.mode);
+  // El aviso de lineamientos se quita cuando una persona cambia el texto o la programa; agregar una foto no lo resuelve.
+  const shorter = new Set(targets.map((t) => (t.text_override ?? '').trim()));
+  const rulesSeen = input.mode !== 'draft' || input.text.trim() !== p.text.trim() || input.targets.some((t) => t.text?.trim() && !shorter.has(t.text.trim()));
   const { accounts, warnings, scheduledFor, tz } = await prepare(accountId, input);
   // Apartada mientras se cambia: dos cambios a la vez (o un cambio y un envío) no se pisan.
   const claimed = await queryOne<PublicationRow>(
@@ -381,8 +396,8 @@ export async function updatePublication(accountId: string, userId: string | null
       WHERE id = $1 AND version = $2 AND status IN ('borrador', 'programada') AND (busy_until IS NULL OR busy_until < now()) RETURNING *`, [p.id, p.version]);
   if (!claimed) throw new HttpError(409, 'Esta publicación se está enviando o alguien más la cambió: recarga la página');
   const saveLocal = () => withTransaction(async (client) => {
-    await client.query(`UPDATE social_publications SET text = $2, media = $3, scheduled_for = $4, timezone = $5, error = '', plan = CASE WHEN $6::jsonb = '[]'::jsonb THEN plan - 'review' ELSE jsonb_set(plan, '{review}', $6::jsonb) END, version = version + 1, updated_at = now() WHERE id = $1`,
-      [p.id, input.text, JSON.stringify(input.media), scheduledFor, tz, JSON.stringify(facts)]);
+    await client.query(`UPDATE social_publications SET text = $2, media = $3, scheduled_for = $4, timezone = $5, error = '', plan = (CASE WHEN $6::jsonb = '[]'::jsonb THEN plan - 'review' ELSE jsonb_set(plan, '{review}', $6::jsonb) END) - $7::text[], version = version + 1, updated_at = now() WHERE id = $1`,
+      [p.id, input.text, JSON.stringify(input.media), scheduledFor, tz, JSON.stringify(facts), rulesSeen ? ['rules'] : []]);
     await client.query(`DELETE FROM social_publication_targets WHERE publication_id = $1`, [p.id]);
     await insertTargets(client, accountId, p.id, input, accounts);
   });
@@ -393,7 +408,7 @@ export async function updatePublication(accountId: string, userId: string | null
       const media = await zcall(() => freshMedia(accountId, p.id, input.media));
       await keepClaim(p.id);
       const body = { ...bodyOf({ ...claimed, text: input.text, media, scheduled_for: scheduledFor, timezone: tz }, inputTargets(input, accounts), when), isDraft: when === 'draft' };
-      const r = await zcall(() => clientForAccount(accountId).call<any>('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
+      const r = await changeInZernio(p.id, () => clientForAccount(accountId).call<any>('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
       await saveLocal();
       await applyPost(p.id, r?.post ?? r, { event: 'update' });
       if (when === 'draft') await query(`UPDATE social_publications SET status = 'borrador' WHERE id = $1`, [p.id]);
@@ -404,6 +419,7 @@ export async function updatePublication(accountId: string, userId: string | null
   } finally {
     await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [p.id]);
   }
+  if (input.facts_confirmed) await logFactsConfirmed(accountId, userId, p.id, p.plan?.review ?? []);
   if (sendAfter) await send(accountId, p.id, input.mode === 'now');
   else await scheduleFollowUp(p.id);
   return { ...(await getPublication(accountId, p.id)), warnings };
@@ -426,7 +442,7 @@ export async function unschedulePublication(accountId: string, id: string) {
       const media = await freshMedia(accountId, p.id, claimed.media ?? []).catch((): PostMedia[] => claimed.media ?? []);
       await keepClaim(p.id);
       const body = { ...bodyOf({ ...claimed, media }, targets, 'draft'), isDraft: true };
-      await zcall(() => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
+      await changeInZernio(p.id, () => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
     }
     await query(`UPDATE social_publications SET status = 'borrador', version = version + 1, updated_at = now() WHERE id = $1`, [p.id]);
     await query(`UPDATE social_publication_targets SET status = 'pendiente', updated_at = now() WHERE publication_id = $1`, [p.id]);
@@ -550,6 +566,19 @@ async function zcall<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * Un cambio a lo que ya está en Zernio. Si la respuesta no llega no se sabe si lo aplicó (podría salir algo que aquí se
+ * ve como borrador): se anota una revisión que le pregunta cómo quedó.
+ */
+async function changeInZernio<T>(pubId: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!surelyNotSent(e)) await scheduleCheck(pubId, new Date(Date.now() + 60_000), { confirm: true });
+    throw explain(e);
+  }
+}
+
+/**
  * Envía a Zernio. Se aparta primero (dos clics o dos réplicas no la envían dos veces), se deja anotada la revisión antes
  * de llamar (si el proceso se reinicia a medio envío, la revisión lo retoma) y lleva Idempotency-Key: si la respuesta no
  * llega, queda "enviando" y la revisión la vuelve a mandar con la misma llave, que Zernio reconoce y no duplica.
@@ -604,7 +633,7 @@ const TARGET_STATUS: Record<string, string> = { pending: 'pendiente', processing
 
 /**
  * Guarda lo que dice Zernio de la publicación (respuesta o evento). Un evento no regresa una publicación terminada a
- * "programada" o "publicando" (llegó tarde); una respuesta a un envío, cambio o reintento sí manda.
+ * "programada" o "publicando" (llegó tarde), ni revive o cancela un borrador que se acaba de detener; una respuesta a un envío, cambio o reintento sí manda.
  */
 async function applyPost(pubId: string, post: any, o: { event: string; at?: string | null }) {
   if (!post || typeof post !== 'object') return;
@@ -615,6 +644,7 @@ async function applyPost(pubId: string, post: any, o: { event: string; at?: stri
     `UPDATE social_publications SET zernio_post_id = coalesce(zernio_post_id, nullif($2, '')),
         status = CASE WHEN $3::text IS NULL THEN status
                       WHEN NOT $4::boolean AND status IN ('publicada', 'parcial', 'fallida') AND $3 IN ('programada', 'publicando', 'borrador') THEN status
+                      WHEN NOT $4::boolean AND status = 'borrador' AND $3 IN ('programada', 'cancelada') THEN status
                       ELSE $3 END,
         published_at = CASE WHEN $3 IN ('publicada', 'parcial') THEN coalesce(published_at, now()) ELSE published_at END, updated_at = now()
       WHERE id = $1 AND status <> 'cancelada'`, [pubId, zid, status ?? null, fromResponse]);
@@ -696,21 +726,39 @@ export async function handlePostEvent(event: string, body: any) {
 
 /* ------------------------------ Revisión (si el webhook no llega) ------------------------------ */
 
-async function scheduleCheck(pubId: string, at: Date) {
+/** `confirm`: revisarla aunque aquí se vea como borrador (un cambio en Zernio quedó en duda). */
+async function scheduleCheck(pubId: string, at: Date, o: { confirm?: boolean } = {}) {
   const p = await queryOne<{ account_id: string }>(`SELECT account_id FROM social_publications WHERE id = $1`, [pubId]);
   if (!p) return;
-  await astore.scheduleJob({ account_id: p.account_id, type: 'social_post_check', payload: { publication_id: pubId }, run_at: at, dedupe_key: `social_post_check:${pubId}` });
+  await astore.scheduleJob({ account_id: p.account_id, type: 'social_post_check', payload: { publication_id: pubId, ...(o.confirm ? { confirm: true } : {}) }, run_at: at, dedupe_key: `social_post_check:${pubId}` });
+}
+
+/**
+ * Un cambio en duda que Zernio sí aplicó: aquí se había quedado la fecha y el texto de antes. Se toman los que de verdad
+ * van a salir, para que el panel no muestre otra cosa.
+ */
+async function adoptFromZernio(pubId: string, post: any) {
+  if (post?.status !== 'scheduled') return;
+  const at = typeof post.scheduledFor === 'string' && !Number.isNaN(Date.parse(post.scheduledFor)) ? new Date(post.scheduledFor) : null;
+  await query(`UPDATE social_publications SET scheduled_for = coalesce($2, scheduled_for), text = coalesce($3, text), version = version + 1, updated_at = now() WHERE id = $1 AND status = 'programada'`,
+    [pubId, at, typeof post.content === 'string' ? post.content : null]);
+}
+
+/** Un día después de su hora sigue «programada»: no salió, o nadie lo confirmó. Se dice, en lugar de dejarla por salir para siempre. */
+async function giveUp(pubId: string) {
+  await query(`UPDATE social_publications SET status = 'fallida', error = 'Zernio no confirmó la publicación: revisa en tus redes antes de volver a publicarla', updated_at = now() WHERE id = $1 AND status = 'programada'`, [pubId]);
+  await afterStatus(pubId);
 }
 
 /**
  * Revisión de una publicación: reenvía lo que no se confirmó (misma llave) o pregunta a Zernio cómo va. Nunca se rinde
  * en silencio: si algo falla, se vuelve a anotar (hasta un día después de su hora).
  */
-export async function checkPublication(payload: { publication_id?: string }) {
+export async function checkPublication(payload: { publication_id?: string; confirm?: boolean }) {
   const p = await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1`, [String(payload.publication_id ?? '')]);
-  if (!p || FINAL.includes(p.status) || p.status === 'borrador') return;
+  if (!p || FINAL.includes(p.status) || (p.status === 'borrador' && !(payload.confirm && p.zernio_post_id))) return;
   const until = (p.scheduled_for ? Date.parse(p.scheduled_for) : Date.parse(p.sent_at ?? p.created_at)) + 24 * 3600_000;
-  const again = () => (Date.now() < until ? scheduleCheck(p.id, new Date(Date.now() + 10 * 60_000)) : Promise.resolve());
+  const again = () => (Date.now() < until ? scheduleCheck(p.id, new Date(Date.now() + 10 * 60_000), { confirm: payload.confirm }) : giveUp(p.id));
   try {
     if (p.status === 'enviando' && !p.zernio_post_id) {
       // Zernio recuerda la llave 24 h: dentro de ese plazo, reenviar no duplica.
@@ -726,9 +774,10 @@ export async function checkPublication(payload: { publication_id?: string }) {
     if (!p.zernio_post_id) return;
     const r = await clientFor(null, 'background').call<any>('GET', `/posts/${enc(p.zernio_post_id)}`);
     await applyPost(p.id, r?.post ?? r, { event: 'check' });
+    if (payload.confirm) await adoptFromZernio(p.id, r?.post ?? r);
   } catch (e) {
     if (e instanceof ZernioError && e.status === 404) {
-      await query(`UPDATE social_publications SET status = 'cancelada' WHERE id = $1 AND status <> 'publicada'`, [p.id]);
+      await query(`UPDATE social_publications SET status = 'cancelada' WHERE id = $1 AND status NOT IN ('publicada', 'borrador')`, [p.id]);
       return;
     }
     // Rechazada al reenviar: ya quedó como borrador y se avisó.
@@ -737,7 +786,9 @@ export async function checkPublication(payload: { publication_id?: string }) {
     return again();
   }
   const after = await queryOne<{ status: string; scheduled_for: string | null }>(`SELECT status, scheduled_for FROM social_publications WHERE id = $1`, [p.id]);
-  if (after && !FINAL.includes(after.status) && after.status !== 'borrador' && Date.now() < until) {
+  if (after && !FINAL.includes(after.status) && after.status !== 'borrador') {
+    // Con la fecha de ahora: la revisión pudo descubrir que se movió.
+    if (after.scheduled_for ? Date.now() >= Date.parse(after.scheduled_for) + 24 * 3600_000 : Date.now() >= until) return giveUp(p.id);
     await scheduleCheck(p.id, new Date(Math.max(Date.now() + 10 * 60_000, after.scheduled_for ? Date.parse(after.scheduled_for) + 5 * 60_000 : 0)));
   }
 }

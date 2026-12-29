@@ -134,8 +134,48 @@ function monthGrid(month, items, tz) {
     h('div', { class: 'post-cal-grid' }, cells));
 }
 
-/** Una publicación con su estado por red y sus acciones. `withDay`: con su día (fuera de la lista por días). */
-export function publicationCard(p, tz, { withDay = false, notes = null } = {}) {
+/** Una foto o un video en grande para revisarlo. El video sale de la copia guardada; si no está, queda su enlace. */
+function reviewMedia(x, i) {
+  const url = safeUrl(x.url);
+  if (!url) return null;
+  if (x.type === 'image') {
+    const link = h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' });
+    // Si tampoco está la copia guardada se dice: que falte una foto no debe pasar por «solo texto».
+    const onerror = (e) => { if (e.target.dataset.saved) link.replaceWith(h('p', { class: 'small error', style: 'margin:0' }, `No se pudo mostrar la foto ${i + 1}: revísala en «Editar».`)); else savedCopy(url)(e); };
+    link.append(h('img', { class: 'review-media', src: url, alt: `Foto ${i + 1}: ábrela en grande`, referrerpolicy: 'no-referrer', onerror }));
+    return link;
+  }
+  const video = h('video', { class: 'review-media', src: withAcct(`/api/social-media/preview?url=${encodeURIComponent(url)}`), controls: true, preload: 'metadata' });
+  video.onerror = () => video.replaceWith(h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir el video'));
+  return video;
+}
+
+/**
+ * Lo que de verdad va a salir: el texto completo de cada red (el general no sale en las que llevan el suyo), sus títulos
+ * y enlaces, y todas las fotos y videos. Es lo que se lee antes de aprobar.
+ */
+function reviewBody(p) {
+  const name = (t) => `${networkLabel(t.platform)}${t.username ? ` @${t.username}` : ''}`;
+  const groups = new Map();
+  for (const t of p.targets) {
+    const said = (t.text || '').trim() ? t.text : p.text;
+    groups.set(said, [...(groups.get(said) || []), t]);
+  }
+  if (!groups.size) groups.set(p.text, []);
+  const extra = (label, value) => h('p', { class: 'small', style: 'margin:0' }, h('strong', {}, label), ' ', h('span', { class: 'review-text', translate: 'no' }, value));
+  return h('div', { class: 'stack', style: 'gap:10px;margin-top:10px' },
+    p.media.length ? h('div', { class: 'row wrap', style: 'gap:8px' }, p.media.map(reviewMedia)) : null,
+    [...groups].map(([said, targets]) => h('div', {},
+      groups.size > 1 ? h('p', { class: 'small muted', style: 'margin:0 0 2px' }, `Así sale en ${targets.map(name).join(', ')}:`) : null,
+      said ? h('p', { class: 'social-pub-text', translate: 'no' }, said) : h('p', { class: 'social-pub-text' }, '(sin texto)'))),
+    p.targets.flatMap((t) => [
+      t.options?.title ? extra(`Título en ${name(t)}:`, t.options.title) : null,
+      t.options?.link ? extra(`Enlace en ${name(t)}:`, t.options.link) : null]),
+    p.targets.some((t) => t.platform === 'tiktok') ? h('p', { class: 'small muted', style: 'margin:0' }, 'TikTok: llega a la bandeja de tu cuenta de TikTok y lo terminas de publicar en la app.') : null);
+}
+
+/** Una publicación con su estado por red y sus acciones. `withDay`: con su día (fuera de la lista por días). `full`: completa, para revisarla. */
+export function publicationCard(p, tz, { withDay = false, notes = null, full = false } = {}) {
   const [color, status] = STATUS[p.status] || ['', p.status];
   const act = async (fn, okMsg) => { if (await run(fn, okMsg)) render(); };
   const scheduled = (p.status === 'programada' || p.status === 'borrador') && p.scheduled_for;
@@ -143,7 +183,7 @@ export function publicationCard(p, tz, { withDay = false, notes = null } = {}) {
     h('div', { class: 'social-pub-head' },
       h('strong', { class: 'with-icon' }, scheduled ? icon('clock', 14) : null, withDay ? `${dayLabel(whenOf(p), tz)}, ${timeLabel(whenOf(p), tz)}` : timeLabel(whenOf(p), tz)),
       h('span', { class: `badge ${color}` }, status)),
-    h('div', { class: 'social-pub-body' },
+    full ? reviewBody(p) : h('div', { class: 'social-pub-body' },
       p.media[0] && safeUrl(p.media[0].url) ? (p.media[0].type === 'image'
         ? h('img', { class: 'social-pub-thumb', src: safeUrl(p.media[0].url), alt: '', width: 72, height: 72, loading: 'lazy', referrerpolicy: 'no-referrer', onerror: savedCopy(p.media[0].url) })
         : h('span', { class: 'social-pub-video', 'aria-hidden': 'true' }, icon('video', 26))) : null,
@@ -272,13 +312,13 @@ async function compose(root, id, params) {
     pieces.dataset.loaded = '1';
     const lists = await run(() => Promise.all(['creative', 'advertising'].map((s) => api('GET', withAcct(`/api/${s}/assets`)))));
     if (!lists) { delete pieces.dataset.loaded; return; }
-    const usable = lists.flat().filter((a) => a.kind === 'image' || a.kind === 'video').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 24);
+    const usable = lists.flat().filter((a) => (a.kind === 'image' || a.kind === 'video') && !a.hold).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 24);
     fill(piecesBox, usable.length ? h('div', { class: 'ad-asset-grid', role: 'group', 'aria-label': 'Piezas de Contenido y Publicidad' }, usable.map((a, i) => {
       const name = a.kind === 'video' ? `Video ${i + 1}` : `Foto ${i + 1}`;
       return h('button', { type: 'button', class: 'ad-asset-thumb', onclick: () => addPiece(a.id) },
         h('span', { class: 'ad-asset-media' }, a.kind === 'video' ? icon('video', 22) : h('img', { src: withAcct(a.url), alt: '', loading: 'lazy' })),
         h('span', { class: 'ad-asset-cap' }, name));
-    })) : h('p', { class: 'small muted' }, 'Todavía no hay fotos ni videos en Contenido o Publicidad.'));
+    })) : h('p', { class: 'small muted' }, 'Todavía no hay fotos ni videos listos en Contenido o Publicidad.'));
   } });
   const piecesBox = h('div', { style: 'margin-top:8px' });
   pieces.append(h('summary', {}, 'Elegir de Contenido o Publicidad'), piecesBox);
@@ -306,13 +346,18 @@ async function compose(root, id, params) {
   const factsBox = facts.length ? h('div', { class: 'banner warn' },
     h('p', { style: 'margin:0 0 8px' }, 'Estos datos no están en la información de tu negocio. Corrígelos o confirma que son ciertos: ', h('strong', { translate: 'no' }, facts.join(', '))),
     check(m, 'facts_confirmed', 'Confirmo que son ciertos')) : null;
+  const unmet = existing?.plan?.rules || [];
+  const rulesBox = unmet.length ? h('div', { class: 'banner warn' },
+    h('p', { style: 'margin:0 0 8px' }, 'Puede que no siga tus lineamientos. Cámbiala, o prográmala así si te parece bien:'),
+    h('ul', { style: 'margin:0', translate: 'no' }, unmet.map((r) => h('li', {}, r)))) : null;
   const drawWhen = () => {
     save.textContent = m.mode === 'now' ? 'Publicar ahora' : m.mode === 'schedule' ? 'Programar' : 'Guardar borrador';
     fill(whenBox,
       h('div', { class: 'row wrap', role: 'radiogroup', 'aria-label': 'Cuándo', style: 'gap:12px' },
         [['now', 'Publicar ahora'], ['schedule', 'Programar'], ['draft', 'Guardar como borrador']].map(([v, l]) => h('label', { class: 'check' },
           h('input', { type: 'radio', name: 'mode', value: v, checked: m.mode === v, onchange: () => { m.mode = v; if (v === 'schedule') m.keepDate = true; drawWhen(); } }), ` ${l}`))),
-      m.mode === 'schedule' ? h('div', { class: 'row wrap', style: 'gap:12px' },
+      // Un borrador que ya tiene fecha (los de una campaña) la puede cambiar sin programarse.
+      m.mode === 'schedule' || (m.mode === 'draft' && m.keepDate) ? h('div', { class: 'row wrap', style: 'gap:12px' },
         field('Fecha', h('input', { type: 'date', value: m.date, oninput: (e) => (m.date = e.target.value) })),
         field(`Hora (${tz})`, h('input', { type: 'time', value: m.time, oninput: (e) => (m.time = e.target.value) }))) : null,
       m.selected.size && chosen().some((a) => a.platform === 'tiktok') ? h('p', { class: 'small muted' }, 'TikTok: llega a la bandeja de tu cuenta de TikTok y lo terminas de publicar en la app.') : null);
@@ -345,7 +390,7 @@ async function compose(root, id, params) {
   const textBox = h('textarea', { rows: 6, value: m.text, placeholder: '¿Qué quieres publicar?', oninput: (e) => { m.text = e.target.value; drawCounters(); } });
   root.append(h('div', { class: 'card stack' },
     field('Dónde', accountsBox),
-    factsBox,
+    factsBox, rulesBox,
     field('Texto', textBox, 'Cada red tiene su límite; el contador se pone en rojo si te pasas.'),
     counters,
     field('Fotos o video', fileInput, 'Fotos JPG, PNG o WEBP (hasta 16 MB) y videos MP4 o MOV (hasta 100 MB). Instagram no acepta WEBP. Instagram y TikTok necesitan al menos un archivo; YouTube, un video.'),

@@ -21,6 +21,7 @@ import { MAX_NOTICE_REFS, MIN_NOTICE_CHATS, NOTICE_MAX_CHARS, NOTICES_PER_RUN, N
 import { KEPT_IF_OFF } from './turn-context.js';
 import { chatSample, checkWinner, socialResults } from './agent-tools.js';
 import { checkBrandText } from './brand-check.js';
+import { checkHandoff } from './handoff.js';
 import * as ts from './store.js';
 
 /** Lo que el turno sabe de sí mismo (lo cambian las herramientas: si entregó, qué partes pasó). */
@@ -90,6 +91,7 @@ export function teamTools(run: RunState): ToolDef[] {
         const why = await checkWinner(run.accountId, a.datos);
         if (why) throw new ToolError('datos_invalidos', `Todavía no hay ganadora. ${why}`);
       }
+      await checkHandoff(run.accountId, run.role, a.tipo, a.datos);
       try {
         const task = await ts.sendTask({
           accountId: run.accountId, from: run.role, to: a.para === 'dueno' ? 'owner' : (a.para as Role), kind: a.tipo, title: a.titulo,
@@ -114,8 +116,8 @@ export function teamTools(run: RunState): ToolDef[] {
     async execute(a) {
       const task = run.task;
       if (!task) throw new ToolError('no_disponible', 'No estás haciendo ninguna tarea (es tu trabajo de horario): no hay nada que entregar.');
-      // El texto corregido sigue en revisión: si entrega ahora, ese dictamen no despierta a nadie y la publicación se pierde.
-      if (task.kind === 'aviso' && (await ts.childTasks(run.accountId, task.id)).some((c) => c.kind === 'revision_marca' && ['open', 'claimed', 'waiting'].includes(c.status))) {
+      // Un texto sigue en revisión: si entrega ahora, ese dictamen no despierta a nadie y el anuncio o la publicación se pierde.
+      if ((await ts.childTasks(run.accountId, task.id)).some((c) => c.kind === 'revision_marca' && ['open', 'claimed', 'waiting'].includes(c.status))) {
         throw new ToolError('conflicto', 'Mandaste ese texto a revisión y falta el dictamen: termina tu turno sin entregar y volverás a esta tarea cuando esté.');
       }
       if (run.delivered) throw new ToolError('conflicto', 'Ya entregaste esta tarea.');

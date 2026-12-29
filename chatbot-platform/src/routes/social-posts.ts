@@ -1,3 +1,4 @@
+import { assertFaithful } from '../creative/fidelity.js';
 import type { FastifyInstance } from 'fastify';
 import { assertUploadAllowed } from '../billing/limits.js';
 import { ipLimitKey, limited } from '../identity/rate-limit.js';
@@ -14,7 +15,7 @@ import {
 import { assertMediaSize, identifyMedia, mediaFile, MEDIA_VIDEO_MAX_BYTES, mediaOfAsset, uploadPostMedia } from '../social/media.js';
 import { withUploadSlot } from '../upload-slots.js';
 import type { User } from '../types.js';
-import { parse } from './util.js';
+import { parse, sendRanged } from './util.js';
 
 /** Publicaciones en las redes (Zernio): solo el administrador del negocio publica a su nombre. */
 
@@ -86,11 +87,12 @@ export async function socialPostRoutes(api: FastifyInstance) {
     const accountId = await targetAccount(req.user, req.query?.account_id ?? req.body?.account_id);
     const { asset_id } = parse(z.object({ asset_id: z.string().uuid() }), req.body ?? {});
     if (await limited(`social-media:${accountId}`, 60, 60 * 60_000)) throw new HttpError(429, 'Subiste muchos archivos en la última hora; espera un poco.');
-    const asset = await queryOne<{ file_path: string; kind: string; format: string }>(
-      `SELECT file_path, kind, format FROM creative_assets WHERE id = $1 AND account_id = $2`, [asset_id, accountId],
+    const asset = await queryOne<{ file_path: string; kind: string; format: string; meta: unknown }>(
+      `SELECT file_path, kind, format, meta FROM creative_assets WHERE id = $1 AND account_id = $2`, [asset_id, accountId],
     );
     if (!asset) throw new HttpError(404, 'Pieza no encontrada');
     if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'Solo se publican fotos o videos');
+    assertFaithful(asset.meta);
     const abs = attachmentAbsolutePath(asset.file_path);
     const size = await fs.promises.stat(abs).then((st) => st.size).catch(() => -1);
     if (size < 0) throw new HttpError(404, 'El archivo de esa pieza ya no está guardado');
@@ -116,8 +118,8 @@ export async function socialPostRoutes(api: FastifyInstance) {
     const file = await mediaFile(accountId, url);
     const stat = file ? await fs.promises.stat(file.path).catch(() => null) : null;
     if (!file || !stat) throw new HttpError(404, 'Ese archivo ya no está guardado');
-    reply.header('content-type', file.mime).header('content-length', stat.size).header('cache-control', 'private, max-age=3600').header('x-content-type-options', 'nosniff');
-    return reply.send(fs.createReadStream(file.path));
+    reply.header('content-type', file.mime).header('cache-control', 'private, max-age=3600').header('x-content-type-options', 'nosniff');
+    return sendRanged(req, reply, file.path);
   });
 
   /** Foto o video para una publicación: se revisa su tipo real y se sube a Zernio. */

@@ -15,6 +15,7 @@
 import { z } from 'zod';
 import { compile, evaluate, FormulaError, normalizeText, numericValue, sameValue, valueText, type Compiled, type Value } from './formula.js';
 import { MAX_LINES, MAX_QTY, priceQuote, type LineInput, type PricedQuote, type PricingSettings } from './pricing.js';
+import { quantitiesIn, wordRoot } from './quantities.js';
 import type { PriceItem } from '../store/quotes.js';
 
 /* ------------------------------ Definición ------------------------------ */
@@ -234,6 +235,29 @@ function yesNo(text: string): boolean | null {
   const rest = m[2].replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
   if (m[1] === 'no') return COURTESY_NO.has(rest) ? false : null;
   return COURTESY_YES.has(rest) ? true : null;
+}
+
+/**
+ * La IA eligió una opción o un sí/no con unas palabras del cliente que dicen otra cosa: «la recta» para la clásica, «2
+ * metros» para la de 1.50, «sin instalación» para sí. El motivo, o `null` si no se contradicen.
+ */
+export function citationProblem(d: InputDef, value: string, quote: string): string | null {
+  const q = ` ${normalizeText(quote).replace(/[^\p{L}\p{N}. ]/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+  const wrong = `Las palabras del cliente («${quote.slice(0, 80)}») no dicen «${value}» en «${d.label}»: usa lo que dijo o pregúntaselo.`;
+  if (d.type === 'boolean') return yesNo(value) === true && /^ (?:no|sin|without) /.test(q) && !/ (?:si|yes|con|with|problema?|inclu\p{L}*|agreg\p{L}*) /u.test(q) ? wrong : null;
+  if (d.type !== 'option') return null;
+  const chosen = d.options.find((o) => sameValue(o.value, value) || normalizeText(o.label) === normalizeText(value));
+  if (!chosen) return null; // `checkInputs` ya dice que no está entre las opciones
+  const n = numericValue(chosen.value);
+  // «La blanca no, negro» o «metro y medio, son 2»: si niega algo o dice la medida elegida, no hay contradicción clara.
+  if (/ (?:no|not) /.test(q) || (n !== null && quantitiesIn(quote).includes(n))) return null;
+  const words = (o: { value: string; label: string }) => new Set(`${normalizeText(o.value)} ${normalizeText(o.label)}`.split(/[^\p{L}\p{N}.]+/u)
+    .filter((w) => w.length > 3 || /^\d/.test(w)).map((w) => (/^\d+(\.\d+)?$/.test(w) ? String(Number(w)) : wordRoot(w))));
+  const said = new Set(q.trim().split(' ').map((w) => (/^\d+(\.\d+)?\p{L}*$/u.test(w) ? String(parseFloat(w)) : wordRoot(w))));
+  const mine = words(chosen);
+  if ([...mine].some((w) => said.has(w))) return null;
+  // Solo cuentan las palabras que distinguen a otra opción («recta»), no las que comparten todas («metromalla»).
+  return d.options.some((o) => o !== chosen && [...words(o)].some((w) => !mine.has(w) && said.has(w))) ? wrong : null;
 }
 
 export interface InputCheck {

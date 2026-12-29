@@ -2,12 +2,14 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import { config } from '../config.js';
 import { fetchPublic } from '../knowledge-import.js';
+import { OwnershipLost } from '../engine/coordination.js';
 import { toPlainText } from '../engine/text.js';
 import { sleep, type OutgoingButton, type OutgoingFile, type OutgoingTemplate, type Transport } from '../engine/transport.js';
 import { decryptSecret, hmac, safeEqual } from '../secret.js';
 import { ChannelConfigSchemas, type Channel, type ImageAsset } from '../types.js';
 import { INBOUND_MEDIA_MAX_BYTES, readCapped, signedImageUrl } from './media.js';
-import type { ChannelAdapter, InboundMessage, ParseResult, WebhookRequest } from './types.js';
+import { withExtraFiles, type ChannelAdapter, type InboundMessage, type ParseResult, type WebhookRequest } from './types.js';
+import { fetchSend, NotSentError, type TextLimit } from './delivery.js';
 import { platformSecret } from '../platform-secrets.js';
 import { fromMetaReferral } from '../ads/referral.js';
 import { drainZernioBudget, noteZernioLimit, takeZernioAccountBudget, takeZernioBudget, type ZernioPriority } from './zernio-budget.js';
@@ -95,7 +97,7 @@ export class ZernioClient {
   constructor(private apiKey: string, private base = config.zernioApiUrl) {}
 
   async call<T = any>(method: Method, path: string, body?: unknown, opts: { idempotencyKey?: string; timeoutMs?: number; scopedLimits?: boolean } = {}): Promise<T> {
-    if (!this.apiKey) throw new Error('Zernio no está configurado en esta instalación (falta ZERNIO_API_KEY)');
+    if (!this.apiKey) throw new NotSentError('Zernio no está configurado en esta instalación (falta ZERNIO_API_KEY)');
     let res = await this.send(method, path, body, opts);
     // Publicaciones: un límite de una cuenta o de la red (p. ej. 25 por hora en una cuenta) trae detalles y no es el de la
     // llave, así que no se frena a todos los negocios ni se repite. Solo quien lo pide (las publicaciones) lo distingue.
@@ -152,7 +154,7 @@ export class ZernioClient {
     await this.beforeRequest?.();
     if (this.accountId) await takeZernioAccountBudget(this.accountId, this.priority);
     await takeZernioBudget(this.priority);
-    const res = await fetch(`${this.base}${path}`, {
+    const res = await fetchSend(`${this.base}${path}`, () => ({
       method,
       headers: {
         authorization: `Bearer ${this.apiKey}`,
@@ -161,7 +163,7 @@ export class ZernioClient {
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(opts.timeoutMs ?? 30000),
-    });
+    }));
     noteZernioLimit(Number(res.headers.get('x-ratelimit-limit')));
     return res;
   }
@@ -270,6 +272,7 @@ export function parseZernioEvent(body: any, accountId = ''): ParseResult {
   const type: InboundMessage['type'] = file ? attachmentType(file) : text ? 'text' : 'other';
   // El anuncio del que vino el chat (Click-to-WhatsApp, Messenger o Instagram): Zernio reenvía el `referral` de Meta.
   const ad = event === 'message.received' && !fromMe ? fromMetaReferral(tap.referral ?? m.metadata?.referral ?? m.referral) : null;
+  const mediaOf = (f: any): InboundMessage['media'] => ({ url: typeof f.url === 'string' ? f.url : undefined, mimeType: f.mimeType, filename: f.name ?? f.filename, size: Number(f.size) || undefined });
   const msg: InboundMessage = {
     messageId,
     // La conversación de Zernio identifica al cliente y permite responder en el mismo hilo.
@@ -281,10 +284,10 @@ export function parseZernioEvent(body: any, accountId = ''): ParseResult {
     text,
     timestamp: Number.isNaN(created) ? Math.floor(Date.now() / 1000) : Math.floor(created / 1000),
     ...(payload && !fromMe ? { payload: String(payload).slice(0, 200) } : {}),
-    ...(file ? { media: { url: typeof file.url === 'string' ? file.url : undefined, mimeType: file.mimeType, filename: file.name ?? file.filename, size: Number(file.size) || undefined } } : {}),
+    ...(file ? { media: mediaOf(file) } : {}),
     ...(ad ? { ad } : {}),
   };
-  return { messages: [msg] };
+  return { messages: withExtraFiles(msg, files.slice(1).map((f) => ({ type: attachmentType(f), media: mediaOf(f) }))) };
 }
 
 /** Id del mensaje enviado (el de la plataforma), para reconocer el eco que Zernio manda después. */
@@ -313,6 +316,15 @@ async function download(channel: Channel, url: string | undefined): Promise<{ bu
   return r ? { buffer: r.body, mimeType: r.mime || 'application/octet-stream' } : null;
 }
 
+/**
+ * Texto más largo que acepta cada red (Zernio no lo divide y rechaza el que se pasa). Instagram: 1000 bytes; Messenger:
+ * 2000; X y Reddit: 10 000; Bluesky: 1000; WhatsApp y Telegram: 4096.
+ */
+const TEXT_LIMITS: Record<string, TextLimit> = {
+  instagram: { max: 1000, unit: 'bytes' }, facebook: { max: 2000, unit: 'chars' }, whatsapp: { max: 4096, unit: 'chars' }, telegram: { max: 4096, unit: 'chars' },
+  twitter: { max: 10_000, unit: 'chars' }, reddit: { max: 10_000, unit: 'chars' }, bluesky: { max: 1000, unit: 'chars' },
+};
+
 const ATTACHMENT_TYPE: Record<OutgoingFile['kind'], string> = { image: 'image', video: 'video', audio: 'audio', document: 'file' };
 
 class ZernioTransport implements Transport {
@@ -321,16 +333,18 @@ class ZernioTransport implements Transport {
   private client: ZernioClient;
   private base: string;
   private network: Network | undefined;
+  textLimit?: TextLimit;
 
   constructor(private channel: Channel, conversationId: string) {
     // Los mensajes directos van primero: lo que se hace en el panel (publicar, comentar) les deja una parte libre.
     this.client = clientFor(channel, 'messages');
     this.base = `/inbox/conversations/${encodeURIComponent(conversationId)}`;
     this.network = networkOf(channel.config.platform);
+    this.textLimit = TEXT_LIMITS[String(channel.config.platform ?? '')];
   }
 
   private accountId(): string {
-    if (!this.channel.config.account_id) throw new Error('La cuenta de esta red todavía no está conectada');
+    if (!this.channel.config.account_id) throw new NotSentError('La cuenta de esta red todavía no está conectada');
     return this.channel.config.account_id;
   }
 
@@ -342,7 +356,7 @@ class ZernioTransport implements Transport {
   }
 
   private needsMedia(what: string) {
-    if (this.network && !this.network.media) throw new Error(`${this.network.label} no permite enviar ${what} por mensaje directo`);
+    if (this.network && !this.network.media) throw new NotSentError(`${this.network.label} no permite enviar ${what} por mensaje directo`);
   }
 
   async sendText(text: string, delayMs: number) {
@@ -353,7 +367,7 @@ class ZernioTransport implements Transport {
   async sendImage(image: ImageAsset, caption: string, delayMs: number) {
     this.needsMedia('fotos');
     if (!config.publicBaseUrl.startsWith('https://')) {
-      throw new Error('Para enviar imágenes por redes sociales define PUBLIC_BASE_URL con HTTPS (la red descarga la imagen desde esa URL)');
+      throw new NotSentError('Para enviar imágenes por redes sociales define PUBLIC_BASE_URL con HTTPS (la red descarga la imagen desde esa URL)');
     }
     await this.typing(Math.min(delayMs, 1500));
     return messageRef(await this.client.call<any>('POST', `${this.base}/messages`, {
@@ -367,7 +381,11 @@ class ZernioTransport implements Transport {
   async sendFile(file: OutgoingFile, caption: string, delayMs: number) {
     this.needsMedia('archivos');
     await this.typing(Math.min(delayMs, 1500));
-    const url = await this.client.upload(await fsp.readFile(file.absPath), file.name, file.mime);
+    // Subir el archivo es antes de enviar: si falla, el cliente no recibió nada (y el motor puede mandar el enlace).
+    const url = await this.client.upload(await fsp.readFile(file.absPath), file.name, file.mime).catch((e: unknown) => {
+      if (e instanceof OwnershipLost) throw e;
+      throw new NotSentError(`No se pudo subir el archivo: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    });
     return messageRef(await this.client.call<any>('POST', `${this.base}/messages`, {
       accountId: this.accountId(),
       message: caption ? toPlainText(caption) : '',

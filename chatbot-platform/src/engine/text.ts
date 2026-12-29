@@ -1,5 +1,6 @@
 /** Utilidades de texto: normalización, extracción de datos verificables, formato WhatsApp. */
 import { fixArithmetic } from './arithmetic.js';
+import { derivedAmounts } from './derived-amounts.js';
 
 export function normalize(s: string): string {
   return (s || '')
@@ -187,11 +188,17 @@ export const MASKED_MONEY_RE = /(?:us\$|\$)\s?[xX#?*_]+(?:[.,\s]?[xX#?*_\d]+)*|\
 
 /** Montos de dinero mencionados ("$1,650", "350 pesos", "USD 1200", "15 mil pesos"), en forma canónica. */
 export function extractMoney(text: string): string[] {
-  return (text.match(MONEY_RE) || []).map((m) => {
+  return moneyIn(text).map((m) => m.value);
+}
+
+/** Lo mismo, con el lugar de cada monto en el texto. */
+export function moneyIn(text: string): { value: string; start: number; end: number }[] {
+  return [...text.matchAll(MONEY_RE)].map((match) => {
+    const m = match[0];
     const n = canonicalNumber((m.match(/\d[\d.,]*/) || [''])[0].replace(/[.,]$/, ''));
     const unit = /\d\s?(mil|k|mill[oó]n|millones|thousand|million|millions)(?![\p{L}\d])/iu.exec(m);
-    return unit && n ? scaled(n, unit[1]) : n;
-  }).filter(Boolean);
+    return { value: unit && n ? scaled(n, unit[1]) : n, start: match.index, end: match.index + m.length };
+  }).filter((m) => m.value);
 }
 
 const MONTHS = '(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)';
@@ -219,7 +226,7 @@ const NOT_PRICE_RE = new RegExp(
 
 /** Porcentajes ("15%", "15 por ciento"). */
 const PERCENT_RE = /(\d+(?:[.,]\d+)?)\s?(?:%|por\s?ciento|per\s?cent|percent)/giu;
-const percentsIn = (folded: string) => [...folded.matchAll(PERCENT_RE)].map((m) => canonicalNumber(m[1]));
+export const percentsIn = (folded: string) => [...folded.matchAll(PERCENT_RE)].map((m) => canonicalNumber(m[1]));
 
 /** Promociones "2x1", "3 x 2", "2 por 1", "dos por uno" (la primera cifra mayor: no son medidas como "4x4"). */
 // Al final puede ir un punto o una coma ("2x1."), pero no una cifra ("2x1.5", "3x2:30") ni un porcentaje.
@@ -524,7 +531,7 @@ export class FactCorpus {
    * Ofertas de la respuesta que la información del negocio no tiene: porcentajes, promociones "2x1", algo gratis y montos
    * escritos con palabras. Lo que la respuesta niega ("no manejamos 2x1") no es una oferta.
    */
-  private unsupportedOffers(reply: string): string[] {
+  unsupportedOffers(reply: string): string[] {
     const bad: string[] = [];
     for (const clause of promosAsNx(fold(reply)).split(CLAUSE_SPLIT)) {
       if (!clause?.trim() || negated(clause)) continue;
@@ -548,6 +555,16 @@ export class FactCorpus {
       } else bad.push(`«${m[0]}» (escribe la cantidad con cifras)`);
     }
     return bad;
+  }
+
+  /** Montos de la respuesta que salen de una cuenta que ella misma explica (ver derived-amounts.ts). */
+  private explained(reply: string, customer?: FactCorpus): Set<string> {
+    return derivedAmounts(fold(reply), {
+      business: this.folded,
+      ivaRate: this.ivaRate(),
+      isPrice: (m) => this.hasMoney(m),
+      customerSaid: (q) => !!customer?.quantities.has(q),
+    });
   }
 
   /**
@@ -577,7 +594,11 @@ export class FactCorpus {
         // Cotización: un precio del negocio que aparece en la misma respuesta × una cantidad que dijo el cliente. Ni la
         // cantidad sale de la propia respuesta ("$3,300 por noche (2 adultos)") ni el precio unitario se queda sin decir.
         if (trusted.isProductOf(m, (k) => !!customer?.quantities.has(k), shown)) computed.add(m);
-        else bad.push(m);
+      }
+      const pending = money.filter((m) => !computed.has(m));
+      if (pending.length) {
+        const derived = trusted.explained(reply, customer);
+        for (const m of pending) if (derived.has(m)) computed.add(m); else bad.push(m);
       }
       bad.push(...trusted.unsupportedOffers(reply));
       for (const p of percentsIn(fold(reply))) computed.add(p);

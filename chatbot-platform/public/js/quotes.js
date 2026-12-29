@@ -157,14 +157,16 @@ function priceForm(existing, settings) {
     h('h2', { style: 'margin-top:0' }, existing ? `Editar: ${existing.name}` : 'Nuevo concepto'),
     h('div', { class: 'row' },
       field('Nombre', text(m, 'name', { required: true, maxlength: 200, placeholder: 'Renta de salón' })),
-      field('Unidad', text(m, 'unit', { maxlength: 40, placeholder: 'servicio, pieza, hora, persona' })),
-      field('Clave', text(m, 'code', { maxlength: 40, placeholder: 'SALON' }), 'Se genera sola si la dejas vacía.')),
-    field('Descripción (opcional)', area(m, 'description', { maxlength: 1000 }), 'Aparece en la cotización debajo del concepto.'),
+      field('Unidad', text(m, 'unit', { maxlength: 40, placeholder: 'servicio, pieza, hora, persona' }), 'Cómo se cuenta: «80 personas», «3 horas».')),
     h('div', { class: 'row' },
       field('Tipo de precio', select(m, 'price_mode', Object.entries(PRICE_MODE), drawPrices)),
       field('IVA', select(m, 'iva_mode', Object.entries(IVA_MODE)))),
     prices,
-    check(m, 'active', 'Activo (el asistente puede cotizarlo)'),
+    h('details', { style: 'margin:12px 0', open: existing && (existing.description || !existing.active) ? true : null },
+      h('summary', { style: 'cursor:pointer;min-height:32px' }, h('strong', {}, 'Más detalles (opcional)')),
+      field('Descripción (opcional)', area(m, 'description', { maxlength: 1000 }), 'Aparece en la cotización debajo del concepto.'),
+      field('Clave', text(m, 'code', { maxlength: 40, placeholder: 'SALON' }), 'Se genera sola si la dejas vacía.'),
+      check(m, 'active', 'Activo (el asistente puede cotizarlo)')),
     inventorySection(m, existing),
     h('div', { class: 'row' },
       h('button', { class: 'primary', onclick: save }, 'Guardar concepto'),
@@ -734,15 +736,27 @@ const linesBody = (lines) => lines.map((l) => ({
   price_mode: l.price_mode, price_min: l.price_mode === 'tbd' ? null : toCents(l.min), price_max: l.price_mode === 'range' ? toCents(l.max) : null, iva_mode: l.iva_mode || 'plus',
 }));
 
+/**
+ * Correcciones sin guardar, por cotización: la columna de Conversaciones se redibuja cada pocos segundos y sin esto se
+ * perdería lo que se está escribiendo.
+ */
+const quoteDrafts = new Map();
+
 /** Conceptos editables, notas y las acciones: guardar, aprobar y enviar (o, sin conversación, generar el PDF), rechazar. */
 function quoteEditor(q, reload) {
-  const lines = (q.lines || []).map((l) => ({ ...l, min: toPesos(l.price_min), max: toPesos(l.price_max) }));
-  const m = { notes: q.notes || '', kind: q.kind };
-  let dirty = false;
-  const touch = () => { dirty = true; };
+  const kept = quoteDrafts.get(q.id);
+  const draft = kept?.version === q.updated_at ? kept : null;
+  if (kept && !draft) {
+    quoteDrafts.delete(q.id);
+    toast(`La cotización ${q.folio} cambió mientras la editabas: se cargó la versión nueva.`, true);
+  }
+  const lines = draft?.lines ?? (q.lines || []).map((l) => ({ ...l, min: toPesos(l.price_min), max: toPesos(l.price_max) }));
+  const m = draft?.m ?? { notes: q.notes || '', kind: q.kind };
+  let dirty = !!draft;
+  const touch = () => { dirty = true; quoteDrafts.set(q.id, { version: q.updated_at, lines, m }); };
   const box = linesEditor(lines, m, { currency: q.currency, accountId: q.account_id, touch });
   const body = () => ({ kind: m.kind, notes: m.notes, lines: linesBody(lines) });
-  const save = async () => { await api('PATCH', `/api/quotes/${q.id}`, body()); dirty = false; };
+  const save = async () => { await api('PATCH', `/api/quotes/${q.id}`, body()); dirty = false; quoteDrafts.delete(q.id); };
   const markSent = async () => {
     if (!(await confirmAction('Se generará el PDF y la cotización quedará como enviada. Descárgalo y envíaselo al cliente por correo o mensaje. ¿Continuar?'))) return;
     if (await run(async () => { if (dirty) await save(); return api('POST', `/api/quotes/${q.id}/mark-sent`); }, 'PDF listo: la cotización quedó como enviada')) reload();
@@ -757,7 +771,7 @@ function quoteEditor(q, reload) {
     const ok = await dialog('Rechazar cotización', h('div', {},
       field('Motivo (interno)', area(r, 'reason', { maxlength: 500 })),
       field('Mensaje al cliente (opcional)', area(r, 'message', { maxlength: 1000, placeholder: 'Por ahora no podemos confirmar esa cotización; te contactamos para revisar los detalles.' }), 'Si lo dejas vacío, el cliente no recibe nada.')), 'Rechazar');
-    if (ok && (await run(() => api('POST', `/api/quotes/${q.id}/reject`, r), 'Cotización rechazada'))) reload();
+    if (ok && (await run(() => api('POST', `/api/quotes/${q.id}/reject`, r), 'Cotización rechazada'))) { quoteDrafts.delete(q.id); reload(); }
   };
   return h('div', {},
     box,

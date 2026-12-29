@@ -5,7 +5,8 @@
  * la bandeja hasta que su agente la tome, caduca o se cancela, y quien la mandó se entera.
  */
 import { z } from 'zod';
-import { queryOne } from '../db.js';
+import { query, queryOne } from '../db.js';
+import { fidelityHold } from '../creative/fidelity.js';
 import { VISUAL_STYLES } from '../creative/looks.js';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -82,6 +83,11 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       estilo_visual: z.enum(VISUAL_STYLES).optional(),
       /** Lo que pidió el dueño o el cliente, en sus palabras: va tal cual como brief del motor. */
       pedido: text(1500).optional(),
+      /** Lo más que se gastaría al día en el anuncio, con su moneda: llega hasta Campaña, que no lo puede pasar. */
+      presupuesto_diario: z.number().positive().max(1_000_000).optional(),
+      moneda: z.string().trim().regex(/^[A-Za-z]{3}$/).optional(),
+      /** La meta de costo por chat o por venta, en palabras y con su moneda. */
+      meta_costo: text(120).optional(),
     }),
     result: z.object({ resumen: text(1000), trabajo: text(200).optional() }),
     fromOwner: true,
@@ -232,7 +238,7 @@ export const CONTRACTS: Record<TaskKind, Contract> = {
       trabajo_id: Id,
       tipo: text(40),
       estado: z.enum(['done', 'error', 'canceled']),
-      piezas: z.array(z.object({ id: Id, tipo: text(20), formato: z.string().max(80), red: z.string().max(40) })).max(20).default([]),
+      piezas: z.array(z.object({ id: Id, tipo: text(20), formato: z.string().max(80), red: z.string().max(40), por_confirmar: z.boolean().optional() })).max(20).default([]),
       error: text(500).optional(),
       encargo: z.record(z.string(), z.unknown()).optional(),
     }),
@@ -256,8 +262,9 @@ export async function checkPayload(accountId: string, kind: TaskKind, payload: R
       : [];
   const pieceIds = [...new Set(rawPieces.filter((id): id is string => typeof id === 'string'))];
   if (pieceIds.length) {
-    const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM creative_assets WHERE id = ANY($1::uuid[]) AND account_id = $2`, [pieceIds, accountId]))?.n ?? 0;
-    if (n !== pieceIds.length) return 'Alguna de esas piezas no existe en Contenido o Publicidad de este negocio (usa ver_contenido o ver_anuncios_whatsapp para ver los ids reales).';
+    const found = await query<{ meta: unknown }>(`SELECT meta FROM creative_assets WHERE id = ANY($1::uuid[]) AND account_id = $2`, [pieceIds, accountId]);
+    if (found.length !== pieceIds.length) return 'Alguna de esas piezas no existe en Contenido o Publicidad de este negocio (usa ver_contenido o ver_anuncios_whatsapp para ver los ids reales).';
+    if (found.some((p) => fidelityHold(p.meta))) return 'Alguna de esas piezas espera a que el dueño la compare con la foto real y la confirme en el panel. No la pases todavía: te llega otra pieza_terminada cuando la confirme.';
   }
   // Lo que viene de las reglas también se revisa: la venta, la conversación y el anuncio son de esta cuenta.
   if (kind === 'venta' || kind === 'interesado_sin_cierre') {

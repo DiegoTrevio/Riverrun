@@ -75,8 +75,24 @@ const motorProduct = (p: ProductRow): motor.MotorProduct => ({
   brief: p.brief ?? '',
 });
 
+/** El tipo del motor que nunca se dibuja: una casa o un terreno solo sale con sus fotos reales. */
+export const PROPERTY_TYPE = 'inmueble';
+
+/**
+ * En una inmobiliaria, un producto sin tipo es una propiedad. Se decide aquí (y no solo al crearlo) para que también
+ * valga para los que ya estaban guardados: se vuelven a copiar al motor con su tipo antes del siguiente trabajo.
+ */
+async function withPropertyType(p: ProductRow): Promise<ProductRow> {
+  if (p.subject_type) return p;
+  return (await queryOne<ProductRow>(
+    `UPDATE creative_products cp SET subject_type = $3, motor_synced = false, updated_at = now() FROM accounts a
+      WHERE cp.id = $1 AND cp.account_id = $2 AND cp.subject_type = '' AND a.id = cp.account_id AND a.business_type = 'inmobiliaria' RETURNING cp.*`,
+    [p.id, p.account_id, PROPERTY_TYPE])) ?? p;
+}
+
 /** Copia al motor los datos y las fotos que le falten. Lanza el error del motor si no se puede. */
-export async function syncProduct(p: ProductRow): Promise<ProductRow> {
+export async function syncProduct(product: ProductRow): Promise<ProductRow> {
+  const p = await withPropertyType(product);
   if (!p.motor_synced) {
     await motor.putProduct(p.account_id, p.id, motorProduct(p));
     await query(`UPDATE creative_products SET motor_synced = true WHERE id = $1 AND date_trunc('milliseconds', updated_at) = $2`, [p.id, p.updated_at]);

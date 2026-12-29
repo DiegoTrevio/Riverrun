@@ -644,7 +644,9 @@ def test_image_prompts_adapt_to_every_subject(project_dir):
         jobs = image_jobs(p)
         assert [j["id"] for j in jobs][:6] == ["01-hero", "02-detalle", "03-lifestyle", "04-interaccion",
                                               "05-cenital", "06-catalogo"]
-        assert {"fondo-post-feed", "fondo-historia", "fondo-banner"} <= {j["id"] for j in jobs}
+        scenes = {"fondo-post-feed", "fondo-historia", "fondo-banner"} & {j["id"] for j in jobs}
+        # A property's designs use its own photo: there is no scene to generate.
+        assert len(scenes) == (0 if p.vehicle.get("real_only") else 3), kind
         for job in jobs:
             text = prompts.build_image_prompt(p, job, "item", 3, job.get("layout", ""), model_cfg=model_cfg)
             assert "{" not in text and "}" not in text, (kind, job["id"])

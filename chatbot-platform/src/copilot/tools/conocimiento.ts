@@ -26,7 +26,7 @@ export const importarInformacion = defineTool({
   area: 'agente',
   pack: 'conocimiento',
   roles: ['admin'],
-  description: 'Lee información del negocio (una página web, un Google Sheets compartido, un texto o un archivo adjunto: PDF, foto del menú, CSV) y la ordena en secciones para el agente. Se confirma viendo lo encontrado. Gasta IA.',
+  description: 'Lee información del negocio (página web, Google Sheets, texto o archivo adjunto: PDF, Word, Excel, PowerPoint, foto o CSV) y la ordena en secciones para el agente. Se confirma viendo lo encontrado. Gasta IA.',
   schema: z.object({
     agente_id: Id,
     url: z.string().trim().url().max(2000).optional(),
@@ -47,15 +47,15 @@ export const importarInformacion = defineTool({
       lines: [...found.map(([k, v]) => `${SECTION_NAMES[k] ?? k}: ${String(v).length} caracteres`), ...(p.truncated ? ['La fuente era larga: se leyó solo el principio.'] : [])],
       // Lo que se va a guardar, completo, para revisarlo antes de confirmar.
       quote: found.map(([k, v]) => `## ${SECTION_NAMES[k] ?? k}\n${String(v)}`).join('\n\n'),
-      meta: { sections: p.sections, source_url: p.source_url ?? null },
+      meta: { sections: p.sections, source_url: p.source_url ?? null, source_name: p.source_name ?? null },
     };
   },
   async execute(a, ctx) {
     // Se guarda exactamente lo que se vio al confirmar (sin volver a leer la fuente ni gastar otra vez).
-    const meta = ctx.proposal?.meta as { sections?: Record<string, string>; source_url?: string | null } | undefined;
+    const meta = ctx.proposal?.meta as { sections?: Record<string, string>; source_url?: string | null; source_name?: string | null } | undefined;
     if (!meta?.sections) throw new ToolError('conflicto', 'La propuesta ya no está; pídemelo de nuevo.');
     const bot = await botOf(ctx, a.agente_id);
-    const r = await ctx.call.send<any>('POST', path`/api/chatbots/${bot.id}/knowledge/import-reviewed`, { sections: meta.sections, source_url: meta.source_url ?? null });
+    const r = await ctx.call.send<any>('POST', path`/api/chatbots/${bot.id}/knowledge/import-reviewed`, { sections: meta.sections, source_url: meta.source_url ?? null, source_name: meta.source_name ?? null });
     return {
       title: `Agregué al conocimiento de ${bot.name}: ${(r.saved ?? []).join(', ')}`,
       links: [links.bot(bot.id, 'conocimiento', 'Ver conocimiento')],

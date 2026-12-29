@@ -1,19 +1,17 @@
 import { agentTestsCard, pendingChanges, versionHistory } from './agent-versions.js';
-import { semanticActivation } from './semantic-activation.js';
 import { socialNetworks, tabConnections } from './agent-connections.js';
 import { ACTIONS, triggerSummary } from './automation.js';
 import { varsHelp } from './vars-help.js';
 import { channelIcon, channelStatusCell } from './channels.js';
-import { api, area, check, clone, field, fill, fmtDate, h, lines, num, poll, run, select, state, text, toast, confirmAction, ask, named } from './core.js';
+import { api, area, check, clone, field, fill, fmtDate, h, lines, num, run, select, state, text, toast, confirmAction, ask, named } from './core.js';
 import { icon, okMark } from './icons.js';
 import { discardDraft, draftModel, draftNotice, draftVersion } from './editing.js';
-import { importCard, importPreview } from './importer.js';
+import { tabKnowledge } from './knowledge-tab.js';
 import { render } from './main.js';
 import { tabPlayground } from './playground.js';
 import { promptAssistant } from './prompt-assistant.js';
-import { unansweredCard } from './unanswered.js';
 import { quoteBuilderCard } from './quote-builder.js';
-import { accountLabel, accountName, isSuper, aiLock } from './session.js';
+import { accountLabel, accountName, isSuper, aiLock, aiPaused } from './session.js';
 
 /* ------------------------------ Chatbot ------------------------------ */
 
@@ -47,11 +45,15 @@ export async function viewBot(root, id, tab, params = new URLSearchParams()) {
       h('div', { class: 'row' },
         tab === 'probar' ? null : h('a', { class: 'btn primary', href: `#/bot/${bot.id}/probar` }, 'Probar'),
         h('a', { class: 'btn', href: `#/conversations?chatbot_id=${bot.id}` }, 'Conversaciones'))),
-    await setupSteps(bot),
+    await setupSteps(bot, tab),
     pendingChanges(bot, versions),
     h('nav', { class: 'tabs agent-tabs', 'aria-label': 'Secciones del agente' }, TABS.map(([k, l]) => { const active = k === tab || (k === 'preguntas' && more); return h('a', { href: `#/bot/${id}/${k}`, class: active ? 'active' : '', 'aria-current': active ? 'page' : null }, l); })),
     more ? h('nav', { class: 'tabs sub-tabs', 'aria-label': 'Más ajustes' }, MORE_TABS.map(([k, l]) => h('a', { href: `#/bot/${id}/${k}`, class: k === tab ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, l))) : null,
   );
+  // En el celular las pestañas se deslizan: la abierta siempre queda a la vista.
+  const tabs = root.querySelector('.agent-tabs');
+  const current = tabs.querySelector('.active');
+  if (current) tabs.scrollLeft = current.offsetLeft - tabs.offsetLeft - 16;
   const guidance = {
     instrucciones: 'Escribe cómo debe atender tu agente, como se lo explicarías a un empleado nuevo.',
     conexiones: 'Conecta WhatsApp u otros canales. Cada teléfono tiene su propio código QR.',
@@ -82,7 +84,7 @@ function statusSwitch(bot) {
 }
 
 /** Lo que falta para que el agente atienda, en orden. Desaparece cuando todo está listo. */
-async function setupSteps(bot) {
+async function setupSteps(bot, tab) {
   const knowledge = await api('GET', `/api/chatbots/${bot.id}/knowledge`).catch(() => null);
   const connected = (bot.channels || []).some((c) => c.active && (c.type === 'whatsapp' ? c.connection_state === 'open' : c.type === 'zernio' ? !!c.config?.account_id && c.connection_state !== 'close' : c.connection_state !== 'close'));
   const steps = [
@@ -91,7 +93,7 @@ async function setupSteps(bot) {
     [connected, 'Conecta WhatsApp u otro canal', (bot.channels || []).some((c) => c.type === 'whatsapp') ? `#/bot/${bot.id}/conexiones?new=1` : `#/bot/${bot.id}/empezar`],
     [!!bot.active, bot.start_on_connect ? 'Se enciende solo al conectar WhatsApp' : 'Enciéndelo', null],
   ];
-  if (steps.every(([ok]) => ok)) return extraSteps(bot);
+  if (steps.every(([ok]) => ok)) return tab === 'instrucciones' ? extraSteps(bot) : null; // lo opcional, una sola vez: no en cada pestaña
   return h('div', { class: 'card setup-steps', 'aria-label': 'Para empezar a atender' },
     h('strong', {}, 'Para empezar a atender:'),
     h('ol', {}, steps.map(([ok, label, href], i) => h('li', { class: ok ? 'ok' : '' },
@@ -213,18 +215,23 @@ async function tabInstructions(root, bot) {
       return false;
     },
   });
+  // Con instrucciones ya escritas, lo normal es pedir el cambio en palabras: el texto completo queda a un clic (y abierto
+  // si todavía está vacío, si tiene cambios sin guardar o si la IA no está disponible para cambiarlo).
+  const writing = !bot.personality.prompt.trim() || JSON.stringify([p.prompt, f]) !== JSON.stringify([bot.personality.prompt, bot.flow]) || !!aiPaused();
+  const fullText = (content) => (writing ? content : [h('details', {}, h('summary', {}, 'Ver o editar las instrucciones completas'), content)]);
   root.append(
     h('div', { class: 'card' },
+      assistant,
       h('div', { class: 'grid' },
         field('Nombre del agente', text(m, 'name')),
         field('Nombre con el que se presenta (opcional)', text(p, 'assistant_name', { placeholder: 'Mario' }))),
-      assistant,
+      ...fullText([
       field('Cómo debe atender', promptArea,
         ['Los precios, horarios y productos van en ', h('a', { href: `#/bot/${bot.id}/conocimiento` }, 'Información'), '. Los datos del cliente (nombre, dirección, pedido…) se guardan solos.']),
       field('¿Qué debe lograr? (opcional)', area(f, 'goal', { placeholder: 'Ayudar al cliente a completar su pedido y pasarlo al equipo para confirmarlo.' })),
       h('details', {}, h('summary', { class: 'small' }, 'Clientes que regresan'),
         field(tag('Empezar una solicitud nueva después de (horas sin actividad)', guaranteed()), num(f, 'new_request_after_hours', { min: 0, max: 2160 }),
-          'Por omisión 24. Con 0, solo cuando el cliente pide otra vez algo ya resuelto. En cada solicitud nueva vuelven a contar el objetivo, las etapas, las preguntas, las fotos y los avisos «una vez».'))),
+          'Por omisión 24. Con 0, solo cuando el cliente pide otra vez algo ya resuelto. En cada solicitud nueva vuelven a contar el objetivo, las etapas, las preguntas, las fotos y los avisos «una vez».'))])),
     h('details', { class: 'card' }, h('summary', {}, 'Estilo de las respuestas'),
       h('div', { class: 'grid', style: 'margin-top:14px' },
         field('Trato', select(p, 'formality', [['tu', 'De tú'], ['usted', 'De usted']])),
@@ -257,107 +264,6 @@ export function flowCard(flow, c) {
     c.goal_completed_at ? h('p', {}, h('span', { class: 'badge green' }, 'Objetivo cumplido'), ' ', h('span', { class: 'small muted' }, fmtDate(c.goal_completed_at))) : flow.goal ? h('p', { class: 'small' }, 'Objetivo: ', flow.goal) : null,
     flow.steps?.length ? h('ol', { class: 'small flow-steps' }, flow.steps.map((st, i) =>
       h('li', { class: i + 1 < (c.flow_step || 0) || (c.goal_completed_at && i + 1 <= (c.flow_step || 0)) ? 'done' : i + 1 === c.flow_step ? 'current' : '' }, st.title))) : null);
-}
-
-const CAT_LABELS = { general: 'General', servicios: 'Servicios', productos: 'Productos', precios: 'Precios', horarios: 'Horarios', ubicaciones: 'Ubicación y contacto', condiciones: 'Políticas y condiciones', preguntas_frecuentes: 'Preguntas frecuentes', promociones: 'Promociones', otro: 'Otro' };
-
-const catLabel = (c) => CAT_LABELS[c] || c.replace(/_/g, ' ');
-
-async function tabKnowledge(root, bot) {
-  const [items, search] = await Promise.all([api('GET', `/api/chatbots/${bot.id}/knowledge`), api('GET', `/api/chatbots/${bot.id}/knowledge/index`)]);
-  root.append(await unansweredCard(bot, render));
-  let index = search;
-  const indexStatus = h('p', { class: 'help', role: 'status' });
-  const updateIndex = () => { indexStatus.textContent = index.available ? `${index.indexed_items} temas preparados · ${index.pending_items ?? 0} pendientes · ${index.essential_items ?? 0} esenciales. Los cambios se preparan automáticamente.` : 'La preparación por significado no está disponible. Tu agente continúa usando la información por palabras.'; };
-  updateIndex();
-  poll(async () => { if (!index.enabled || !index.pending_items) return; index = await api('GET', `/api/chatbots/${bot.id}/knowledge/index`); updateIndex(); }, 10000, root);
-  // Cómo busca en la información: es técnico y opcional, va al final (primero, lo que el negocio llena).
-  const searchCards = h('div');
-  if (search.enabled) searchCards.append(h('div', { class: 'card' },
-    h('strong', {}, search.available ? 'Búsqueda por significado' : 'Búsqueda por palabras'),
-    indexStatus,
-    h('a', { class: 'small', href: `#/logs?chatbot_id=${bot.id}` }, 'Ver detalles y errores de preparación'),
-    search.available ? h('button', { class: 'small', onclick: async () => { if (await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge/index`, {}), 'Conocimiento actualizado')) render(); } }, 'Preparar todo ahora') : null));
-  searchCards.append(await semanticActivation(bot));
-  const cats = state.meta.knowledge_categories;
-  const catOptions = cats.map((c) => [c, catLabel(c)]);
-  const newItem = draftModel(`${bot.id}:knowledge-new`, { category: 'general', title: '', content: '', always_include: false });
-  const total = items.filter((i) => i.active).reduce((a, i) => a + i.title.length + i.content.length, 0);
-
-  const itemView = (it) => {
-    let m = draftModel(`${bot.id}:knowledge:${it.id}`, it);
-    let editing = false;
-    const box = h('div', { class: 'list-item', 'data-search': `${it.title} ${it.content}`.toLocaleLowerCase('es') });
-    const draw = () => {
-      fill(box, );
-      if (!editing) {
-        box.append(
-          h('div', { class: 'row between' },
-            h('div', {},
-              h('span', { class: 'badge' }, catLabel(it.category)), ' ',
-              h('strong', {}, it.title), ' ',
-              !it.active ? h('span', { class: 'badge orange' }, 'inactivo') : null, ' ',
-              it.always_include ? h('span', { class: 'badge green' }, 'siempre incluido') : null),
-            h('div', { class: 'row' },
-              h('button', { class: 'small', onclick: () => { editing = true; draw(); } }, 'Editar'),
-              h('button', { class: 'small danger', onclick: async () => { if (await confirmAction('¿Eliminar?')) { if (!(await run(() => api('DELETE', `/api/knowledge/${it.id}`), 'Eliminado'))) return; render(); } } }, 'Eliminar'))),
-          h('details', { style: 'margin-top:8px' }, h('summary', {}, it.content.slice(0, 150) + (it.content.length > 150 ? '… · Ver contenido' : ' · Ver contenido')), h('div', { class: 'pre muted' }, it.content)),
-        );
-      } else {
-        box.append(
-          draftNotice([`${bot.id}:knowledge:${it.id}`], render),
-          h('div', { class: 'grid' }, field('Categoría', select(m, 'category', catOptions)), field('Título', text(m, 'title'))),
-          field('Contenido', area(m, 'content', { big: true })),
-          check(m, 'active', 'Activo'),
-          check(m, 'always_include', 'Esencial: tenerlo siempre presente'),
-          h('div', { class: 'row' },
-            h('button', { class: 'primary', onclick: async () => { const version = draftVersion(`${bot.id}:knowledge:${it.id}`); if (await run(() => api('PUT', `/api/knowledge/${it.id}`, m), 'Guardado')) { discardDraft(`${bot.id}:knowledge:${it.id}`, version); render(); } } }, 'Guardar'),
-            h('button', { onclick: () => { discardDraft(`${bot.id}:knowledge:${it.id}`); m = draftModel(`${bot.id}:knowledge:${it.id}`, it); editing = false; draw(); } }, 'Cancelar')),
-        );
-      }
-    };
-    draw();
-    return box;
-  };
-
-  const preview = h('div');
-  const sources = [...new Set(items.map((i) => i.source_url).filter(Boolean))];
-  root.append(
-    importCard({
-      endpoint: `/api/chatbots/${bot.id}/knowledge/import`,
-      url: sources[0] || '',
-      title: items.length ? 'Actualizar desde mi página o archivo' : 'Llena todo por mí',
-      button: 'Leer mi información',
-      onResult: (data) => importPreview(preview, bot, data),
-    }),
-    ...(sources.length ? [h('p', { class: 'small muted', style: 'margin:-8px 0 16px' }, 'Información importada de ',
-      sources.map((u) => [h('strong', {}, u), ' ', aiLock(h('button', { class: 'small', onclick: async () => {
-        // Se vuelve a leer la página y se revisa antes de guardar (puede traer texto que no se ve en ella).
-        const r = await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge/import`, { url: u }));
-        if (r?.sections) { importPreview(preview, bot, { ...r, source_url: u }); preview.scrollIntoView({ block: 'start' }); }
-      } }, 'Volver a sincronizar'))]))] : []),
-    preview,
-    field('Buscar información cargada', h('input', { type: 'search', placeholder: 'Tema o contenido…', oninput: (e) => { const value = e.target.value.trim().toLocaleLowerCase('es'); root.querySelectorAll('[data-search]').forEach((item) => { item.hidden = !item.dataset.search.includes(value); }); } })),
-    h('div', { class: 'card' },
-      h('p', { style: 'margin-top:0' },
-        'Agrega la información que necesita para responder: productos, precios, horarios y preguntas frecuentes.'),
-      h('p', { class: 'small muted', style: 'margin-bottom:0' }, 'Escribe datos concretos, uno por renglón: "Limpieza dental: $600". ',
-        total > bot.ai.knowledge_char_budget * 0.7
-          ? `Tienes mucha información (${total.toLocaleString()} caracteres): en cada respuesta se usa la más relacionada con la pregunta. Marca como "esencial" lo que siempre deba tener presente.`
-          : `${items.length} ${items.length === 1 ? 'tema' : 'temas'} cargados.`),
-    ),
-    h('div', { class: 'card' },
-      h('h2', { style: 'margin-top:0' }, 'Agregar información'),
-      field('Tema', text(newItem, 'title', { placeholder: 'Ej.: Menú y precios' })),
-      field('Contenido', area(newItem, 'content', { big: true, placeholder: 'Habitación sencilla: $1,200 MXN por noche...\nHabitación doble: $1,650 MXN por noche...' })),
-      h('details', {}, h('summary', {}, 'Más opciones'), field('Categoría', select(newItem, 'category', catOptions)), check(newItem, 'always_include', 'Tenerlo siempre presente')),
-      h('button', { class: 'primary', onclick: async () => { const version = draftVersion(`${bot.id}:knowledge-new`); if (await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge`, newItem), 'Agregado')) { discardDraft(`${bot.id}:knowledge-new`, version); render(); } } }, 'Agregar'),
-    ),
-    ...cats.filter((c) => items.some((i) => i.category === c)).map((c) =>
-      h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, catLabel(c)), items.filter((i) => i.category === c).map(itemView))),
-    ...(items.some((i) => !cats.includes(i.category)) ? [h('div', { class: 'card' }, h('h2', {}, 'Otras'), items.filter((i) => !cats.includes(i.category)).map(itemView))] : []),
-    searchCards,
-  );
 }
 
 /** Valores de "¿Cuándo se envía?" de una foto (las viejas quedan en "La IA decide"). */
@@ -698,36 +604,41 @@ async function tabQuotes(root, bot) {
   const active = templates.filter((t) => t.status === 'active');
   const calcs = calculators.filter((c) => c.active || c.id === m.calculator_id);
   const current = calculators.find((c) => c.id === m.calculator_id) || null;
+  // Qué recibe el cliente, en una sola pregunta (por dentro son dos ajustes).
+  const delivery = { how: m.send_pdf === false ? 'chat' : m.send_summary === false ? 'pdf' : 'both' };
+  const setDelivery = () => { m.send_summary = delivery.how !== 'pdf'; m.send_pdf = delivery.how !== 'chat'; };
+  const activeCalc = current?.active ? current : null;
+  const [stateColor, stateText] = !m.enabled ? ['', 'Apagadas']
+    : !items.length ? ['orange', 'Faltan tus precios']
+      : ['green', activeCalc ? 'Listas: calcula con tus reglas' : 'Listas: usa tu lista de precios'];
   root.append(
-    // Lo principal: escribir productos, precios y reglas; el sistema arma la calculadora y la lista de precios.
+    h('div', { class: 'card' },
+      h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, 'Cotizaciones de este agente'), h('span', { class: `badge ${stateColor}` }, stateText)),
+      h('p', { class: 'small muted' }, 'El cliente pide precio en el chat, el agente pregunta lo que falte y el sistema hace las cuentas con tus precios. La IA nunca inventa ni calcula montos.'),
+      check(m, 'enabled', 'Enviar cotizaciones a los clientes'),
+      items.length
+        ? h('p', { class: 'small' }, `${items.length} ${items.length === 1 ? 'concepto activo' : 'conceptos activos'} en tu `, h('a', { href: '#/cotizaciones/precios' }, 'lista de precios'), '.')
+        : h('div', { class: 'banner warn', role: 'status' }, h('strong', {}, 'Primero agrega tus precios. '), 'Si cada cosa tiene su precio, ', h('a', { href: '#/cotizaciones/precios?id=new' }, 'agrégalas a tu lista'), '. Si el precio depende de medidas u opciones, escríbelo abajo con tus palabras.'),
+      field('Qué recibe el cliente', select(delivery, 'how', [['both', 'El desglose en el chat y el PDF'], ['chat', 'Solo el desglose en el chat'], ['pdf', 'El total en el chat y el PDF']], setDelivery)),
+      h('details', {}, h('summary', {}, 'Más opciones'),
+        calcs.length ? field('Con qué cotiza', select(m, 'calculator_id', [['', 'Con la lista de precios: el agente elige conceptos y cantidades'], ...calcs.map((c) => [c.id, `Con las reglas de «${c.name}»${c.active ? '' : ' (apagada)'}`])]),
+          'Con reglas, el agente solo pide los datos y el sistema calcula cantidades y precios.') : null,
+        field('Formato del PDF', select(m, 'template_id', [['', active.length ? 'El más reciente de la cuenta' : 'El formato del sistema'], ...active.map((t) => [t.id, `${t.name} (versión ${t.version})`])]),
+          h('span', {}, 'Sube o cambia formatos en ', h('a', { href: '#/cotizaciones/formatos' }, 'Cotizaciones → Formatos'), '.')),
+        check(m, 'allow_final', 'Permitir cotizaciones finales (alguien del equipo las aprueba antes de enviarlas)'),
+        bot.data_fields.length
+          ? field('Datos que pide antes de cotizar', h('div', {}, bot.data_fields.map((f) => h('label', { class: 'check' },
+              h('input', { type: 'checkbox', checked: m.required_fields.includes(f.key), onchange: (e) => { m.required_fields = e.target.checked ? [...m.required_fields, f.key] : m.required_fields.filter((k) => k !== f.key); } }),
+              f.label || f.key))), 'Aparecen en el formato con {{cliente.clave}}.')
+          : h('p', { class: 'small muted' }, 'Si quieres que pida datos antes de cotizar (nombre, fecha del evento…), agrégalos en Preguntas en orden.'))),
+    // Cuando el precio depende de medidas, opciones o escalones: el negocio lo escribe y el sistema arma las reglas.
     quoteBuilderCard(bot, {
       calculator: current,
       onApplied: async (calc) => {
-        const saved = await saveBot(bot, { ai: { quotes: { ...m, enabled: true, calculator_id: calc.id, send_summary: m.send_summary || !m.send_pdf } } });
+        const saved = await saveBot(bot, { ai: { quotes: { ...m, enabled: true, calculator_id: calc.id } } });
         if (saved) render();
       },
     }),
-    h('div', { class: 'card' },
-      h('h3', {}, 'Cómo se envía'),
-      check(m, 'enabled', 'Preparar y enviar cotizaciones en PDF'),
-      h('p', { class: 'small muted' },
-        'Cuando el cliente pide una cotización, el agente elige los conceptos de tu lista de precios y las cantidades que dio el cliente; el sistema calcula los montos, llena tu formato y envía el PDF. ',
-        'Si algún precio es «desde», un rango o «por confirmar», la cotización sale APROXIMADA y así se dice en el archivo y en el chat.'),
-      items.length
-        ? h('p', { class: 'small' }, `${items.length} ${items.length === 1 ? 'concepto activo' : 'conceptos activos'} en tu `, h('a', { href: '#/cotizaciones/precios' }, 'lista de precios'), '.')
-        : h('p', { class: 'banner warn', role: 'status' }, 'Tu lista de precios está vacía: el agente no cotiza hasta que agregues conceptos. ', h('a', { href: '#/cotizaciones/precios?id=new' }, 'Agregar conceptos')),
-      field('Calculadora', select(m, 'calculator_id', [['', 'Sin calculadora: el agente elige conceptos de la lista'], ...calcs.map((c) => [c.id, `${c.name}${c.active ? '' : ' (apagada)'}`])]),
-        'Con calculadora, el agente solo pide los datos (medidas, opciones…) y el sistema calcula cantidades, escalones, IVA y total con tus reglas. Si una regla lo indica o falta un precio, pasa con un asesor.'),
-      check(m, 'send_summary', 'Con calculadora: mandar el desglose en el chat (conceptos, IVA y total)'),
-      check(m, 'send_pdf', 'Mandar el PDF con tu formato'),
-      field('Formato', select(m, 'template_id', [['', active.length ? 'El más reciente de la cuenta' : 'El formato del sistema'], ...active.map((t) => [t.id, `${t.name} (versión ${t.version})`])]),
-        h('span', {}, 'Sube o cambia formatos en ', h('a', { href: '#/cotizaciones/formatos' }, 'Cotizaciones → Formatos'), '.')),
-      check(m, 'allow_final', 'Permitir cotizaciones finales (alguien del equipo las aprueba antes de enviarlas)'),
-      bot.data_fields.length
-        ? field('Datos que pide antes de cotizar', h('div', {}, bot.data_fields.map((f) => h('label', { class: 'check' },
-            h('input', { type: 'checkbox', checked: m.required_fields.includes(f.key), onchange: (e) => { m.required_fields = e.target.checked ? [...m.required_fields, f.key] : m.required_fields.filter((k) => k !== f.key); } }),
-            f.label || f.key))), 'Aparecen en el formato con {{cliente.clave}}.')
-        : h('p', { class: 'small muted' }, 'Si quieres que pida datos antes de cotizar (nombre, fecha del evento…), agrégalos en Preguntas en orden.')),
     saveBar(() => saveBot(bot, { ai: { quotes: m } })));
 }
 

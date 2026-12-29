@@ -6,7 +6,8 @@ import type { AiProvider } from '../ai/provider.js';
 import { zernioEnabled } from '../channels/zernio.js';
 import { queryOne } from '../db.js';
 import { limited } from '../identity/rate-limit.js';
-import { CampaignInputSchema, confirmFacts, createCampaign, deleteCampaign, getCampaign, listCampaigns, scheduleCampaign, stopCampaign } from '../social/campaigns.js';
+import { ApprovedSchema, CampaignInputSchema, confirmFacts, createCampaign, deleteCampaign, getCampaign, listCampaigns, scheduleCampaign, stopCampaign } from '../social/campaigns.js';
+import { campaignSetup, recentAds } from '../social/campaign-setup.js';
 import type { User } from '../types.js';
 import { parse } from './util.js';
 
@@ -35,6 +36,13 @@ export async function socialCampaignRoutes(api: FastifyInstance, ai: AiProvider)
 
   api.get('/api/social-campaigns', admins, async (req: any) => listCampaigns(await targetAccount(req.user, req.query?.account_id)));
 
+  /** Pantalla «Campañas»: qué está listo para publicar y para anunciarse, y los últimos anuncios. */
+  api.get('/api/campaign-setup', admins, async (req: any) => {
+    const accountId = await targetAccount(req.user, parse(z.object({ account_id: z.string().uuid().optional() }), req.query ?? {}).account_id);
+    const [setup, ads] = await Promise.all([campaignSetup(accountId), recentAds(accountId)]);
+    return { ...setup, ads };
+  });
+
   api.post('/api/social-campaigns', admins, async (req: any) => {
     on();
     const { account_id, ...body } = req.body ?? {};
@@ -53,7 +61,9 @@ export async function socialCampaignRoutes(api: FastifyInstance, ai: AiProvider)
   api.post('/api/social-campaigns/:id/schedule', admins, async (req: any) => {
     on();
     const { id } = parse(Id, req.params);
-    return scheduleCampaign(await accountFor(req.user, id), req.user.id, id);
+    // Sin la lista se programan todas las que estén listas.
+    const { posts } = parse(z.object({ posts: z.array(ApprovedSchema).min(1).max(50).optional() }), req.body ?? {});
+    return scheduleCampaign(await accountFor(req.user, id), req.user.id, id, posts);
   });
 
   api.post('/api/social-campaigns/:id/stop', admins, async (req: any) => {
@@ -64,7 +74,8 @@ export async function socialCampaignRoutes(api: FastifyInstance, ai: AiProvider)
 
   api.post('/api/social-campaigns/:id/posts/:post_id/confirm', admins, async (req: any) => {
     const { id, post_id } = parse(Id.extend({ post_id: z.string().uuid() }), req.params);
-    return confirmFacts(await accountFor(req.user, id), id, post_id);
+    const { version } = parse(z.object({ version: z.number().int().optional() }), req.body ?? {});
+    return confirmFacts(await accountFor(req.user, id), req.user.id, id, post_id, version);
   });
 
   api.delete('/api/social-campaigns/:id', admins, async (req: any) => {

@@ -369,10 +369,17 @@ export async function releaseTask(task: TaskRow, reason: string): Promise<TaskSt
   if (pending) {
     // Esperar no gasta intento: el que se gastó fue el de este turno, que sí avanzó (repartió el trabajo).
     await query(`UPDATE team_tasks SET status = 'waiting', lease_until = NULL, attempts = greatest(attempts - 1, 0), updated_at = now() WHERE id = $1 AND status = 'claimed'`, [task.id]);
-    return 'waiting';
+    // La última parte pudo terminar justo antes de ponerla en espera: sin esto, nadie la despertaría.
+    return (await wakeParent({ parent_id: task.id })) ? 'open' : 'waiting';
   }
   const current = await queryOne<TaskRow>(`SELECT * FROM team_tasks WHERE id = $1`, [task.id]);
   if (!current || current.status !== 'claimed') return (current?.status ?? 'cancelled') as TaskStatus;
+  // Si una parte terminó durante este turno (el Revisor contestó enseguida), el turno avanzó: tampoco gasta intento.
+  const advanced = await queryOne(`SELECT 1 FROM team_tasks WHERE parent_id = $1 AND finished_at > $2 LIMIT 1`, [task.id, task.updated_at]);
+  if (advanced) {
+    await query(`UPDATE team_tasks SET status = 'open', lease_until = NULL, attempts = greatest(attempts - 1, 0), updated_at = now() WHERE id = $1 AND status = 'claimed'`, [task.id]);
+    return 'open';
+  }
   if (current.attempts >= current.max_attempts) {
     await failTask(current, reason || 'El agente no la terminó después de varios intentos.');
     return 'failed';
@@ -405,8 +412,8 @@ export async function cancelTask(accountId: string, id: string): Promise<TaskRow
 }
 
 /** Al terminar todas sus partes, la tarea que esperaba vuelve a la bandeja de su agente para que junte los resultados. */
-async function wakeParent(task: TaskRow): Promise<void> {
-  if (!task.parent_id) return;
+async function wakeParent(task: Pick<TaskRow, 'parent_id'>): Promise<boolean> {
+  if (!task.parent_id) return false;
   const parent = await queryOne<{ account_id: string; to_agent: string }>(
     `UPDATE team_tasks p SET status = 'open', updated_at = now()
       WHERE p.id = $1 AND p.status = 'waiting'
@@ -417,6 +424,7 @@ async function wakeParent(task: TaskRow): Promise<void> {
   if (parent && isRole(parent.to_agent) && taskSentListener) {
     try { taskSentListener(parent.account_id, parent.to_agent); } catch { /* nunca tumba la entrega */ }
   }
+  return !!parent;
 }
 
 /**
@@ -424,8 +432,11 @@ async function wakeParent(task: TaskRow): Promise<void> {
  * notificación) y la tarea que la esperaba sigue.
  */
 async function afterEnd(task: TaskRow, reason: string): Promise<void> {
-  await wakeParent(task);
+  const woke = await wakeParent(task);
   if (task.kind === 'aviso') return;
+  // Si la tarea de origen espera sus partes, quien la pasó vuelve a ella con esta falla a la vista: un aviso aparte lo
+  // pondría a resolver lo mismo dos veces. Si está a la mitad de su turno sí se le avisa, porque puede entregar sin verla.
+  if (woke || (task.parent_id && await queryOne(`SELECT 1 FROM team_tasks WHERE id = $1 AND account_id = $2 AND status = 'waiting'`, [task.parent_id, task.account_id]))) return;
   const label = task.status === 'expired' ? 'caducó' : 'no se pudo terminar';
   const target = CATALOG[task.to_agent as Role]?.title ?? task.to_agent;
   if (isRole(task.from_agent) && CATALOG[task.from_agent].kind === 'ia') {

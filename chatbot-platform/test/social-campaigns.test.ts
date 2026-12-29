@@ -3,12 +3,13 @@
  * se marca y no se programa hasta que una persona lo confirma; programar manda solo lo que está listo, detener lo regresa
  * a borrador, y solo la ve el administrador de su negocio.
  */
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createHarness, dbAvailable, ext, pool, zer } from './harness.js';
 const { anglesFor, fit, MAX_CAMPAIGN_POSTS } = await import('../src/social/campaign-ai.js');
 const { spreadDays } = await import('../src/social/campaigns.js');
+const { handlePostEvent } = await import('../src/social/posts.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -76,6 +77,8 @@ before(async () => {
     payload: Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="suite.png"\r\nContent-Type: application/octet-stream\r\n\r\n`), PNG, Buffer.from(`\r\n--${b}--\r\n`)]),
   })).json();
 });
+// Cada prueba empieza sin intentos gastados: juntas pasan de las 20 campañas por hora y las 60 llamadas a Zernio por minuto.
+beforeEach(async () => { if (ok) await pool.query(`DELETE FROM rate_limits WHERE key LIKE 'social-campaign:%' OR key LIKE 'zernio-acct:%'`); });
 after(async () => {
   if (h) await h.app.close();
   await pool.end();
@@ -109,7 +112,7 @@ t('crea los borradores con su fecha en el horario del negocio, texto corto para 
   const calls = h.calls.length;
   assert.equal((await create({ client_ref: ref })).id, campaign.id);
   assert.equal(h.calls.length, calls);
-  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ai_runs WHERE kind = 'social_campaign'`)).rows[0].n, 2, 'cinco publicaciones: dos llamadas');
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ai_runs WHERE kind = 'social_campaign'`)).rows[0].n, 3, 'cinco publicaciones: dos llamadas, y otra por la que trae un precio inventado');
 });
 
 t('lo que sale mal se pide una vez más, solo eso: cortado, repetido o con espacios por llenar', async () => {
@@ -149,6 +152,41 @@ t('las fechas de la campaña no quedan marcadas; otra fecha, un testimonio o una
     assert.equal(r.statusCode, 400);
     assert.match(r.json().error, /garantizada/);
     assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  } finally { scripted = null; }
+});
+
+t('una oferta inventada se escribe otra vez sin ella; si insiste, queda marcada y no se programa', async () => {
+  const asked: { nums: number[]; prompt: string }[] = [];
+  let stubborn = false;
+  scripted = (nums) => {
+    asked.push({ nums, prompt: String(h.calls.at(-1)?.messages.at(-1)?.content ?? '') });
+    return JSON.stringify({ posts: nums.map((n) => ({
+      number: n, title: 'La suite', short_text: `Corto ${n}`, visual: n === 1 ? 'La suite con un letrero de 50% de descuento' : 'La cama frente al mar',
+      text: n === 2 && (stubborn || asked.length === 1) ? 'Paga tu suite a meses sin intereses.' : `Idea ${n}. Ven a la suite.` })) });
+  };
+  try {
+    const c = await create({ posts: 2 });
+    assert.deepEqual(asked.map((a) => a.nums), [[1, 2], [2]], 'solo se repite la que inventó');
+    assert.equal(c.posts[1].text, 'Idea 2. Ven a la suite.');
+    assert.deepEqual(c.posts.map((p: any) => p.plan.review), [[], []]);
+    assert.deepEqual(c.posts.map((p: any) => p.plan.visual ?? ''), ['', 'La cama frente al mar'], 'la foto tampoco lleva un descuento inventado');
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+
+    stubborn = true;
+    const bad = await create({ posts: 2 });
+    const p = bad.posts[1];
+    assert.deepEqual(p.plan.review, ['«meses sin intereses»']);
+    assert.equal(p.ready, false);
+    const send = (text: string) => owner('PUT', `/api/social-publications/${p.id}`, { mode: 'schedule', version: p.version, text, date: day(13), time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+    const r = await send(`${p.text} Reserva.`);
+    assert.equal(r.statusCode, 400);
+    assert.match(r.json().error, /sin intereses/);
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${bad.id}`)).statusCode, 200);
+
+    // Con la oferta escrita por el negocio, es un dato suyo.
+    const own = await create({ posts: 2, offer: '6 meses sin intereses con cualquier tarjeta' });
+    assert.deepEqual(own.posts[1].plan.review, []);
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${own.id}`)).statusCode, 200);
   } finally { scripted = null; }
 });
 
@@ -213,6 +251,96 @@ t('detener sirve aunque una red se haya desconectado, y avisa de lo que ya va en
   await pool.query(`UPDATE social_accounts SET status = 'active' WHERE id = $1`, [nets.linkedin]);
 });
 
+const zpostOf = (id: string) => [...zer.publications.values()].find((x) => x.metadata?.publication_id === id);
+const scheduled = async (posts = 3) => {
+  const c = await create({ posts, accounts: [nets.linkedin], offer: 'Suite a $1,999 MXN por noche' });
+  const r = await owner('POST', `/api/social-campaigns/${c.id}/schedule`);
+  assert.equal(r.json().scheduled, posts, r.body);
+  return r.json().campaign;
+};
+const view = async (id: string) => (await owner('GET', `/api/social-campaigns/${id}`)).json();
+
+t('un aviso atrasado de «programada» no revive una campaña detenida; si de verdad salió, sí se ve', async () => {
+  const c = await scheduled(2);
+  assert.equal((await owner('POST', `/api/social-campaigns/${c.id}/stop`)).json().stopped, 2);
+  const [a, b] = c.posts.map((p: any) => zpostOf(p.id));
+  await handlePostEvent('post.scheduled', { post: { _id: a._id, status: 'scheduled' } });
+  await handlePostEvent('post.cancelled', { post: { _id: a._id, status: 'cancelled' } });
+  assert.deepEqual((await view(c.id)).posts.map((p: any) => p.status), ['borrador', 'borrador']);
+  await handlePostEvent('post.published', { post: { _id: b._id, status: 'published' } });
+  assert.deepEqual((await view(c.id)).posts.map((p: any) => p.status), ['borrador', 'publicada']);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  await pool.query(`DELETE FROM social_publications WHERE id = $1`, [c.posts[1].id]);
+});
+
+t('si la conexión se corta al detener una, las demás sí se detienen y se dice cuál faltó', async () => {
+  const c = await scheduled(3);
+  zer.putLost = 1;
+  const r = await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().stopped, r.json().problems.length], [2, 1]);
+  assert.match(r.json().problems[0].reason, /no respondió/);
+  // La revisión le pregunta a Zernio y descubre que esa también quedó detenida.
+  await h.fastForward();
+  assert.equal((await view(c.id)).summary.scheduled, 0);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('si la conexión se corta al volver a programar, no queda como borrador algo que sí va a salir', async () => {
+  const c = await scheduled(2);
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  zer.putLost = 1;
+  const r = await owner('POST', `/api/social-campaigns/${c.id}/schedule`);
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().scheduled, r.json().problems.length], [1, 1]);
+  await h.fastForward();
+  assert.deepEqual((await view(c.id)).posts.map((p: any) => p.status), ['programada', 'programada']);
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('si se corta al mover la fecha y Zernio sí la movió, el panel toma la fecha y el texto que van a salir', async () => {
+  const c = await scheduled(2);
+  const p = c.posts[0];
+  await pool.query(`UPDATE social_publications SET status = 'borrador', scheduled_for = now() - interval '3 days' WHERE id = $1`, [p.id]);
+  zer.putLost = 1;
+  const r = await owner('PUT', `/api/social-publications/${p.id}`, { mode: 'schedule', text: 'Nueva fecha para la suite', date: day(20), time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+  assert.ok(r.statusCode >= 500, r.body);
+  await h.fastForward();
+  const now = (await view(c.id)).posts.find((x: any) => x.id === p.id);
+  assert.deepEqual([now.status, now.text], ['programada', 'Nueva fecha para la suite']);
+  assert.ok(Date.parse(now.scheduled_for) > Date.now() + 18 * 86400_000);
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('con una red desconectada la publicación no aparece como lista: dice cuál hay que volver a conectar', async () => {
+  const c = await create({ posts: 2, offer: 'Suite a $1,999 MXN por noche' });
+  assert.equal(c.summary.ready, 2);
+  await pool.query(`UPDATE social_accounts SET status = 'needs_reconnect' WHERE id = $1`, [nets.linkedin]);
+  try {
+    const now = await view(c.id);
+    assert.equal(now.summary.ready, 0);
+    assert.match(now.posts[0].missing[0], /Vuelve a conectar.*LinkedIn \(@palmas_linkedin\)$/);
+  } finally {
+    await pool.query(`UPDATE social_accounts SET status = 'active' WHERE id = $1`, [nets.linkedin]);
+  }
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+});
+
+t('lo programado que un día después nadie confirmó se marca como no salió y deja borrar la campaña', async () => {
+  const c = await scheduled(2);
+  await pool.query(`UPDATE social_publications SET scheduled_for = now() - interval '25 hours' WHERE id = $1`, [c.posts[0].id]);
+  await h.fastForward();
+  const now = await view(c.id);
+  assert.equal(now.posts[0].status, 'fallida');
+  assert.match(now.posts[0].error, /revisa en tus redes/);
+  assert.equal(now.posts[1].status, 'programada');
+  await owner('POST', `/api/social-campaigns/${c.id}/stop`);
+  assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  await pool.query(`DELETE FROM social_publications WHERE id = $1`, [c.posts[0].id]);
+});
+
 t('Instagram pide foto; agregarla no da por ciertos los datos marcados: hay que corregirlos o confirmarlos', async () => {
   const c = await create({ accounts: [nets.instagram], posts: 2 });
   assert.equal(c.summary.ready, 0);
@@ -240,8 +368,59 @@ t('Instagram pide foto; agregarla no da por ciertos los datos marcados: hay que 
   await pool.query(`UPDATE social_publications SET plan = '{"review":["1999"]}' WHERE id = $1`, [p.id]);
   await edit({ facts_confirmed: true });
   assert.equal((await now()).summary.ready, 1, 'confirmada desde el editor');
+  assert.equal((await pool.query(`SELECT 1 FROM event_logs WHERE message LIKE '%se confirmó como cierto 1999' AND details->>'publication' = $1`, [p.id])).rowCount, 1, 'queda quién lo confirmó');
   assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications WHERE id = $1`, [p.id])).rows[0].n, 0);
+});
+
+t('se aprueba solo lo que se leyó: una publicación sola, y no la que alguien cambió mientras tanto', async () => {
+  const c = await create({ posts: 3 });
+  const url = `/api/social-campaigns/${c.id}`;
+  const seen = (p: any) => ({ id: p.id, version: p.version });
+  const [first, flagged, third] = c.posts;
+  // Otra persona cambia la tercera después de que la dueña abrió la campaña.
+  const edited = await owner('PUT', `/api/social-publications/${third.id}`, { mode: 'draft', version: third.version, text: 'Otro texto para la suite.', date: day(13), time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+  assert.equal(edited.statusCode, 200, edited.body);
+  const before = zernioPosts().length;
+  const stale = await owner('POST', `${url}/schedule`, { posts: [seen(third)] });
+  assert.equal(stale.statusCode, 409);
+  assert.match(stale.json().error, /cambió después de que la revisaste/);
+  assert.equal(zernioPosts().length, before);
+  // Juntas: sale la que se leyó y se avisa de la que cambió.
+  const r = await owner('POST', `${url}/schedule`, { posts: [seen(first), seen(third)] });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().scheduled, r.json().problems.map((p: any) => p.id)], [1, [third.id]]);
+  assert.equal(zernioPosts().length, before + 1);
+  assert.equal(r.json().campaign.posts.find((p: any) => p.id === third.id).status, 'borrador');
+  // Aprobar una marcada no la confirma: sigue esperando.
+  assert.equal((await owner('POST', `${url}/schedule`, { posts: [seen(flagged)] })).statusCode, 409);
+  // Los datos se confirman sobre el texto que se leyó, y queda registrado cuáles y quién.
+  assert.equal((await owner('POST', `${url}/posts/${flagged.id}/confirm`, { version: flagged.version + 1 })).statusCode, 409);
+  assert.ok((await owner('GET', url)).json().posts[1].plan.review.length);
+  assert.equal((await owner('POST', `${url}/posts/${flagged.id}/confirm`, { version: flagged.version })).statusCode, 200);
+  const log = (await pool.query(`SELECT message, details FROM event_logs WHERE account_id = $1 AND details->>'publication' = $2`, [h.accountId, flagged.id])).rows;
+  assert.equal(log.length, 1);
+  assert.match(log[0].message, /1,?999/);
+  assert.ok(log[0].details.user);
+  await owner('POST', `${url}/stop`);
+  assert.equal((await owner('DELETE', url)).statusCode, 200);
+});
+
+t('quien revisa ve todos los datos marcados, aunque sean muchos, y los avisos de cada red', async () => {
+  scripted = (nums) => JSON.stringify({ posts: nums.map((n) => ({
+    number: n, title: '', visual: '', short_text: `Corto ${n}`,
+    text: n === 1 ? `Paquetes: ${Array.from({ length: 12 }, (_, i) => `$${7101 + i * 111} MXN`).join(', ')}.` : 'La suite te espera.' })) });
+  try {
+    const c = await create({ posts: 2 });
+    for (let i = 0; i < 12; i++) assert.match(c.posts[0].plan.review.join(' ').replace(/,/g, ''), new RegExp(String(7101 + i * 111)));
+    const p = c.posts[1];
+    assert.deepEqual(p.warnings, []);
+    await owner('PUT', `/api/social-publications/${p.id}`, { mode: 'draft', version: p.version, text: LONG, date: day(13), time: '10:30', targets: [{ social_account_id: nets.twitter }] });
+    const now = (await owner('GET', `/api/social-campaigns/${c.id}`)).json().posts[1];
+    assert.match(now.warnings[0], /más de 280 caracteres/);
+    assert.equal(now.ready, true, 'es un aviso, no un freno');
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  } finally { scripted = null; }
 });
 
 t('lo publicado cuenta los comentarios de la gente y se conserva al borrar la campaña', async () => {
@@ -293,4 +472,90 @@ t('solo el administrador del negocio: ni el agente ni otro negocio la ven o la c
   assert.deepEqual((await outsider('GET', '/api/social-campaigns')).json().items, []);
   // Ni usando las redes de otro negocio.
   assert.equal((await outsider('POST', '/api/social-campaigns', input())).statusCode, 400);
+});
+
+t('la campaña sigue los lineamientos: se le dicen a la IA, se revisan, se corrige una vez y lo que siga mal lo decide una persona', async () => {
+  await owner('PUT', '/api/brand-identity', { profile: { voice: { formality: 'usted', words_avoid: ['barato'] }, guidelines: 'Nunca menciones a la competencia' } });
+  const calls: any[] = [];
+  let reviewFails = false;
+  h.setScript((req: any) => {
+    calls.push(req);
+    const user = String(req.messages.at(-1).content);
+    if (req.json_schema?.name === 'campaign_guidelines') {
+      if (reviewFails) return '{"posts": [';
+      return JSON.stringify({ posts: JSON.parse(user.split('Publicaciones:\n')[1]).map((p: any) => ({ number: p.number, problems: /otros hoteles/.test(p.text) ? ['Menciona a la competencia'] : [] })) });
+    }
+    const asked = [...user.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    const fixing = user.includes('no cumplen lo que pidió el negocio');
+    return JSON.stringify({ posts: asked.map((n) => ({
+      number: n, short_text: '', title: '', visual: 'La terraza',
+      // La 1 se corrige al pedírselo; la 2 insiste en compararse.
+      text: n === 1 && !fixing ? 'Una noche nada barata frente al mar.' : n === 2 ? 'Mejor vista que otros hoteles.' : `Idea ${n}: le esperamos en la terraza.`,
+    })) });
+  });
+  const c = await create({ posts: 3, guidelines: 'Habla de la terraza' });
+  assert.equal(c.guidelines, 'Habla de la terraza');
+  const system = calls[0].messages[0].content;
+  for (const said of ['de usted', 'barato', 'Nunca menciones a la competencia', 'Habla de la terraza']) assert.ok(system.includes(said), said);
+  // Escribir, revisar, corregir solo las dos que fallaron y revisarlas otra vez.
+  assert.deepEqual(calls.map((x) => x.json_schema.name), ['social_campaign', 'campaign_guidelines', 'social_campaign', 'campaign_guidelines']);
+  assert.deepEqual([...String(calls[2].messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => m[1]), ['1', '2']);
+  assert.deepEqual(c.posts.map((p: any) => p.plan.rules), [[], ['Menciona a la competencia'], []]);
+  assert.match(c.posts[0].text, /terraza/);
+
+  // No está lista ni se programa hasta que alguien decide; guardar el borrador sin cambiar el texto no quita el aviso.
+  const same = await owner('PUT', `/api/social-publications/${c.posts[1].id}`, { text: c.posts[1].text, media: [], targets: [{ social_account_id: nets.linkedin }], mode: 'draft', date: day(8), time: '10:30', version: c.posts[1].version });
+  assert.equal(same.statusCode, 200, same.body);
+  let now = (await owner('GET', `/api/social-campaigns/${c.id}`)).json();
+  const second = () => now.posts.find((p: any) => p.id === c.posts[1].id);
+  assert.deepEqual(second().plan.rules, ['Menciona a la competencia']);
+  assert.deepEqual(now.posts.map((p: any) => [p.id === c.posts[1].id, p.ready]).sort(), [[false, true], [false, true], [true, false]]);
+  assert.equal((await owner('POST', `/api/social-campaigns/${c.id}/posts/${c.posts[1].id}/confirm`)).statusCode, 200);
+  now = (await owner('GET', `/api/social-campaigns/${c.id}`)).json();
+  assert.deepEqual(second().plan.rules, []);
+  assert.equal(second().ready, true);
+
+  // Si la revisión falla, no se da por buena.
+  reviewFails = true;
+  const blind = await create({ posts: 2, name: 'Otra', guidelines: 'Habla de la terraza' });
+  assert.ok(blind.posts.every((p: any) => p.plan.rules.some((r: string) => /No pudimos comprobar/.test(r))));
+});
+
+t('una cuenta explicada con el precio del negocio no se trata como precio inventado', async () => {
+  let writes = 0;
+  h.setScript((req: any) => {
+    if (req.json_schema?.name !== 'social_campaign') return JSON.stringify({ posts: [] });
+    writes++;
+    return JSON.stringify({ posts: [1, 2].map((n) => ({ number: n, short_text: '', title: '', visual: n === 1 ? 'Letrero: $1,000 más IVA (16%): $1,160' : 'Letrero: $1,999',
+      text: n === 1 ? 'Suite por $1,000 más IVA (16%): $1,160.' : 'Le esperamos en la terraza.' })) });
+  });
+  const c = await create({ posts: 2, name: 'Suites', offer: 'Suite a $1,000 más IVA (16%)' });
+  assert.equal(writes, 1, 'no se vuelve a pedir');
+  assert.deepEqual(c.posts.map((p: any) => p.plan.review), [[], []]);
+  assert.match(JSON.stringify(c.posts[0].plan), /1,160/, 'conserva la idea de foto');
+  assert.doesNotMatch(JSON.stringify(c.posts[1].plan), /1,999/, 'lo inventado sigue sin pasar');
+});
+
+t('una publicación con un precio inventado y sin seguir un lineamiento se corrige de una sola vez; corregir un lineamiento no mete datos inventados', async () => {
+  await owner('PUT', '/api/brand-identity', { profile: { voice: { formality: 'usted', words_avoid: ['barato'] }, guidelines: '' } });
+  const prompts: string[] = [];
+  h.setScript((req: any) => {
+    const user = String(req.messages.at(-1).content);
+    prompts.push(user);
+    const asked = [...user.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    const again = prompts.length > 1;
+    return JSON.stringify({ posts: asked.map((n) => ({
+      number: n, short_text: '', title: '', visual: '',
+      text: n === 1 ? (again ? 'Una noche frente al mar.' : 'Lo más barato: páguelo a meses sin intereses.')
+        : n === 2 ? (again ? 'Reserve hoy por $1,999 MXN.' : 'Una suite barata frente al mar.') : `Idea ${n}: le esperamos.`,
+    })) });
+  });
+  const c = await create({ posts: 3 });
+  assert.equal(prompts.length, 2, 'una sola corrección, con todo junto');
+  assert.match(prompts[1], /Sin decir .*sin intereses/);
+  assert.match(prompts[1], /Usa palabras que tu negocio no usa: barato/);
+  assert.equal(c.posts[0].text, 'Una noche frente al mar.');
+  assert.deepEqual([c.posts[0].plan.review, c.posts[0].plan.rules], [[], []]);
+  assert.equal(c.posts[1].text, 'Una suite barata frente al mar.', 'el segundo intento traía un precio inventado: se queda el primero');
+  assert.deepEqual([c.posts[1].plan.review, c.posts[1].plan.rules], [[], ['Usa palabras que tu negocio no usa: barato']]);
 });

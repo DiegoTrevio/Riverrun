@@ -10,6 +10,7 @@ import { logEvent } from '../logs.js';
 import { recordSecurity } from '../security-log.js';
 import { mintCopilotGrant, revokeCopilotGrant } from '../identity/copilot-grant.js';
 import { verifySessionCode } from '../identity/mfa.js';
+import { checkApproval } from '../team/handoff.js';
 import type { User } from '../types.js';
 import { ToolError } from './executor.js';
 import { allowed, type Ctx } from './registry.js';
@@ -93,6 +94,8 @@ export async function confirmAction(deps: RunnerDeps, o: {
   try {
     // AI-9: lo que la herramienta gasta en IA por dentro (cambiar instrucciones, diseñar un flujo…) cuenta para el tope
     // del día del Copiloto, en el pedido que la propuso.
+    // Una propuesta del Equipo puede esperar tres días: lo que se vendió o cambió de precio mientras tanto ya no sale.
+    if ((claimed.preview as { meta?: { team_role?: string } } | null)?.meta?.team_role) await checkApproval(action.account_id, action.tool, parsed.data as Record<string, unknown>);
     const sub: SubSpend = { usd: 0, calls: 0 };
     let r: Awaited<ReturnType<typeof def.execute>>;
     try {

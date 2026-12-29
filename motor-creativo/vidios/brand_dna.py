@@ -87,7 +87,7 @@ FIELDS: list[str] = [
     "colors.primary", "colors.on_primary", "colors.accent", "colors.on_accent", "colors.text", "colors.muted",
     "web_fonts", *CLAUDE_FIELDS,
     "contact.whatsapp", "contact.phone", "contact.email", "contact.address", "contact.hours", "contact.website",
-    "contact.socials",
+    "contact.socials", "guidelines",
 ]
 
 
@@ -867,6 +867,7 @@ def empty_profile() -> dict:
         "audience": {"who": "", "pains": [], "motives": [], "objections": []},
         "offer": {"value_props": [], "guarantees": [], "shipping": ""},
         "contact": {"whatsapp": "", "phone": "", "email": "", "address": "", "hours": "", "website": "", "socials": {}},
+        "guidelines": "",
         "shopify": {"detected": False, "products": 0, "currency": ""},
         "sources": {}, "confirmed": {f: False for f in FIELDS}, "extracted_at": "",
     }

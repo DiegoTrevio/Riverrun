@@ -229,23 +229,47 @@ MOV). Guardar piezas propias **no pide el motor creativo ni el complemento**; cu
 `src/social/campaigns.ts`, `src/social/campaign-ai.ts` y `src/routes/social-campaigns.ts`; en el panel, **Publicaciones ›
 Campañas** (`#/publicaciones/campana`, solo administradores).
 
+- **Entrada:** **Campañas** en el menú (`#/campanas`, `GET /api/campaign-setup`) ofrece publicar en las redes o hacer un
+  anuncio a WhatsApp, dice qué falta para cada uno y pone un solo botón para lo que sigue. Sale de lo que ya guarda la
+  cuenta (`src/social/campaign-setup.ts`; los pasos, en `public/js/campaign-steps.js`).
+- **Una sola pregunta obligatoria:** qué se quiere lograr. Las redes vienen elegidas (menos las que solo aceptan video),
+  la duración se elige con un toque (1 semana, 2 semanas o 1 mes) y pone fechas y cantidad; fechas exactas, hora, cantidad
+  y nombre se cambian aparte. Sin nombre, la campaña toma el de su objetivo.
 - **De un objetivo a varias publicaciones:** el negocio escribe qué quiere lograr, su oferta, las fechas (hasta 3 meses),
   la hora y las redes, y la IA escribe de 2 a 12 publicaciones con enfoques distintos (kind `social_campaign` en Consumo).
   Se guardan como **borradores** repartidos del primer al último día: crear la campaña no manda nada a las redes.
 - **Nada inventado:** la IA usa lo que hay en *Conocimiento* y lo que se escribió en la campaña. Si aparece un precio, una
   fecha o un enlace que no está ahí, la publicación queda marcada y **no se programa** hasta que alguien la corrige o
-  confirma que es cierto (agregarle la foto no la da por buena). La revisión reconoce cifras, enlaces, promociones,
+  confirma que es cierto (agregarle la foto no la da por buena). También marca las ofertas sin cifra que el negocio no dijo
+  (meses sin intereses, sin enganche, a mitad de precio, «$4,999 al mes»). Antes de marcarla, la IA la escribe otra vez sin
+  ese dato. La revisión reconoce cifras, enlaces, promociones,
   servicios, testimonios, garantías, lugares limitados y reconocimientos (`src/social/text-checks.ts`); las fechas de la
   campaña sí cuentan como dato. Otras frases vagas no las detecta, por eso se leen antes de programar. Duplicar una
   publicación marcada no la da por buena.
+- **Sigue los lineamientos:** se usan la voz y los **Lineamientos** confirmados en *Ajustes → Identidad*, las palabras y temas
+  que el agente evita y las **Indicaciones** de la campaña (si se contradicen, mandan estas). Después de escribir se revisa:
+  palabras que el negocio no usa, trato (tú o usted) y emojis con reglas fijas; los lineamientos escritos, con una segunda
+  lectura de la IA (solo si los hay, así que sin ellos no cuesta más). Lo que no cumple se reescribe una vez; si sigue sin
+  cumplir, o no se pudo revisar, queda marcado y no se programa con la campaña hasta que alguien la edita o elige «Usarla
+  así». La segunda lectura puede equivocarse: por eso decide una persona. Código: `src/social/campaign-guidelines.ts` y
+  `src/brand-words.ts`; migración 168.
 - **Textos listos para publicar:** se quitan negritas y «Publicación 3:», y lo que sale cortado, empieza igual que otra o
   trae un espacio sin llenar («[enlace]») se pide una vez más, solo eso. Ninguna publicación se manda con un espacio sin
   llenar. Cada red donde el texto general no cabe lleva la versión corta.
 - **Foto o video:** cada publicación trae una idea; al editarla se sube el archivo o se elige una pieza de Contenido o
   Publicidad. La campaña dice qué le falta a cada una (por ejemplo, Instagram pide foto o video).
+- **Revisar antes de aprobar:** la campaña muestra lo que de verdad va a salir: el texto completo de cada red (el general no
+  aparece si todas llevan el suyo), títulos, enlaces, fotos en grande y videos, y avisos que no frenan (X con más de 280
+  letras). Se programan todas las listas o **solo una**. El panel manda la versión que la persona leyó: si alguien cambió
+  la publicación mientras tanto, no se programa ni se confirman sus datos hasta leerla otra vez. Quién confirmó un dato
+  marcado, y cuál, queda en los registros.
 - **Programar** manda solo las que están listas; **Detener** regresa a borrador lo que falta por salir,
   aunque una red se haya desconectado, y avisa si algo ya iba en camino. Cada una sigue las
-  mismas reglas de arriba (un solo envío, cambiar, reintentar).
+  mismas reglas de arriba (un solo envío, cambiar, reintentar). Si la conexión se corta con una, las demás siguen; al
+  minuto se le pregunta a Zernio cómo quedó esa y el panel muestra lo que de verdad va a salir.
+- **Red desconectada:** la publicación deja de estar lista y dice cuál hay que volver a conectar.
+- **Sin confirmar:** lo que un día después de su hora sigue programado se marca «No salió» y se avisa al equipo.
+- **Fecha:** un borrador con fecha la puede cambiar al editarlo, sin programarse.
 - **Seguimiento:** cuántas están listas, por completar, por salir, publicadas y con error, y los comentarios que trajo cada
   una. Borrar la campaña quita sus borradores; lo publicado se queda en Publicaciones.
 - Pruebas: `test/social-campaigns.test.ts` y `npm run test:ads:ux`.

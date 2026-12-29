@@ -159,5 +159,10 @@
  "Cómo le habla la página al cliente: \"tu\", \"usted\" o \"\" si no queda claro",
  "Hasta 3 adjetivos que describen cómo escribe la marca",
  "Hasta 8 palabras o frases cortas propias de la marca, copiadas tal cual del material; sin precios",
- "El tipo de negocio que mejor corresponde, o \"\" si no queda claro"
+ "El tipo de negocio que mejor corresponde, o \"\" si no queda claro",
+ "viewCampaignsHome",
+ "small secondary",
+ "MX,US",
+ "Número de la publicación",
+ "Cada lineamiento que no cumple, en una frase corta para el dueño del negocio. Vacío si los cumple todos"
 ]

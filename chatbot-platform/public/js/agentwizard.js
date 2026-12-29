@@ -1,7 +1,8 @@
 import { discardDraft, draftModel } from './editing.js';
 import { chatPreview, colorFields, contactFields, identityFromSite, logoControl, saveIdentity, voiceFields } from './identity-form.js';
-import { importCard, importFrom, IMPORT_ACCEPT, SECTION_LABELS } from './importer.js';
-import { api, area, field, fill, h, select, state, text, toast, upgradeCard } from './core.js';
+import { mergeDocs } from './knowledge-check.js';
+import { conflictsNotice, documentFrom, filePicker, importFrom, privateNotice, readAll, SECTION_LABELS, teachBox } from './teach.js';
+import { api, area, confirmAction, field, fill, h, select, state, text, toast, upgradeCard } from './core.js';
 import { icon } from './icons.js';
 import { accountPicker } from './dashboard.js';
 import { render } from './main.js';
@@ -28,7 +29,7 @@ const ROLES = [
 const COLLECT = [['nombre', 'Nombre'], ['telefono', 'Teléfono (WhatsApp ya lo da)'], ['correo', 'Correo'], ['ciudad', 'Ciudad o zona'], ['interes', 'Qué le interesa'], ['presupuesto', 'Presupuesto'], ['fecha', 'Fecha o momento'], ['personas', 'Número de personas']];
 const SOURCES = [
   ['url', 'Mi página web', 'De ahí tomamos lo que vendes, tu horario, tu logo, tus colores y tu tono. También sirve tu menú en línea o una hoja de Google Sheets.'],
-  ['file', 'Un archivo', 'PDF, foto de tu menú o lista de precios, o CSV. ¿Tienes Excel? Guárdalo como CSV o PDF.'],
+  ['file', 'Mis archivos', 'Tu menú, tu lista de precios, tus políticas: PDF, Word, Excel, PowerPoint o fotos. Varios a la vez.'],
   ['text', 'Lo escribo yo', 'Qué vendes y a qué precio, tu horario, dónde estás y lo que más te preguntan.'],
 ];
 /** Lo mínimo para que pueda responder (el servidor aplica la misma regla). */
@@ -40,7 +41,13 @@ const typeInfo = (key) => (state.meta.business_types || []).find((b) => b.key ==
 const typeDefaults = (key) => typeInfo(key)?.defaults || FALLBACK;
 const copy = (o) => JSON.parse(JSON.stringify(o));
 const newRequestId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`);
-const infoChars = (w) => [w.company.description, w.knowledge.extra, ...Object.values(w.knowledge.sections)].join('').trim().length;
+const infoChars = (w) => [w.company.description, w.knowledge.extra, ...w.knowledge.documents.flatMap((d) => Object.values(d.sections))].join('').trim().length;
+const knows = (w, key) => w.knowledge.documents.some((d) => d.sections[key].trim());
+const MAX_DOCUMENTS = 20;
+/** Lo que no se pudo agregar la última vez, para decirlo después de volver a dibujar. */
+let readProblems = [];
+const wizardDocument = (r) => { const { name, url, sections } = documentFrom(r); return { name, url, sections: { ...EMPTY_SECTIONS, ...sections } }; };
+const documentsText = (w) => w.knowledge.documents.map((d) => ({ name: d.name, text: Object.values(d.sections).join('\n') }));
 const importEndpoint = (w) => `/api/onboarding/import${isSuper() && w.account_id ? `?account_id=${encodeURIComponent(w.account_id)}` : ''}`;
 
 /** Lo que se crea con el asistente. Lo que no se toca queda con lo que corresponde al tipo de negocio. */
@@ -53,7 +60,7 @@ function model() {
     teach: { mode: 'url', url: '', text: '' },
     learned_from: '',
     truncated: false,
-    knowledge: { sections: { ...EMPTY_SECTIONS }, extra: '', sources: [] },
+    knowledge: { documents: [], extra: '' },
     scope: copy(d.scope),
     style: copy(d.style),
     role_picked: false,
@@ -70,6 +77,11 @@ function model() {
   });
   // Un borrador guardado antes de que existiera el horario lo recibe vacío.
   if (!w.hours) w.hours = { mode: '', open: '09:00', close: '18:00', detected: null, picked: false };
+  // Uno de cuando todo se juntaba en las mismas secciones: pasa a ser su primer documento.
+  if (!w.knowledge.documents) {
+    const old = { ...EMPTY_SECTIONS, ...w.knowledge.sections };
+    w.knowledge = { documents: Object.values(old).some((v) => v.trim()) ? [{ name: w.knowledge.sources?.[0] || 'Tu información', url: null, sections: old }] : [], extra: w.knowledge.extra || '' };
+  }
   if (w.identity === undefined) { w.identity = null; w.use_identity = null; }
   return w;
 }
@@ -92,6 +104,15 @@ async function learnIdentity(w, identity) {
     applyTypeDefaults(w, identity.business_type);
   }
   if (!w.personalized && ['tu', 'usted'].includes(w.identity.voice.formality)) w.style.formality = w.identity.voice.formality;
+}
+
+/** Sus archivos también dicen qué tipo de negocio es y cómo les habla a sus clientes (si la persona no lo eligió). */
+function learnStyle(w, r) {
+  if (r.business_type && w.company.business_type === 'otro' && typeInfo(r.business_type)) {
+    w.company.business_type = r.business_type;
+    applyTypeDefaults(w, r.business_type);
+  }
+  if (!w.personalized && ['tu', 'usted'].includes(r.formality)) w.style.formality = r.formality;
 }
 
 /** Al cambiar el tipo de negocio, sus valores por omisión (salvo lo que la persona ya eligió). */
@@ -142,13 +163,11 @@ export async function viewNewAgent(root, params) {
 /* ------------------------------ Pantalla 1: tu negocio y de dónde aprende ------------------------------ */
 
 function screenBusiness(w) {
-  let file = null;
-  const fileName = h('span', { class: 'small muted' });
-  const fileInput = h('input', { type: 'file', hidden: true, accept: IMPORT_ACCEPT, onchange: (e) => { file = e.target.files[0] || null; fileName.textContent = file ? file.name : ''; } });
+  const picker = filePicker();
   const sourceBox = h('div');
   const drawSource = () => fill(sourceBox,
     w.teach.mode === 'url' ? field('Dirección de tu página', text(w.teach, 'url', { type: 'url', placeholder: 'https://www.minegocio.com', autocomplete: 'url' })) : null,
-    w.teach.mode === 'file' ? h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => fileInput.click() }, icon('paperclip', 16), 'Elegir archivo'), fileInput, fileName) : null,
+    w.teach.mode === 'file' ? picker.el : null,
     w.teach.mode === 'text' ? field('Tu información', area(w.teach, 'text', { big: true, maxlength: 50000, placeholder: 'Ej.: Somos una clínica dental en Monterrey. Limpieza $600 (45 min), blanqueamiento $3,500. Abrimos de lunes a viernes de 9 a 7. Aceptamos tarjeta.' })) : null);
   drawSource();
   const status = h('p', { class: 'small muted', role: 'status' });
@@ -158,27 +177,30 @@ function screenBusiness(w) {
     const mode = w.teach.mode;
     // Con su página, el nombre se puede tomar de ahí.
     if (!w.company.name.trim() && mode !== 'url') return toast('Escribe el nombre de tu negocio', true);
-    const source = mode === 'url' ? w.teach.url.trim() : mode === 'file' ? file : w.teach.text.trim();
-    const signature = mode === 'file' ? (file ? `file:${file.name}:${file.size}` : '') : `${mode}:${source}`;
+    const files = picker.files();
+    const source = mode === 'url' ? w.teach.url.trim() : mode === 'file' ? files.map((f) => `${f.name}:${f.size}`).join('|') : w.teach.text.trim();
+    const signature = `${mode}:${source}`;
     const enough = mode === 'text' ? source.length >= 20 : !!source;
     if (!enough) {
       // Volvió de la pantalla 2 sin cambiar nada: ya aprendió lo necesario.
       if (infoChars(w) >= MIN_INFO && w.learned_from) { location.hash = '#/agentes/nuevo?paso=2'; return; }
-      return toast(mode === 'url' ? 'Pega la dirección de tu página' : mode === 'file' ? 'Elige el archivo de tu negocio' : 'Cuéntale un poco más: al menos un par de frases sobre tu negocio', true);
+      return toast(mode === 'url' ? 'Pega la dirección de tu página' : mode === 'file' ? 'Elige al menos un archivo de tu negocio' : 'Cuéntale un poco más: al menos un par de frases sobre tu negocio', true);
     }
     if (signature === w.learned_from && infoChars(w) >= MIN_INFO) { location.hash = '#/agentes/nuevo?paso=2'; return; }
     next.disabled = true;
     status.textContent = 'Leyendo tu información… puede tardar hasta un minuto.';
     try {
-      const r = await importFrom(importEndpoint(w), mode === 'file' ? { file } : mode === 'url' ? { url: source } : { text: source });
-      await learnIdentity(w, r.identity);
-      if (r.needs_text) return withoutInfo(r.notice);
-      w.knowledge = { sections: { ...EMPTY_SECTIONS, ...r.sections }, extra: '', sources: [r.source || 'tu información'] };
-      if (r.description) w.company.description = r.description;
-      w.truncated = !!r.truncated;
+      const read = mode === 'file' ? await readFiles(files) : [await importFrom(importEndpoint(w), mode === 'url' ? { url: source } : { text: source })];
+      if (!read) return;
+      await learnIdentity(w, read[0].identity);
+      if (read[0].needs_text) return withoutInfo(read[0].notice);
+      w.knowledge = { documents: mergeDocs([], read.map(wizardDocument)), extra: '' };
+      w.company.description = read.map((r) => r.description).find(Boolean) || w.company.description;
+      w.truncated = read.some((r) => r.truncated);
+      learnStyle(w, { business_type: read.map((r) => r.business_type).find(Boolean), formality: read.map((r) => r.formality).find(Boolean) });
       // Lo leído de una fuente anterior (u otro borrador) no se propone para esta.
       w.hours.detected = null;
-      learnedHours(w, r.hours);
+      learnedHours(w, read.map((r) => r.hours).find(Boolean));
     } catch (e) {
       if (mode !== 'text') {
         status.textContent = '';
@@ -188,7 +210,7 @@ function screenBusiness(w) {
       // No se pudo ordenar el texto (IA ocupada o sin saldo): se usa tal cual lo escribió.
       await learnIdentity(w, null);
       w.hours.detected = null;
-      w.knowledge = { sections: { ...EMPTY_SECTIONS }, extra: source, sources: ['lo que escribiste'] };
+      w.knowledge = { documents: [], extra: source };
       w.truncated = false;
     }
     w.learned_from = signature;
@@ -198,6 +220,28 @@ function screenBusiness(w) {
     w.prompt_override = null;
     if (!w.company.name.trim()) return toast('Escribe el nombre de tu negocio', true);
     location.hash = '#/agentes/nuevo?paso=2';
+  }
+
+  /** Lee los archivos y muestra cuál va. Si alguno falla se queda en la lista con su motivo; `null`: no siguió. */
+  async function readFiles(files) {
+    let done = 0;
+    let failed = 0;
+    readProblems = [];
+    picker.setBusy(true);
+    const results = await readAll(importEndpoint(w), files.map((file) => ({ file })), (i, state, message) => {
+      if (state !== 'reading') done++;
+      if (state === 'error') failed++;
+      if (files.length > 1) status.textContent = `Leyendo… ${done} de ${files.length} listos.`;
+      picker.setState(files[i], state, message);
+    });
+    picker.setBusy(false);
+    const read = results.filter(Boolean);
+    if (!failed) return read;
+    status.textContent = '';
+    next.disabled = false;
+    if (!read.length) { toast('No se pudo leer. Revisa el motivo junto a cada archivo, o elige «Lo escribo yo».', true); return null; }
+    const go = await confirmAction(`${failed === 1 ? 'Un archivo no se pudo leer' : `${failed} archivos no se pudieron leer`}. ¿Seguimos con lo demás? Después puedes agregarlo.`, 'Seguir');
+    return go ? read : null;
   }
 
   /** La página se abrió sin dar información: queda su identidad y lo que ya había aprendido; si no había nada, lo escribe. */
@@ -245,28 +289,47 @@ function screenRole(w) {
   const suggested = typeDefaults(w.company.business_type).scope.role;
   const typeLabel = typeInfo(w.company.business_type)?.label || 'tu tipo de negocio';
   const chips = h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' });
-  const drawChips = () => fill(chips, Object.entries(SECTION_LABELS).map(([k, l]) => w.knowledge.sections[k].trim() ? h('span', { class: 'chip done' }, icon('check', 14), l) : h('span', { class: 'chip muted' }, l)),
+  const drawChips = () => fill(chips, Object.entries(SECTION_LABELS).map(([k, l]) => knows(w, k) ? h('span', { class: 'chip done' }, icon('check', 14), l) : h('span', { class: 'chip muted' }, l)),
     w.knowledge.extra.trim() ? h('span', { class: 'chip done' }, icon('check', 14), 'Lo que escribiste') : null);
   drawChips();
-  const sections = h('div', { class: 'stack' }, Object.entries(SECTION_LABELS).map(([k, l]) => field(l, area(w.knowledge.sections, k, { big: k === 'catalog', oninput: drawChips }))));
+  // Sin documentos (escribió sus datos y la IA no los ordenó), las secciones salen vacías para llenarlas a mano.
+  if (!w.knowledge.documents.length) w.knowledge.documents = [{ name: 'Lo que escribiste', url: null, sections: { ...EMPTY_SECTIONS } }];
+  const docs = w.knowledge.documents;
+  const conflicts = h('div', { class: 'stack' });
+  const drawConflicts = () => fill(conflicts, conflictsNotice(documentsText(w)), privateNotice(docs, render));
+  drawConflicts();
+  // El primero muestra todas las secciones (para escribir lo que falte); los demás, solo lo que trajeron.
+  const fieldsOf = (doc, all) => Object.entries(SECTION_LABELS).filter(([k]) => all || doc.sections[k].trim()).map(([k, l]) => field(l, area(doc.sections, k, { big: k === 'catalog', oninput: drawChips, onchange: drawConflicts })));
+  const sections = h('div', { class: 'stack' }, docs.map((doc, i) => docs.length === 1 ? fieldsOf(doc, true) : h('details', { class: 'teach-doc' },
+    h('summary', { translate: 'no' }, h('strong', {}, doc.name)),
+    fieldsOf(doc, i === 0),
+    h('button', { type: 'button', class: 'small', 'aria-label': `Quitar ${doc.name}`, onclick: () => { w.knowledge.documents = docs.filter((d) => d !== doc); w.learned_from = ''; render(); } }, 'Quitar'))));
   const learned = h('div', { class: 'card stack' },
     h('h2', { style: 'margin:0' }, `Esto aprendió de ${w.company.name || 'tu negocio'}`),
-    w.knowledge.sources.length ? h('p', { class: 'small muted', style: 'margin:0' }, `Leímos: ${w.knowledge.sources.join(' · ')}.${w.truncated ? ' Era muy largo: solo se leyó el inicio.' : ''}`) : null,
+    h('p', { class: 'small muted', style: 'margin:0' }, `Leímos: ${docs.map((d) => d.name).join(' · ')}.${w.truncated ? ' Era muy largo: solo se leyó el inicio.' : ''}`),
+    readProblems.length ? h('div', { class: 'banner warn', role: 'alert' }, h('strong', {}, 'Esto no se agregó'), readProblems.map((p) => h('p', { style: 'margin:4px 0 0' }, h('span', { translate: 'no' }, p.name), ': ', h('span', {}, p.message)))) : null,
+    conflicts,
     field('Cómo se presenta tu negocio', area(w.company, 'description', { maxlength: 2000, placeholder: 'Clínica dental familiar en Monterrey: limpiezas, ortodoncia y blanqueamiento.' }), 'Una o dos frases.'),
     chips,
     h('details', {}, h('summary', {}, 'Revisar o corregir lo que aprendió'),
       sections,
-      importCard({ endpoint: importEndpoint(w), title: 'Agregar otra fuente', button: 'Leer y agregar', intro: 'Lo que encontremos se agrega a lo que ya aprendió.', onResult: async (r) => {
-        for (const k of Object.keys(EMPTY_SECTIONS)) {
-          const add = (r.sections?.[k] || '').trim();
-          if (add) w.knowledge.sections[k] = [w.knowledge.sections[k].trim(), add].filter(Boolean).join('\n\n');
+      teachBox({ endpoint: importEndpoint(w), title: 'Agregar más', button: 'Leer y agregar', intro: 'Se agrega a lo que ya aprendió. Si es un archivo que ya habías subido, lo reemplaza.', onRead: async (read, failed) => {
+        readProblems = failed;
+        const fresh = [];
+        for (const r of read) {
+          if (!w.identity && r.identity) await learnIdentity(w, r.identity);
+          if (r.needs_text) continue;
+          fresh.push(wizardDocument(r));
+          if (r.description && !w.company.description.trim()) w.company.description = r.description;
+          if (!w.hours.detected) learnedHours(w, r.hours);
+          learnStyle(w, r);
         }
-        if (r.description && !w.company.description.trim()) w.company.description = r.description;
-        w.knowledge.sources = [...w.knowledge.sources, r.source || 'documento'].slice(-10);
-        if (!w.hours.detected) learnedHours(w, r.hours);
-        if (!w.identity && r.identity) await learnIdentity(w, r.identity);
+        const merged = mergeDocs(w.knowledge.documents.filter((d) => Object.values(d.sections).some((v) => v.trim())), fresh);
+        w.knowledge.documents = merged.slice(0, MAX_DOCUMENTS);
+        if (merged.length > MAX_DOCUMENTS) readProblems = [...readProblems, ...merged.slice(MAX_DOCUMENTS).map((d) => ({ name: d.name, message: `Aquí caben ${MAX_DOCUMENTS}; agrégalo cuando termines de crear tu agente.` }))];
         w.prompt_override = null;
-        toast(r.needs_text ? r.notice || 'Abrimos tu página, pero no encontramos información de tu negocio.' : 'Listo: lo agregamos a lo que ya sabía', !!r.needs_text);
+        const empty = read.find((r) => r.needs_text);
+        toast(empty ? empty.notice || 'Abrimos tu página, pero no encontramos información de tu negocio.' : 'Listo: lo agregamos a lo que ya sabía', !!empty);
         render();
       } }),
       field('Algo más que deba saber (opcional)', area(w.knowledge, 'extra', { maxlength: 20000, placeholder: 'Formas de pago, promociones vigentes, políticas…', oninput: drawChips }))));

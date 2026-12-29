@@ -32,10 +32,16 @@ El cliente recibe un PDF. Tanto el archivo como el mensaje del chat dicen si es 
    - las leyendas de aproximada y de final;
    - los datos del negocio que se imprimen.
 4. **En el agente** (*Agente → Más ajustes → Cotizaciones*):
-   - encender las cotizaciones;
-   - elegir el formato;
-   - permitir o no las finales;
-   - elegir los datos que se piden antes de cotizar (por ejemplo, la fecha del evento).
+   - encender **«Enviar cotizaciones a los clientes»**; una etiqueta dice si ya está lista o si faltan tus precios;
+   - elegir **«Qué recibe el cliente»**: el desglose en el chat y el PDF (por omisión), solo el desglose, o el total y el PDF. Con más de 12 conceptos el chat lleva solo el total, porque el desglose va en el PDF;
+   - en **«Más opciones»**: con qué cotiza, el formato, si permite finales y los datos que se piden antes de cotizar (por ejemplo, la fecha del evento).
+
+### Cómo cuida que la cotización sea correcta
+
+- **Cantidades:** cada una debe salir de lo que escribió el cliente, en cifras o palabras («3 docenas», «una hora y media», «2 mil»). Si dijo «80 personas» no se cotiza 1; si luego dijo «mejor 100 personas», se usa 100. Si no queda claro, el agente pregunta.
+- **Cambios:** si después de recibirla pide «agrégale decoración», la nueva conserva lo demás.
+- **Sin promesas vacías:** el agente no puede decir «te comparto tu cotización» si no la envía en esa respuesta.
+- **Si no llega** (la plataforma la rechazó o hubo un reinicio), queda *Con error*, el equipo recibe un aviso para reintentarla y el cliente puede pedir otra.
 
 ## Cotizar directo desde las instrucciones del agente
 
@@ -99,7 +105,7 @@ Instalación solo si la piden: $598 por metro. Aclara que es aproximado y sujeto
 - El agente **pide un dato a la vez**; si el cliente da varios juntos («40 m de la clásica, cimentada»), cotiza de inmediato.
 - Si un dato no está entre las opciones («3 metros de alto»), le dice cuáles hay.
 - Entiende los datos como los escribe la gente: «40 m2», «$1,500», «12 m.l.», «2 metros» para la opción de 2.00 m, «sí, por favor» o «no gracias». Lo que no es una respuesta clara («no sé», «entre 20 y 30») lo vuelve a preguntar.
-- Con los datos, el sistema calcula y envía, según elijas en *Cómo se envía*:
+- Con los datos, el sistema calcula y envía, según elijas en *Qué recibe el cliente*:
   - **el desglose en el chat**: cada concepto con cantidad × precio = importe, subtotal, IVA, total, que es APROXIMADA, la vigencia y tu leyenda;
   - **el PDF** con tu formato.
 - Si una regla lo indica (p. ej. 150 metros cuando el límite es 100), **pasa con un asesor de inmediato**, sin pedir más datos. Si falta un precio en tu lista, también pasa con un asesor y **el equipo recibe qué precio falta**.

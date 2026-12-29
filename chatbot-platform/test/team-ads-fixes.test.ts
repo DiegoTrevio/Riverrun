@@ -241,6 +241,8 @@ t('preparar_anuncio_whatsapp muestra vista previa legible en modo approve y se a
     [connId, h.accountId],
   );
 
+  // El envío gratis lo dice el negocio: sin eso, el anuncio no se propone (team-handoff.test.ts).
+  await pool.query(`UPDATE creative_products SET description = 'Tenis Runner con envío gratis' WHERE id = $1`, [productId]);
   assert.equal((await admin1('PUT', '/api/team/agents/campana', { enabled: true, autonomy: 'approve' })).statusCode, 200);
   const tk = await ts.sendTask({
     accountId: h.accountId, from: 'contenido', to: 'campana', kind: 'pieza_lista', title: 'Listo para armar anuncio',

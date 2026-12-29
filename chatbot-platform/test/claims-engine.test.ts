@@ -54,6 +54,29 @@ t('lo que sí está cargado pasa sin reintentos', async () => {
   assert.match(h.sent[0].text, /estacionamiento es gratis/);
 });
 
+t('sin el dato: ni lo afirma ni lo niega; se corrige y queda anotada la pregunta', async () => {
+  for (const invented of ['Sí, tenemos disponibilidad para el sábado.', 'No aceptamos mascotas.', 'Puedes cancelar sin problema.']) {
+    h.reset();
+    h.setScript((_req, i) => (i === 0 ? { messages: [invented] } : { messages: ['Eso no lo tengo confirmado; la doble está desde $1,200 por noche.'], info_not_found: true }));
+    await h.webhook('¿me ayudas con una duda?', { phone: phone() });
+    await waitFor(() => h.sent.length >= 1);
+    assert.equal(h.calls.length, 2, invented);
+    assert.match(JSON.stringify(h.calls[1].messages), /Afirmaste o negaste algo que la información del negocio no dice/);
+    assert.match(h.sent[0].text, /no lo tengo confirmado/);
+  }
+});
+
+t('una pregunta frecuente respondida con «No» sí respalda decir que no', async () => {
+  const k = await h.authed('POST', `/api/chatbots/${h.botId}/knowledge`, { title: '¿Aceptan mascotas?', content: 'No, por el momento.', category: 'preguntas_frecuentes', always_include: true });
+  assert.equal(k.statusCode, 200, k.body);
+  h.reset();
+  h.setScript(() => ({ messages: ['No aceptamos mascotas por el momento.'] }));
+  await h.webhook('¿puedo llevar a mi perro?', { phone: phone() });
+  await waitFor(() => h.sent.length >= 1);
+  assert.equal(h.calls.length, 1);
+  assert.match(h.sent[0].text, /No aceptamos mascotas/);
+});
+
 t('modo apagado: no revisa', async () => {
   await setMode('apagado');
   h.reset();

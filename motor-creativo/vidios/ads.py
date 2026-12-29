@@ -115,7 +115,7 @@ def backgrounds_needed(project: Project, platforms: list[str]) -> list[str]:
 def _background(project: Project, fmt: str, tpl: dict) -> tuple[Path | None, Path | None]:
     """(background image, real product cut-out or None) for a format, like design.render_designs."""
     from .design import background_id
-    from .images import selected_image, selected_take, user_background
+    from .images import product_over_photo, selected_image, selected_take, user_background
 
     src = tpl.get("background_from") or fmt
     bid = background_id(project, src)
@@ -125,9 +125,7 @@ def _background(project: Project, fmt: str, tpl: dict) -> tuple[Path | None, Pat
         take = selected_take(project, bid)
     own = user_background(project, tpl)
     if own:
-        from .cutout import product_cutout
-
-        return own, product_cutout(project)
+        return own, product_over_photo(project)
     if take and take.get("scene_file") and (project.dir / take["scene_file"]).exists():
         from .cutout import product_cutout
 
@@ -180,6 +178,7 @@ def resolve_ad_copy(project: Project, objective: str, n: int, state=None, client
     from . import prompts
     from .brief import brief_of
     from .images import images_state
+    from .voice import avoid_words, rules_text
 
     state = state if state is not None else images_state(project)
     cfg = ads_cfg(project)
@@ -190,13 +189,16 @@ def resolve_ad_copy(project: Project, objective: str, n: int, state=None, client
     cta, detail = cta_for(project, objective)
     lang = base.get("language") or cfg.get("copy_language") or "es"
     facts = ad_copy.Facts(price=_flat(base.get("price")), price_before=_flat(base.get("price_before")),
-                          promo=_flat(promo), known=f"{business_text(project, base)} {cta} {detail}".lower())
+                          promo=_flat(promo), avoid=tuple(avoid_words(project)),
+                          known=f"{business_text(project, base)} {cta} {detail}".lower())
     product = project.data.get("product") or {}
     details = ". ".join(x for x in (_flat(product.get("description"))[:900], _specs_text(base)[:300]) if x)
     fallback = ad_copy.fallback_pack(base, brand.get("name", ""), cta, detail, n, lim, lang, n_google, n_desc, facts,
                                      _flat(product.get("description")))
     desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", ""))
-    voice = brand.get("voice") or brand.get("tone")
+    voice = rules_text(project)
+    if voice == "—":
+        voice = brand.get("tone")
     audience = brand.get("audience") or {}
     audience = _flat(audience.get("who") if isinstance(audience, dict) else audience)[:300]
     theme = brief_of(project)

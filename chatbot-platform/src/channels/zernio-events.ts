@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { recordConnectionState } from '../lifecycle.js';
 import { logEvent } from '../logs.js';
+import { countHit } from '../identity/rate-limit.js';
 import * as store from '../store/index.js';
 import type { Channel } from '../types.js';
 import { eventAccountId, eventProfileId, networkOf } from './zernio.js';
@@ -199,6 +200,18 @@ async function warnMetaPayment(channelIds: string[]) {
   }
 }
 
+/** La red aceptó un mensaje y después avisó que no lo entregó: los administradores se enteran (un aviso por canal y hora). */
+async function warnUndelivered(channel: Channel, conversationId: string) {
+  if ((await countHit(`undelivered-channel:${channel.id}`, 3_600_000)) !== 1) return;
+  const admins = await query<{ id: string }>(`SELECT id FROM users WHERE account_id = $1 AND role = 'admin' AND active`, [channel.account_id]);
+  await notifyUsers(channel.account_id, admins.map((a) => a.id), {
+    title: '⚠️ Un mensaje no le llegó a un cliente',
+    body: `${channel.name}: la red no pudo entregar un mensaje. Abre la conversación para ver cuál y contáctalo por otro medio si hace falta. Puede haber otros clientes igual.`,
+    link: `#/conversation/${conversationId}`,
+    kind: 'channel',
+  });
+}
+
 /** Entregado, leído o fallido: se marca en nuestro mensaje enviado (de los canales de ese negocio). */
 async function handleMessageStatus(body: any, event: string) {
   const ids = messageIds(body);
@@ -209,14 +222,16 @@ async function handleMessageStatus(body: any, event: string) {
     const e = body?.error ?? body?.message?.error ?? {};
     const code = String(e?.code ?? e?.type ?? '').slice(0, 80);
     const why = String(e?.message ?? e?.title ?? '').slice(0, 300);
-    await query(
+    const failed = await query<{ conversation_id: string; channel_id: string }>(
       `UPDATE messages m SET status = 'failed', meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('error_code', $3::text, 'error', $4::text)
-         FROM conversations c WHERE c.id = m.conversation_id AND c.channel_id = ANY($1::uuid[]) AND m.direction = 'out' AND m.external_message_id = ANY($2::text[])`,
+         FROM conversations c WHERE c.id = m.conversation_id AND c.channel_id = ANY($1::uuid[]) AND m.direction = 'out' AND m.external_message_id = ANY($2::text[])
+         RETURNING m.conversation_id, c.channel_id`,
       [channelIds, ids, code, why]);
     for (const ch of channels) {
       await logEvent({ level: 'warn', source: 'channel', message: `Zernio: un mensaje no se pudo entregar${why ? `: ${why}` : ''}${code ? ` (${code})` : ''}`, accountId: ch.account_id, channelId: ch.id });
     }
     if (isMetaPaymentError(code, why)) await warnMetaPayment(channelIds);
+    else if (failed.length) await warnUndelivered(channels.find((c) => c.id === failed[0].channel_id)!, failed[0].conversation_id);
     return;
   }
   const column = event === 'message.read' ? 'read_at' : 'delivered_at';

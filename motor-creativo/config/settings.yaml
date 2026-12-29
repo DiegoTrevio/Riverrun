@@ -934,22 +934,39 @@ realism: >-
 realism_photo: >-
   Photorealistic high-end commercial product photograph taken with a real full-frame camera and a prime lens,
   not CGI, not a render, not an illustration. Natural light falloff and real contact shadows, accurate
-  reflections of the surroundings, true-to-life material texture (micro-scratches, fibers, fine dust where
-  natural), realistic depth of field and subtle lens character.
+  reflections of the surroundings, true-to-life material texture, natural colors, realistic depth of field.
 realism_scene: >-
   Real location or real studio set photographed with a full-frame camera; natural textures, believable
   scale and perspective, light that comes from visible or plausible sources.
 # Cámara por omisión de una foto que no dice `lens:` en su set (config/imagesets/).
 photo_camera: full-frame camera, 85mm prime lens at f/8, ISO 100, product in sharp focus edge to edge
-# Lo que delata una imagen hecha con IA: se agrega a las restricciones de fotos, escenas y videos.
+# Personas y manos: es lo primero que delata a la IA. Se agrega solo cuando la toma, el guion o el pedido las lleva
+# (prompts.people_text); nunca en una escena vacía. Se describe lo que sí se quiere ver, no una lista de defectos.
+realism_people: >-
+  People look like real, unretouched people: visible pores and fine lines, slightly uneven skin tone, stray hairs,
+  asymmetrical features, relaxed posture and clothes with natural creases. Each hand has five fingers with natural
+  joints and a firm, believable grip on what it holds. Eyes focus on what the person is doing.
+# Presentador a cámara: como lo grabaría un cliente con su celular, no como un comercial de estudio.
+realism_phone: >-
+  Real footage recorded on a recent smartphone, not CGI and not a studio commercial: handheld with slight natural
+  shake, automatic exposure, ordinary window or room light, a lived-in real place behind, natural blinking and small
+  head movements, true-to-life colors without a beauty filter.
+# Frase corta que nunca se recorta, aunque el modelo acepte prompts cortos (Kling O3: 2500 caracteres).
+realism_core: Real live-action footage, natural motion blur and true-to-life textures, not CGI
+# Lo que delata un VIDEO hecho con IA: se agrega a sus restricciones.
 anti_ai_look: >-
   No plastic or waxy surfaces, no over-smoothed or airbrushed textures, no oversaturated HDR glow, no
   impossible or mismatched reflections, no floating objects, no warped background lines, props at true scale.
+# Lo mismo para FOTOS y ESCENAS, dicho en positivo: la guía de Grok Imagine (dic 2026) pide evitar listas largas de
+# prohibiciones y no mencionar polvo ni rayones, porque el modelo los dibuja como defectos.
+anti_ai_photo: >-
+  Surfaces keep their natural texture, colors stay natural for the light of the scene, straight lines stay straight,
+  every object is at true scale and all shadows follow one light direction.
 
 # Estilo visual de cada pieza (vidios/looks.py). El negocio lo elige con `estilo_visual` en el pedido o lo dice en el
 # brief («video animado», «tipo caricatura», «que no sea realista»); sin nada, realista. El mismo estilo manda en todas
 # las tomas, primeros cuadros, escenas, fotos, dirección de arte y revisión de una corrida (nada de mezclar).
-# realista usa los textos de arriba (realism, realism_photo, realism_scene, anti_ai_look); los demás los reemplazan:
+# realista usa los textos de arriba (realism*, anti_ai_look, anti_ai_photo); los demás los reemplazan:
 #   adjective: abre los prompts cortos · video / photo / scene: el bloque de estilo · avoid: lo que delata un mal render
 #   constraints: cómo se respeta el producto dibujado · qc_video / qc_image: qué califica la revisión en vez de realismo
 # real: false = no se pega la foto real del producto (las calidades realista* no aplican; el primer cuadro lo dibuja la IA).
@@ -1072,6 +1089,12 @@ constraints: >-
   Keep the {noun} identical to the reference images in every frame: same shape, proportions, colors,
   materials, finish and details. No morphing, no warping, no melting or bent geometry, no duplicated
   objects, no added logos, no new text, no watermarks, no people unless described.
+# Nada que el cliente crea que compra y no exista. Va en toda imagen o video donde la IA dibuja el producto (también en
+# Ads Studio y Marketing Studio); la revisión (vidios/qc.py → invented) reprueba lo que se cuele.
+truth_rule: >-
+  Show only what the reference photos show of the {noun}: do not add accessories, parts, extra units, gifts,
+  packaging, features, badges, seals, awards or certifications, and do not make it look bigger, newer or more
+  complete than it is.
 
 # Anuncios (Fase 1). Compartido por el paquete de anuncios y el video de anuncio de 15 s.
 ads:
@@ -1149,7 +1172,7 @@ video_ad:
   loudness_lufs: -14        # normalización de volumen para redes (vacío = sin normalizar)
   template: cierre-video    # plantilla de config/designs/ para el cierre (personalizable como los demás diseños)
   size: [1080, 1920]
-  fps: 30
+  fps: auto                 # auto = los cuadros por segundo de las tomas (pasar 24 a 30 repite cuadros y se ve a tirones)
   crf: 18
 
 # ─────────────────────────── SERVICIO INTERNO (Riverrun) ───────────────────────────

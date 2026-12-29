@@ -16,6 +16,7 @@ const ENTRY = {
   cotizaciones: ['cotizaciones', '#/cotizaciones', 'quote', 'Cotizaciones'],
   cobros: ['cobros', '#/cobros', 'card', 'Cobros'],
   automation: ['automation', '#/automation', 'zap', 'Automatización'],
+  campanas: ['campanas', '#/campanas', 'send', 'Campañas'],
   anuncios: ['anuncios', '#/anuncios', 'chart', 'Anuncios'],
   contenido: ['contenido', '#/contenido', 'image', 'Contenido'],
   publicidad: ['publicidad', '#/publicidad', 'video', 'Publicidad'],
@@ -47,6 +48,7 @@ export function navSections(meta, { admin, superadmin }) {
       show('automation', admin),
     ]],
     ['Publicidad', [
+      show('campanas', mods.campanas),
       show('anuncios', mods.anuncios),
       show('contenido', mods.contenido),
       show('publicidad', mods.publicidad),

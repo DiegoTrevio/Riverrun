@@ -16,6 +16,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from .offers import unbacked_offers
+
 Log = Callable[[str], None]
 
 LIMITS = {"titulo": 80, "angulo": 160, "visual": 300, "voz": 220, "cierre": 160}
@@ -37,7 +39,7 @@ SYSTEM = (
 
 IDEAS = """Product: {title} — {description}
 Product type: {subject_type}
-Brand: {brand}. Audience: {audience}. Brand voice: {voice}
+Brand: {brand}. Audience: {audience}. Brand voice: {voice_rules}
 Real facts you may mention (nothing else): {facts}
 What the business asks for this time (Spanish, may be empty): <<<{brief}>>>
 Who speaks: {who}
@@ -47,8 +49,10 @@ Spoken words: at most {max_words} in total (lines + closing), written in {langua
 Write {n} DIFFERENT script ideas, each with its own angle (problem/solution, demo, testimonial, unboxing, before/after,
 myth vs fact, day in the life, ...). Rules:
 - The product looks exactly like in its photos: never describe changes to it.
-- No prices, discounts, numbers, guarantees, awards or claims that are not in the real facts above.
+- No prices, discounts, instalments, down payments, numbers, guarantees, awards or claims that are not in the real facts above.
 - No text on screen, no logos, no brand names drawn in the image.
+- Each visual is one simple physical action and one camera move in an ordinary, specific real place. Leave out what AI
+  video gets wrong: close-ups of fingers doing fine work, crowds, mirrors, readable screens or writing, fast spins.
 - "visual" in English (for the video model), max 45 words; "voz" and "cierre" in {language}.
 - People only as described in "Who speaks"; never famous or real people.
 Reply with ONLY JSON:
@@ -115,13 +119,14 @@ def script_texts(script: dict, with_visual: bool = True) -> list[str]:
 
 
 def invented_figures(script: dict, real_prices: list[str] = (), known_text: str = "") -> list[str]:
-    """Money/discount words and numbers in the script that do not come from the product (empty list = OK).
+    """Money/discount words, offers (instalments, no down payment…) and numbers in the script that do not come from the product (empty list = OK).
 
     A real price may appear only written exactly like the product's own price; a number is accepted only if it is in
     the product's data (specs, title, description: e.g. "100 ml")."""
     known = set(NUMBER_RE.findall(known_text or ""))
     found = []
     for text in script_texts(script, with_visual=False):          # what is said or shown as words
+        found += unbacked_offers(text, "\n".join([known_text or "", *map(str, real_prices)]))   # before taking the price out: "$500 al mes"
         for p in real_prices:
             if p:
                 text = text.replace(p, " ")
@@ -167,7 +172,10 @@ def product_facts(project) -> dict:
     specs = copy.get("specs") or []
     spec_txt = [f"{s.get('label', '')} {s.get('value', '')}".strip() if isinstance(s, dict) else str(s) for s in specs]
     facts = [copy.get("title"), copy.get("subtitle"), *spec_txt, *(offer.get("value_props") or [])]
+    from .voice import rules_text
+
     return {
+        "voice_rules": rules_text(project),
         "title": _clean(product.get("title") or copy.get("title") or data.get("name"), 120) or "el producto",
         "description": _clean(product.get("description") or project.vehicle.get("description"), 600) or "—",
         "subject_type": project.subject_type or "producto",
@@ -184,9 +192,11 @@ def known_text(project) -> str:
     copy = data.get("copy") or {}
     product = data.get("product") or {}
     specs = copy.get("specs") or []
-    parts = [product.get("title"), product.get("description"), copy.get("title"), copy.get("subtitle"),
+    # The brand's value props are given to Claude as facts (product_facts), so a script may repeat them.
+    props = [p for p in ((data.get("brand") or {}).get("offer") or {}).get("value_props") or [] if not PRICE_RE.search(str(p))]
+    parts = [product.get("title"), product.get("description"), copy.get("title"), copy.get("subtitle"), *props,
              *[f"{s.get('label', '')} {s.get('value', '')}" if isinstance(s, dict) else str(s) for s in specs]]
-    return " ".join(str(p) for p in parts if p)
+    return "\n".join(str(p) for p in parts if p)
 
 
 def write_ideas(project, *, n: int, seconds: float, voice: str, language: str, words_per_second: float,
@@ -194,6 +204,8 @@ def write_ideas(project, *, n: int, seconds: float, voice: str, language: str, w
                 client: Any = None, log: Log = print) -> list[dict]:
     """`n` script ideas. Ideas that come back too long or mentioning prices are dropped; missing ones are filled
     with safe scripts so the business always gets `n` to choose from."""
+    from .voice import avoid_words, avoided_in
+
     facts = product_facts(project)
     limit = max_words(seconds, words_per_second)
     scenes = max(1, min(max_scenes, round(float(seconds) / 4)))
@@ -218,6 +230,8 @@ def write_ideas(project, *, n: int, seconds: float, voice: str, language: str, w
                 continue
             if voice == "sin_voz":
                 s = {**s, "escenas": [{**sc, "voz": ""} for sc in s["escenas"]], "cierre": ""}
+            if avoided_in(script_texts(s, with_visual=False), avoid_words(project)):
+                continue                                          # a word the business said it never uses
             if spoken_words(s) > limit or invented_figures(s, known_text=known_text(project)):
                 continue
             ideas.append(s)
@@ -232,11 +246,11 @@ FALLBACK = [
     ("Presentación", "Muestra el producto de cerca y en uso.",
      ["Slow push-in on the product on a clean surface, soft natural light",
       "Hands pick up the product and use it, close-up",
-      "Hero shot of the product, camera orbits slowly"]),
+      "Hero shot of the product, slow push-in"]),
     ("Detalle", "Enseña los detalles que se ven en las fotos.",
      ["Macro shot gliding over the product's texture and finish",
       "The product in its everyday setting, gentle handheld movement",
-      "Final wide shot of the product, light flare crossing it"]),
+      "Final wide shot of the product, soft daylight, camera still"]),
     ("Momento de uso", "El producto dentro de un día normal del cliente.",
      ["Morning light in a real home, the product on a table",
       "Someone uses the product, seen from the shoulder, no face",

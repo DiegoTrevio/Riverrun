@@ -10,6 +10,7 @@ import { dmNetworkOf, networkOf, zernioKey } from '../channels/zernio.js';
 import { checkTelegram, disconnectZernio, startConnect, ZernioDisconnectError } from '../channels/zernio-connect.js';
 import { config } from '../config.js';
 import { query, queryOne, withTransaction } from '../db.js';
+import { langFrom, type Lang } from '../locale.js';
 import { assertOwner } from '../identity/ownership.js';
 import { assertRecentMfa } from '../identity/step-up.js';
 import { coordinated } from '../engine/coordination.js';
@@ -30,6 +31,12 @@ const ChannelBody = z.object({
   chatbot_id: z.string().uuid().nullable().optional(),
   config: z.record(z.string(), z.any()).optional(),
 });
+
+/** Con qué empieza un chat web nuevo: lo que más se pregunta y cómo llegar a una persona, a un toque. */
+const STARTER_QUESTIONS: Record<Lang, string[]> = {
+  es: ['¿Qué precios tienen?', '¿Qué horario tienen?', 'Quiero hablar con una persona'],
+  en: ['What are your prices?', 'What are your hours?', 'I want to talk to a person'],
+};
 
 /** El chatbot asignado debe ser de la misma cuenta que el canal. */
 async function checkBot(user: User, accountId: string, chatbotId: string | null | undefined) {
@@ -123,6 +130,8 @@ export async function channelRoutes(api: FastifyInstance) {
     }
     // El chat web nace con el color del negocio (Ajustes → Identidad).
     if (b.type === 'webchat' && !given.color) given.color = (await identityColor(accountId)) || undefined;
+    // …y con preguntas para empezar con un toque: el visitante no tiene que pensar qué escribir. El negocio las cambia o las quita.
+    if (b.type === 'webchat' && given.quick_replies === undefined) given.quick_replies = STARTER_QUESTIONS[langFrom((await queryOne<{ language: string | null }>(`SELECT settings->>'language' AS language FROM accounts WHERE id = $1`, [accountId]))?.language)];
     let cfg: Record<string, unknown>;
     try {
       cfg = mergeChannelConfig(b.type, adapter.initialConfig?.() ?? {}, given);

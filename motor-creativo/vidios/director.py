@@ -9,7 +9,10 @@ from __future__ import annotations
 import base64
 import mimetypes
 import os
+import re
 from pathlib import Path
+
+from .voice import avoided_in
 
 MAX_IMAGES = 6
 MAX_BYTES = 4_500_000
@@ -63,7 +66,6 @@ def _image_block(path: Path) -> dict | None:
 def classify_subject(references: list[Path], choices: dict[str, str], model: str, client=None) -> dict:
     """Pick the best subject profile for the photos and describe the item. choices = {id: label}."""
     import json
-    import re
 
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
@@ -123,7 +125,6 @@ Reply with ONLY JSON: {"camera": "...", "light": "..."}"""
 def describe_view(path: Path, model: str, client=None) -> dict:
     """Camera angle/lens and key-light direction of the hero photo (so the empty scene is shot to match)."""
     import json
-    import re
 
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
@@ -142,10 +143,24 @@ def describe_view(path: Path, model: str, client=None) -> dict:
     return {k: " ".join(str(data.get(k) or "").split()) for k in ("camera", "light") if data.get(k)}
 
 
+def _short(text, words: int) -> str:
+    """At most `words` words. Cutting an offer changes it ("Envío gratis en compras mayores a…"): then there is no text."""
+    from .ad_copy import FREE_WORDS, OFFER_WORDS, _plain
+    from .offers import unbacked_offers
+
+    whole = " ".join(str(text or "").split()).strip("'\"")
+    parts = whole.split()
+    if len(parts) <= words:
+        return whole
+    offer = "%" in whole or unbacked_offers(whole, "") or re.search(rf"\b(?:{'|'.join([*OFFER_WORDS, *FREE_WORDS])})\b", _plain(whole))
+    return "" if offer else " ".join(parts[:words])
+
+
 SLIDES = """Write the middle slides of an Instagram carousel in {language} for this product: {description} ({noun}){brand}.
 Write exactly {n} slides; each one shows ONE concrete benefit or detail that is visible or certain from the
 description (materials, design, use). Rules per slide: title max 5 words, text max 16 words.
-No emojis, no hashtags, no prices, no numbers you don't know, no claims like "the best".
+No emojis, no hashtags, no prices, no numbers you don't know, no claims like "the best", no discounts,
+instalments, down payments, free things or low prices unless the description says so.
 Reply with ONLY JSON: {{"slides": [{{"title": "...", "subtitle": "..."}}]}}"""
 
 FALLBACK_SLIDES = {
@@ -158,11 +173,14 @@ FALLBACK_SLIDES = {
 }
 
 
+def _voice_line(voice: str) -> str:
+    return f"\nBrand voice to follow: {voice}" if voice and voice != "—" else ""
+
+
 def write_slides(description: str, noun: str, n: int, language: str = "es", model: str = "claude-sonnet-5-5",
-                 brand_name: str = "", client=None) -> list[dict]:
+                 brand_name: str = "", client=None, voice: str = "", avoid: list[str] | None = None) -> list[dict]:
     """Benefit slides for a carousel (cached by the caller). Falls back to safe generic text without Claude."""
     import json
-    import re
 
     def fallback() -> list[dict]:
         base = FALLBACK_SLIDES.get(language, FALLBACK_SLIDES["es"])
@@ -178,7 +196,7 @@ def write_slides(description: str, noun: str, n: int, language: str = "es", mode
 
             client = anthropic.Anthropic()
         prompt = SLIDES.format(language=LANG_NAMES.get(language, language), description=description or noun,
-                               noun=noun, n=n, brand=f" by {brand_name}" if brand_name else "")
+                               noun=noun, n=n, brand=f" by {brand_name}" if brand_name else "") + _voice_line(voice)
         msg = client.messages.create(model=model, max_tokens=500, messages=[{"role": "user", "content": prompt}])
         raw = "".join(getattr(b, "text", "") for b in msg.content)
         m = re.search(r"\{.*\}", raw, re.S)
@@ -188,8 +206,10 @@ def write_slides(description: str, noun: str, n: int, language: str = "es", mode
     out = []
     for i in range(n):
         sl = slides[i] if i < len(slides) and isinstance(slides[i], dict) else fallback()[i]
-        out.append({"title": " ".join(str(sl.get("title", "")).split()[:5]),
-                    "subtitle": " ".join(str(sl.get("subtitle", "")).split()[:16])})
+        if avoided_in([sl.get("title"), sl.get("subtitle")], avoid or []):
+            sl = fallback()[i]
+        slide = {"title": _short(sl.get("title"), 5), "subtitle": _short(sl.get("subtitle"), 16)}
+        out.append(slide if slide["title"] else fallback()[i])
     return out
 
 
@@ -197,7 +217,8 @@ LANG_NAMES = {"es": "Spanish (Mexico)", "en": "English", "pt": "Portuguese (Braz
 
 COPY = """Write short advertising copy in {language} for this product: {description} ({noun}){brand}.
 Rules: title max 6 words, punchy and premium; subtitle max 14 words with one concrete benefit; cta max 3 words.
-No emojis, no hashtags, no quotes, no prices, no invented claims (no "the best", no numbers you don't know).
+No emojis, no hashtags, no quotes, no prices, no invented claims (no "the best", no numbers you don't know,
+no discounts, instalments, down payments, free things or low prices unless the description says so).
 Reply with ONLY JSON: {{"title": "...", "subtitle": "...", "cta": "..."}}"""
 
 FALLBACK_COPY = {
@@ -207,10 +228,9 @@ FALLBACK_COPY = {
 
 
 def write_copy(description: str, noun: str, language: str = "es", model: str = "claude-sonnet-5-5",
-               brand_name: str = "", client=None) -> dict:
+               brand_name: str = "", client=None, voice: str = "", avoid: list[str] | None = None) -> dict:
     """Headline / subtitle / CTA for designs. Falls back to neutral copy when Claude is unavailable."""
     import json
-    import re
 
     fallback = dict(FALLBACK_COPY.get(language, FALLBACK_COPY["es"]))
     if client is None:
@@ -220,7 +240,7 @@ def write_copy(description: str, noun: str, language: str = "es", model: str = "
 
         client = anthropic.Anthropic()
     prompt = COPY.format(language=LANG_NAMES.get(language, language), description=description or noun, noun=noun,
-                         brand=f", brand {brand_name}" if brand_name else "")
+                         brand=f", brand {brand_name}" if brand_name else "") + _voice_line(voice)
     try:
         msg = client.messages.create(model=model, max_tokens=200,
                                      messages=[{"role": "user", "content": prompt}])
@@ -231,6 +251,6 @@ def write_copy(description: str, noun: str, language: str = "es", model: str = "
         return fallback
     out = {}
     for key, limit in (("title", 6), ("subtitle", 14), ("cta", 3)):
-        words = " ".join(str(data.get(key) or "").split()).strip("'\"").split()
-        out[key] = " ".join(words[:limit]) if words else fallback[key]
+        text = _short(data.get(key), limit)
+        out[key] = text if text and not avoided_in(str(data.get(key)), avoid or []) else fallback[key]
     return out

@@ -215,6 +215,8 @@ export interface Job {
   run_at: Date;
   status: string;
   attempts: number;
+  /** Por qué falló el intento anterior (vacío si el proceso se cayó). */
+  last_error?: string;
 }
 
 /** Programa una tarea. Con `dedupe_key`, reemplaza la pendiente con la misma clave. */
@@ -263,12 +265,13 @@ export async function cancelJobs(payloadKey: JobKey, value: string, db?: pg.Pool
  * tumba el proceso cada vez no se retoma para siempre (queda fallida, con su motivo).
  */
 export async function recoverStaleJobs() {
-  const dead = await query<{ id: number; type: string; account_id: string | null }>(
+  const dead = await query<Pick<Job, 'id' | 'type' | 'account_id' | 'payload'>>(
     `UPDATE jobs SET status = 'failed', last_error = 'recovered_too_often', finished_at = now()
-     WHERE status = 'running' AND started_at < now() - interval '5 minutes' AND attempts >= 3 RETURNING id, type, account_id`,
+     WHERE status = 'running' AND started_at < now() - interval '5 minutes' AND attempts >= 3 RETURNING id, type, account_id, payload`,
   );
   for (const j of dead) await logEvent({ level: 'error', source: 'system', message: 'job_failed', accountId: j.account_id, details: { type: j.type, reason: 'recovered_too_often', job_id: j.id } });
   await query(`UPDATE jobs SET status = 'pending' WHERE status = 'running' AND started_at < now() - interval '5 minutes'`);
+  return dead;
 }
 
 export async function listJobs(accountId: string | null, conversationId?: string) {
@@ -640,7 +643,6 @@ export async function campaignExcludedNoConsent(c: Pick<Campaign, 'channel_id' |
   return all.length - withConsent.length;
 }
 
-/** Mensajes de campaña ya enviados desde cada número desde `since` (para respetar el tope diario entre campañas). */
 /** Mensajes de campañas enviados por número desde `since` (una persona de un flujo cuenta como todos sus mensajes). */
 export async function campaignSentSince(accountId: string, since: Date) {
   return query<{ channel_id: string; n: number }>(

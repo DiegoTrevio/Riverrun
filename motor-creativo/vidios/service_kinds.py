@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import config as cfg
+from . import truth
 from .service_work import (
     ServiceError, Workspace, ad_copy_rows, cutout_block, describe_file, money_up, service_settings,
 )
@@ -288,6 +289,9 @@ def estimate(ws: Workspace, account_id: str, product_id: str | None, kind: str, 
     if not product_id:
         raise ServiceError("invalid", "product_id es obligatorio para este trabajo")
     project = with_brief(ws.load(account_id, product_id), opts)
+    est.blocked = truth.block(project, kind, opts)
+    if est.blocked:
+        return est.as_dict()
     est.blocked = _no_refs(project) if kind not in NO_PHOTOS_NEEDED else None
     if kind != "recorte":
         ESTIMATORS[kind](ws, project, opts, est)
@@ -537,6 +541,8 @@ def _edit_target(project, pieza: str) -> tuple[str | None, dict]:
         bid = background_id(project, pieza)
         job = next((j for j in image_jobs(project, None, [pieza], False) if j["id"] == bid), None)
         return pieza, job or {}
+    if truth.real_only(project):                     # only its designs can be edited: a photo is never redrawn
+        raise ServiceError("invalid", truth.REAL_ONLY_MESSAGE)
     jobs = {j["id"]: j for j in image_jobs(project, None, [], True, extra=studio.saved_jobs(project))}
     if pieza not in jobs:
         raise ServiceError("not_found", "pieza: no existe esa imagen o diseño de este producto")
@@ -580,6 +586,10 @@ def _marca_url(url: str) -> str:
 
 # ============================================================================ runners
 def run(kind: str, ctx: RunContext) -> list[dict]:
+    if ctx.product_id:
+        blocked = truth.block(ctx.ws.load(ctx.account_id, ctx.product_id), kind, ctx.opts)
+        if blocked:
+            raise ServiceError(blocked["code"], blocked["message"])
     return RUNNERS[kind](ctx)
 
 
@@ -635,8 +645,15 @@ def run_imagenes(ctx: RunContext) -> list[dict]:
     for j in jobs:
         img = selected_image(project, j["id"])
         if img:
-            outs.append(describe_file(project.dir, img, "image", fmt=j["id"]))
+            outs.append(describe_file(project.dir, img, "image", fmt=j["id"],
+                                      copy={"revision": truth.of_image(project, j["id"])}))
     return outs
+
+
+def _design_copy(project, names: list[str], stem: str) -> dict:
+    """`copy` of a rendered design; a carousel's slides (<design>-01…) share the background of their design."""
+    name = next((n for n in sorted(names, key=len, reverse=True) if stem == n or stem.startswith(f"{n}-")), stem)
+    return {"revision": truth.of_design(project, name)}
 
 
 def run_disenos(ctx: RunContext) -> list[dict]:
@@ -658,7 +675,7 @@ def run_disenos(ctx: RunContext) -> list[dict]:
     paths = render_designs(project, have, log=ctx.log) if have else []
     outs = []
     for png in paths:
-        outs.append(describe_file(project.dir, png, "image", fmt=png.stem))
+        outs.append(describe_file(project.dir, png, "image", fmt=png.stem, copy=_design_copy(project, have, png.stem)))
     return outs
 
 
@@ -681,6 +698,8 @@ def run_anuncios(ctx: RunContext) -> list[dict]:
         for f in r["files"]:
             row = rows.get(Path(f).name)
             fmt = Path(f).stem.rsplit("-", 1)[0] if row else Path(f).stem
+            if row:                                  # without a row it is a logo, not a picture of the product
+                row = {**row, "revision": truth.of_design(project, ads.background_source(project, fmt))}
             outs.append(describe_file(project.dir, f, "image", platform, fmt, row))
         outs.append(describe_file(project.dir, r["csv"], "csv", platform, "textos"))
         outs.append(describe_file(project.dir, r["zip"], "zip", platform, f"anuncios-{platform}"))
@@ -688,13 +707,14 @@ def run_anuncios(ctx: RunContext) -> list[dict]:
 
 
 def run_video_anuncio(ctx: RunContext) -> list[dict]:
-    from .video_ad import make_video_ad
+    from . import video_ad
 
     vp = _variant_project(ctx.ws, (ctx.account_id, ctx.product_id))
     base = ctx.ws.load(ctx.account_id, ctx.product_id)       # its photos are the takes when there is no commercial yet
-    out = make_video_ad(vp, ctx.opts.objetivo or None, _video_seconds(ctx.opts), log=ctx.log,
-                        hook=ctx.opts.gancho, photos_from=base)
-    return [describe_file(vp.dir, out, "video", fmt="video-anuncio-9x16")]
+    out = video_ad.make_video_ad(vp, ctx.opts.objetivo or None, _video_seconds(ctx.opts), log=ctx.log,
+                                 hook=ctx.opts.gancho, photos_from=base)
+    return [describe_file(vp.dir, out, "video", fmt="video-anuncio-9x16",
+                          copy={"revision": video_ad.ad_revision(vp, base)})]
 
 
 def run_comercial(ctx: RunContext) -> list[dict]:
@@ -713,7 +733,9 @@ def run_comercial(ctx: RunContext) -> list[dict]:
             frames = preview_files(p, match_shots(p, ctx.opts.tomas or None))
             if not frames:
                 raise ServiceError("motor_error", "No se pudo preparar ningún cuadro; intenta de nuevo")
-            outs.extend(describe_file(p.dir, f, "image", fmt=f"{prefix}{name}") for name, f in frames)
+            # these frames carry the real cut-out (preview only exists for the qualities that start from it)
+            outs.extend(describe_file(p.dir, f, "image", fmt=f"{prefix}{name}",
+                                      copy={"revision": truth.revision(truth.REAL, None)}) for name, f in frames)
             continue
         generate(p, client, only=ctx.opts.tomas or None, budget=load_state(p).spent + ctx.budget_left(), log=ctx.log)
         ctx.check_cancel()
@@ -723,8 +745,10 @@ def run_comercial(ctx: RunContext) -> list[dict]:
         final = assemble(p, clips, p.output_dir / p.tier / "final.mp4", log=ctx.log)
         prefix = f"{p.variant}-" if p.variant else ""
         for c in clips:
-            outs.append(describe_file(p.dir, c, "video", fmt=f"{prefix}toma-{c.stem.split('_t')[0]}"))
-        outs.append(describe_file(p.dir, final, "video", fmt=f"{prefix}comercial"))
+            outs.append(describe_file(p.dir, c, "video", fmt=f"{prefix}toma-{c.stem.split('_t')[0]}",
+                                      copy={"revision": truth.of_clips(p, [c])}))
+        outs.append(describe_file(p.dir, final, "video", fmt=f"{prefix}comercial",
+                                  copy={"revision": truth.of_clips(p, clips)}))
     return outs
 
 
@@ -758,7 +782,8 @@ def _run_studio_images(ctx: RunContext, project, jobs: list[dict], label: str) -
     for j in jobs:
         img = selected_image(project, j["id"])
         if img:
-            outs.append(describe_file(project.dir, img, "image", fmt=j["id"]))
+            outs.append(describe_file(project.dir, img, "image", fmt=j["id"],
+                                      copy={"revision": truth.of_image(project, j["id"])}))
     if not outs:
         raise ServiceError("motor_error", f"Ninguna de las {label} quedó lista; intenta de nuevo")
     return outs
@@ -789,7 +814,8 @@ def run_traducir(ctx: RunContext) -> list[dict]:
     ctx.log(f"▶ Traduciendo {len(names)} diseño(s) a {studio.languages(project)[lang]} (sin costo de Higgsfield) …")
     _studio(studio.translate_project_copy, project, names, lang, log=ctx.log)
     paths = render_designs(project, names, log=ctx.log, out_dir=project.output_dir / "traducciones" / lang)
-    return [describe_file(project.dir, png, "image", fmt=f"{png.stem}-{lang}") for png in paths]
+    return [describe_file(project.dir, png, "image", fmt=f"{png.stem}-{lang}",
+                          copy=_design_copy(project, names, png.stem)) for png in paths]
 
 
 def run_editar(ctx: RunContext) -> list[dict]:
@@ -829,9 +855,10 @@ def run_editar(ctx: RunContext) -> list[dict]:
                                       "Nueva colección» o «fondo de mármol blanco»")
     ctx.check_cancel()
     if design:
-        return [describe_file(project.dir, p, "image", fmt=p.stem) for p in render_designs(project, [design], log=ctx.log)]
+        return [describe_file(project.dir, p, "image", fmt=p.stem, copy=_design_copy(project, [design], p.stem))
+                for p in render_designs(project, [design], log=ctx.log)]
     img = selected_image(project, job["id"])
-    return [describe_file(project.dir, img, "image", fmt=job["id"])]
+    return [describe_file(project.dir, img, "image", fmt=job["id"], copy={"revision": truth.of_image(project, job["id"])})]
 
 
 RUNNERS = {"marca": run_marca, "recorte": run_recorte, "imagenes": run_imagenes, "disenos": run_disenos,

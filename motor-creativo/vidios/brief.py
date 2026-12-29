@@ -30,6 +30,7 @@ DIRECTION_VERSION = "1"
 FIELDS = ("environment", "light", "mood", "props", "palette", "avoid")
 MAX_FIELD_CHARS = 300
 MAX_BRIEF_CHARS = 1500
+MAX_GUIDELINES_CHARS = 1000   # the same limit as BrandBody.guidelines (service_models.py)
 CACHE_FILE = "direccion.json"
 
 SYSTEM = (
@@ -59,9 +60,10 @@ Client brief (Spanish, written by the business):
 <<<
 {brief}
 >>>
-
+{guidelines}
 Write art direction that makes every photo and video of this product match the brief. Rules:
-- Only what the brief asks for or clearly implies; leave a field empty if the brief says nothing about it.
+- Only what the brief or the guidelines ask for or clearly imply; leave a field empty if they say nothing about it.
+- Everything the client does not want to see goes in "avoid", item by item.
 - The product itself is fixed: never describe changes to its shape, color, label or packaging.
 - No text, letters, prices, discounts, logos or signs in the scene (text is added later by a designer).
 - People: only if the brief asks for them; describe them without faces in close-up (hands, silhouettes, back view).
@@ -89,6 +91,12 @@ def brief_of(project: Project) -> str:
     return _clean(project.data.get("brief"))[:MAX_BRIEF_CHARS]
 
 
+def guidelines_of(project: Project) -> str:
+    """The brand's standing guidelines (what every piece must always or never have), '' if the business wrote none."""
+    brand = project.data.get("brand") or {}
+    return _clean(brand.get("guidelines"))[:MAX_GUIDELINES_CHARS] if isinstance(brand, dict) else ""
+
+
 def _look_key(project: Project) -> str:
     """'' con el estilo realista (así no cambian los hashes de lo que ya se hizo); si no, la clave del estilo."""
     from . import looks
@@ -97,13 +105,15 @@ def _look_key(project: Project) -> str:
 
 
 def brief_hash(project: Project) -> str:
-    """Hash of the brief and the visual style in effect ('' = no brief, realistic style). A piece made with another
-    brief or another style counts as pending again (an animated video never reuses a realistic take)."""
+    """Hash of the brief, the brand guidelines and the visual style in effect ('' = none of them, realistic style). A
+    piece made with another brief, other guidelines or another style counts as pending again (an animated video never
+    reuses a realistic take)."""
     brief = brief_of(project)
     look = _look_key(project)
-    if not brief and not look:
+    rules = guidelines_of(project)
+    if not brief and not look and not rules:
         return ""
-    key = f"{DIRECTION_VERSION}|{brief}" + (f"|look:{look}" if look else "")
+    key = f"{DIRECTION_VERSION}|{brief}" + (f"|look:{look}" if look else "") + (f"|rules:{rules}" if rules else "")
     return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
@@ -137,22 +147,68 @@ MAX_NOTE_CHARS = 600
 _PRICE = re.compile(r"[$€£]\s?\d[\d.,]*|\d[\d.,]*\s?(%|mxn|usd|pesos|dólares|dolares)", re.I)
 _WRITTEN = re.compile(r"\b(text|texts|letter|letters|lettering|typography|caption|sign|signs|signage|poster|banner|"
                       r"logo|logos|price|prices|discount|sale|letrero|letreros|cartel|texto|textos|precio|precios|"
-                      r"descuento|oferta|logotipo)\b", re.I)
+                      r"descuentos?|ofertas?|promoci[oó]n(?:es)?|promos?|rebajas?|cup[oó]n(?:es)?|gratis|mensualidad(?:es)?|"
+                      r"enganche|sin intereses|[2-9]\s?x\s?1|3\s?x\s?2|logotipo)\b", re.I)
+
+
+# «sin texto», «nunca logos, personas ni animales»: a written thing that is NOT wanted stays as the client said it. Cutting
+# words out of a prohibition can turn it around («sin texto sobre fondos oscuros» → «sobre fondos oscuros»).
+# «Sin intereses», «sin enganche» o «sin costo» es una oferta que pide escribir, no algo que no quiere ver.
+_NEGATION = re.compile(r"\b(sin(?! (?:intereses|enganche|anticipo|costo|cargo))|no|nunca|jam[aá]s|ni|nada de|ning[uú]n|ninguna?|evitar?|eviten|prohibido|without|never|avoid|don't)\b", re.I)
+_PARTS = re.compile(r"\s*(?:[,;:]|\b(?:y|e|o|u|pero|and|or|but)\b)\s*", re.I)
+_WANTED = re.compile(r"\b(con|que|pon|ponga|pongan|agrega|agreguen|incluye|incluyan|quiero|lleva|diga|digan|with|add|put|that|saying)\b", re.I)
+_LIST_WORDS = 3          # «personas», «otras marcas»: an item of the list that a negation opened
+
+
+def _asks_written(clause: str, negated: bool) -> tuple[bool, bool]:
+    """(the clause asks to draw something written, a negation is still open after it)."""
+    asks = False
+    for part in _PARTS.split(clause):
+        no = _NEGATION.search(part)
+        written = _WRITTEN.search(part)
+        if no:
+            asks = asks or bool(written and written.start() < no.start() and not negated)
+            negated = True
+        elif part.strip():
+            negated = negated and len(part.split()) <= _LIST_WORDS and not _WANTED.search(part)
+            asks = asks or bool(written and not negated)
+    return asks, negated
+
+
+def _unwritten(sentence: str) -> str:
+    """The part of a sentence that can reach an image prompt: all of it unless it asks for something written; then, the
+    clauses before that request («mesa con flores, y un letrero que diga…» → the table) and any later prohibition."""
+    keep, asked, negated = [], False, False
+    for clause in re.split(r"(?<=[,;])\s+", sentence):
+        asks, negated = _asks_written(clause, negated)
+        if asks:
+            asked = True
+        elif not asked or _NEGATION.match(clause.strip()):
+            keep.append(clause)
+    text = " ".join(keep)
+    return text.strip(" ,;") if asked else text
 
 
 def _scrub(text: str) -> str:
-    """Drop prices and every sentence that asks for written things (signs, prices, logos) in the image."""
+    """Drop prices and what asks for written things (signs, prices, logos) in the image; the rest of the brief stays."""
     text = _PRICE.sub("", text)
-    keep = [s for s in re.split(r"(?<=[.;!?])\s+", text) if s.strip() and not _WRITTEN.search(s)]
-    return _clean(" ".join(keep))
+    keep = (_unwritten(s) for s in re.split(r"(?<=[.;!?])\s+", text) if s.strip())
+    return _clean(" ".join(s for s in keep if s))
+
+
+def guidelines_note(project: Project) -> str:
+    """The brand guidelines as one line for an image prompt ('' without guidelines)."""
+    rules = _scrub(guidelines_of(project))[:MAX_GUIDELINES_CHARS]
+    return f"Standing guidelines of the brand, respect them in the image (never draw them as text): {rules}" if rules else ""
 
 
 def fallback_direction(project: Project) -> dict:
-    """No Claude: the brief goes to the prompts as a note (image models read Spanish well enough)."""
+    """No Claude: the brief and the guidelines go to the prompts as notes (image models read Spanish well enough)."""
     note = _scrub(brief_of(project))[:MAX_NOTE_CHARS]
-    if not note:
-        return {}
-    return {"notes": f"Client brief, match its place, light and mood (never draw its text, prices or logos): {note}"}
+    parts = [f"Client brief, match its place, light and mood (never draw its text, prices or logos): {note}" if note else "",
+             guidelines_note(project)]
+    notes = ". ".join(p.rstrip(". ") for p in parts if p)
+    return {"notes": notes} if notes else {}
 
 
 def _brand_bits(project: Project) -> tuple[str, str, str]:
@@ -162,6 +218,15 @@ def _brand_bits(project: Project) -> tuple[str, str, str]:
     colors = brand.get("colors") or {}
     palette = ", ".join(f"{k} {v}" for k, v in colors.items() if v) if isinstance(colors, dict) else ""
     return _clean(brand.get("name")) or "—", _clean(who) or "—", palette or "—"
+
+
+GUIDELINES = """
+Standing guidelines of the brand, for every piece (Spanish). Apply the ones about what is seen; ignore the ones about
+wording. If the brief of this piece asks for something different, the brief wins:
+<<<
+{rules}
+>>>
+"""
 
 
 def ask_claude(project: Project, model: str, client: Any = None) -> dict:
@@ -184,7 +249,8 @@ def ask_claude(project: Project, model: str, client: Any = None) -> dict:
         system=SYSTEM if real else SYSTEM_DRAWN,
         messages=[{"role": "user", "content": INSTRUCTION.format(
             noun=noun_of(project), description=description[:600] or "—", subject_type=project.subject_type or "—",
-            brand=name, audience=audience[:400], colors=colors, brief=brief_of(project), style_line=style_line,
+            brand=name, audience=audience[:400], colors=colors, brief=brief_of(project) or "—",
+            guidelines=GUIDELINES.format(rules=guidelines_of(project)) if guidelines_of(project) else "", style_line=style_line,
             world_rule=REAL_RULE if real else DRAWN_RULE.format(style=looks.label(project)))}],
     )
     text = "".join(getattr(b, "text", "") for b in msg.content)
@@ -197,7 +263,7 @@ def ask_claude(project: Project, model: str, client: Any = None) -> dict:
 def ensure_direction(project: Project, log: Log = print, client: Any = None) -> dict:
     """Compute (once per brief) and cache the direction; returns it ({} without a brief). Never stops a run."""
     h = brief_hash(project)
-    if not h or not brief_of(project):                    # solo un estilo, sin pedido: no hay dirección que preparar
+    if not h or not (brief_of(project) or guidelines_of(project)):   # solo un estilo: no hay dirección que preparar
         return {}
     cfg = project.settings.get("direction") or {}
     can_ask = bool(cfg.get("enabled", True) and (client is not None or os.getenv("ANTHROPIC_API_KEY")))
@@ -221,7 +287,7 @@ def ensure_direction(project: Project, log: Log = print, client: Any = None) -> 
         source = "nota"
     if not failed:                                        # after a failure, the next run asks Claude again
         _write_cache(project, {"hash": h, "source": source, "brief": brief_of(project), "direction": direction}, log)
-    summary = direction.get("summary_es") or brief_of(project)[:140]
+    summary = direction.get("summary_es") or (brief_of(project) or guidelines_of(project))[:140]
     log(f"  🎬 dirección creativa según tu pedido: {summary}")
     return direction
 
@@ -248,7 +314,7 @@ def direction_of(project: Project, job: dict | None = None) -> dict:
     if (job or {}).get("style_override") or project.data.get("_no_direction"):
         return {}
     h = brief_hash(project)
-    if not h or not brief_of(project):
+    if not h or not (brief_of(project) or guidelines_of(project)):
         return {}
     cached = _read_cache(project)
     if cached.get("hash") == h and isinstance(cached.get("direction"), dict):
@@ -283,4 +349,6 @@ def qc_text(direction: dict) -> str:
     """What the QC should also check: that the piece matches the client's brief."""
     bits = [direction.get(k, "") for k in ("environment", "light", "mood")] + [direction.get("notes", "")]
     text = " ".join(b for b in bits if b)
-    return f" It must also match the client's brief: {text}" if text else ""
+    out = f" It must also match the client's brief: {text}" if text else ""
+    avoid = direction.get("avoid", "").rstrip(". ")
+    return out + (f" The client does not want to see: {avoid}. If any of it appears, it is a serious problem." if avoid else "")

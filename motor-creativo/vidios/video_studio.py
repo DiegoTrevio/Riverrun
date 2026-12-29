@@ -400,6 +400,9 @@ def _closed(text: str) -> str:
     return text if not text or text.endswith((".", "!", "?", '"', ":")) else text + "."
 
 
+MIN_DIRECTION = 80           # menos que esto ya no dice nada del pedido
+
+
 def _scene_lines(spec: dict, speaker: str, lang: str) -> str:
     script, dur = spec["guion"], int(spec["duracion"])
     scenes = script["escenas"]
@@ -426,8 +429,10 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     vtag = prompts.video_tags(project, 1)[0] if has_video else ""
     shape = "" if spec.get("foto") else f"{ratio_of(spec['formato'])} "      # image to video follows the photo's shape
     real = looks.is_real(project)
+    phone = bool(actor) and spec.get("cine") is None      # a presenter talks like a customer recording on a phone
     parts = [f"{shape}social media video ad, {int(spec['duracion'])} seconds, "
-             + ("photorealistic, filmed like a real commercial, not CGI." if real
+             + (("photorealistic, real footage recorded on a phone, not CGI." if phone
+                 else "photorealistic, filmed like a real commercial, not CGI.") if real
                 else f"{looks.text(project, 'video')}")]
     if actor:
         parts.append(f"The presenter is the person in {prompts.reference_tags(project, 1)[0]}: {actor['descripcion']}. "
@@ -452,8 +457,38 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     if len(scenes) > room:                      # the spoken lines and the closing rules always stay whole
         scenes = scenes[:max(0, room)].rsplit(" ", 1)[0]
     parts += [scenes] + tail
-    for extra in (prompts.art_direction(project), prompts.constraints_for(project)):
-        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:   # brief/constraints only if they fit
+    from .brief import direction_of
+
+    # Lo que pidió el negocio va primero; si no cabe entero se recorta, y lo que no debe aparecer entra aunque no quepan
+    # las demás restricciones.
+    avoid = str(direction_of(project).get("avoid") or "").rstrip(". ")
+    # Lo mínimo que se intenta: no inventar nada del producto y lo que el negocio no quiere ver; si ni eso cabe, lo segundo.
+    never = f"Avoid: {avoid}" if avoid else ""
+    least = " ".join(p for p in (prompts.truth_rule(project), never) if p)
+
+    def room_with(rule: str) -> int:
+        return limit - len(" ".join(_closed(p) for p in parts + [rule] if p)) - 2
+
+    left = room_with(least)
+    if left < MIN_DIRECTION:
+        left = room_with(never)
+    asked = prompts.art_direction(project)
+    if asked and len(asked) > left:
+        asked = asked[:left].rsplit(" ", 1)[0] if left >= MIN_DIRECTION else ""
+    parts.append(asked)
+    # Las restricciones completas; si no caben, sin la lista contra el «look de IA»; si tampoco, lo mínimo.
+    for extra in (prompts.constraints_for(project), prompts.constraints_for(project, with_anti_ai=False), least, never):
+        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:
+            parts.append(extra)
+            break
+    # Cómo se ven las personas y lo grabado de verdad, solo si queda lugar.
+    settings = project.settings
+    human = not actor or actor.get("tipo", "persona") == "persona"      # a brand character may be a cat or a dog
+    visuals = " ".join(sc.get("visual") or "" for sc in spec["guion"]["escenas"])
+    people = prompts.people_text(project, "person" if actor else visuals) if human else ""
+    how = " ".join(str(settings.get("realism_phone" if phone else "realism") or "").split()) if real else ""
+    for extra in (people, how):
+        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:
             parts.append(extra)
     return " ".join(_closed(p) for p in parts if p)[:limit]
 
@@ -554,9 +589,10 @@ def _portrait_url(ctx, project, client, state, actor: dict) -> str:
         if cost > ctx.budget_left() + 1e-9:
             raise ServiceError("budget_exceeded", "El retrato del presentador pasa el tope de gasto de este trabajo")
         payload = {"prompt": ("Photorealistic vertical portrait photo of a fictional person (not a real or famous "
-                              f"person): {actor['descripcion']}. Waist-up, facing the camera, friendly natural "
-                              "expression, softly lit real home interior, natural skin texture, shot on a phone. "
-                              "No text, no logos.")}
+                              f"person): {actor['descripcion']}. Waist-up, facing the camera, relaxed natural "
+                              "expression, in a lived-in real home lit by a window on one side, shot on a phone. "
+                              + " ".join(str(project.settings.get("realism_people") or "").split())
+                              + " No text, no logos.")}
         fields = model.get("fields") or {}
         if fields.get("aspect_ratio"):
             payload[fields["aspect_ratio"]] = "9:16"
@@ -722,9 +758,7 @@ def run_videos(ctx, project, kind: str) -> list[dict]:
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-{n}" for n in done]})
     outs = []
     for n in done:
-        copy = {"video_id": f"{sid}-{n}", "guion": spec["guion"], "idioma": spec["idioma"]}
-        if n in review:
-            copy["revision"] = review[n]
+        copy = {"video_id": f"{sid}-{n}", "guion": spec["guion"], "idioma": spec["idioma"], "revision": review[n]}
         outs.append(describe_file(project.dir, run_dir / f"{n}.mp4", "video", fmt=f"{sid}-{n}", copy=copy))
     return outs
 

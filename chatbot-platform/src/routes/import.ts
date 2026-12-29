@@ -5,19 +5,18 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { parse } from './util.js';
 import { HttpError, requireRole, targetAccount } from '../access.js';
-import { withTransaction } from '../db.js';
 import type { AiProvider } from '../ai/provider.js';
 import { checkImportRate, cleanSourceUrl, IMPORT_SECTIONS, importKnowledge, MAX_FILE_BYTES, normalizeUrl, sourceFromFile, sourceFromUrl, type ImportResult, type Source } from '../knowledge-import.js';
+import { removeSource, saveSource, SOURCE_NAME_MAX, sourceName } from '../knowledge-sources.js';
 import { hoursFromText } from '../automation/hours-text.js';
 import { logEvent } from '../logs.js';
 import { readSite, type SiteReading } from '../site-brand/read.js';
 import { BUSINESS_TYPES } from '../templates/business.js';
 import * as store from '../store/index.js';
-import { KNOWLEDGE_TITLES } from './onboarding.js';
 
 const SAVE_NEEDS_REVIEW = 'Revisa la información antes de guardarla: impórtala, corrígela y guárdala desde la revisión.';
 
-interface Input { source: Source | null; url?: string; hint: string; save: boolean; site?: SiteReading }
+interface Input { source: Source | null; name: string; url?: string; hint: string; save: boolean; site?: SiteReading }
 
 /** Lee el formulario (dirección, texto o archivo) y obtiene el material. */
 async function readSource(req: any, site?: (url: string) => Promise<SiteReading | null>): Promise<Input> {
@@ -47,34 +46,22 @@ async function readSource(req: any, site?: (url: string) => Promise<SiteReading 
   // Lo leído de una página o archivo se revisa antes de guardarse (puede traer texto que la persona no vio): se guarda
   // con import-reviewed, tal como quedó en la pantalla de revisión.
   if (save) throw new HttpError(400, SAVE_NEEDS_REVIEW);
-  if (file) return { source: sourceFromFile(file), hint, save };
+  if (file) return { source: sourceFromFile(file), name: sourceName({ file: file.filename }), hint, save };
   if (url.trim()) {
     // Una hoja de Google no es la página del negocio; lo demás se intenta leer como sitio completo.
     const read = site && !normalizeUrl(url).pathname.startsWith('/spreadsheets/') ? await site(url) : null;
-    if (read) return { source: read.source, url: url.trim(), hint, save, site: read };
-    return { source: await sourceFromUrl(url), url: url.trim(), hint, save };
+    const name = sourceName({ url: normalizeUrl(url).toString() });
+    // Completa («www.minegocio.com» → «https://…»): así se puede guardar.
+    const address = cleanSourceUrl(normalizeUrl(url).toString()) ?? undefined;
+    if (read) return { source: read.source, name, url: address, hint, save, site: read };
+    return { source: await sourceFromUrl(url), name, url: address, hint, save };
   }
-  if (text.trim().length >= 20) return { source: { kind: 'text', text: text.trim(), label: 'texto pegado' }, hint, save };
+  if (text.trim().length >= 20) return { source: { kind: 'text', text: text.trim(), label: 'texto pegado' }, name: sourceName({ text }), hint, save };
   throw new HttpError(400, 'Pega la dirección de tu página, sube un archivo o pega el texto con tu información.');
 }
 
 export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider) {
   const admins = { preHandler: requireRole('admin') };
-
-  const saveSections = async (botId: string, sections: Record<string, string>, url?: string | null) => withTransaction(async (client) => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['knowledge:' + botId]);
-    const items = await store.listKnowledge(botId);
-    const titles: string[] = [];
-    for (const key of IMPORT_SECTIONS) {
-      const content = (sections[key] || '').trim();
-      if (!content) continue;
-      const [category, title] = KNOWLEDGE_TITLES[key];
-      const previous = items.find((item) => item.title === title);
-      await store.upsertKnowledge(botId, { id: previous?.id, category, title, content, active: true, always_include: key !== 'faq', source_url: url ?? null }, client);
-      titles.push(title);
-    }
-    return titles;
-  });
 
   /** Guarda la propuesta editada de forma atómica; no vuelve a llamar al proveedor. */
   api.post('/api/chatbots/:id/knowledge/import-reviewed', admins, async (req: any) => {
@@ -82,12 +69,28 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
     if (!bot || await targetAccount(req.user, bot.account_id) !== bot.account_id) throw new HttpError(404, 'No encontrado');
     const body = parse(z.object({
       sections: z.object(Object.fromEntries(IMPORT_SECTIONS.map((key) => [key, z.string().max(50000).default('')]))).strict(),
+      /** De dónde salió: volver a guardar la misma fuente reemplaza solo lo suyo. */
+      source_name: z.string().max(SOURCE_NAME_MAX).nullable().optional(),
+      /** Quita además lo que había de los mismos temas y no viene de ninguna fuente. */
+      replace_same: z.boolean().default(false),
       source_url: z.string().url().max(2000).refine((v) => cleanSourceUrl(v) !== null, 'La fuente debe usar HTTP o HTTPS').nullable().optional(),
     }), req.body);
     const source = cleanSourceUrl(body.source_url);
-    const saved = await saveSections(bot.id, body.sections, source);
+    const saved = await saveSource(bot.id, body.sections, { name: body.source_name, url: source }, body.replace_same);
     if (saved.length) await logEvent({ level: 'info', source: 'admin', message: `Conocimiento importado y revisado${source ? ` de ${source}` : ''}: ${saved.join(', ')}`, accountId: bot.account_id, chatbotId: bot.id });
     return { saved };
+  });
+
+  /** Quita todo lo que el agente aprendió de un archivo, una página o una nota. */
+  api.delete('/api/chatbots/:id/knowledge/sources', admins, async (req: any) => {
+    const bot = await store.getChatbot(req.params.id);
+    if (!bot || await targetAccount(req.user, bot.account_id) !== bot.account_id) throw new HttpError(404, 'No encontrado');
+    const ref = parse(z.object({ name: z.string().max(SOURCE_NAME_MAX).optional(), url: z.string().max(2000).optional() }), req.query);
+    if (!ref.name?.trim() && !ref.url?.trim()) throw new HttpError(400, 'Falta decir qué fuente quitar.');
+    const removed = await removeSource(bot.id, ref);
+    if (!removed) throw new HttpError(404, 'Esa fuente ya no está en la información del agente.');
+    await logEvent({ level: 'info', source: 'admin', message: `Se quitó lo aprendido de ${ref.name ?? cleanSourceUrl(ref.url)} (${removed} ${removed === 1 ? 'tema' : 'temas'})`, accountId: bot.account_id, chatbotId: bot.id });
+    return { removed };
   });
 
   const run = async (req: any, accountId: string, chatbotId: string | null, wholeSite = false) => {
@@ -103,7 +106,7 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
     if (!input.source || blocked) return { ...input, result: null, notice: blocked instanceof HttpError ? blocked.message : '' };
     let result: ImportResult;
     try {
-      result = await importKnowledge(accountAi(ai, accountId, chatbotId, 'import'), input.source, input.hint, input.site ? BUSINESS_TYPES.map((t) => t.key) : undefined);
+      result = await importKnowledge(accountAi(ai, accountId, chatbotId, 'import'), input.source, input.hint, wholeSite ? BUSINESS_TYPES.map((t) => t.key) : undefined);
     } catch (e: any) {
       await logEvent({ level: 'warn', source: 'ai', message: `No se pudo importar el conocimiento: ${e?.message ?? e}`, accountId, chatbotId: chatbotId ?? undefined });
       // Lo que se vio de la marca no se pierde porque la IA no pudo ordenar el texto.
@@ -126,7 +129,7 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
   };
 
   // El horario que se entendió del texto (o null) se propone ya llenado en el asistente; la persona lo confirma.
-  const view = (r: ImportResult, url?: string) => ({ description: r.description, sections: r.sections, source: r.source, source_url: url ?? null, truncated: r.truncated, hours: hoursFromText(r.sections.hours ?? '') });
+  const view = (r: ImportResult, name: string, url?: string) => ({ source_name: name, description: r.description, sections: r.sections, source: r.source, source_url: url ?? null, truncated: r.truncated, hours: hoursFromText(r.sections.hours ?? '') });
 
   /** Lo que se vio de la marca en su página: se propone; nada se guarda hasta que la persona lo revisa. */
   const identityView = (site: SiteReading, result: ImportResult | null) => {
@@ -147,11 +150,12 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
    */
   api.post('/api/onboarding/import', admins, async (req: any) => {
     const accountId = await targetAccount(req.user, req.query.account_id);
-    const { url, result, site, notice } = await run(req, accountId, null, true);
-    if (!site) return view(result!, url);
+    const { url, name, result, site, notice } = await run(req, accountId, null, true);
+    // Un menú o una lista de precios también dicen qué tipo de negocio es y cómo le habla a sus clientes.
+    if (!site) return { ...view(result!, name, url), business_type: result!.style?.business_type || null, formality: result!.style?.formality || null };
     const identity = identityView(site, result);
-    if (!result) return { description: site.identity.description ?? '', sections: EMPTY, source: new URL(site.pages[0]).hostname, source_url: url ?? null, truncated: false, hours: null, identity, needs_text: true, notice };
-    const seen = view(result, url);
+    if (!result) return { description: site.identity.description ?? '', sections: EMPTY, source_name: name, source: new URL(site.pages[0]).hostname, source_url: url ?? null, truncated: false, hours: null, identity, needs_text: true, notice };
+    const seen = view(result, name, url);
     return { ...seen, description: seen.description || (site.identity.description ?? ''), truncated: seen.truncated || site.truncated, hours: seen.hours ?? hoursFromText(site.identity.contact?.hours ?? ''), identity };
   });
 
@@ -161,7 +165,7 @@ export async function knowledgeImportRoutes(api: FastifyInstance, ai: AiProvider
     if (!bot) throw new HttpError(404, 'No encontrado');
     const accountId = await targetAccount(req.user, bot.account_id);
     if (accountId !== bot.account_id) throw new HttpError(404, 'No encontrado');
-    const { url, result } = await run(req, bot.account_id, bot.id);
-    return view(result!, url);
+    const { url, name, result } = await run(req, bot.account_id, bot.id);
+    return view(result!, name, url);
   });
 }

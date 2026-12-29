@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import Project
+from .offers import unbacked_offers
 
 Log = Callable[[str], None]
 STUDIO_DIR = "estudio"
@@ -148,8 +149,9 @@ DEFAULT_CLAIM_WORDS = [
 def product_text(project: Project) -> str:
     product = project.data.get("product") or {}
     copy = project.data.get("copy") or {}
-    return " ".join([str(product.get("title") or ""), str(product.get("description") or ""),
-                     json.dumps(copy, ensure_ascii=False)]).lower()
+    props = ((project.data.get("brand") or {}).get("offer") or {}).get("value_props") or []     # Claude reads them as facts
+    return "\n".join([str(product.get("title") or ""), str(product.get("description") or ""), *map(str, props),
+                      json.dumps(copy, ensure_ascii=False)]).lower()
 
 
 def invented_claim(project: Project, text: str) -> bool:
@@ -157,6 +159,8 @@ def invented_claim(project: Project, text: str) -> bool:
     if invented_figures(text, allowed_numbers(project)):
         return True
     low, known = f" {str(text or '').lower()} ", product_text(project)
+    if unbacked_offers(text, product_text(project)):
+        return True
     words = studio_cfg(project).get("claim_words") or DEFAULT_CLAIM_WORDS
     return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", low) and w not in known for w in words)
 
@@ -169,12 +173,14 @@ def without_figures(text: str) -> str:
 
 def _brand_context(project: Project) -> str:
     brand = project.data.get("brand") or {}
-    voice = brand.get("voice") or {}
+    from .voice import rules_text
+
+    voice = rules_text(project)
     audience = brand.get("audience") or {}
     offer = brand.get("offer") or {}
     bits = [f"Brand: {_clean(brand.get('name'), 120) or '—'}"]
-    if isinstance(voice, dict) and voice.get("tone"):
-        bits.append(f"Voice: {', '.join(map(str, voice['tone']))[:200]}")
+    if voice != "—":
+        bits.append(f"Voice: {voice}")
     if isinstance(audience, dict) and audience.get("who"):
         bits.append(f"Audience: {_clean(audience['who'], 300)}")
     if isinstance(offer, dict) and offer.get("value_props"):
@@ -216,7 +222,9 @@ Reply with ONLY JSON: {{"ideas": [{{"titulo": "", "angulo": "", "pedido": "", "t
 def make_ideas(project: Project, n: int, theme: str = "", client: Any = None) -> list[dict]:
     """Concept cards for the business to keep or discard. Raises StudioError without Claude."""
     from .brief import _scrub, brief_of
+    from .voice import avoid_words, avoided_in
 
+    never = avoid_words(project)
     client = _client(client, "Las ideas")
     raw = _ask_json(client, _model(project), IDEAS_SYSTEM, IDEAS_PROMPT.format(
         product=_product_context(project), brand=_brand_context(project), brief=brief_of(project) or "—",
@@ -226,14 +234,15 @@ def make_ideas(project: Project, n: int, theme: str = "", client: Any = None) ->
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
-        pedido = _scrub(_clean(item.get("pedido"), 600))
-        if not pedido or invented_claim(project, pedido):
+        asked = _clean(item.get("pedido"), 600)
+        pedido = _scrub(asked)                             # checked whole: «dos frascos, promoción 2x1» minus the offer still sells two
+        if not pedido or invented_claim(project, asked):
             continue                                       # a scene that asks for an invented figure or offer
         texto_in = item.get("texto") if isinstance(item.get("texto"), dict) else {}
         texto = {}
         for key, words in (("title", 6), ("subtitle", 14), ("cta", 3)):
             value = " ".join(_clean(texto_in.get(key), 200).split()[:words])
-            if value and not invented_claim(project, value):
+            if value and not invented_claim(project, value) and not avoided_in(value, never):
                 texto[key] = value
         titulo, angulo = _clean(item.get("titulo"), 80), _clean(item.get("angulo"), 300)
         out.append({"titulo": titulo if titulo and not invented_claim(project, titulo) else pedido[:60],

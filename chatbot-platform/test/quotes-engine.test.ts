@@ -54,7 +54,9 @@ t('aproximada: el sistema calcula, envía el mensaje con el total y el PDF, y la
   const sent = h.sent.filter((s) => s.to === phone);
   assert.deepEqual(sent.map((s) => s.kind), ['text', 'text', 'file'], JSON.stringify(sent));
   // 15,000 + 80 × 250 + (3,000 a 5,000) = 38,000 a 40,000, más IVA.
-  assert.match(sent[1].text, /cotización APROXIMADA \(folio COT-0001\): total estimado \$44,080\.00 a \$46,400\.00 con IVA/);
+  assert.match(sent[1].text, /cotización APROXIMADA \(folio COT-0001\)/);
+  assert.match(sent[1].text, /80 × Banquete por persona \(persona\) — \$250\.00 = \$20,000\.00/, 'el cliente ve qué se le cotizó sin abrir el PDF');
+  assert.match(sent[1].text, /Total: \$44,080\.00 a \$46,400\.00/);
   assert.match(sent[1].text, /el precio final puede cambiar/);
   assert.equal(sent[2].file, 'Cotizacion-COT-0001.pdf');
   assert.equal(sent[2].mime, 'application/pdf');
@@ -125,7 +127,7 @@ t('la IA no inventa: cantidad que el cliente no dio, concepto inexistente o tota
   await say('Cotízame el salón', third);
   const texts = h.sent.filter((s) => s.to === third).map((s) => s.text);
   assert.ok(!texts.includes('El total es de $17,400 con IVA.'), JSON.stringify(texts));
-  assert.match(texts.join(' '), /cotización APROXIMADA \(folio COT-\d+\): total \$17,400\.00 con IVA/);
+  assert.match(texts.join(' '), /cotización APROXIMADA \(folio COT-\d+\)[\s\S]*Total: \$17,400\.00/);
 });
 
 t('datos que pide antes de cotizar: sin ellos no hay cotización y se le piden', async () => {
@@ -233,4 +235,81 @@ t('AI-7: las notas de la cotización pasan por la verificación de datos (lo que
   assert.equal(q.kind, 'approximate');
   assert.match(q.notes, /14 de febrero en Monterrey/);
   assert.doesNotMatch(q.notes, /30%|pago-falso|9,999/);
+});
+
+t('un cambio después de cotizar: la IA sabe qué llevaba y cuánto era, y lo que no cambia se conserva', async () => {
+  const phone = nextPhone();
+  h.reset();
+  h.setScript(() => ({ messages: ['Te comparto la cotización.'], quote: prepare([{ item_code: 'SALON', qty: 1 }, { item_code: 'PERSONA', qty: 80, qty_quote: '80 personas' }]) }));
+  await say('Cotízame el salón con banquete para 80 personas', phone);
+  // Como en una plática larga: el mensaje donde dijo la cantidad ya no está a la vista.
+  await pool.query(`UPDATE messages SET content = 'Cotízame el salón con banquete' WHERE direction = 'in' AND conversation_id = $1`, [(await h.conversationFor(phone)).id]);
+  h.reset();
+  h.setScript(() => ({ messages: ['Listo, con decoración.'], quote: prepare([{ item_code: 'SALON', qty: 1 }, { item_code: 'PERSONA', qty: 80 }, { item_code: 'DECO', qty: 1 }]) }));
+  await say('Agrégale decoración', phone);
+  const prompt = h.calls[0].messages[0].content as string;
+  assert.match(prompt, /total \$40,600\.00, vigente/, 'antes decía «Por confirmar»');
+  assert.match(prompt, /Llevaba: 1 × `SALON`, 80 × `PERSONA`/);
+  assert.match(textsTo(phone), /80 × Banquete/);
+  assert.equal((await quotesOf(phone)).length, 2);
+});
+
+t('decir que comparte la cotización sin prepararla: se corrige, y si insiste el cliente recibe una pregunta', async () => {
+  const phone = nextPhone();
+  h.reset();
+  let n = 0;
+  h.setScript(() => (++n === 1 ? { messages: ['¡Claro! Te comparto tu cotización.'] } : { messages: ['Te comparto tu cotización.'], quote: prepare([{ item_code: 'SALON', qty: 1 }]) }));
+  await say('Cotízame el salón', phone);
+  assert.equal((await quotesOf(phone)).length, 1, 'en el segundo intento sí la prepara');
+
+  const other = nextPhone();
+  h.reset();
+  h.setScript(() => ({ messages: ['¡Claro! Te comparto tu cotización.'] }));
+  await say('Cotízame el salón', other);
+  assert.doesNotMatch(textsTo(other), /comparto tu cotización/);
+  assert.match(textsTo(other), /¿me confirmas qué necesitas y en qué cantidad\?/);
+});
+
+t('si la cotización no llegó, no queda «en revisión» para siempre: el equipo se entera y el cliente puede pedir otra', async () => {
+  const phone = nextPhone();
+  h.reset();
+  h.setScript(() => ({ messages: ['Hola'] }));
+  await say('Hola', phone);
+  const conv = (await pool.query('SELECT * FROM conversations WHERE id = $1', [(await h.conversationFor(phone)).id])).rows[0];
+  const contact = (await pool.query('SELECT * FROM contacts WHERE id = $1', [conv.contact_id])).rows[0];
+  const bot = (await store.getChatbot(h.botId))!;
+  const catalog = (await h.service.quotes.contextFor(conv, bot))!;
+  const planned = { lines: [{ itemId: catalog.items.find((i) => i.code === 'SALON')!.id, code: 'SALON', qty: 1 }], notes: '', final: false };
+  await h.service.quotes.prepare({ bot, conv, contact, planned, catalog, operation: 'op-atorada-1' });
+  assert.ok((await h.service.quotes.contextFor(conv, bot))!.open, 'recién hecha: se está enviando');
+  await pool.query(`UPDATE quotes SET updated_at = now() - interval '11 minutes' WHERE conversation_id = $1`, [conv.id]);
+  assert.equal((await h.service.quotes.contextFor(conv, bot))!.open, null);
+  assert.equal((await quotesOf(phone))[0].status, 'failed');
+  // Si el mensaje con el total sí salió antes del reinicio, queda enviada: reenviarla la duplicaría.
+  const again = (await h.service.quotes.contextFor(conv, bot))!;
+  const second = await h.service.quotes.prepare({ bot, conv, contact, planned, catalog: again, operation: 'op-atorada-2' });
+  assert.equal(second.status, 'ready');
+  const id = (second as { quote: { id: string } }).quote.id;
+  await pool.query(`INSERT INTO messages (conversation_id, direction, sender, type, content, status, meta) VALUES ($1, 'out', 'bot', 'text', 'Total', 'ok', $2)`, [conv.id, JSON.stringify({ quote_id: id })]);
+  await pool.query(`UPDATE quotes SET updated_at = now() - interval '11 minutes' WHERE id = $1`, [id]);
+  assert.equal((await h.service.quotes.contextFor(conv, bot))!.lastSent?.id, id);
+  assert.equal((await qstore.getQuote(h.accountId, id))!.status, 'sent');
+  const n = await pool.query(`SELECT 1 FROM notifications WHERE title LIKE '%sin enviar%'`);
+  assert.ok(n.rows.length >= 1);
+  h.reset();
+  h.setScript(() => ({ messages: ['Te comparto la cotización.'], quote: prepare([{ item_code: 'SALON', qty: 1 }]) }));
+  await say('Cotízame el salón', phone);
+  assert.match(textsTo(phone), /cotización APROXIMADA/);
+});
+
+t('lista de precios: solo desglose en el chat (sin PDF) si así lo eligió el negocio', async () => {
+  await setQuotes({ send_pdf: false });
+  try {
+    const phone = nextPhone();
+    h.reset();
+    h.setScript(() => ({ messages: ['Aquí va.'], quote: prepare([{ item_code: 'SALON', qty: 1 }]) }));
+    await say('Cotízame el salón', phone);
+    assert.deepEqual(h.sent.filter((s) => s.to === phone).map((s) => s.kind), ['text', 'text']);
+    assert.equal((await quotesOf(phone))[0].status, 'sent');
+  } finally { await setQuotes({ send_pdf: true }); }
 });

@@ -131,7 +131,7 @@
       '.head{background:' + color + ';color:' + ink + ';padding:14px 16px;display:flex;justify-content:space-between;align-items:flex-start}' +
       '.title{font-weight:700;font-size:16px}.sub{font-size:12px;margin-top:2px}' +
       '.close{background:none;border:0;color:' + ink + ';font-size:22px;cursor:pointer;line-height:1;min-width:32px;min-height:32px;border-radius:8px}' +
-      '.list{flex:1;overflow-y:auto;padding:14px;background:var(--w-list);display:flex;flex-direction:column;gap:6px}' +
+      '.list{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:14px;background:var(--w-list);display:flex;flex-direction:column;gap:6px}' +
       '.msg{max-width:80%;padding:8px 11px;border-radius:12px;font-size:14px;line-height:1.4;white-space:pre-wrap;word-wrap:break-word;color:var(--w-text)}' +
       '.msg a{color:inherit;text-decoration:underline}' +
       '.bot{background:var(--w-bubble);align-self:flex-start;border-bottom-left-radius:4px;border:1px solid var(--w-border)}' +
@@ -151,7 +151,8 @@
       '.chip:disabled{opacity:.5;cursor:default}' +
       '@media (prefers-reduced-motion:reduce){.typing span{animation:none}}:focus-visible{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 5px #fff}' +
       '.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}' +
-      '@media (max-width:480px){.panel{height:calc(100vh - 100px)}}';
+      // En el celular el chat ocupa la pantalla (sin el botón debajo) y la letra del campo es de 16px: con menos, el iPhone acerca la página.
+      '@media (max-width:480px){.w.open{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh}.w.open .launcher{display:none}.panel{width:100%;max-width:none;height:100%;max-height:none;margin:0;border-radius:0}.close{min-width:44px;min-height:44px}.msg{font-size:15px}.chip{min-height:40px;font-size:14px}.form{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.form textarea{font-size:16px;height:44px}}';
     root.appendChild(style);
 
     var wrap = el('div', 'w ' + (cfg.theme === 'dark' || cfg.theme === 'light' ? cfg.theme : 'auto'));
@@ -190,6 +191,7 @@
     err.style.display = 'none';
     var form = el('form', 'form');
     var input = el('textarea');
+    input.rows = 1;
     input.placeholder = t.placeholder;
     input.setAttribute('aria-label', t.message);
     var send = el('button', null, t.send);
@@ -234,7 +236,8 @@
         img.src = m.image_url;
         img.alt = m.text ? '' : t.image;
         img.loading = 'lazy';
-        img.onload = scroll;
+        var follow = atEnd();
+        img.onload = function () { if (follow) scroll(); };
         b.appendChild(img);
       }
       if (m.file && /^https?:\/\//.test(m.file.url || '')) {
@@ -291,6 +294,15 @@
     function scroll() {
       list.scrollTop = list.scrollHeight;
     }
+    /** Quien está leyendo mensajes de arriba no es llevado al final: solo si ya estaba abajo. */
+    function atEnd() { return list.scrollHeight - list.scrollTop - list.clientHeight < 60; }
+    /** El campo crece con lo que se escribe (hasta su máximo). */
+    function grow() {
+      var end = atEnd();
+      input.style.height = 'auto';
+      input.style.height = input.value ? Math.min(input.scrollHeight + 2, 100) + 'px' : '';
+      if (end) scroll();
+    }
     list.appendChild(typing);
     if (cfg.welcome_message) addMessage({ id: 'welcome', from: 'bot', text: cfg.welcome_message });
     unread = 0;
@@ -339,13 +351,14 @@
       // La sesión va en la cabecera: no queda en la URL (registros, Referer).
       polling = api('GET', '/messages?after=' + lastId, undefined, { 'x-webchat-session': session })
         .then(function (d) {
+          var end = atEnd();
           (d.messages || []).forEach(function (m) {
             addMessage(m);
             if (m.id > lastId) lastId = m.id;
           });
           typing.style.display = d.typing ? 'block' : 'none';
           typingStatus.textContent = d.typing ? (cfg.title || t.TheBusiness) + t.typing : '';
-          if (open) scroll();
+          if (open && end) scroll();
         })
         .catch(function (e) { forgetSession(e); /* reintento en el siguiente ciclo */ }).finally(function () { polling = null; });
       return polling;
@@ -358,10 +371,27 @@
       }, open ? 2500 : 15000);
     }
 
+    var small = window.matchMedia('(max-width:480px)');
+    /** Celular: el chat mide lo que deja a la vista el teclado (en iPhone el teclado no achica la página). */
+    function fit() {
+      var view = window.visualViewport;
+      var full = open && small.matches && view;
+      var end = atEnd();
+      wrap.style.height = full ? view.height + 'px' : '';
+      wrap.style.top = full ? view.offsetTop + 'px' : '';
+      if (full && end) scroll();
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', fit);
+      window.visualViewport.addEventListener('scroll', fit);
+    }
+
     function toggle(v) {
       open = v;
+      wrap.classList.toggle('open', open);
       panel.style.display = open ? 'flex' : 'none';
       launcher.setAttribute('aria-expanded', String(open));
+      fit();
       if (!open) launcher.focus();
       if (open) {
         unread = 0;
@@ -369,7 +399,8 @@
         launcher.removeAttribute('aria-label');
         notice.textContent = '';
         scroll();
-        input.focus();
+        // En el celular, enfocar el campo abriría el teclado y taparía la bienvenida y las preguntas rápidas.
+        (small.matches ? closeBtn : input).focus();
         poll();
       }
       schedule();
@@ -378,6 +409,7 @@
     launcher.onclick = function () { toggle(!open); };
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); schedule(); } });
     closeBtn.onclick = function () { toggle(false); };
+    input.addEventListener('input', grow);
     input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
@@ -401,7 +433,7 @@
         // Con una sesión que ya no vale, se abre otra y el mensaje se manda una vez más.
         .catch(function (e1) { if (forgetSession(e1)) return deliver(); throw e1; })
         .then(function (d) {
-          if (!button && input.value.trim() === text) input.value = ''; // una pregunta rápida no borra lo que se estaba escribiendo
+          if (!button && input.value.trim() === text) { input.value = ''; grow(); } // una pregunta rápida no borra lo que se estaba escribiendo
           if (d.id) {
             addMessage({ id: d.id, from: 'customer', text: text });
             if (d.id > lastId) lastId = d.id;

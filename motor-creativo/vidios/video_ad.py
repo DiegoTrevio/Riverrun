@@ -15,7 +15,7 @@ import string
 import tempfile
 from pathlib import Path
 
-from .assemble import _bin, _run, probe
+from .assemble import _bin, _run, edit_fps, probe
 from .config import ConfigError, Project, deep_merge
 
 DEFAULTS = {  # used only if settings.yaml has no video_ad section (the YAML is the source of truth)
@@ -23,7 +23,7 @@ DEFAULTS = {  # used only if settings.yaml has no video_ad section (the YAML is 
     "hook": {"box": [0.1, 0.17, 0.8, 0.12], "size": 0.055, "font": "display", "color": "text"},
     "crossfade": 0.3, "push_in": 1.04, "trim": "center", "min_clip_seconds": 1.5,
     "safe_zones": ["meta_stories", "tiktok"], "audio_fade": 1.2, "loudness_lufs": -14, "template": "cierre-video",
-    "size": [1080, 1920], "fps": 30, "crf": 18, "blur_pad": {"blur": 40, "darken": 0.15},
+    "size": [1080, 1920], "fps": "auto", "crf": 18, "blur_pad": {"blur": 40, "darken": 0.15},
     "photos": {"max": 5, "min_seconds": 2.0, "max_seconds": 4.0, "zoom": 1.12, "close_up": 1.4, "cover_from": 0.7},
 }
 
@@ -233,15 +233,35 @@ def plan_clips(durations: list[float], body_seconds: float, crossfade: float, mi
 
 # ============================================================================ photos as takes
 def still_images(project: Project, base: Project | None = None) -> list[Path]:
-    """Photos for an ad without takes: the photos made for this product first, then the ones the business uploaded.
+    """Photos for an ad without takes: the photos made for this product that passed the review first, then the ones the business uploaded.
     base = the product without variant (its photos live there)."""
-    from .images import selected_images
+    from .truth import good_images, real_only
 
     found: list[Path] = []
-    for p in [project] if base is None or base.output_dir == project.output_dir else [project, base]:
-        found += [f for f in selected_images(p) if f not in found]
+    # a property only shows its own photos, never one the AI drew before it had this profile
+    for p in [] if real_only(project) else [project] if base is None or base.output_dir == project.output_dir else [project, base]:
+        found += [f for f, _ in good_images(p) if f not in found]
     found += [f for f in project.references if f not in found]
     return found[: max(1, int(ad_config(project)["photos"]["max"]))]
+
+
+def ad_clips(project: Project, tier: str | None = None) -> list[Path]:
+    """Commercial takes for the ad. A property never uses takes: the AI drew them before it had this profile."""
+    from .pipeline import selected_clips
+    from .truth import real_only
+
+    return [] if real_only(project) else selected_clips(project, tier)
+
+
+def ad_revision(project: Project, base: Project | None = None) -> dict:
+    """`copy.revision` of the ad: the one of the takes or photos it is made of."""
+    from . import truth
+
+    clips = ad_clips(project)
+    if clips:
+        return truth.of_clips(project, clips)
+    made = {f: r for p in [project, base or project] for f, r in truth.good_images(p)}
+    return truth.merge([made.get(f, truth.OWN_PHOTO) for f in still_images(project, base)])
 
 
 def _still_frame(photo: Path, out: Path, cfg: dict) -> Path:
@@ -359,7 +379,10 @@ def _card_background(tpl: dict, frame: Path | None, brand: dict, out: Path) -> P
 
 def _product_image(project: Project, log) -> Path | None:
     from .cutout import hero_reference, product_cutout
+    from .truth import own_photo, real_only
 
+    if real_only(project):
+        return own_photo(project)
     try:
         return product_cutout(project)
     except Exception as exc:  # noqa: BLE001 - fall back to the plain photo
@@ -453,15 +476,14 @@ def make_video_ad(project: Project, objective: str | None = None, duration: floa
                   photos_from: Project | None = None) -> Path:
     """Build the 9:16 ad from finished takes, or from the product's photos when there are none (and no tier was asked).
     hook = words on screen in the first seconds, exactly as given. Never calls Higgsfield."""
-    from .pipeline import selected_clips
-
     cfg = ad_config(project, duration=duration, hook_text=" ".join(hook.split()) if hook and hook.strip() else None)
     objective = objective_name(project, objective)
     total_target = float(cfg["duration"])
     card_s = float(cfg["end_card_seconds"])
     if total_target <= card_s + 1:
         raise ConfigError(f"La duración ({total_target:g} s) debe ser mayor que el cierre ({card_s:g} s) + 1 s")
-    clips = selected_clips(project, tier)
+    clips = ad_clips(project, tier)
+    cfg["fps"] = edit_fps(cfg.get("fps"), clips)
     photos = [] if clips or tier else still_images(project, photos_from)
     if photos:
         with tempfile.TemporaryDirectory() as tmp:

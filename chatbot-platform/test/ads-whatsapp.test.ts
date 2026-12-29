@@ -170,6 +170,10 @@ t('«Revisar» manda el anuncio a Meta en modo de solo revisión: no crea nada n
   assert.equal(out.status, 'checked');
   assert.equal(out.ready_to_launch, true);
   assert.match(out.warnings.join(' '), /creative/, 'lo que Meta no pudo confirmar se dice');
+  assert.match(out.warnings[0], /«20%».*no está en la información del negocio/, 'primero, la promoción que el negocio no tiene');
+  await h.authed('POST', `/api/chatbots/${h.botId}/knowledge`, { category: 'promociones', title: 'Diciembre', content: 'Habitación doble con 20% de descuento en diciembre.' });
+  const known = (await owner('POST', `/api/ads/whatsapp/${d.id}/check`)).json();
+  assert.ok(!known.warnings.some((w: string) => w.includes('20%')), 'ya registrada, no se avisa');
   // La foto se sube una sola vez.
   const n = presigns();
   await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
@@ -222,6 +226,18 @@ t('lanzar pide: administrador, código reciente, versión revisada sin cambios, 
   assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150 })).json().code, 'step_up');
   await freshCode(true);
   assert.equal(zer.adsCreated.length, before, 'nada se creó');
+}));
+
+t('se paga solo el anuncio que se leyó: si alguien lo cambió y lo revisó otra vez, no se publica', async () => withLaunch(true, async () => {
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody())).json();
+  await owner('PUT', `/api/ads/whatsapp/${d.id}`, draftBody({ body: 'Otro texto' }));
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/check`)).json().ready_to_launch, true);
+  const before = zer.adsCreated.length;
+  const old = await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150, version: d.version });
+  assert.equal(old.statusCode, 409);
+  assert.match(old.json().error, /cambió después de que lo revisaste/);
+  assert.equal(zer.adsCreated.length, before);
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150, version: 2 })).statusCode, 200);
 }));
 
 t('lanzar crea el anuncio una sola vez, guarda la campaña y programa traer sus cifras', async () => withLaunch(true, async () => {
@@ -293,6 +309,11 @@ t('pausar y reanudar la campaña en Meta; reanudar vuelve a gastar y pide el lan
   assert.deepEqual(zer.adStatusChanges.at(-1), { campaignId: campaign, status: 'paused', platform: 'facebook' });
   assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/resume`)).statusCode, 403, 'apagado: no se reanuda');
   await withLaunch(true, async () => {
+    await pool.query(`UPDATE ad_whatsapp_drafts SET daily_budget = 999999 WHERE id = $1`, [id]);
+    const over = await owner('POST', `/api/ads/whatsapp/${id}/resume`);
+    assert.equal(over.statusCode, 409, 'con un presupuesto arriba del tope no se reanuda');
+    assert.match(over.json().error, /pasa del tope/);
+    await pool.query(`UPDATE ad_whatsapp_drafts SET daily_budget = 150 WHERE id = $1`, [id]);
     assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/resume`)).json().status, 'launched');
   });
   assert.deepEqual(zer.adStatusChanges.at(-1), { campaignId: campaign, status: 'active', platform: 'facebook' });

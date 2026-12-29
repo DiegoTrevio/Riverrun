@@ -36,13 +36,16 @@ DEFAULT_MATCH = ("the same {noun} as the references in every image (shape, propo
 MEDIA = {
     "video": {
         "intro": "The next {n} image(s) are FRAMES sampled in order from one generated video clip.",
-        "realism": "looks like real footage from a cinema camera, plausible physics, lighting and motion blur",
+        "realism": ("could pass for footage filmed with a real camera: plausible physics, lighting and motion blur; real skin "
+                    "(pores, uneven tone, not waxy or airbrushed), natural eyes and hands; no CGI sheen or HDR glow"),
         "follows": "the action and camera match what the clip was supposed to show",
         "prompt": "video prompt",
     },
     "image": {
         "intro": "The next {n} image(s) are the GENERATED commercial photograph(s) to review.",
-        "realism": "looks like a real professional photograph (lighting, shadows, reflections, scale, materials)",
+        "realism": ("could pass for a photograph taken with a real camera: lighting, shadows, reflections, scale and materials "
+                    "agree; real skin (pores, uneven tone, not waxy or airbrushed), natural eyes and hands; no CGI sheen, "
+                    "HDR glow or oversaturated colors"),
         "follows": "the composition, scene and empty space for text match what the photo was supposed to show",
         "prompt": "image prompt",
     },
@@ -69,13 +72,17 @@ Score each from 0 to 10 (10 = perfect):
 - realism: {realism}
 - follows_shot: {follows}
 
+Also list in "invented" anything a customer would believe is part of the {noun}, or included with it, that does NOT appear in the reference photos or the description: added accessories or parts, extra units, gifts, packaging, features, badges, seals, awards or certifications. Ordinary scenery and props around the item are not invented; neither is a side of the item the photos simply don't show. Empty list if there is nothing.
+
 Reply with ONLY a JSON object:
 {{"vehicle_match": n, "artifacts": n, "realism": n, "follows_shot": n,
-  "problems": ["short description of each visible problem"],
+  "invented": ["short description, in Spanish, of each invented thing"],
+  "problems": ["short description, in Spanish, of each visible problem"],
   "fix_hint": "one short English instruction to add to the {prompt_kind} that would fix the worst problem, or empty string"}}"""
 
 WEIGHTS = {"vehicle_match": 0.4, "artifacts": 0.3, "realism": 0.2, "follows_shot": 0.1}
-HARD_FLOORS = {"vehicle_match": 6, "artifacts": 5}
+# realism: without its own floor, a faithful product in a scene that looks like CGI passed (10·0.4 + 9·0.3 + 3·0.2 + 9·0.1 = 8.2).
+HARD_FLOORS = {"vehicle_match": 6, "artifacts": 5, "realism": 6}
 
 
 def parse_json(text: str) -> dict:
@@ -85,8 +92,15 @@ def parse_json(text: str) -> dict:
     return json.loads(match.group(0))
 
 
+def _texts(value: Any) -> list[str]:
+    """The reviewer's list of texts; a lone string counts as one item, anything else as none."""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [str(x).strip() for x in items if str(x or "").strip()][:6]
+
+
 def score(review: dict, min_score: float, floors: dict | None = None) -> dict:
-    """Combine sub-scores into one score and a pass/fail with hard floors on fidelity and artifacts."""
+    """Combine sub-scores into one score and a pass/fail with hard floors on fidelity, artifacts and realism (or style).
+    Anything invented (an accessory, a seal, a part the real item does not have) fails the piece whatever its score."""
     vals = {}
     for k in WEIGHTS:
         try:
@@ -95,11 +109,13 @@ def score(review: dict, min_score: float, floors: dict | None = None) -> dict:
             vals[k] = 0.0
     total = round(sum(vals[k] * w for k, w in WEIGHTS.items()), 1)
     floors_ok = all(vals[k] >= float(v) for k, v in {**HARD_FLOORS, **(floors or {})}.items() if k in vals)
+    invented = _texts(review.get("invented"))
     return {
         **vals,
         "score": total,
-        "passed": bool(total >= min_score and floors_ok),
-        "problems": [str(p) for p in (review.get("problems") or [])][:6],
+        "passed": bool(total >= min_score and floors_ok and not invented),
+        "invented": invented,
+        "problems": [*(f"inventado: {x}" for x in invented), *_texts(review.get("problems"))][:6],
         "fix_hint": str(review.get("fix_hint") or "").strip(),
     }
 

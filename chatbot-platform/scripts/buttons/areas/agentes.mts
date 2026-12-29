@@ -91,17 +91,21 @@ export const checks = {
     assert.equal(await count(), n);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM chatbots WHERE id = $1', [copy])).rows[0].n, 0);
   },
-  '«Quitar archivo» aparece solo con un archivo elegido y lo quita': async ({ h, open, go }: AreaContext) => {
+  '«Quitar» aparece solo con archivos elegidos y quita el que se pide': async ({ h, open, go }: AreaContext) => {
     const { page } = await open('admin');
     await go(page, `bot/${h.botId}/conocimiento`);
     const card = page.locator('.import-card').first();
     await card.waitFor();
-    const remove = card.getByRole('button', { name: 'Quitar archivo' });
-    assert.equal(await remove.isVisible(), false, '«Quitar archivo» se ve sin ningún archivo elegido (y no hace nada)');
-    await card.locator('input[type=file]').setInputFiles({ name: 'menu.txt', mimeType: 'text/plain', buffer: Buffer.from('Menú del día: sopa y guisado.') });
+    const remove = card.getByRole('button', { name: 'Quitar menu.txt' });
+    assert.equal(await remove.isVisible(), false, '«Quitar» se ve sin ningún archivo elegido (y no hace nada)');
+    await card.locator('input[type=file]').setInputFiles([
+      { name: 'menu.txt', mimeType: 'text/plain', buffer: Buffer.from('Menú del día: sopa y guisado.') },
+      { name: 'precios.txt', mimeType: 'text/plain', buffer: Buffer.from('Sopa del día: $60') },
+    ]);
     await card.getByText('menu.txt').waitFor();
     await remove.click();
     assert.equal(await card.getByText('menu.txt').count(), 0, 'el archivo sigue elegido');
+    assert.equal(await card.getByText('precios.txt').count(), 1, 'se quitó también el otro archivo');
     assert.equal(await remove.isVisible(), false);
   },
   'iPhone y Android dicen cuál está elegido': async ({ h, open, go }: AreaContext) => {

@@ -361,7 +361,7 @@ export const borrarConocimiento = defineTool({
       links: [links.bot(bot.id, 'conocimiento', 'Ver conocimiento')],
       before: knowledgeShape(item),
       // Se vuelve a crear con todo lo que tenía (siempre incluido, orden y fuente).
-      undo: { label: 'Volver a agregarlo', custom: { tool: 'borrar_conocimiento', params: { bot_id: bot.id, item: { ...knowledgeShape(item), always_include: !!item.always_include, sort_order: item.sort_order ?? 0, source_url: item.source_url ?? null } } } },
+      undo: { label: 'Volver a agregarlo', custom: { tool: 'borrar_conocimiento', params: { bot_id: bot.id, item: { ...knowledgeShape(item), always_include: !!item.always_include, sort_order: item.sort_order ?? 0, source_url: item.source_url ?? null, source_name: item.source_name ?? null } } } },
       data: { borrado: true },
     };
   },

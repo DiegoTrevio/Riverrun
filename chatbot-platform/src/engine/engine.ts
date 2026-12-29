@@ -16,18 +16,23 @@ import { asksQuestion, contactNameKey } from './questions.js';
 import { agentActive, agentStatus, offAfterReply, PAUSE_LOOP, PAUSE_TURN_CAP, pausedByEngine } from './activation.js';
 import { automaticField, customerLabel, customerProvided } from './customer-data.js';
 import { CLAIM_JUDGE_PROMPT, CLAIM_JUDGE_SCHEMA } from './claims.js';
-import { buildContext, type BusinessInfo } from './context.js';
+import { buildContext, semanticQuery, type BusinessInfo } from './context.js';
 import { semanticKnowledge } from './knowledge.js';
 import { aiSelectableImages, automaticImages, contextualImages, imagesForContext, imagesAfterReply, imagesBeforeReply, imagesForAssistant, type ScheduledImage } from './images.js';
 import { DECISION_JSON_SCHEMA } from './decision.js';
-import { maybeSummarize } from './memory.js';
+import { catchUpMemory, maybeSummarize } from './memory.js';
+import { quotedOf } from './thread-context.js';
 import { briefReport } from './report-format.js';
 import { summarizeConversation } from './report.js';
 import { normalize } from './text.js';
 import { recordUnanswered, unansweredFrom } from './unanswered.js';
 import { FIXED_MESSAGES } from '../templates/business.js';
-import { CAPTION_MAX, libraryFile, sendsAnyFile, type OutgoingButton, type OutgoingFile, type OutgoingTemplate, type Transport } from './transport.js';
+import { isTemporaryRejection, NotSentError, splitText } from '../channels/delivery.js';
+import { isMediaPlaceholder } from '../channels/types.js';
+import { ZernioBusyError } from '../channels/zernio-budget.js';
+import { CAPTION_MAX, libraryFile, sendsAnyFile, sleep, type OutgoingButton, type OutgoingFile, type OutgoingTemplate, type Transport } from './transport.js';
 import { emptyPlan, validateDecision, type AgendaValidation, type ExecutionPlan, type QuoteValidation, type ValidationInput } from './validator.js';
+import { previousQuote } from '../quotes/previous.js';
 import { quoteEvent, type QuoteCatalog, type Quotes } from '../quotes/agent.js';
 import type { Quote } from '../store/quotes.js';
 import type { ReceivableContext } from '../receivables/index.js';
@@ -49,7 +54,7 @@ export interface EngineExtensions {
     cancel(appointmentId: string, reason: string, by: 'bot'): Promise<unknown>;
   };
   /** Cotizaciones en PDF con la lista de precios de la cuenta. */
-  quotes?: Pick<Quotes, 'contextFor' | 'prepare' | 'message' | 'link' | 'delivered' | 'customerAccepted'>;
+  quotes?: Pick<Quotes, 'contextFor' | 'prepare' | 'message' | 'link' | 'delivered' | 'undelivered' | 'customerAccepted'>;
   /** Lo que el cliente debe al negocio (cobros pendientes) y cómo pagar. */
   receivables?(conv: Conversation): Promise<ReceivableContext | null>;
   /** Avisos del equipo para este chat (lo que aprobó el dueño y las piezas agotadas del anuncio por el que llegó). */
@@ -89,6 +94,8 @@ export interface ProcessOptions {
 }
 
 const MAX_ATTEMPTS = 2;
+/** Esperas antes de repetir un mensaje que la red no aceptó por ahora (429 o sin conexión): seguro no salió. */
+const SEND_RETRY_MS = [5000, 15_000];
 
 /** La cotización de esta respuesta: el mensaje del sistema (con el total) y el PDF, o el aviso de que la revisa el equipo. */
 interface QuoteDelivery {
@@ -223,8 +230,9 @@ export class Engine {
   }
 
   private async processTurn(conversationId: string, transport: Transport, opts: ProcessOptions = {}): Promise<ProcessResult> {
-    const conv = await store.getConversation(conversationId);
-    if (!conv) return { status: 'nothing' };
+    const loaded = await store.getConversation(conversationId);
+    if (!loaded) return { status: 'nothing' };
+    let conv: Conversation = loaded;
     const [contact, channel] = await Promise.all([store.getContact(conv.contact_id), store.getChannel(conv.channel_id)]);
     const bot = conv.chatbot_id ? await store.getChatbot(conv.chatbot_id) : null;
     if (!contact || !channel) return { status: 'nothing' };
@@ -258,6 +266,7 @@ export class Engine {
     const risk = detectRisk(customerText);
     if (risk) {
       await this.escalateRisk(bot, conv, contact, channel, transport, risk, customerText);
+      await this.reportUndelivered(conv, contact, channel);
       await store.markProcessed(conv.id, lastPendingId);
       return { status: 'handoff', plan: { ...emptyPlan('handoff'), handoffReason: `riesgo: ${risk.kind}` } };
     }
@@ -274,9 +283,9 @@ export class Engine {
     }
     // 0c) El mismo texto del cliente repetido varias veces: suele ser un contestador o un bot atrapado en un bucle.
     // El asistente se pausa y el equipo se entera. Solo cuenta lo de los últimos 30 minutos (los bucles ocurren en
-    // segundos) y la pausa dura 4 horas: un cliente real que vuelve a escribir más tarde sí recibe respuesta.
+    // segundos; varias fotos o videos seguidos no cuentan) y la pausa dura 4 horas: un cliente real que vuelve a escribir más tarde sí recibe respuesta.
     const since = Date.now() - 30 * 60_000;
-    const inbound = (await store.recentMessages(conv.id, 12)).filter((m) => m.direction === 'in' && new Date(m.created_at).getTime() >= since).map((m) => m.content);
+    const inbound = (await store.recentMessages(conv.id, 12)).filter((m) => m.direction === 'in' && new Date(m.created_at).getTime() >= since && !isMediaPlaceholder(m.content)).map((m) => m.content);
     if (repeatedCustomerText(inbound)) {
       await store.setAgentOff(conv.id, PAUSE_LOOP, new Date(Date.now() + 4 * 3600_000));
       await store.markProcessed(conv.id, lastPendingId);
@@ -289,6 +298,7 @@ export class Engine {
     const kw = matchKeyword(customerText, bot.rules.handoff_keywords);
     if (kw) {
       await this.executeHandoff(bot, conv, contact, transport, [], `El cliente escribió "${kw}"`);
+      await this.reportUndelivered(conv, contact, channel);
       await store.markProcessed(conv.id, lastPendingId);
       return { status: 'handoff', plan: { ...emptyPlan('handoff'), handoffReason: `palabra clave: ${kw}` } };
     }
@@ -308,21 +318,24 @@ export class Engine {
     }
 
     // 2) Contexto controlado.
-    const [knowledge, allImages, sentImageIds, history, questionJourney, requests] = await Promise.all([
+    const memory = await catchUpMemory(this.ai, bot, conv, pending.length, (e: any) => log('error', 'ai', `Error al resumir: ${e?.message ?? e}`));
+    conv = memory.conv;
+    const [knowledge, allImages, sentImageIds, history, questionJourney, requests, customerMessages] = await Promise.all([
       store.listKnowledge(bot.id, true),
       store.listImages(bot.id, false),
       store.sentImageIds(conv.id),
       // Todo lo que aún no está en el resumen (así no hay huecos de memoria). El resumidor
-      // mantiene esto acotado a ~recent_messages + summary_batch mensajes.
-      store.unsummarizedMessages(conv.id, conv.summary_until_id, bot.ai.recent_messages + bot.ai.summary_batch + pending.length + 4),
+      // mantiene esto acotado a ~recent_messages + summary_batch mensajes; si no pudo ponerse al día, se piden más.
+      store.unsummarizedMessages(conv.id, conv.summary_until_id, memory.limit),
       // Preguntas de la lista: cuáles ya se hicieron en este recorrido y si ya se terminaron.
       store.questionJourney(conv.id),
       // Solicitudes anteriores del cliente en esta conversación (la IA sabe que vuelve por lo mismo).
       store.listRequests(conv.id),
+      store.customerMessagesInRequest(conv.id),
     ]);
     // "Máximo de fotos por respuesta" en 0: el asistente no envía fotos (ni las que elige la IA ni las automáticas).
     const images = bot.rules.max_images_per_reply > 0 ? allImages.filter((i) => i.active) : [];
-    const semantic = await semanticKnowledge(bot, knowledge, [...history.slice(-4).filter((m) => m.direction === 'in').map((m) => m.content), customerText].join('\n'), this.ai);
+    const semantic = await semanticKnowledge(bot, knowledge, semanticQuery(pending, history, customerText), this.ai);
     // Automatización y agenda (si están conectadas).
     const [intents, agendaCtx, business, pipeline, quoteCatalog, receivables, teamNotices] = await Promise.all([
       this.ext.intents ? this.ext.intents(conv.account_id, bot.id).catch((e) => { log('error', 'engine', `No se pudieron cargar las intenciones de las reglas: ${e?.message ?? e}`); return []; }) : Promise.resolve([]),
@@ -334,12 +347,13 @@ export class Engine {
       this.ext.teamNotices ? this.ext.teamNotices(conv).catch((e) => { log('error', 'engine', `No se pudieron cargar los avisos del equipo: ${e?.message ?? e}`); return [] as string[]; }) : Promise.resolve([] as string[]),
     ]);
     const quoteVal: QuoteValidation | null = quoteCatalog ? {
-      items: Object.fromEntries(quoteCatalog.items.map((i) => [i.code.toUpperCase(), { id: i.id, name: i.name, exact: i.price_mode === 'exact' }])),
+      items: Object.fromEntries(quoteCatalog.items.map((i) => [i.code.toUpperCase(), { id: i.id, name: i.name, exact: i.price_mode === 'exact', unit: i.unit }])),
       requiredFields: quoteCatalog.requiredFields.map((f) => ({ key: f.key, label: f.label })),
       open: !!quoteCatalog.open,
       allowFinal: quoteCatalog.allowFinal,
       calculator: quoteCatalog.calculator?.definition ?? null,
       acceptable: quoteCatalog.lastSent?.status === 'sent' && !quoteCatalog.lastSent.customer_accepted_at ? { id: quoteCatalog.lastSent.id, folio: quoteCatalog.lastSent.folio } : null,
+      previous: previousQuote(quoteCatalog),
     } : null;
     const agendaVal: AgendaValidation | null = agendaCtx
       ? {
@@ -428,10 +442,13 @@ export class Engine {
         groundingSources: ctx.groundingSources,
         leak: ctx.leak,
         claimSources: ctx.claimSources,
+        statementSources: ctx.statementSources,
         customerSources: ctx.customerSources,
         // Solo lo que dijo en esta solicitud: una respuesta de una solicitud anterior (la fecha de la reserva pasada) no
         // contesta la pregunta de nuevo.
         customerDataSources: history.filter((m) => m.direction === 'in' && (!conv.flow_started_at || new Date(m.created_at) >= new Date(conv.flow_started_at))).map((m) => m.content),
+        olderCustomerSources: customerMessages.map((m) => m.content),
+        quotedSources: pending.flatMap((m) => { const q = quotedOf(m); return q?.from === 'negocio' ? [q.text] : []; }),
         allowedIntents: [...intents.map((i) => i.intent), ...(pipeline?.stages.map((st) => st.intent) ?? [])],
         agenda: agendaVal,
         hasPhone,
@@ -571,7 +588,7 @@ export class Engine {
     const dataBefore = { ...(contact.data ?? {}) };
     const nameBefore = contact.name;
     let booked = false;
-    await this.applyMemory(contact, plan, conv.id, lastPendingId, [...history, ...pending], bot, accountFields);
+    await this.applyMemory(contact, plan, conv.id, lastPendingId, [...customerMessages, ...history, ...pending], bot, accountFields);
     // Agenda: se ejecuta antes de enviar; si el horario se ocupó justo ahora, se avisa en vez de confirmar.
     if (plan.booking && this.ext.agenda) {
       await assertOwnership();
@@ -696,15 +713,29 @@ export class Engine {
       else if (plan.images.length) plan = { ...plan, action: plan.action === 'reply_with_image' ? 'reply' : plan.action, images: [] };
 
     }
-    if (plan.action === 'handoff') {
-      await this.executeHandoff(bot, conv, contact, transport, plan.messages, plan.handoffReason || 'La IA decidió transferir');
-    } else if (plan.action !== 'no_reply') {
-      const failed = await this.sendPlan(bot, conv, transport, plan, meta, [...selectedRules, ...savedRules], sendable, quoteOut);
-      for (const x of failed) owed.push({ image: x.image, reason: x.reason, delaySeconds: 45, repeat: sentImageIds.includes(x.image.id) });
-    }
-    if (quoteOut?.quote && quoteOut.delivered && this.ext.quotes) {
+    const recordQuote = async () => {
+      if (!quoteOut?.quote || !quoteOut.delivered || !this.ext.quotes) return;
       const sentQuote = await this.ext.quotes.delivered(conv, quoteOut.quote, { via: quoteOut.delivered }).catch((e) => { log('error', 'engine', `No se pudo registrar el envío de la cotización: ${e?.message ?? e}`); return null; });
       if (sentQuote) this.ext.onEvent?.({ type: 'quote_sent', conversationId: conv.id, quote: quoteEvent(sentQuote), text: customerText });
+    };
+    if (plan.action === 'handoff') {
+      await this.executeHandoff(bot, conv, contact, transport, plan.messages, plan.handoffReason || 'Necesita que lo atienda una persona');
+    } else if (plan.action !== 'no_reply') {
+      const failed = await this.sendPlan(bot, conv, transport, plan, meta, [...selectedRules, ...savedRules], sendable, quoteOut)
+        // Un envío incierto interrumpe la respuesta, pero la cotización que ya llegó queda como enviada.
+        .catch(async (e) => { await recordQuote(); throw e; });
+      for (const x of failed) owed.push({ image: x.image, reason: x.reason, delaySeconds: 45, repeat: sentImageIds.includes(x.image.id) });
+      // Nada salió y el turno no guardó nada nuevo del cliente: la cola repite la respuesta completa más tarde. Si guardó
+      // datos, repetirlo perdería lo que dependía de ellos (reglas, desactivadores): se avisa al equipo.
+      const learned = JSON.stringify(contact.data ?? {}) !== JSON.stringify(dataBefore) || contact.name !== nameBefore;
+      if (!learned && !opts.newRequestStarted && (await this.retryLater())) return { status: 'error', error: 'La red no aceptó el envío por ahora; se reintentará', attempts };
+    }
+    await this.reportUndelivered(conv, contact, channel);
+    if (quoteOut?.quote && quoteOut.delivered && this.ext.quotes) {
+      await recordQuote();
+    } else if (quoteOut?.quote && this.ext.quotes) {
+      // Se preparó pero no llegó (la plataforma la rechazó o una persona tomó el chat): no puede quedar «en revisión» para siempre.
+      await this.ext.quotes.undelivered(conv, quoteOut.quote).catch((e) => log('error', 'engine', `No se pudo marcar la cotización sin entregar: ${e?.message ?? e}`));
     }
     if (quoteOut?.pending) this.ext.onEvent?.({ type: 'quote_pending_approval', conversationId: conv.id, quote: quoteEvent(quoteOut.pending), text: customerText });
     // El cliente dijo que acepta la cotización que ya tenía: el equipo recibe el aviso para confirmarla y armar el cobro.
@@ -775,9 +806,9 @@ export class Engine {
     if (goalReached && !summarized) await this.summarizeFinal(conv);
 
     // 6) Memoria de largo plazo (resumen) en segundo plano.
-    const memory = maybeSummarize(this.ai, bot, conv.id, conv.account_id).catch((e) => log('error', 'ai', `Error al resumir: ${e?.message ?? e}`, e));
-    this.background.add(memory);
-    void memory.then(() => this.background.delete(memory), () => this.background.delete(memory));
+    const summarizing = maybeSummarize(this.ai, bot, conv.id, conv.account_id).catch((e) => log('error', 'ai', `Error al resumir: ${e?.message ?? e}`, e));
+    this.background.add(summarizing);
+    void summarizing.then(() => this.background.delete(summarizing), () => this.background.delete(summarizing));
 
     return {
       status: plan.action === 'handoff' ? 'handoff' : plan.action === 'no_reply' ? 'no_reply' : 'replied',
@@ -839,6 +870,35 @@ export class Engine {
     return !!sent;
   }
 
+  /** Cómo quedaron los envíos de este turno. */
+  private async turnSends() {
+    const operation = currentOperation();
+    return operation ? query<{ part: number; state: string; type: string | null; error: string | null }>(
+      `SELECT d.part, d.state, m.type, m.meta->>'error_code' AS error FROM delivery_attempts d LEFT JOIN messages m ON m.id = d.message_id WHERE d.operation_key = $1`, [operation]) : [];
+  }
+
+  /**
+   * La red no aceptó nada de este turno, solo por ahora: se borra el registro de esos intentos para que la cola lo repita.
+   * Si algo salió, o hubo una cita o cotización, no se repite.
+   */
+  private async retryLater(): Promise<boolean> {
+    const rows = await this.turnSends();
+    if (!rows.length || !rows.every((r) => r.part >= 0 && r.state === 'rejected' && r.error === 'temporary')) return false;
+    await query(`DELETE FROM delivery_attempts WHERE operation_key = $1 AND state = 'rejected'`, [currentOperation()]);
+    return true;
+  }
+
+  /** La red rechazó un texto de este turno: el equipo se entera de que el cliente no lo recibió (un aviso por conversación y hora). */
+  private async reportUndelivered(conv: Conversation, contact: Contact, channel: Channel) {
+    const sends = (await this.turnSends()).filter((r) => r.part >= 0);
+    // Las fotos rechazadas se reintentan aparte, y lo que la red no sabe mostrar (botones, archivos) ya salió como texto.
+    if (channel.type === 'playground' || !sends.some((r) => r.state === 'rejected' && r.type === 'text' && r.error !== 'unsupported')) return;
+    if ((await countHit(`undelivered:${conv.id}`, 3_600_000)) !== 1) return;
+    const partial = sends.some((r) => r.state === 'sent');
+    await this.notify(conv, channel, partial ? '⚠️ Un cliente recibió la respuesta incompleta' : '⚠️ Un cliente no recibió la respuesta',
+      `${customerLabel(contact)} (${channel.name}): la red rechazó ${partial ? 'una parte de la respuesta' : 'la respuesta'} del asistente. Revisa que el canal siga conectado y contéstale desde la conversación.`, 'ai_error');
+  }
+
   /** Envía el plan. Devuelve las fotos que la plataforma rechazó (de reglas del negocio o elegidas por la IA) para reintentarlas. */
   async sendPlan(bot: Chatbot, conv: Conversation, transport: Transport, plan: ExecutionPlan, meta: Record<string, unknown>, scheduled: ScheduledImage[] = [], saved: SavedItem[] = [], quote: QuoteDelivery | null = null): Promise<ScheduledImage[]> {
     const typing = bot.ai.typing_simulation && hasTyping(transport);
@@ -866,8 +926,8 @@ export class Engine {
       if (!(await stillBot())) return [];
       const quoteMeta = { ...meta, quote_message: true, ...(quote.quote ? { quote_id: quote.quote.id, quote_kind: quote.quote.kind } : {}) };
       const told = await this.sendOut(bot, conv, transport, { sender: 'bot', text: quote.text, delay: typingDelay(quote.text, typing), meta: quoteMeta });
-      if (told && quote.quote && quote.link) quote.delivered = 'link';
-      if (told && quote.quote && quote.chatOnly) quote.delivered = 'chat';
+      // El mensaje ya lleva el folio y el total: aunque después falle el PDF o una persona tome el chat, el cliente la tiene.
+      if (told && quote.quote) quote.delivered = quote.link ? 'link' : 'chat';
       if (told && quote.file && (await stillBot())) {
         const sentFile = await this.sendOut(bot, conv, transport, { sender: 'bot', text: '', file: quote.file, delay: typing ? 1200 : 0, meta: quoteMeta });
         if (sentFile) quote.delivered = 'file';
@@ -875,7 +935,8 @@ export class Engine {
           // La plataforma rechazó el archivo: el cliente recibe el enlace al PDF.
           const link = this.ext.quotes.link(quote.quote);
           const again = await this.sendOut(bot, conv, transport, { sender: 'bot', text: ({ en: `You can see the quote here: ${link}`, usted: `Puede ver la cotización aquí: ${link}`, tu: `Puedes ver la cotización aquí: ${link}` })[voiceOf(bot.personality)], delay: 0, meta: quoteMeta });
-          if (again) quote.delivered = 'link';
+          // Ni el archivo ni su enlace: el equipo debe enviársela.
+          quote.delivered = again ? 'link' : undefined;
         }
       }
     }
@@ -921,6 +982,12 @@ export class Engine {
     transport: Transport,
     o: { sender: 'bot' | 'human' | 'system'; text: string; image?: ImageAsset; file?: OutgoingFile; template?: OutgoingTemplate; buttons?: OutgoingButton[]; delay: number; meta?: Record<string, unknown> },
   ): Promise<Message | null> {
+    const limit = transport.textLimit;
+    // Un texto más largo que lo que acepta la red sale en varios mensajes, cada uno con su registro (y su eco).
+    if (limit && o.text && !o.template && !o.buttons?.length) {
+      const parts = splitText(o.text, limit);
+      if (parts.length > 1) return this.sendParts(bot, conv, transport, o, parts);
+    }
     const delivery=nextDelivery();
     // Delay locally; check ownership/human control immediately before the transport, with no typing sleep inside it.
     if(o.delay>0) {
@@ -975,6 +1042,8 @@ export class Engine {
         if(expectedControl!==undefined&&Number(current?.control_version)!==expectedControl) throw new OwnershipLost();
       }
     });
+    for(let attempt=0;;attempt++) {
+    let dispatched=false;
     try {
       await assertOwnership();
       if(o.sender==='bot' && controlVersion()!==undefined) {
@@ -991,6 +1060,7 @@ export class Engine {
         : o.image ? await transport.sendImage(o.image,o.text,0)
         : o.buttons?.length ? (transport.sendButtons ? await transport.sendButtons(o.text,o.buttons,0) : (()=>{throw new Error('unsupported_buttons');})())
         : await transport.sendText(o.text,0);
+      dispatched=true;
       // Persist the receipt before usage/events. A DB failure here is an uncertain delivery.
       await store.updateMessage(msg.id,{external_message_id:extId,status:'ok'});
       await query(`UPDATE delivery_attempts SET state='sent',updated_at=now() WHERE operation_key=$1 AND part=$2`,[delivery.operation,delivery.part]);
@@ -1000,14 +1070,41 @@ export class Engine {
       return sent;
     } catch(e:any) {
       // Only explicit client rejections are safe to treat as not delivered. Timeouts/5xx/network failures are ambiguous.
-      const rejected=/\bHTTP\s+4\d\d\b|→\s*4\d\d\b/.test(String(e?.message)) || e?.message==='unsupported_file' || e?.message==='unsupported_template' || e?.message==='unsupported_buttons' || e instanceof OutboundBlockedError;
+      // Si la red ya aceptó el mensaje, un fallo posterior (guardar el comprobante) nunca cuenta como «no salió».
+      const temporary=!dispatched && (isTemporaryRejection(e) || e instanceof ZernioBusyError);
+      // Seguro no salió: dentro de un turno se espera un poco y se repite este mismo mensaje (si nadie tomó la conversación).
+      if(temporary && currentOperation() && attempt<SEND_RETRY_MS.length) {
+        await sleep(Math.min(SEND_RETRY_MS[attempt],config.queue.retryMs));
+        continue;
+      }
+      const unsupported=/^unsupported_/.test(String(e?.message));
+      const rejected=!dispatched && (temporary || unsupported || e instanceof NotSentError || /\bHTTP\s+4\d\d\b|→\s*4\d\d\b/.test(String(e?.message)) || e instanceof OutboundBlockedError);
       const state=rejected?'rejected':'uncertain';
+      // El eco ya llegó mientras la petición se quedaba sin respuesta: el mensaje sí salió.
+      if(!rejected) {
+        const echoed=await store.confirmEchoed(msg.id).catch(()=>null);
+        if(echoed) return echoed;
+      }
       await query(`UPDATE delivery_attempts SET state=$3,updated_at=now() WHERE operation_key=$1 AND part=$2`,[delivery.operation,delivery.part,state]).catch(()=>undefined);
-      await store.updateMessage(msg.id,{status:rejected?'failed':'uncertain',meta:{error_code:state}}).catch(()=>undefined);
+      await store.updateMessage(msg.id,{status:rejected?'failed':'uncertain',meta:{error_code:temporary?'temporary':unsupported?'unsupported':state}}).catch(()=>undefined);
       await logEvent({level:'error',source:'channel',message:'delivery_failure',accountId:conv.account_id,chatbotId:bot?.id??null,channelId:conv.channel_id,conversationId:conv.id,details:{state,kind:transport.kind}}).catch(()=>undefined);
       if(!rejected) throw new DeliveryUncertain();
       return null;
     }
+    }
+  }
+
+  /** Envía un texto en partes. Con foto o archivo, primero va el archivo sin pie. Si una parte no sale, las demás tampoco. */
+  private async sendParts(bot: Chatbot | null, conv: Conversation, transport: Transport, o: Parameters<Engine['sendOut']>[3], parts: string[]): Promise<Message | null> {
+    const { image, file, ...text } = o;
+    const first = image || file ? await this.sendOut(bot, conv, transport, { ...o, text: '' }) : await this.sendOut(bot, conv, transport, { ...text, text: parts[0] });
+    if (!first) return null;
+    // La marca de la pregunta de la lista va una sola vez.
+    const { question: _question, ...meta } = o.meta ?? {};
+    for (const part of image || file ? parts : parts.slice(1)) {
+      if (!(await this.sendOut(bot, conv, transport, { ...text, text: part, delay: 0, meta }))) break;
+    }
+    return first;
   }
 
   /**

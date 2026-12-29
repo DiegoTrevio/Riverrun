@@ -157,9 +157,9 @@ export async function adsRoutes(api: FastifyInstance) {
     const accountId = await accountOf(req);
     zernioOn();
     const id = idParam(req);
-    const { confirm_budget } = parse(z.object({ confirm_budget: z.coerce.number().positive(), account_id: z.string().uuid().optional() }), req.body ?? {});
+    const { confirm_budget, version } = parse(z.object({ confirm_budget: z.coerce.number().positive(), version: z.number().int().optional(), account_id: z.string().uuid().optional() }), req.body ?? {});
     if (await limited(`ads-wa-launch:${accountId}`, 30, 60 * 60_000)) throw new HttpError(429, 'Publicaste muchos anuncios en la última hora; espera un poco.');
-    return launchDraft(accountId, id, req.user.id, confirm_budget);
+    return launchDraft(accountId, id, req.user.id, confirm_budget, version);
   });
 
   api.post('/api/ads/whatsapp/:id/pause', admins, async (req: any) => {

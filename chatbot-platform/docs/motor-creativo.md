@@ -10,12 +10,18 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   trabajo del presupuesto de IA de la cuenta (`src/ai/budget.ts`): aparta el estimado antes y liquida lo real al final.
 - **Complemento de pago:** el módulo "Contenido" se activa por cuenta, con su propio límite de gasto, igual que los
   extras de redes (`src/billing/social-extras.ts`).
-- **Nada inventado:** precios, especificaciones y reseñas solo salen de lo que el negocio dio. El motor ya lo cumple
+- **Nada inventado:** las ofertas también (meses sin intereses, sin enganche, a mitad de precio): se revisan en anuncios,
+  guiones y en las letras de diseños y carruseles (`vidios/offers.py`), y lo que el negocio no dijo se cambia por un texto
+  neutro. Los precios, especificaciones y reseñas solo salen de lo que el negocio dio. El motor ya lo cumple
   (Brand DNA verifica citas, los textos de anuncio descartan precios que no son el del producto).
 - **Cada pieza se adapta a lo que pide el negocio:** el producto lleva un `brief` (lo que el negocio quiere ver, en sus
   palabras) y cada trabajo puede traer el suyo. El motor lo vuelve dirección de arte (lugar, luz, ambiente, utilería,
   paleta y qué evitar) para fotos, escenas, primeros cuadros y tomas de video, y el control de calidad revisa que se
   cumpla. Si el pedido cambia, lo hecho con el pedido anterior cuenta como pendiente (se rehace y se cobra en el estimado).
+- **Lineamientos de la marca:** `guidelines` del perfil (máx. 1000 letras, *Ajustes → Identidad*) dice lo que siempre y lo que
+  nunca debe aparecer, y llega a todas las fotos, videos y textos; si el pedido de una pieza dice otra cosa, gana el pedido.
+  Las palabras que el negocio no usa se revisan en los textos del motor (`vidios/voice.py`). Cambiar los lineamientos deja
+  pendientes las piezas hechas con los anteriores.
   La foto de catálogo con fondo limpio no cambia con el pedido. La IA nunca escribe textos, precios ni logos en la imagen.
 - **Estilo visual elegible y consistente:** `imagenes`, `disenos`, `variaciones`, `clonar`, `comercial`, `video_guion`,
   `video_presentador`, `video_clonar`, `video_variaciones`, `anuncios` y `conceptos` aceptan
@@ -32,6 +38,25 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   `section: publicidad` en `config/designs/`) son de Publicidad, no de Contenido. Comparten marca, productos, complemento
   y tope de gasto (decisión de Diego, 2026-12-10); en Riverrun viven en `/api/advertising/...` y `disenos` rechaza esas
   plantillas.
+
+## Que no salgan imágenes falsas
+
+- **Regla para la IA** (`truth_rule` en `config/settings.yaml`): el producto es el de las fotos, sin accesorios, sellos,
+  regalos ni acabados que no tenga. Va en todos los pedidos de imagen y video.
+- **Revisión**: con `ANTHROPIC_API_KEY`, el motor compara cada imagen generada con las fotos. Si aparece algo que no está en
+  las fotos ni en los datos, la pieza se reprueba aunque lo demás salga perfecto.
+- **Contrato**: las imágenes y los videos donde sale el producto traen `copy.revision = {ok, problemas, revisada, producto}`. `producto` es `real` (los pixeles
+  de la foto) o `redibujado` (la IA lo dibujó). Los
+  videos del estudio traen además `corregido`; un video corregido se vuelve a comparar. El comercial y el video de anuncio
+  valen lo que su peor toma o foto, y el video de anuncio con fotos solo usa las que se pueden usar.
+- **Freno** (`src/creative/fidelity.ts`): una pieza con `ok: false`, o `redibujado` sin revisar, no entra a una
+  publicación, a un anuncio de WhatsApp ni a Meta Ads (409 `piece_not_confirmed`) hasta que un administrador la compara con
+  su foto en el panel: `POST /api/creative|advertising/assets/:id/confirm` guarda `meta.fidelidad`. El Copiloto y el Equipo
+  no pueden confirmarla; el agente que la pidió recibe otra `pieza_terminada` cuando ya no falta ninguna. Sin la llave de
+  Anthropic nadie compara lo que la IA redibuja (imágenes y videos), así que todo espera a una persona.
+- **Casas y terrenos** (`subject_type: inmueble`): la IA nunca los dibuja. Solo aceptan `recorte`, `disenos`, `anuncios`,
+  `video_anuncio`, `traducir`, `editar` (textos de un diseño) y `personaje` sin el producto, siempre con las fotos tal cual.
+  Lo demás se bloquea antes de gastar.
 
 ## Red y seguridad
 
@@ -78,7 +103,8 @@ Crea o actualiza el producto. Cuerpo:
  "subject_type": "calzado", "copy": {"title": "", "subtitle": "", "cta": ""}, "specs": [], "variants": 1,
  "brief": "En una terraza al atardecer, para Día de las Madres, ambiente cálido"}
 ```
-`price` es texto tal cual lo muestra el negocio ("" = sin precio). `subject_type` vacío = el motor lo deduce. `brief`
+`price` es texto tal cual lo muestra el negocio ("" = sin precio). `subject_type` vacío = el motor lo deduce (en una cuenta
+inmobiliaria, Riverrun manda `inmueble`). `brief`
 (hasta 1500 caracteres, "" = sin pedido) es lo que el negocio quiere ver en las fotos y videos.
 Respuesta: `{"ok": true, "refs": n}`.
 

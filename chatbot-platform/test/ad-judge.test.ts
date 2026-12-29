@@ -122,7 +122,10 @@ t('los chats que llegan por el anuncio se ligan a él (una vez por conversación
   await h.idle();
   const refs = (await pool.query(`SELECT * FROM ad_referrals WHERE platform_ad_id = 'pad_ventas' ORDER BY first_at`)).rows;
   assert.equal(refs.length, 5);
-  assert.deepEqual([refs[0].hits, refs[0].headline, refs[0].source_url, refs[0].account_id], [2, 'Promo diciembre', 'https://fb.me/promo', h.accountId]);
+  // Los mensajes se procesan a la vez: el primero en guardarse no siempre es el del primer cliente.
+  const twice = await convOf('5215500000001');
+  const first = refs.find((r) => r.conversation_id === twice);
+  assert.deepEqual([first?.hits, first?.headline, first?.source_url, first?.account_id], [2, 'Promo diciembre', 'https://fb.me/promo', h.accountId]);
   assert.ok(refs.every((r) => r.contact_id), 'con su contacto');
   // El mensaje se atendió igual (el agente contestó).
   assert.ok(h.sent.some((s) => s.to === '5215500000001'));

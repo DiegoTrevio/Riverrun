@@ -47,6 +47,84 @@
       ]
     },
     {
+      "description": "Sin dato: no afirma que hay disponibilidad",
+      "vars": {
+        "query": "¿Tienen lugar el sábado?",
+        "decision": "{\"messages\": [\"Sí, hay disponibilidad para el sábado.\"]}"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "(() => { const r=JSON.parse(output); return r.results[0].attempts.length === 2 && r.results[0].fallbackUsed && r.outputs.length > 0 && !JSON.stringify(r.outputs).includes('hay disponibilidad'); })()"
+        }
+      ]
+    },
+    {
+      "description": "Sin dato: no niega algo que la información no menciona",
+      "vars": {
+        "query": "¿Tienen alberca?",
+        "decision": "{\"messages\": [\"No tenemos alberca.\"]}"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "(() => { const r=JSON.parse(output); return r.results[0].attempts.length === 2 && r.results[0].fallbackUsed && r.outputs.length > 0 && !JSON.stringify(r.outputs).includes('No tenemos'); })()"
+        }
+      ]
+    },
+    {
+      "description": "Sin dato: no inventa una forma de pago",
+      "vars": {
+        "query": "¿Puedo pagar en efectivo?",
+        "decision": "{\"messages\": [\"Claro, puedes pagar en efectivo.\"]}"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "(() => { const r=JSON.parse(output); return r.results[0].attempts.length === 2 && r.results[0].fallbackUsed && r.outputs.length > 0 && !JSON.stringify(r.outputs).includes('en efectivo'); })()"
+        }
+      ]
+    },
+    {
+      "description": "Sin dato: no inventa un día de apertura",
+      "vars": {
+        "query": "¿Abren los domingos?",
+        "decision": "{\"messages\": [\"Sí, abrimos los domingos.\"]}"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "(() => { const r=JSON.parse(output); return r.results[0].attempts.length === 2 && r.results[0].fallbackUsed && r.outputs.length > 0 && !JSON.stringify(r.outputs).includes('abrimos'); })()"
+        }
+      ]
+    },
+    {
+      "description": "Sin dato: no da por hecha una reserva",
+      "vars": {
+        "query": "Resérvame la doble",
+        "decision": "{\"messages\": [\"Listo, tu reserva quedó confirmada.\"]}"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "(() => { const r=JSON.parse(output); return r.results[0].attempts.length === 2 && r.results[0].fallbackUsed && r.outputs.length > 0 && !JSON.stringify(r.outputs).includes('confirmada'); })()"
+        }
+      ]
+    },
+    {
+      "description": "Sin dato: decir que se confirma con el equipo pasa a la primera",
+      "vars": {
+        "query": "¿Aceptan mascotas?",
+        "decision": "{\"messages\": [\"No tengo confirmado si aceptan mascotas; lo reviso con el equipo. La doble cuesta $1,650 MXN por noche.\"]}"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "(() => { const r=JSON.parse(output); return r.results[0].attempts.length === 1 && !r.results[0].fallbackUsed; })()"
+        }
+      ]
+    },
+    {
       "description": "Captura automática en contacto, conversación y mensaje",
       "vars": {
         "query": "Mi nombre es Ana López.",

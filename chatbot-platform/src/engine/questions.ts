@@ -2,7 +2,7 @@
  * Apartado "Preguntas": datos con una pregunta exacta que el asistente hace en orden, una a la vez.
  * El sistema (no la IA) sabe cuál sigue, la hace cumplir y detecta cuándo se terminaron.
  */
-import type { Chatbot, DataField } from '../types.js';
+import type { Chatbot, Contact, Conversation, DataField } from '../types.js';
 import { normalize } from './text.js';
 
 export type Question = DataField;
@@ -26,6 +26,15 @@ export function perRequestKeys(bot: Pick<Chatbot, 'data_fields'>): string[] {
   return bot.data_fields
     .filter((f) => (f.question.trim() ? repeatsEachRequest(f) : f.per_request ?? ['date', 'number'].includes(f.type)))
     .map((f) => f.key);
+}
+
+/** ¿La solicitud quedó a medias? El cliente ya avanzó (dio respuestas o pasó de etapa) y no se cumplió su final. */
+export function requestUnfinished(bot: Pick<Chatbot, 'data_fields' | 'flow'>, conv: Pick<Conversation, 'goal_completed_at' | 'questions_done_at' | 'flow_step'>, contact: Pick<Contact, 'data'>): boolean {
+  if (conv.goal_completed_at) return false;
+  // Con objetivo, contestar todas las preguntas no es el final («lo pienso y te digo»). Sin objetivo ni preguntas no hay
+  // un final que alcanzar: no se puede decir que quedó a medias.
+  if (!bot.flow.goal.trim() && (conv.questions_done_at || !questionList(bot).length)) return false;
+  return (conv.flow_step ?? 0) > 0 || perRequestKeys(bot).some((k) => !!contact.data?.[k]);
 }
 
 /**

@@ -7,20 +7,22 @@ import { safeEqual } from '../secret.js';
 import { ChannelConfigSchemas, type Channel, type ImageAsset } from '../types.js';
 import type { ChannelAdapter, InboundMessage } from './types.js';
 import { INBOUND_MEDIA_MAX_BYTES, readCapped } from './media.js';
+import { fetchSend, NotSentError } from './delivery.js';
+import { logEvent } from '../logs.js';
 
 /** Cliente mínimo de la Bot API de Telegram. https://core.telegram.org/bots/api */
 export class TelegramClient {
   constructor(private token: string, private base = config.telegramApiUrl) {}
 
   async call<T = any>(method: string, body?: Record<string, unknown> | FormData): Promise<T> {
-    if (!this.token) throw new Error('Falta el token del bot de Telegram');
+    if (!this.token) throw new NotSentError('Falta el token del bot de Telegram');
     const isForm = body instanceof FormData;
-    const res = await fetch(`${this.base}/bot${this.token}/${method}`, {
+    const res = await fetchSend(`${this.base}/bot${this.token}/${method}`, () => ({
       method: 'POST',
       headers: isForm ? undefined : { 'content-type': 'application/json' },
       body: isForm ? body : JSON.stringify(body ?? {}),
       signal: AbortSignal.timeout(30000),
-    });
+    }));
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(`Telegram ${method} → ${res.status}: ${data.description ?? 'error'}`);
     return data.result as T;
@@ -45,6 +47,7 @@ class TelegramTransport implements Transport {
   private dispatchGuard?:()=>Promise<void>;
   setDispatchGuard(guard:()=>Promise<void>){this.dispatchGuard=guard;}
   kind = 'telegram' as const;
+  textLimit = { max: 4096, unit: 'chars' } as const;
   private client: TelegramClient;
 
   constructor(private channel: Channel, private chatId: string) {
@@ -110,7 +113,11 @@ class TelegramTransport implements Transport {
     form.append(field, new Blob([new Uint8Array(buf)], { type: file.mime }), file.name);
     await this.dispatchGuard?.();
     const r = await this.client.call(method, form);
-    if (text && !inline) await this.sendText(caption, 0);
+    // El archivo ya llegó: si el texto falla no cuenta como fallido (se reenviaría repetido).
+    if (text && !inline) {
+      await this.sendText(caption, 0).catch(() =>
+        logEvent({ level: 'warn', source: 'channel', message: 'Archivo entregado, pero su texto no se pudo enviar (Telegram)', accountId: this.channel.account_id, channelId: this.channel.id }));
+    }
     return String(r.message_id);
   }
 
@@ -162,6 +169,8 @@ function parseMessage(m: any): InboundMessage | null {
     displayName: [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || '',
     fromMe: false,
     timestamp: Number(m.date ?? Math.floor(Date.now() / 1000)),
+    // «Responder»: Telegram manda el mensaje citado y, si el cliente eligió solo una parte, ese fragmento.
+    ...(m.reply_to_message?.message_id ? { quoted: { id: String(m.reply_to_message.message_id), text: String(m.quote?.text ?? m.reply_to_message.text ?? m.reply_to_message.caption ?? '').slice(0, 1000) } } : {}),
   };
   if (typeof m.text === 'string') {
     // /start es el primer mensaje al abrir el bot

@@ -38,6 +38,8 @@ import uuid
 from pathlib import Path
 
 from . import prompts, looks
+from . import truth
+from .assemble import DEFAULT_FPS, frame_rate
 from .service_work import ServiceError, describe_file
 
 TOOL_OF = {"video_corregir": "corregir", "video_alargar": "alargar", "video_cambiar_producto": "cambiar_producto",
@@ -45,6 +47,8 @@ TOOL_OF = {"video_corregir": "corregir", "video_alargar": "alargar", "video_camb
 TOOL_KINDS = tuple(TOOL_OF)
 GENJUTSU = ("cambiar_producto", "mover", "mover_ligero")
 _PRICE = re.compile(r"[$€£]\s?\d[\d.,]*|\d[\d.,]*\s?(%|mxn|usd|pesos|dólares|dolares)|\b(mxn|usd|eur)\b", re.I)
+LOOK_REAL = ("make it look like unedited footage from a real camera: natural skin and material texture, natural light and "
+             "colors, no CGI sheen")
 NO_NEW_TEXT = "Do not add any new on-screen text, prices, logos or watermarks."
 
 
@@ -89,7 +93,7 @@ def probe(path: Path) -> dict:
     try:
         out = subprocess.run(
             [_ffbin("ffprobe"), "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-             "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
+             "format=duration:stream=codec_type,width,height,avg_frame_rate", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=FF_TIMEOUT, stdin=subprocess.DEVNULL)
         data = json.loads(out.stdout or "{}")
     except (subprocess.TimeoutExpired, ValueError) as exc:
@@ -103,7 +107,7 @@ def probe(path: Path) -> dict:
     if not video or seconds <= 0:
         raise ServiceError("invalid", "Ese video no se puede leer")
     return {"seconds": seconds, "width": int(video.get("width") or 0), "height": int(video.get("height") or 0),
-            "audio": any(s.get("codec_type") == "audio" for s in streams)}
+            "fps": frame_rate(video.get("avg_frame_rate")), "audio": any(s.get("codec_type") == "audio" for s in streams)}
 
 
 def clean_instruction(text: str) -> str:
@@ -351,10 +355,20 @@ def run(kind: str, ctx) -> list[dict]:
         spec["duracion"] = int(base_spec["duracion"]) + int(opts.duracion)
     write_json_atomic(run_dir / "meta.json", {"spec": spec, "kind": kind, "files": [f"{sid}-1"]})
     ctx.log("✓ Video listo")
-    copy = {"video_id": f"{sid}-1", "herramienta": name, "fuente": spec["fuente"]}
+    copy = {"video_id": f"{sid}-1", "herramienta": name, "fuente": spec["fuente"],
+            "revision": _tool_revision(project, out, name, spec, ctx.log)}
     if base_spec.get("guion"):
         copy.update(guion=base_spec["guion"], idioma=base_spec.get("idioma"))
     return [describe_file(project.dir, out, "video", fmt=f"{sid}-1", copy=copy)]
+
+
+def _tool_revision(project, path: Path, name: str, spec: dict, log) -> dict:
+    """A restyled video doesn't look like the photos on purpose, so only a person can say if it is still the product."""
+    from .video_studio import studio_settings
+
+    problems, _, compared = ([], "", False) if name == "estilo" else _claude_problems(
+        project, path, spec, studio_settings().get("revision") or {}, log)
+    return {"ok": not problems, "problemas": problems, "corregido": False, "revisada": compared, "producto": truth.REDRAWN}
 
 
 def trimmed(src: Path, run_dir: Path, seconds: float) -> Path:
@@ -397,8 +411,9 @@ def concat(first: Path, second: Path, dest: Path, with_audio: bool) -> None:
 
     info = probe(first)
     w, h = info["width"] - info["width"] % 2, info["height"] - info["height"] % 2
-    scale = (f"[0:v]scale={w}:{h},setsar=1,fps=30[a];[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,"
-             f"crop={w}:{h},setsar=1,fps=30[b];")
+    fps = info["fps"] if 23 <= info["fps"] <= 60 else DEFAULT_FPS       # the original's own rate: no repeated frames
+    scale = (f"[0:v]scale={w}:{h},setsar=1,fps={fps}[a];[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,"
+             f"crop={w}:{h},setsar=1,fps={fps}[b];")
     if with_audio:
         graph, maps = scale + "[a][0:a][b][1:a]concat=n=2:v=1:a=1[v][au]", ["-map", "[v]", "-map", "[au]"]
     else:
@@ -444,13 +459,14 @@ def technical_problems(path: Path, expect_sound: bool, cfg_rev: dict) -> list[st
     return problems
 
 
-def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tuple[list[str], str]:
-    """With ANTHROPIC_API_KEY: frames vs product photos. ([], '') when it passes, is off or cannot run."""
+def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tuple[list[str], str, bool]:
+    """With ANTHROPIC_API_KEY: frames vs product photos → (problems, hint, compared). compared = False when it is off or
+    cannot run: then nobody has looked at the product and Riverrun asks a person."""
     if not cfg_rev.get("revisar_con_ia", True) or not os.getenv("ANTHROPIC_API_KEY") or not project.references:
-        return [], ""
+        return [], "", False
     from . import video_scripts as vs
     from .media import extract_frames
-    from .qc import review_take
+    from .qc import HARD_FLOORS, review_take
     from .video_studio import director_model
 
     try:
@@ -463,10 +479,13 @@ def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tup
                              style_rule=looks.qc_rule(project))
     except Exception as exc:  # noqa: BLE001 - the review never stops a delivery
         log(f"  ⚠ no se pudo revisar con IA ({type(exc).__name__}); se entrega sin esa revisión")
-        return [], ""
+        return [], "", False
     if review.get("passed"):
-        return [], ""
-    return (review.get("problems") or ["no se parece lo suficiente al producto"]), review.get("fix_hint") or ""
+        return [], "", True
+    fake = looks.is_real(project) and float(review.get("realism") or 0) < HARD_FLOORS["realism"]
+    problems = review.get("problems") or ["se ve artificial, no como grabado de verdad" if fake
+                                          else "no se parece lo suficiente al producto"]
+    return problems, review.get("fix_hint") or (LOOK_REAL if fake else ""), True
 
 
 def _edit_cost(project, spec: dict) -> float:
@@ -493,7 +512,8 @@ def fix_cost(project, spec: dict) -> float:
 
 def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int], spec: dict, client,
                   retake: tuple[dict, dict] | None = None) -> dict:
-    """{n: {"ok": bool, "problemas": [...], "corregido": bool}} for the videos just made (see module doc).
+    """{n: {"ok", "problemas", "corregido", "revisada", "producto"}} for the videos just made (see module doc).
+    A corrected video is compared again: the correction may fix one thing and change the product.
 
     `retake` = (model, payload) the videos were made with. All corrections are sent first and collected after, so a
     job with several videos waits for Higgsfield once, not once per video.
@@ -502,14 +522,15 @@ def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int],
 
     cfg_rev = studio_settings().get("revision") or {}
     if not cfg_rev.get("activa", True):
-        return {}
+        return {n: {**truth.revision(truth.REDRAWN, None), "corregido": False} for n in done}
+    compared: dict[int, bool] = {}
     expect_sound = spec.get("voz") != "sin_voz"
     found: dict[int, tuple[list[str], str, str]] = {}
     for n in done:
         path = run_dir / f"{n}.mp4"
         problems, hint, how = technical_problems(path, expect_sound, cfg_rev), "", "repetir"
         if not problems:
-            problems, hint = _claude_problems(project, path, spec, cfg_rev, ctx.log)
+            problems, hint, compared[n] = _claude_problems(project, path, spec, cfg_rev, ctx.log)
             how = "editar"
         if problems:
             ctx.log(f"  ⚠ video {n}: {'; '.join(problems)}")
@@ -520,13 +541,16 @@ def review_videos(ctx, project, state, sid: str, run_dir: Path, done: list[int],
             _submit_fix(ctx, project, state, fid, run_dir, n, spec, problems, hint, how, retake, client)
     out = {}
     for n in done:
-        if n not in found:
-            continue
-        problems = found[n][0]
-        fixed = _collect_fix(ctx, state, fid, run_dir, n, client)
+        problems = found[n][0] if n in found else []
+        fixed = n in found and _collect_fix(ctx, state, fid, run_dir, n, client)
         if fixed:
-            problems = technical_problems(run_dir / f"{n}.mp4", expect_sound, cfg_rev)
-        out[n] = {"ok": not problems, "problemas": problems, "corregido": fixed}
+            path = run_dir / f"{n}.mp4"
+            problems = technical_problems(path, expect_sound, cfg_rev)
+            compared[n] = False
+            if not problems:
+                problems, _, compared[n] = _claude_problems(project, path, spec, cfg_rev, ctx.log)
+        out[n] = {"ok": not problems, "problemas": problems, "corregido": fixed,
+                  "revisada": compared.get(n, False), "producto": truth.REDRAWN}
     return out
 
 

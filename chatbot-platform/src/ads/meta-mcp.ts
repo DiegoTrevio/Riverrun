@@ -11,6 +11,7 @@
  * `allow_activate`, creación pausada por defecto y confirmación humana para gasto/borrado) y permite subir piezas
  * de Riverrun (`creative_assets`) directo a Meta (`adimages`/`advideos`) para completar flujos de punta a punta.
  */
+import { assertFaithful } from '../creative/fidelity.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { HttpError } from '../access.js';
@@ -899,6 +900,7 @@ export async function uploadAssetToMetaMcp(accountId: string, userId: string | n
   );
   if (!asset) throw new HttpError(404, 'Esa pieza no existe en este perfil.');
   if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'Solo se pueden subir fotos o videos a Meta Ads.');
+  assertFaithful(asset.meta);
 
   const abs = attachmentAbsolutePath(asset.file_path);
   const stat = await fs.promises.stat(abs).catch(() => null);

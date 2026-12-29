@@ -69,7 +69,9 @@ function formatRange(r: Range, currency: string, lang: Lang): string {
   return s;
 }
 
-const anyPriced = (q: Pick<PricedQuote, 'lines'>) => q.lines.some((l) => l.price_mode !== 'tbd');
+/** Sin los renglones a la mano (una cotización leída sin ellos) se decide por sus totales: solo «por confirmar» si no hay monto. */
+const anyPriced = (q: Pick<PricedQuote, 'lines' | 'total_max' | 'has_tbd'>) =>
+  (q.lines.length ? q.lines.some((l) => l.price_mode !== 'tbd') : q.total_max > 0 || !q.has_tbd);
 
 export function formatTotals(q: PricedQuote, currency = 'MXN', lang: Lang = 'es'): { subtotal: string; iva: string; total: string } {
   const base = { open_ended: q.open_ended, has_tbd: q.has_tbd, anyPriced: anyPriced(q) };

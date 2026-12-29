@@ -280,7 +280,7 @@ export const cotizacionesDelAgente = defineTool({
     formato_id: z.string().max(40).optional().describe('Id del formato de cotización ("" = el más reciente)'),
     permitir_final: z.boolean().optional(),
     datos_antes_de_cotizar: z.array(z.string().regex(/^[a-z0-9_]{1,40}$/)).max(20).optional().describe('Claves de las preguntas del agente'),
-    enviar_desglose: z.boolean().optional().describe('Con calculadora: mandar el desglose (conceptos, IVA y total) en el chat'),
+    enviar_desglose: z.boolean().optional().describe('Mandar el desglose (conceptos, IVA y total) en el chat'),
     enviar_pdf: z.boolean().optional().describe('Mandar el PDF con el formato del negocio'),
   }).refine((a) => [a.activar, a.formato_id, a.permitir_final, a.datos_antes_de_cotizar, a.enviar_desglose, a.enviar_pdf].some((x) => x !== undefined), 'Indica qué cambiar')
     .refine((a) => !(a.enviar_desglose === false && a.enviar_pdf === false), 'Deja al menos una forma de enviar la cotización: el desglose o el PDF'),
