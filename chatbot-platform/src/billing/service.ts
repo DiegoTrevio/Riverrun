@@ -100,7 +100,8 @@ export async function beginCheckout(accountId: string, provider: ProviderName, p
   await query(
     `INSERT INTO subscriptions (account_id, provider, plan_key, status, checkout_provider, checkout_ref, checkout_at) VALUES ($1,$2,$3,'incomplete',$2,$4,now())
      ON CONFLICT (account_id) DO UPDATE SET checkout_provider = $2, checkout_ref = $4, checkout_at = now(), updated_at = now(),
-       provider = CASE WHEN subscriptions.status IN ('incomplete', 'canceled') THEN $2 ELSE subscriptions.provider END,
+       -- El proveedor va con la suscripción guardada: una cancelada conserva el suyo hasta que la nueva quede pagada.
+       provider = CASE WHEN subscriptions.status = 'incomplete' OR (subscriptions.status = 'canceled' AND subscriptions.provider_subscription_id = '') THEN $2 ELSE subscriptions.provider END,
        plan_key = CASE WHEN subscriptions.status IN ('incomplete', 'canceled') THEN $3 ELSE subscriptions.plan_key END`,
     [accountId, provider, planKey, ref],
   );
@@ -401,8 +402,15 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
   // Sustitución pedida desde el panel (cambiar tarjeta, reanudar, mensual ↔ anual): la nueva es el pago iniciado.
   const replacing = !!prev?.checkout_ref && prev.checkout_provider === state.provider && prev.checkout_ref === state.subscriptionId
     && !!prev.provider_subscription_id && prev.provider_subscription_id !== state.subscriptionId && state.status === 'active';
-  // Un aviso de una suscripción vieja (ya reemplazada) no debe pisar a la actual.
-  if (prev && prev.provider_subscription_id && prev.provider_subscription_id !== state.subscriptionId && prev.provider === state.provider && ['active', 'past_due'].includes(prev.status) && !['active', 'incomplete'].includes(state.status)) return accountId;
+  // Un aviso de otra suscripción que no está pagada no pisa a la de la cuenta, sea o no del mismo proveedor: el fin de la
+  // de Stripe después de pasarse a Mercado Pago pausaba una cuenta que ya paga la nueva. Tampoco un pago abierto y sin
+  // terminar (o que se abandonó) le quita lo ya pagado: la suscripción nueva cuenta cuando llega pagada.
+  const other = !!prev?.provider_subscription_id && prev.provider_subscription_id !== state.subscriptionId;
+  const live = !!prev && ['active', 'past_due'].includes(prev.status);
+  if (other && ((live && state.status !== 'active') || (prev.status === 'canceled' && ['canceled', 'incomplete'].includes(state.status)))) return accountId;
+  // La vieja que ya se va a cancelar y termina antes (o el mismo día) tampoco, aunque siga al corriente hasta entonces.
+  if (other && state.cancelAtPeriodEnd && (live || prev.status === 'canceled') && prev.current_period_end && state.periodEnd
+    && new Date(prev.current_period_end) >= state.periodEnd) return accountId;
   // Una segunda suscripción pagada mientras la vigente sigue cobrando (p. ej. dos pestañas de pago): se conserva la vigente
   // y la otra se cancela y se reembolsa sola, una sola vez (`processBillingActions`). Sin esto se cobraría dos veces.
   if (!replacing && state.status === 'active' && prev?.provider_subscription_id && ['active', 'past_due'].includes(prev.status) && !prev.cancel_at_period_end
