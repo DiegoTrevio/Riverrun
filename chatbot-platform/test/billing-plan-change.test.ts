@@ -868,3 +868,27 @@ t('plan a mano: si el superadmin lo asigna con un cambio ya programado en Mercad
   assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
   assert.equal(await superNotices('Plan distinto en la suscripción'), before + 1);
 });
+
+t('plan a mano: dos clics para pasar de anual a mensual programan un solo cambio y no olvidan que lo eligió el dueño', async () => {
+  const a = await paidStripe('mano10@salon.mx', 'anual', 'sub_mano10');
+  await assign(a.accountId, 'chico');
+  const { providers } = await import('../src/billing/service.js');
+  const real = providers.stripe.schedulePlanChange!;
+  // El primero tarda en Stripe: el segundo ya leyó la suscripción y espera su turno.
+  providers.stripe.schedulePlanChange = async (...args) => {
+    await new Promise((r) => setTimeout(r, 500));
+    return real.apply(providers.stripe, args);
+  };
+  try {
+    const both = await Promise.all([1, 2].map(() => a.api('POST', '/api/billing/change', { plan: 'pro' })));
+    assert.deepEqual(both.map((r) => r.statusCode).sort(), [200, 409], both.map((r) => r.body).join(' '));
+  } finally {
+    providers.stripe.schedulePlanChange = real;
+  }
+  assert.equal((await subOf(a.accountId)).pending_plan_key, 'pro');
+  const state = await stripeState('sub_mano10');
+  await renew(state);
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
+  await renew({ ...state, planKey: 'pro' });
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'provider'], 'empezó el plan que eligió');
+});
