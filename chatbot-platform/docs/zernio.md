@@ -238,6 +238,13 @@ Campañas** (`#/publicaciones/campana`, solo administradores).
   servicios, testimonios, garantías, lugares limitados y reconocimientos (`src/social/text-checks.ts`); las fechas de la
   campaña sí cuentan como dato. Otras frases vagas no las detecta, por eso se leen antes de programar. Duplicar una
   publicación marcada no la da por buena.
+- **Sigue los lineamientos:** se usan la voz y los **Lineamientos** confirmados en *Ajustes → Identidad*, las palabras y temas
+  que el agente evita y las **Indicaciones** de la campaña (si se contradicen, mandan estas). Después de escribir se revisa:
+  palabras que el negocio no usa, trato (tú o usted) y emojis con reglas fijas; los lineamientos escritos, con una segunda
+  lectura de la IA (solo si los hay, así que sin ellos no cuesta más). Lo que no cumple se reescribe una vez; si sigue sin
+  cumplir, o no se pudo revisar, queda marcado y no se programa con la campaña hasta que alguien la edita o elige «Usarla
+  así». La segunda lectura puede equivocarse: por eso decide una persona. Código: `src/social/campaign-guidelines.ts` y
+  `src/brand-words.ts`; migración 168.
 - **Textos listos para publicar:** se quitan negritas y «Publicación 3:», y lo que sale cortado, empieza igual que otra o
   trae un espacio sin llenar («[enlace]») se pide una vez más, solo eso. Ninguna publicación se manda con un espacio sin
   llenar. Cada red donde el texto general no cabe lleva la versión corta.

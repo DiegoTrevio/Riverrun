@@ -400,6 +400,9 @@ def _closed(text: str) -> str:
     return text if not text or text.endswith((".", "!", "?", '"', ":")) else text + "."
 
 
+MIN_DIRECTION = 80           # menos que esto ya no dice nada del pedido
+
+
 def _scene_lines(spec: dict, speaker: str, lang: str) -> str:
     script, dur = spec["guion"], int(spec["duracion"])
     scenes = script["escenas"]
@@ -452,9 +455,21 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     if len(scenes) > room:                      # the spoken lines and the closing rules always stay whole
         scenes = scenes[:max(0, room)].rsplit(" ", 1)[0]
     parts += [scenes] + tail
-    for extra in (prompts.art_direction(project), prompts.constraints_for(project)):
-        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:   # brief/constraints only if they fit
+    from .brief import direction_of
+
+    # Lo que pidió el negocio va primero; si no cabe entero se recorta, y lo que no debe aparecer entra aunque no quepan
+    # las demás restricciones.
+    avoid = str(direction_of(project).get("avoid") or "").rstrip(". ")
+    never = f"Avoid: {avoid}" if avoid else ""
+    left = limit - len(" ".join(_closed(p) for p in parts + [never] if p)) - 2
+    asked = prompts.art_direction(project)
+    if asked and len(asked) > left:
+        asked = asked[:left].rsplit(" ", 1)[0] if left >= MIN_DIRECTION else ""
+    parts.append(asked)
+    for extra in (prompts.constraints_for(project), never):
+        if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:
             parts.append(extra)
+            break
     return " ".join(_closed(p) for p in parts if p)[:limit]
 
 

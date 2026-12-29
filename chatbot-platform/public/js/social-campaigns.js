@@ -61,7 +61,7 @@ async function newCampaign(root) {
     return;
   }
   const start = addDays(dayKey(new Date().toISOString(), data.timezone), 1);
-  const c = { client_ref: crypto.randomUUID(), name: '', goal: '', offer: '', starts_on: start, ends_on: addDays(start, 13), time: '10:00', posts: 6 };
+  const c = { client_ref: crypto.randomUUID(), name: '', goal: '', offer: '', guidelines: '', starts_on: start, ends_on: addDays(start, 13), time: '10:00', posts: 6 };
   const selected = new Set(data.accounts.length === 1 ? [data.accounts[0].id] : []);
   const wait = h('p', { class: 'small muted', role: 'status' });
   const create = h('button', { class: 'primary', onclick: async () => {
@@ -77,6 +77,8 @@ async function newCampaign(root) {
     field('Nombre de la campaña', text(c, 'name', { maxlength: 120, placeholder: 'Promo de verano' })),
     field('¿Qué quieres lograr?', area(c, 'goal', { rows: 3, maxlength: 600, placeholder: 'Que más familias reserven la suite para vacaciones' })),
     field('Oferta o mensaje principal (opcional)', area(c, 'offer', { rows: 2, maxlength: 600, placeholder: '3 noches por el precio de 2, hasta el 31 de agosto' }), 'Escribe aquí precios, descuentos y condiciones: la IA no los inventa.'),
+    field('Indicaciones para esta campaña (opcional)', area(c, 'guidelines', { rows: 2, maxlength: 1000, placeholder: 'Habla de la terraza en todas. No menciones a la competencia. Fotos sin personas.' }),
+      h('span', {}, 'Cómo debe ser y qué no debe aparecer. Lo que vale siempre se escribe una sola vez en ', h('a', { href: '#/identidad' }, 'Identidad'), '.')),
     field('Redes', h('div', { class: 'stack' }, data.accounts.map((a) => h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: selected.has(a.id), onchange: (e) => { if (e.target.checked) selected.add(a.id); else selected.delete(a.id); } }),
       ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`)))),
@@ -97,11 +99,17 @@ function campaignNotes(c, p) {
     return p.comments ? h('p', { class: 'small', style: 'margin:10px 0 0' }, h('a', { href: '#/comentarios' }, p.comments === 1 ? '1 comentario' : `${p.comments} comentarios`)) : null;
   }
   const confirm = async () => { if (await run(() => api('POST', withAcct(`/api/social-campaigns/${c.id}/posts/${p.id}/confirm`)), 'Datos confirmados')) render(); };
+  const accept = async () => { if (await run(() => api('POST', withAcct(`/api/social-campaigns/${c.id}/posts/${p.id}/confirm`)), 'Publicación aceptada')) render(); };
   return h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' },
     p.plan.visual && !p.media.length ? h('p', { class: 'small muted', style: 'margin:0' }, 'Idea para la foto o el video: ', h('span', { translate: 'no' }, p.plan.visual)) : null,
     p.plan.review.length ? h('div', { class: 'banner warn' },
       h('p', { style: 'margin:0 0 8px' }, 'Estos datos no están en la información de tu negocio. Corrígelos o confirma que son ciertos: ', h('strong', { translate: 'no' }, p.plan.review.join(', '))),
-      h('button', { class: 'small', onclick: confirm }, 'Son correctos')) : null,
+      p.plan.rules.length ? h('button', { class: 'small', onclick: accept }, 'Los datos son correctos: usarla así')
+        : h('button', { class: 'small', onclick: confirm }, 'Son correctos')) : null,
+    p.plan.rules.length ? h('div', { class: 'banner warn' },
+      h('p', { style: 'margin:0 0 8px' }, 'Puede que no siga tus lineamientos. Edítala, o úsala así si te parece bien:'),
+      h('ul', { style: 'margin:0 0 8px', translate: 'no' }, p.plan.rules.map((r) => h('li', {}, r))),
+      p.plan.review.length ? null : h('button', { class: 'small', onclick: accept }, 'Usarla así')) : null,
     p.missing.length ? h('ul', { class: 'small error', style: 'margin:0' }, p.missing.map((m) => h('li', {}, m))) : null,
     p.ready ? h('p', { class: 'small with-icon', style: 'margin:0' }, icon('check', 14), 'Lista para programar') : null);
 }

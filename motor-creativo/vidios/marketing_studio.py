@@ -170,16 +170,18 @@ def _ad_words(project) -> list[str]:
 
 
 def build_prompt(project, kind: str, opts, n: int) -> str:
-    from .brief import _scrub, brief_of
+    from .brief import _scrub, brief_of, guidelines_note
 
     studio = studio_of(project, kind)
     facts = vs.product_facts(project)
     product = f"{facts['title']} ({prompts.noun_of(project)})"
     style = style_of(project, kind, opts.estilo)
+    rules = guidelines_note(project)
     ask = _scrub(opts.brief or brief_of(project) or "")
     parts = [str(studio.get("pedido", "Campaign image of {product}.")).format(product=product).strip(),
              f"Style: {style['nota']}." if style and style.get("nota") else "",
              f"What the business wants: {ask}." if ask else "",
+             f"{rules.rstrip('. ')}." if rules else "",
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              VARIATIONS[(n - 1) % len(VARIATIONS)]]
     words = _ad_words(project)

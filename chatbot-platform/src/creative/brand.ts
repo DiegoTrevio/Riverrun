@@ -22,6 +22,7 @@ export const BRAND_FIELDS = [
   'audience.who', 'audience.pains', 'audience.motives', 'audience.objections',
   'offer.value_props', 'offer.guarantees', 'offer.shipping',
   'contact.whatsapp', 'contact.phone', 'contact.email', 'contact.address', 'contact.hours', 'contact.website', 'contact.socials',
+  'guidelines',
 ] as const;
 export type BrandField = (typeof BRAND_FIELDS)[number];
 const FIELD_SET = new Set<string>(BRAND_FIELDS);
@@ -49,6 +50,8 @@ export const BrandProfile = z.object({
     whatsapp: Text(40), phone: Text(40), email: z.union([z.literal(''), z.string().trim().email().max(200)]), address: Text(300), hours: Text(200), website: Url,
     socials: z.record(z.string().max(40), Url).refine((o) => Object.keys(o).length <= MOTOR_BRAND_LIMITS.socials, 'Máximo 12 redes'),
   }).partial(),
+  /** Lo que siempre y lo que nunca, para todos los textos, fotos y videos. */
+  guidelines: Text(1000),
 }).partial();
 export type BrandProfileT = z.infer<typeof BrandProfile>;
 

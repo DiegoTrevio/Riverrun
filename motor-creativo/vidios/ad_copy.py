@@ -23,6 +23,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from .voice import avoided_in
+
 PLATFORMS = ("meta", "google", "tiktok")
 DEFAULT_LIMITS = {
     "meta": {"primary_text": 125, "headline": 40, "description": 30},
@@ -98,6 +100,7 @@ class Facts:
     price_before: str = ""
     promo: str = ""
     known: str | None = None
+    avoid: tuple[str, ...] = ()      # words the business said it never uses
 
 
 def _as_facts(given: "Facts | str") -> Facts:
@@ -201,6 +204,8 @@ def problems(pack: dict, lim: dict, n: int, price: "Facts | str" = "", n_google:
             out.append(f"{label} has {len(_clean(value))} characters (max {limit})")
         elif invents(value, price):
             out.append(f"{label} mentions a price, discount, offer or claim that was not given")
+        elif avoided := avoided_in(_without_promo(value, _as_facts(price)), _as_facts(price).avoid):
+            out.append(f"{label} uses words this brand never uses: {', '.join(avoided)}")
 
     def texts(label, values, limit):
         if len(values) < n:
@@ -330,9 +335,13 @@ def enforce(pack: dict, fallback: dict, lim: dict, n: int, price: "Facts | str",
     fm, fg, ft = fallback["meta"], fallback["google"], fallback["tiktok"]
 
     def one(value, limit, default):
-        return fitted(value, limit, price) or default
+        return fitted(allowed(value), limit, price) or default
 
     facts = _as_facts(price)
+
+    def allowed(value):
+        """"" for a text written by Claude with a word the brand never uses: the business's own text replaces it."""
+        return "" if avoided_in(_without_promo(value, facts), facts.avoid) else value
 
     def told(values, limit):
         """The main texts always carry the promotion: added at the end where Claude left it out and it fits."""
@@ -343,7 +352,7 @@ def enforce(pack: dict, fallback: dict, lim: dict, n: int, price: "Facts | str",
         return out
 
     def many(values, limit, count, default, unique=False):
-        vals = [x for x in (values or []) if isinstance(x, str)]
+        vals = [x for x in (values or []) if isinstance(x, str) and allowed(x)]
         return _pick(vals, limit, count, price, default, unique)
 
     def paired(values, limit, default):
@@ -415,7 +424,7 @@ def angles_for(n: int) -> list[str]:
 
 
 def _voice_text(voice) -> str:
-    if not voice:
+    if not voice or voice == "—":
         return ""
     if isinstance(voice, (dict, list)):
         voice = json.dumps(voice, ensure_ascii=False)

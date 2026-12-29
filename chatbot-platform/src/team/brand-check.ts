@@ -7,6 +7,8 @@
  * No juzga lo que no puede saber: si el negocio no tiene ningún precio registrado en el inventario ni en Contenido, los
  * montos no se revisan aquí. Todo va por `account_id`.
  */
+import { brandVoice } from '../brand-identity.js';
+import { avoidedIn } from '../brand-words.js';
 import { query } from '../db.js';
 
 const NUM = String.raw`\d{1,3}(?:[,.]\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?`;
@@ -63,7 +65,7 @@ const PROMISES: RegExp[] = [
 const NEGATED = /(?<!\p{L})(?:no|ni|sin|nunca)\s+(?:(?:hay|existen|ofrecemos|prometemos|damos|son|est[aá]n)\s+)?$/iu;
 const denied = (text: string, m: RegExpExecArray) => /\s(?:no|ni|nunca)\s/iu.test(m[0]) || NEGATED.test(text.slice(Math.max(0, m.index - 30), m.index));
 
-export interface BrandIssue { regla: 'precio' | 'promesa'; detalle: string }
+export interface BrandIssue { regla: 'precio' | 'promesa' | 'palabra'; detalle: string }
 
 /**
  * Lo que no cuadra en un texto, dados los precios registrados del negocio (vacío: no hay con qué comparar montos).
@@ -105,6 +107,7 @@ export async function knownPrices(accountId: string): Promise<{ now: number[]; b
 
 /** La revisión automática del texto de una tarea `revision_marca`. */
 export async function checkBrandText(accountId: string, text: string): Promise<BrandIssue[]> {
-  const { now, before } = await knownPrices(accountId);
-  return brandIssues(text, now, before);
+  const [{ now, before }, voice] = await Promise.all([knownPrices(accountId), brandVoice(accountId)]);
+  const words = avoidedIn(text, voice.words_avoid);
+  return [...brandIssues(text, now, before), ...(words.length ? [{ regla: 'palabra' as const, detalle: `El texto usa palabras que el negocio no quiere usar: ${words.map((w) => `«${w}»`).join(', ')}.` }] : [])];
 }

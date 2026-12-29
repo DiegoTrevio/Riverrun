@@ -7,9 +7,12 @@ guaranteed readable contrast (WCAG 4.5:1), brand colors, logo and CTA button.
 
 from __future__ import annotations
 
+import hashlib
+import os
 from pathlib import Path
 
 from .config import Project, load_named
+from .voice import avoided_in
 
 BOLD_FONTS = [
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -273,7 +276,6 @@ def _scrim_mask(size, side: str, size_frac: float, opacity: float):
 
 # ----------------------------------------------------------------------------- art text & promo elements
 def _seed(text: str) -> int:
-    import hashlib
 
     return int(hashlib.sha1(text.encode("utf-8")).hexdigest()[:8], 16)
 
@@ -924,26 +926,50 @@ def _safe_font(brand: dict, bold: bool) -> str | None:
         return None
 
 
+def _brand_voice(project: Project) -> tuple[str, list[str], str]:
+    """(voice for Claude, words never used, short key of both: '' if the brand defined no voice)."""
+    from .voice import avoid_words, rules_text
+
+    voice = rules_text(project)
+    return voice, avoid_words(project), "" if voice == "—" else hashlib.sha256(voice.encode()).hexdigest()[:10]
+
+
+def _voice_changed(state, key: str, spoken: str, client) -> bool:
+    """The saved text was written with another voice and Claude can write it again."""
+    return (state is not None and str(state.data.get(f"{key}_voice") or "") != spoken
+            and (client is not None or bool(os.getenv("ANTHROPIC_API_KEY"))))
+
+
+def _keep_saved(new, neutral, saved, never: list[str]) -> bool:
+    """Claude did not answer (only the neutral text came back) and the saved text can still be used: it stays, and it is
+    written with the new voice the next time."""
+    return bool(saved) and new == neutral and not avoided_in(str(saved), never)
+
+
 def resolve_copy(project: Project, state=None, client=None) -> dict:
     """Project copy wins; missing title/subtitle/cta are written by Claude once and cached."""
-    from .director import write_copy
+    from .director import FALLBACK_COPY, write_copy
 
     given = {k: (v if isinstance(v, (list, dict)) else str(v))
              for k, v in (project.data.get("copy") or {}).items() if v not in (None, "", [])}
     if all(given.get(k) for k in ("title", "subtitle", "cta")):
         return given
+    voice, never, spoken = _brand_voice(project)
     cached = (state.data.get("copy_auto") if state else None) or {}
-    if not cached:
+    if not cached or _voice_changed(state, "copy_auto", spoken, client):
         from . import prompts
 
         lang = given.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
         desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
-        cached = write_copy(desc, prompts.noun_of(project), lang,
+        new = write_copy(desc, prompts.noun_of(project), lang,
                             (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"),
-                            (project.data.get("brand") or {}).get("name", ""), client=client)
-        if state is not None:
-            state.data["copy_auto"] = cached
-            state.save()
+                            (project.data.get("brand") or {}).get("name", ""), client=client, voice=voice, avoid=never)
+        if not _keep_saved(new, FALLBACK_COPY.get(lang, FALLBACK_COPY["es"]), cached, never):
+            cached = new
+            if state is not None:
+                state.data["copy_auto"] = cached
+                state.data["copy_auto_voice"] = spoken
+                state.save()
     return {**cached, **given}
 
 
@@ -951,7 +977,7 @@ def resolve_slides(project: Project, state, copy: dict, slides: list[dict], clie
     """Copy for each carousel slide. Yours (copy.slides) wins; the cover uses the main title/subtitle, the closing
     slide the title + price + CTA, and Claude writes the benefit slides in between (cached)."""
     from . import prompts
-    from .director import write_slides
+    from .director import FALLBACK_SLIDES, write_slides
 
     n = len(slides)
     given = list(copy.get("slides") or [])
@@ -959,15 +985,20 @@ def resolve_slides(project: Project, state, copy: dict, slides: list[dict], clie
     key = f"slides_auto_{len(middle)}"
     auto = (state.data.get(key) if state is not None else None) or []
     missing = [i for i in middle if i >= len(given) or not (given[i] or {}).get("title")]
-    if missing and len(auto) < len(middle):
+    voice, never, spoken = _brand_voice(project)
+    if missing and (len(auto) < len(middle) or _voice_changed(state, key, spoken, client)):
         lang = copy.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
         desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
-        auto = write_slides(desc, prompts.noun_of(project), len(middle), lang,
+        new = write_slides(desc, prompts.noun_of(project), len(middle), lang,
                             (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"),
-                            (project.data.get("brand") or {}).get("name", ""), client=client)
-        if state is not None:
-            state.data[key] = auto
-            state.save()
+                            (project.data.get("brand") or {}).get("name", ""), client=client, voice=voice, avoid=never)
+        base = FALLBACK_SLIDES.get(lang, FALLBACK_SLIDES["es"])
+        if len(auto) < len(middle) or not _keep_saved(new, [base[k % len(base)] for k in range(len(middle))], auto, never):
+            auto = new
+            if state is not None:
+                state.data[key] = auto
+                state.data[f"{key}_voice"] = spoken
+                state.save()
     out = []
     for i, sl in enumerate(slides):
         role = sl.get("role", "beneficio")
@@ -1061,7 +1092,6 @@ def design_template(project: Project, name: str) -> dict:
 def background_id(project: Project, name: str) -> str:
     """Image-job id of a design background. A scene change (style/layout) gets its own id, so the new scene is
     generated while the old one stays available (switching back costs nothing)."""
-    import hashlib
     import json as _json
 
     ov = design_overrides(project, name)

@@ -1,5 +1,5 @@
 import { api, area, field, fill, h, run, settingsSection, text, toast } from './core.js';
-import { chatPreview, colorFields, contactFields, identityFromSite, identityModel, logoControl, saveIdentity, voiceFields } from './identity-form.js';
+import { chatPreview, colorFields, contactFields, guidelinesField, identityFromSite, identityModel, logoControl, saveIdentity, voiceFields } from './identity-form.js';
 import { importFrom } from './importer.js';
 import { render } from './main.js';
 import { acct } from './session.js';
@@ -70,6 +70,7 @@ function draw(form, m, { empty = false, read = null } = {}) {
       field('Nombre', text(m, 'name', { maxlength: 120, oninput: preview.draw })),
       field('Descripción', area(m, 'description', { maxlength: 1000 }), 'Una o dos frases.')),
     settingsSection('Cómo hablas', 'Tu equipo de agentes escribe con esta voz. El trato de cada agente del chat se cambia en sus instrucciones.', voiceFields(m, preview.draw)),
+    settingsSection('Lineamientos de tu marca', 'Los siguen tus campañas, anuncios, fotos, videos y tu equipo de agentes.', guidelinesField(m)),
     settingsSection('Datos de contacto', 'Llenan los datos que falten en tus cotizaciones.', contactFields(m)),
     h('div', { class: 'row form-end' }, save));
 }

@@ -44,8 +44,12 @@ def _run_id(job: dict) -> str:
     return "c-" + hashlib.sha256(str(job["job_id"]).encode()).hexdigest()[:8]
 
 
+def _sentence(text: str) -> str:
+    return f"{text.rstrip('. ')}." if text else ""
+
+
 def build_prompt(project, opts) -> str:
-    from .brief import _scrub, brief_of
+    from .brief import _scrub, brief_of, guidelines_note
 
     facts = vs.product_facts(project)
     noun = prompts.noun_of(project)
@@ -55,6 +59,7 @@ def build_prompt(project, opts) -> str:
              f"({noun}; {facts['description'][:300]}).",
              "Use the reference photos as the exact product: same shape, colors, label and proportions.",
              f"What the business wants: {ask}." if ask else "",
+             _sentence(guidelines_note(project)),
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              f"{looks.adjective(project)}, premium, each concept with a different idea, setting and composition."
              + ("" if looks.is_real(project) else f" {looks.text(project, 'photo')}")]

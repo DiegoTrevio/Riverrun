@@ -306,6 +306,10 @@ async function compose(root, id, params) {
   const factsBox = facts.length ? h('div', { class: 'banner warn' },
     h('p', { style: 'margin:0 0 8px' }, 'Estos datos no están en la información de tu negocio. Corrígelos o confirma que son ciertos: ', h('strong', { translate: 'no' }, facts.join(', '))),
     check(m, 'facts_confirmed', 'Confirmo que son ciertos')) : null;
+  const unmet = existing?.plan?.rules || [];
+  const rulesBox = unmet.length ? h('div', { class: 'banner warn' },
+    h('p', { style: 'margin:0 0 8px' }, 'Puede que no siga tus lineamientos. Cámbiala, o prográmala así si te parece bien:'),
+    h('ul', { style: 'margin:0', translate: 'no' }, unmet.map((r) => h('li', {}, r)))) : null;
   const drawWhen = () => {
     save.textContent = m.mode === 'now' ? 'Publicar ahora' : m.mode === 'schedule' ? 'Programar' : 'Guardar borrador';
     fill(whenBox,
@@ -345,7 +349,7 @@ async function compose(root, id, params) {
   const textBox = h('textarea', { rows: 6, value: m.text, placeholder: '¿Qué quieres publicar?', oninput: (e) => { m.text = e.target.value; drawCounters(); } });
   root.append(h('div', { class: 'card stack' },
     field('Dónde', accountsBox),
-    factsBox,
+    factsBox, rulesBox,
     field('Texto', textBox, 'Cada red tiene su límite; el contador se pone en rojo si te pasas.'),
     counters,
     field('Fotos o video', fileInput, 'Fotos JPG, PNG o WEBP (hasta 16 MB) y videos MP4 o MOV (hasta 100 MB). Instagram no acepta WEBP. Instagram y TikTok necesitan al menos un archivo; YouTube, un video.'),

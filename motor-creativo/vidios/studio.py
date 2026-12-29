@@ -169,12 +169,14 @@ def without_figures(text: str) -> str:
 
 def _brand_context(project: Project) -> str:
     brand = project.data.get("brand") or {}
-    voice = brand.get("voice") or {}
+    from .voice import rules_text
+
+    voice = rules_text(project)
     audience = brand.get("audience") or {}
     offer = brand.get("offer") or {}
     bits = [f"Brand: {_clean(brand.get('name'), 120) or '—'}"]
-    if isinstance(voice, dict) and voice.get("tone"):
-        bits.append(f"Voice: {', '.join(map(str, voice['tone']))[:200]}")
+    if voice != "—":
+        bits.append(f"Voice: {voice}")
     if isinstance(audience, dict) and audience.get("who"):
         bits.append(f"Audience: {_clean(audience['who'], 300)}")
     if isinstance(offer, dict) and offer.get("value_props"):
@@ -216,7 +218,9 @@ Reply with ONLY JSON: {{"ideas": [{{"titulo": "", "angulo": "", "pedido": "", "t
 def make_ideas(project: Project, n: int, theme: str = "", client: Any = None) -> list[dict]:
     """Concept cards for the business to keep or discard. Raises StudioError without Claude."""
     from .brief import _scrub, brief_of
+    from .voice import avoid_words, avoided_in
 
+    never = avoid_words(project)
     client = _client(client, "Las ideas")
     raw = _ask_json(client, _model(project), IDEAS_SYSTEM, IDEAS_PROMPT.format(
         product=_product_context(project), brand=_brand_context(project), brief=brief_of(project) or "—",
@@ -233,7 +237,7 @@ def make_ideas(project: Project, n: int, theme: str = "", client: Any = None) ->
         texto = {}
         for key, words in (("title", 6), ("subtitle", 14), ("cta", 3)):
             value = " ".join(_clean(texto_in.get(key), 200).split()[:words])
-            if value and not invented_claim(project, value):
+            if value and not invented_claim(project, value) and not avoided_in(value, never):
                 texto[key] = value
         titulo, angulo = _clean(item.get("titulo"), 80), _clean(item.get("angulo"), 300)
         out.append({"titulo": titulo if titulo and not invented_claim(project, titulo) else pedido[:60],

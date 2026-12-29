@@ -1,14 +1,17 @@
 import { z } from 'zod';
 import { HttpError } from '../access.js';
 import { accountAi } from '../ai/budget.js';
-import type { AiProvider } from '../ai/provider.js';
+import type { AiProvider, CompletionResult } from '../ai/provider.js';
 import { getSettings } from '../automation/store.js';
 import { config } from '../config.js';
 import { unsupportedClaims } from '../engine/claims.js';
 import { hoursText, selectKnowledge } from '../engine/context.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { FactCorpus } from '../engine/text.js';
+import { brandVoice } from '../brand-identity.js';
+import { logEvent } from '../logs.js';
 import * as store from '../store/index.js';
+import { guideOf, guideText, reviewGuidelines, ruleProblems, NOT_REVIEWED, withEmojis, type CampaignGuide } from './campaign-guidelines.js';
 import { cleanPost, openingOf, placeholderIn, spokenDates, unbackedPromises } from './text-checks.js';
 import type { Chatbot } from '../types.js';
 
@@ -65,8 +68,11 @@ const clip = (max: number) => z.string().default('').transform((s) => [...s.trim
 const ResultSchema = z.object({ posts: z.array(z.object({ number: z.number().int(), text: clip(2000), short_text: clip(1000), title: clip(100), visual: clip(300) })) });
 type Written = z.infer<typeof ResultSchema>['posts'][number];
 
-export interface CampaignBrief { name: string; goal: string; offer: string; starts_on: string; ends_on: string }
-export interface CampaignPost { text: string; short_text: string; title: string; visual: string; review: string[] }
+type Fixes = Map<number, Omit<Written, 'number'> & { problems: string[] }>;
+interface Checked { post: Written; rules: string[] }
+export interface CampaignBrief { name: string; goal: string; offer: string; starts_on: string; ends_on: string; guidelines?: string }
+/** `review`: datos sin respaldo. `rules`: lineamientos del negocio que no cumple, ya corregida una vez. */
+export interface CampaignPost { text: string; short_text: string; title: string; visual: string; review: string[]; rules: string[] }
 
 /** Un texto que cabe en `max` sin partir una palabra. */
 export function fit(text: string, max: number): string {
@@ -76,13 +82,12 @@ export function fit(text: string, max: number): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), Math.floor(cut.length / 2))).trimEnd()}…`;
 }
 
-function systemPrompt(bot: Chatbot, networks: string[], knowledge: string, hours: string) {
+function systemPrompt(bot: Chatbot, guide: CampaignGuide, networks: string[], knowledge: string, hours: string) {
   const p = bot.personality;
-  const emojis = p.emojis === 'none' ? 'sin emojis' : p.emojis === 'few' ? 'como máximo un emoji por publicación' : 'emojis con moderación';
   return [
     `Escribes las publicaciones de redes sociales de ${bot.name} para ${networks.join(', ')}.`,
     p.prompt ? `Sobre el negocio y cómo habla:\n${p.prompt}` : '',
-    `Idioma: ${p.language}. Trato: ${p.formality === 'usted' ? 'de usted' : 'de tú'}. Tono: ${p.tone.join(', ')}. ${emojis}.`,
+    `Idioma: ${p.language}.\nLo que pide el negocio:\n${guideText(guide)}`,
     'Reglas:',
     '- Usa solo la información del negocio y los datos de la campaña. No inventes precios, descuentos, horarios, fechas, teléfonos, enlaces, testimonios, premios ni cifras. Si un dato no está, escribe sin él.',
     '- Cada publicación se entiende sola y dice algo distinto a las demás. La primera línea engancha; la última invita a una sola acción.',
@@ -129,7 +134,9 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
   if (!bot) throw new HttpError(409, 'Crea un agente con la información de tu negocio para que la IA pueda escribir la campaña.');
   const topic = [brief.name, brief.goal, brief.offer].filter(Boolean).join('\n');
   const { chosen, hours } = await businessFacts(ai, bot, topic);
-  const system = systemPrompt(bot, networks, chosen.map((k) => `### ${k.title}\n${k.content}`).join('\n\n'), hours);
+  const guidelines = (brief.guidelines ?? '').trim();
+  const guide = guideOf(bot, await brandVoice(accountId), guidelines, [bot.name, brief.name]);
+  const system = systemPrompt(bot, guide, networks, chosen.map((k) => `### ${k.title}\n${k.content}`).join('\n\n'), hours);
   const data = [
     `Campaña: ${brief.name}`, `Objetivo: ${brief.goal}`,
     brief.offer ? `Oferta o mensaje principal: ${brief.offer}` : 'Sin oferta: no menciones descuentos ni promociones.',
@@ -139,7 +146,15 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
   const angles = anglesFor(n).map((angle, i) => ({ number: i + 1, angle }));
   const provider = accountAi(ai, accountId, bot.id, 'social_campaign');
   const plan = angles.map((a) => `- Publicación ${a.number}: ${a.angle}`).join('\n');
-  const writeBatch = async (batch: typeof angles, written: Written[]): Promise<Written[]> => {
+  const spent = async (completion: CompletionResult) => {
+    await store.insertAiRun({
+      account_id: accountId, chatbot_id: bot.id, conversation_id: null, kind: 'social_campaign', model: completion.model,
+      input_tokens: completion.usage.input_tokens, cached_tokens: completion.usage.cached_tokens, output_tokens: completion.usage.output_tokens,
+      latency_ms: completion.latency_ms, cost_usd: completion.cost_usd,
+    });
+  };
+  /** `fixes`: las que no cumplieron los lineamientos, con lo que hay que corregir. */
+  const writeBatch = async (batch: typeof angles, written: Written[], fixes?: Fixes): Promise<Written[]> => {
     const done = written.map((p) => `- ${fit(p.text.split('\n')[0], 120)}`).join('\n');
     const completion = await provider.complete({
       model: bot.ai.model || config.openai.defaultModel, fallback_models: bot.ai.fallback_models, temperature: 0.7, max_tokens: MAX_TOKENS,
@@ -149,15 +164,12 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
           data, `Plan completo de la campaña (para no repetir ideas):\n${plan}`,
           done ? `Ya están escritas y empiezan así; no las repitas:\n${done}` : '',
           `Escribe solo estas publicaciones de la campaña de ${n}:\n${batch.map((a) => `${a.number}. ${a.angle}`).join('\n')}`,
+          fixes ? `Ya las habías escrito y no cumplen lo que pidió el negocio. Corrige esto y conserva lo demás:\n${JSON.stringify(batch.map((a) => ({ number: a.number, ...fixes.get(a.number) })))}` : '',
         ].filter(Boolean).join('\n\n') },
       ],
       json_schema: { name: 'social_campaign', schema: SCHEMA },
     });
-    await store.insertAiRun({
-      account_id: accountId, chatbot_id: bot.id, conversation_id: null, kind: 'social_campaign', model: completion.model,
-      input_tokens: completion.usage.input_tokens, cached_tokens: completion.usage.cached_tokens, output_tokens: completion.usage.output_tokens,
-      latency_ms: completion.latency_ms, cost_usd: completion.cost_usd,
-    });
+    await spent(completion);
     try {
       return ResultSchema.parse(JSON.parse(completion.content)).posts;
     } catch {
@@ -165,21 +177,42 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
       return [];
     }
   };
-  const writeAll = async (wanted: typeof angles, written: Written[]) => {
+  const writeAll = async (wanted: typeof angles, written: Written[], fixes?: Fixes) => {
     const batches = Array.from({ length: Math.ceil(wanted.length / PER_CALL) }, (_, i) => wanted.slice(i * PER_CALL, (i + 1) * PER_CALL));
-    return (await Promise.all(batches.map((b) => writeBatch(b, written)))).flat();
+    return (await Promise.all(batches.map((b) => writeBatch(b, written, fixes)))).flat();
   };
   let written = usable(await writeAll(angles, []), new Map());
   const missing = angles.filter((a) => !written.has(a.number));
   if (missing.length) written = usable(await writeAll(missing, [...written.values()]), written, { last: true });
-  const posts = angles.map((a) => written.get(a.number)).filter((p): p is Written => !!p);
-  if (posts.length !== n) throw new HttpError(502, 'La IA no terminó de escribir la campaña. Inténtalo de nuevo o pide menos publicaciones.');
+  const complete = angles.map((a) => written.get(a.number)).filter((p): p is Written => !!p);
+  if (complete.length !== n) throw new HttpError(502, 'La IA no terminó de escribir la campaña. Inténtalo de nuevo o pide menos publicaciones.');
+
+  const model = { model: bot.ai.model || config.openai.defaultModel, fallback_models: bot.ai.fallback_models };
+  const failed = async (e: unknown) => {
+    await logEvent({ level: 'warn', source: 'system', message: `Campaña de redes: no se pudo revisar contra los lineamientos: ${e instanceof Error ? e.message : String(e)}`.slice(0, 500), accountId });
+  };
+  const problemsOf = async (list: Written[]): Promise<Checked[]> => {
+    const reviewed = await reviewGuidelines(provider, model, guide, list, { spent, failed });
+    return list.map((post) => ({ post, rules: [...ruleProblems(post, guide), ...(reviewed.get(post.number) ?? [])] }));
+  };
+  let posts = await problemsOf(complete.map((p) => withEmojis(p, guide)));
+  const broken = posts.filter((c) => c.rules.some((r) => r !== NOT_REVIEWED));
+  if (broken.length) {
+    const wanted = angles.filter((a) => broken.some((c) => c.post.number === a.number));
+    const fine = posts.filter((c) => !broken.includes(c)).map((c) => c.post);
+    const fixes: Fixes = new Map(broken.map(({ post, rules }) => [post.number, { text: post.text, short_text: post.short_text, title: post.title, visual: post.visual, problems: rules }]));
+    // Si no se pudo reescribir, se conserva lo que ya había, con lo que no cumple a la vista.
+    const again = await writeAll(wanted, fine, fixes).catch(async (e: unknown) => { await failed(e); return [] as Written[]; });
+    const rewritten = usable(again.filter((p) => fixes.has(p.number)), new Map(), { last: true });
+    const second = new Map((await problemsOf([...rewritten.values()].map((p) => withEmojis(p, guide)))).map((c) => [c.post.number, c]));
+    posts = posts.map((c) => { const s = second.get(c.post.number); return s && s.rules.length <= c.rules.length ? s : c; });
+  }
 
   // Lo que el negocio escribió en la campaña (su oferta y sus fechas) también cuenta como información suya.
   const sources = [...chosen.map((k) => `${k.title}\n${k.content}`), bot.personality.prompt, bot.name, hours, topic, ...spokenDates(brief.starts_on), ...spokenDates(brief.ends_on)];
   const trusted = new FactCorpus(sources);
-  return posts.map((p) => {
+  return posts.map(({ post: p, rules }) => {
     const review = [p.text, p.short_text, p.title].filter(Boolean).flatMap((t) => [...trusted.unverified(t, trusted), ...unsupportedClaims(t, sources), ...unbackedPromises(t, sources)]);
-    return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual: p.visual, review: [...new Set(review)].slice(0, MAX_REVIEW) };
+    return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual: p.visual, review: [...new Set(review)].slice(0, MAX_REVIEW), rules };
   });
 }

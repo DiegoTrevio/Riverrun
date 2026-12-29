@@ -624,11 +624,16 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
     from . import looks
 
     real = looks.is_real(p)
+    realism = looks.text(p, "scene", _clean(p.settings.get("realism_scene")))
+    lens = (f"Camera and lens: {camera_spec(p, job)}." if camera_spec(p, job)
+            and not (job.get("view") or {}).get("camera") else "")
+    look = f"Look: {look_of(p.style)}."
+    clean_render = looks.text(p, "avoid", _clean(p.settings.get("anti_ai_look")))
     parts = [
         ("Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
          "a real camera, not CGI." if real else
          f"{looks.adjective(p)} image of an EMPTY scene prepared for a product shot."),
-        looks.text(p, "scene", _clean(p.settings.get("realism_scene"))),
+        realism,
         f"Scene: {empty}.",
         f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
         f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
@@ -639,25 +644,40 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
         (f"Camera: match the product photo exactly ({_clean((job.get('view') or {}).get('camera'))}); the floor and "
          "horizon must be seen from that same height, angle and lens so the product sits on it naturally."
          if (job.get("view") or {}).get("camera") else ""),
-        f"Camera and lens: {camera_spec(p, job)}." if camera_spec(p, job) and not (job.get("view") or {}).get("camera")
-        else "",
+        lens,
         f"Lighting: {style_value(p, 'light')}.",
         f"Art direction: {art_direction(p)}; keep every prop out of the clear product area." if art_direction(p) else "",
         (f"The key light must come from the same direction as on the product photo ({_clean((job.get('view') or {}).get('light'))}), "
          "so shadows on the floor fall the same way." if (job.get("view") or {}).get("light") else ""),
-        f"Look: {look_of(p.style)}.",
+        look,
         f"Notes: {_clean(job.get('extra'))}." if job.get("extra") else "",
         f"Edit request: {_clean(job.get('edit'))}." if job.get("edit") else "",
         f"Important fix: {_clean(fix_hint)}." if fix_hint else "",
+        clean_render,
         f"Constraints: no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, "
         "no logos, no watermarks; " + ("a believable real location with natural perspective." if real
                                        else "a believable place drawn in that same style, with clear perspective."),
-        looks.text(p, "avoid", _clean(p.settings.get("anti_ai_look"))),
         (f"Avoid: {_clean(direction_of(p).get('avoid')).rstrip('.')}." if direction_of(p).get("avoid") else ""),
     ]
-    prompt = " ".join(x for x in parts if x)
     limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
-    return prompt[:limit]
+    return _fit_scene([x for x in parts if x], (clean_render, look, realism, lens), limit)
+
+
+def _fit_scene(parts: list[str], generic: tuple[str, ...], limit: int) -> str:
+    """The prompt within the model's limit. Generic photo language goes first; the last two pieces (what must not appear,
+    general and for this client) always stay whole, so a short-prompt model still respects the brief."""
+    for extra in generic:
+        if len(" ".join(parts)) <= limit:
+            break
+        parts = [x for x in parts if x != extra]
+    prompt = " ".join(parts)
+    if len(prompt) <= limit:
+        return prompt
+    rules = " ".join(x for x in parts if x.startswith(("Constraints: ", "Avoid: ")))
+    if len(rules) >= limit:
+        return prompt[:limit]
+    head = " ".join(x for x in parts if not x.startswith(("Constraints: ", "Avoid: ")))
+    return f"{head[:limit - len(rules) - 1].rsplit(' ', 1)[0]} {rules}"
 
 
 def image_cost(model_cfg: dict, count: int) -> float:

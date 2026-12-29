@@ -37,7 +37,7 @@ SYSTEM = (
 
 IDEAS = """Product: {title} — {description}
 Product type: {subject_type}
-Brand: {brand}. Audience: {audience}. Brand voice: {voice}
+Brand: {brand}. Audience: {audience}. Brand voice: {voice_rules}
 Real facts you may mention (nothing else): {facts}
 What the business asks for this time (Spanish, may be empty): <<<{brief}>>>
 Who speaks: {who}
@@ -167,7 +167,10 @@ def product_facts(project) -> dict:
     specs = copy.get("specs") or []
     spec_txt = [f"{s.get('label', '')} {s.get('value', '')}".strip() if isinstance(s, dict) else str(s) for s in specs]
     facts = [copy.get("title"), copy.get("subtitle"), *spec_txt, *(offer.get("value_props") or [])]
+    from .voice import rules_text
+
     return {
+        "voice_rules": rules_text(project),
         "title": _clean(product.get("title") or copy.get("title") or data.get("name"), 120) or "el producto",
         "description": _clean(product.get("description") or project.vehicle.get("description"), 600) or "—",
         "subject_type": project.subject_type or "producto",
@@ -194,6 +197,8 @@ def write_ideas(project, *, n: int, seconds: float, voice: str, language: str, w
                 client: Any = None, log: Log = print) -> list[dict]:
     """`n` script ideas. Ideas that come back too long or mentioning prices are dropped; missing ones are filled
     with safe scripts so the business always gets `n` to choose from."""
+    from .voice import avoid_words, avoided_in
+
     facts = product_facts(project)
     limit = max_words(seconds, words_per_second)
     scenes = max(1, min(max_scenes, round(float(seconds) / 4)))
@@ -218,6 +223,8 @@ def write_ideas(project, *, n: int, seconds: float, voice: str, language: str, w
                 continue
             if voice == "sin_voz":
                 s = {**s, "escenas": [{**sc, "voz": ""} for sc in s["escenas"]], "cierre": ""}
+            if avoided_in(script_texts(s, with_visual=False), avoid_words(project)):
+                continue                                          # a word the business said it never uses
             if spoken_words(s) > limit or invented_figures(s, known_text=known_text(project)):
                 continue
             ideas.append(s)
