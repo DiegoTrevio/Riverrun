@@ -1,13 +1,16 @@
 /**
- * Revisión automática de un texto antes de que el Revisor de marca dictamine: reglas fijas, sin IA. Dos cosas que un
+ * Revisión automática de un texto antes de que el Revisor de marca dictamine: reglas fijas, sin IA. Tres cosas que un
  * modelo puede pasar por alto y que cuestan caro: un precio que no existe en el negocio (art. 7 LFPC: lo anunciado se
- * respeta) y una promesa de resultado garantizado. Lo que encuentra va al prompt del Revisor y, además, con algo
+ * respeta), una oferta que el negocio no dijo (meses sin intereses, sin enganche, a mitad de precio) y una promesa de
+ * resultado garantizado. Lo que encuentra va al prompt del Revisor y, además, con algo
  * pendiente el dictamen «aprobado» no se acepta (src/team/tools.ts): puede pedir cambios o bloquear.
  *
  * No juzga lo que no puede saber: si el negocio no tiene ningún precio registrado en el inventario ni en Contenido, los
  * montos no se revisan aquí. Todo va por `account_id`.
  */
 import { query } from '../db.js';
+import { FactCorpus } from '../engine/text.js';
+import { unbackedOffers } from '../social/offer-checks.js';
 
 const NUM = String.raw`\d{1,3}(?:[,.]\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?`;
 const SCALE = String.raw`(?:\s?(millones|mill[oó]n|mdp|mil|k)(?![\p{L}\d])(?:\s(\d{3})(?![\d,.]*\d))?)?`;
@@ -63,13 +66,24 @@ const PROMISES: RegExp[] = [
 const NEGATED = /(?<!\p{L})(?:no|ni|sin|nunca)\s+(?:(?:hay|existen|ofrecemos|prometemos|damos|son|est[aá]n)\s+)?$/iu;
 const denied = (text: string, m: RegExpExecArray) => /\s(?:no|ni|nunca)\s/iu.test(m[0]) || NEGATED.test(text.slice(Math.max(0, m.index - 30), m.index));
 
-export interface BrandIssue { regla: 'precio' | 'promesa'; detalle: string }
+/** Un porcentaje es una oferta si baja el precio («20 % menos»); «100 % seguro» o «10 % más ligera», no. */
+const PERCENT_OFF = /\d\s?(?:%|por\s?ciento)\s+(?:de\s+)?(?:descuento|rebaja|menos|off|discount)|(?:descuento|rebaja|ahorra|discount|save)\s+(?:\p{L}+\s+){0,2}\d+\s?(?:%|por\s?ciento)/iu;
+/** En inglés «free» no siempre es gratis: «gluten free», «sugar-free», «feel free». */
+const NOT_A_GIFT = /(?<![\p{L}])(?:\p{L}{1,30}-free|(?:gluten|sugar|dairy|lactose|fat|cruelty|smoke|stress|hands|feel) free)(?![\p{L}])/giu;
+/** Ofertas que el negocio no dijo: con cifra o regalo (20 % menos, 2x1, envío gratis) y sin cifra (sin enganche). */
+function offersNotGiven(text: string, sources: string[]): string[] {
+  const figures = new FactCorpus(sources).unsupportedOffers((text ?? '').replace(NOT_A_GIFT, ' ')).filter((o) => !/^[\d.]+%$/.test(o) || PERCENT_OFF.test(text)).map((o) => (o.startsWith('«') ? o : `«${o}»`));
+  return [...new Set([...figures, ...unbackedOffers(text, sources)])];
+}
+
+export interface BrandIssue { regla: 'precio' | 'oferta' | 'promesa'; detalle: string }
 
 /**
  * Lo que no cuadra en un texto, dados los precios registrados del negocio (vacío: no hay con qué comparar montos).
- * `before`: precios anteriores, que solo valen si el texto los dice como tales.
+ * `before`: precios anteriores, que solo valen si el texto los dice como tales. `sources`: lo que el negocio dice de sí
+ * mismo, de donde salen sus ofertas (sin ella, las ofertas no se revisan).
  */
-export function brandIssues(text: string, known: number[], before: number[] = []): BrandIssue[] {
+export function brandIssues(text: string, known: number[], before: number[] = [], sources?: string[]): BrandIssue[] {
   const out: BrandIssue[] = [];
   if (known.length) {
     const seen = new Set<number>();
@@ -78,6 +92,9 @@ export function brandIssues(text: string, known: number[], before: number[] = []
       seen.add(a.value);
       out.push({ regla: 'precio', detalle: `El texto dice «${a.shown}» y ese monto no es el precio de nada en el inventario ni en Contenido.` });
     }
+  }
+  for (const offer of sources ? offersNotGiven(text, sources) : []) {
+    out.push({ regla: 'oferta', detalle: `El texto ofrece ${offer} y eso no está en la información del negocio.` });
   }
   for (const re of PROMISES) {
     const m = [...(text ?? '').matchAll(re)].find((x) => !denied(text, x));
@@ -103,8 +120,23 @@ export async function knownPrices(accountId: string): Promise<{ now: number[]; b
   return { now: [...new Set(now)].filter((n) => n > 0), before: products.flatMap((p) => pricesInLabel(p.price_before)) };
 }
 
-/** La revisión automática del texto de una tarea `revision_marca`. */
+/**
+ * Dónde dice el negocio qué ofrece: su información y la de su asistente, su inventario, sus productos de Contenido y lo que el dueño le pidió
+ * al Equipo. No cuenta lo que escriben los agentes, ni un texto que el dueño solo mandó a revisar.
+ */
+export async function offerSources(accountId: string): Promise<string[]> {
+  const rows = await query<{ said: string }>(
+    `SELECT concat_ws(E'\\n', k.title, k.content) AS said FROM knowledge_items k JOIN chatbots b ON b.id = k.chatbot_id WHERE b.account_id = $1 AND b.active AND k.active
+     UNION ALL SELECT concat_ws(E'\\n', name, personality->>'prompt') FROM chatbots WHERE account_id = $1 AND active
+     UNION ALL SELECT concat_ws(E'\\n', name, description) FROM price_items WHERE account_id = $1 AND active
+     UNION ALL SELECT concat_ws(E'\\n', title, description, price, copy->>'title', copy->>'subtitle', copy->>'cta', specs::text) FROM creative_products WHERE account_id = $1
+     UNION ALL SELECT concat_ws(E'\\n', title, payload::text) FROM team_tasks
+                WHERE account_id = $1 AND from_agent = 'owner' AND kind <> 'revision_marca' AND created_at > now() - interval '90 days'`, [accountId]);
+  return rows.map((r) => r.said);
+}
+
+/** La revisión automática del texto de una tarea `revision_marca` o de un anuncio. */
 export async function checkBrandText(accountId: string, text: string): Promise<BrandIssue[]> {
-  const { now, before } = await knownPrices(accountId);
-  return brandIssues(text, now, before);
+  const [{ now, before }, sources] = await Promise.all([knownPrices(accountId), offerSources(accountId)]);
+  return brandIssues(text, now, before, sources);
 }

@@ -234,7 +234,9 @@ Campañas** (`#/publicaciones/campana`, solo administradores).
   Se guardan como **borradores** repartidos del primer al último día: crear la campaña no manda nada a las redes.
 - **Nada inventado:** la IA usa lo que hay en *Conocimiento* y lo que se escribió en la campaña. Si aparece un precio, una
   fecha o un enlace que no está ahí, la publicación queda marcada y **no se programa** hasta que alguien la corrige o
-  confirma que es cierto (agregarle la foto no la da por buena). La revisión reconoce cifras, enlaces, promociones,
+  confirma que es cierto (agregarle la foto no la da por buena). También marca las ofertas sin cifra que el negocio no dijo
+  (meses sin intereses, sin enganche, a mitad de precio, «$4,999 al mes»). Antes de marcarla, la IA la escribe otra vez sin
+  ese dato. La revisión reconoce cifras, enlaces, promociones,
   servicios, testimonios, garantías, lugares limitados y reconocimientos (`src/social/text-checks.ts`); las fechas de la
   campaña sí cuentan como dato. Otras frases vagas no las detecta, por eso se leen antes de programar. Duplicar una
   publicación marcada no la da por buena.

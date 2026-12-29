@@ -23,6 +23,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from .offers import unbacked_offers
+
 PLATFORMS = ("meta", "google", "tiktok")
 DEFAULT_LIMITS = {
     "meta": {"primary_text": 125, "headline": 40, "description": 30},
@@ -156,6 +158,8 @@ def invents(text: str, given: "Facts | str" = "") -> bool:
         return False
     rest = _without_promo(text, facts)
     if _numbers(rest) - _numbers(f"{facts.price} {facts.price_before} {facts.known}"):
+        return True
+    if unbacked_offers(rest, f"{facts.price}\n{facts.price_before}\n{facts.known}"):
         return True
     low, known = _plain(rest), _plain(facts.known)
     if any(re.search(rf"\b{w}\b", low) and not re.search(rf"\b{w}\b", known) for w in OFFER_WORDS):
@@ -476,6 +480,8 @@ def write_ad_copy(description: str, noun: str, objective: str, cta: str, detail:
                     + ("The only offer is the current promotion above: whole, word for word, in every primary_text and tiktok "
                        "text; nowhere else hint at it or shorten it. " if given.promo
                        else "Never mention discounts, percentages, free things or offers. ")
+                    + "Never mention instalments, interest-free months, down payments, credit, savings or low prices unless they "
+                      "are in what the business says. "
                     + "Never mention numbers you were not given."))
     messages = [{"role": "user", "content": prompt}]
     try:

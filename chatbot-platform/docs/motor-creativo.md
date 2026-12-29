@@ -10,7 +10,9 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   trabajo del presupuesto de IA de la cuenta (`src/ai/budget.ts`): aparta el estimado antes y liquida lo real al final.
 - **Complemento de pago:** el módulo "Contenido" se activa por cuenta, con su propio límite de gasto, igual que los
   extras de redes (`src/billing/social-extras.ts`).
-- **Nada inventado:** precios, especificaciones y reseñas solo salen de lo que el negocio dio. El motor ya lo cumple
+- **Nada inventado:** las ofertas también (meses sin intereses, sin enganche, a mitad de precio): se revisan en anuncios,
+  guiones y en las letras de diseños y carruseles (`vidios/offers.py`), y lo que el negocio no dijo se cambia por un texto
+  neutro. Los precios, especificaciones y reseñas solo salen de lo que el negocio dio. El motor ya lo cumple
   (Brand DNA verifica citas, los textos de anuncio descartan precios que no son el del producto).
 - **Cada pieza se adapta a lo que pide el negocio:** el producto lleva un `brief` (lo que el negocio quiere ver, en sus
   palabras) y cada trabajo puede traer el suyo. El motor lo vuelve dirección de arte (lugar, luz, ambiente, utilería,

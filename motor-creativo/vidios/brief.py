@@ -137,7 +137,8 @@ MAX_NOTE_CHARS = 600
 _PRICE = re.compile(r"[$€£]\s?\d[\d.,]*|\d[\d.,]*\s?(%|mxn|usd|pesos|dólares|dolares)", re.I)
 _WRITTEN = re.compile(r"\b(text|texts|letter|letters|lettering|typography|caption|sign|signs|signage|poster|banner|"
                       r"logo|logos|price|prices|discount|sale|letrero|letreros|cartel|texto|textos|precio|precios|"
-                      r"descuento|oferta|logotipo)\b", re.I)
+                      r"descuentos?|ofertas?|promoci[oó]n(?:es)?|promos?|rebajas?|cup[oó]n(?:es)?|gratis|mensualidad(?:es)?|"
+                      r"enganche|sin intereses|[2-9]\s?x\s?1|3\s?x\s?2|logotipo)\b", re.I)
 
 
 def _scrub(text: str) -> str:

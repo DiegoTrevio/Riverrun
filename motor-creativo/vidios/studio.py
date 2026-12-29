@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import Project
+from .offers import unbacked_offers
 
 Log = Callable[[str], None]
 STUDIO_DIR = "estudio"
@@ -148,8 +149,9 @@ DEFAULT_CLAIM_WORDS = [
 def product_text(project: Project) -> str:
     product = project.data.get("product") or {}
     copy = project.data.get("copy") or {}
-    return " ".join([str(product.get("title") or ""), str(product.get("description") or ""),
-                     json.dumps(copy, ensure_ascii=False)]).lower()
+    props = ((project.data.get("brand") or {}).get("offer") or {}).get("value_props") or []     # Claude reads them as facts
+    return "\n".join([str(product.get("title") or ""), str(product.get("description") or ""), *map(str, props),
+                      json.dumps(copy, ensure_ascii=False)]).lower()
 
 
 def invented_claim(project: Project, text: str) -> bool:
@@ -157,6 +159,8 @@ def invented_claim(project: Project, text: str) -> bool:
     if invented_figures(text, allowed_numbers(project)):
         return True
     low, known = f" {str(text or '').lower()} ", product_text(project)
+    if unbacked_offers(text, product_text(project)):
+        return True
     words = studio_cfg(project).get("claim_words") or DEFAULT_CLAIM_WORDS
     return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", low) and w not in known for w in words)
 

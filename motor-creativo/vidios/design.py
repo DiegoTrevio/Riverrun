@@ -924,6 +924,16 @@ def _safe_font(brand: dict, bold: bool) -> str | None:
         return None
 
 
+def _given_facts(project: Project, desc: str):
+    """What the letters of a design may say: only what the business says about the product, its prices and its offer."""
+    from .ad_copy import Facts
+    from .ads import business_text
+
+    copy = project.data.get("copy") or {}
+    return Facts(price=str(copy.get("price") or ""), price_before=str(copy.get("price_before") or ""),
+                 known=f"{business_text(project, copy)}\n{desc}".lower())
+
+
 def resolve_copy(project: Project, state=None, client=None) -> dict:
     """Project copy wins; missing title/subtitle/cta are written by Claude once and cached."""
     from .director import write_copy
@@ -932,26 +942,33 @@ def resolve_copy(project: Project, state=None, client=None) -> dict:
              for k, v in (project.data.get("copy") or {}).items() if v not in (None, "", [])}
     if all(given.get(k) for k in ("title", "subtitle", "cta")):
         return given
+    from .ad_copy import invents
+    from .director import FALLBACK_COPY
+
+    lang = given.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
+    desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
     cached = (state.data.get("copy_auto") if state else None) or {}
     if not cached:
         from . import prompts
 
-        lang = given.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
-        desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
         cached = write_copy(desc, prompts.noun_of(project), lang,
                             (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"),
                             (project.data.get("brand") or {}).get("name", ""), client=client)
         if state is not None:
             state.data["copy_auto"] = cached
             state.save()
-    return {**cached, **given}
+    # Checked every time, also what was written before: a price or an offer the business never gave is not printed.
+    facts = _given_facts(project, desc)
+    safe = FALLBACK_COPY.get(lang, FALLBACK_COPY["es"])
+    return {**{k: safe.get(k, "") if invents(str(v), facts) else v for k, v in cached.items()}, **given}
 
 
 def resolve_slides(project: Project, state, copy: dict, slides: list[dict], client=None) -> list[dict]:
     """Copy for each carousel slide. Yours (copy.slides) wins; the cover uses the main title/subtitle, the closing
     slide the title + price + CTA, and Claude writes the benefit slides in between (cached)."""
     from . import prompts
-    from .director import write_slides
+    from .ad_copy import invents
+    from .director import FALLBACK_SLIDES, write_slides
 
     n = len(slides)
     given = list(copy.get("slides") or [])
@@ -959,15 +976,18 @@ def resolve_slides(project: Project, state, copy: dict, slides: list[dict], clie
     key = f"slides_auto_{len(middle)}"
     auto = (state.data.get(key) if state is not None else None) or []
     missing = [i for i in middle if i >= len(given) or not (given[i] or {}).get("title")]
+    lang = copy.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
+    desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
     if missing and len(auto) < len(middle):
-        lang = copy.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
-        desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
         auto = write_slides(desc, prompts.noun_of(project), len(middle), lang,
                             (project.settings.get("director") or {}).get("model", "claude-sonnet-5-5"),
                             (project.data.get("brand") or {}).get("name", ""), client=client)
         if state is not None:
             state.data[key] = auto
             state.save()
+    # Checked every time, like resolve_copy: a slide with an invented price or offer becomes a neutral one.
+    facts, safe = _given_facts(project, desc), FALLBACK_SLIDES.get(lang, FALLBACK_SLIDES["es"])
+    auto = [dict(safe[j % len(safe)]) if any(invents(str(v), facts) for v in sl.values()) else sl for j, sl in enumerate(auto)]
     out = []
     for i, sl in enumerate(slides):
         role = sl.get("role", "beneficio")
