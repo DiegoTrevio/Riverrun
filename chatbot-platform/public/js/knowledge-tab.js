@@ -59,6 +59,7 @@ async function missingCard(bot, items) {
 }
 
 export async function tabKnowledge(root, bot) {
+  const nav = state.navigation;
   const [items, search] = await Promise.all([api('GET', `/api/chatbots/${bot.id}/knowledge`), api('GET', `/api/chatbots/${bot.id}/knowledge/index`)]);
   root.append(await unansweredCard(bot, render));
   let index = search;
@@ -116,15 +117,18 @@ export async function tabKnowledge(root, bot) {
     return box;
   };
 
+  const missing = await missingCard(bot, items);
+  // La tarjeta para enseñarle es una sola: un dibujo que ya se reemplazó no se la quita al que está a la vista.
+  if (nav !== state.navigation) return;
   const review = h('div', { class: 'teach-review' });
   const endpoint = `/api/chatbots/${bot.id}/knowledge/import`;
   const reviewed = (results) => reviewCard(review, { bot, results, items, onSaved: render });
   if (hasUnsaved(bot.id)) reviewed([]);
   root.append(
-    teachBox({ endpoint, onRead: reviewed }),
+    teachBox({ keep: bot.id, endpoint, onRead: reviewed }),
     review,
     sourcesCard(bot, items, { endpoint, onRead: reviewed }),
-    await missingCard(bot, items),
+    missing,
     field('Buscar información cargada', h('input', { type: 'search', placeholder: 'Tema o contenido…', oninput: (e) => { const value = e.target.value.trim().toLocaleLowerCase('es'); root.querySelectorAll('[data-search]').forEach((item) => { item.hidden = !item.dataset.search.includes(value); }); } })),
     h('p', { class: 'small muted' }, total > bot.ai.knowledge_char_budget * 0.7
       ? `Tienes mucha información (${total.toLocaleString()} caracteres): en cada respuesta se usa la más relacionada con la pregunta. Marca como "esencial" lo que siempre deba tener presente.`
