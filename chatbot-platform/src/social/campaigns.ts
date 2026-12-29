@@ -9,7 +9,7 @@ import { exclusively, query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { MAX_CAMPAIGN_POSTS, writeCampaign } from './campaign-ai.js';
 import {
-  type CampaignPublication, campaignPublications, createCampaignDrafts, deletePublication, POST_RULES, postableAccounts, unschedulePublication, updatePublication, validatePublication,
+  type CampaignPublication, campaignPublications, createCampaignDrafts, deletePublication, logFactsConfirmed, POST_RULES, postableAccounts, unschedulePublication, updatePublication, validatePublication,
 } from './posts.js';
 
 /**
@@ -123,20 +123,23 @@ export async function createCampaign(ai: AiProvider, accountId: string, userId: 
 
 const networkName = (platform: string) => networkOf(platform)?.label ?? platform;
 
-/** Lo que falta para poder programar un borrador de la campaña (vacío: está listo). */
-export function missingFor(p: CampaignPublication): string[] {
+/** Lo que falta para poder programar un borrador (vacío: está listo) y lo que conviene saber antes de aprobarlo. */
+function checkDraft(p: CampaignPublication): { missing: string[]; warnings: string[] } {
   const gone = p.targets.filter((t) => !t.social_account_id);
-  if (gone.length) return [`Ya no está conectada: ${gone.map((t) => networkName(t.platform)).join(', ')}`];
-  const { errors } = validatePublication(
+  if (gone.length) return { missing: [`Ya no está conectada: ${gone.map((t) => networkName(t.platform)).join(', ')}`], warnings: [] };
+  const { errors, warnings } = validatePublication(
     { text: p.text, media: p.media, targets: p.targets.map((t) => ({ social_account_id: t.social_account_id!, text: t.text, options: t.options })) },
     p.targets.map((t) => ({ id: t.social_account_id!, platform: t.platform, username: t.username, display_name: '', zernio_account_id: '' })));
-  return [
-    ...errors,
-    ...(!p.scheduled_for ? ['Elige la fecha y la hora'] : Date.parse(p.scheduled_for) < Date.now() ? ['La fecha ya pasó: elige otra'] : []),
-  ];
+  return {
+    missing: [
+      ...errors,
+      ...(!p.scheduled_for ? ['Elige la fecha y la hora'] : Date.parse(p.scheduled_for) < Date.now() ? ['La fecha ya pasó: elige otra'] : []),
+    ],
+    warnings,
+  };
 }
 /** Listo: no le falta nada y nadie tiene pendiente confirmar datos que escribió la IA. */
-const isReady = (p: CampaignPublication) => p.status === 'borrador' && !p.plan.review.length && !missingFor(p).length;
+const isReady = (p: CampaignPublication) => p.status === 'borrador' && !p.plan.review.length && !checkDraft(p).missing.length;
 
 const inFlight = (status: string) => ['enviando', 'programada', 'publicando'].includes(status);
 const isOut = (status: string) => ['publicada', 'parcial'].includes(status);
@@ -169,7 +172,7 @@ export async function getCampaign(accountId: string, id: string) {
         GROUP BY p.id`, [accountId, id]),
   ]);
   const commentsOf = new Map(comments.map((m) => [m.publication_id, m.n]));
-  const posts = pubs.map((p) => ({ ...p, ready: isReady(p), missing: p.status === 'borrador' ? missingFor(p) : [], comments: commentsOf.get(p.id) ?? 0 }));
+  const posts = pubs.map((p) => ({ ...p, ready: isReady(p), ...(p.status === 'borrador' ? checkDraft(p) : { missing: [], warnings: [] }), comments: commentsOf.get(p.id) ?? 0 }));
   const count = (f: (p: (typeof posts)[number]) => boolean) => posts.filter(f).length;
   return {
     id: c.id, name: c.name, goal: c.goal, offer: c.offer, starts_on: c.starts_on, ends_on: c.ends_on, created_at: c.created_at, timezone, posts,
@@ -211,17 +214,29 @@ async function eachPost(posts: CampaignPublication[], fn: (p: CampaignPublicatio
   return { done, problems };
 }
 
-/** Programa los borradores listos. A los que les falta algo se quedan como borrador, con lo que les falta. */
-export async function scheduleCampaign(accountId: string, userId: string | null, id: string) {
+/** Lo que la persona tenía en pantalla al aprobar: cada publicación con su versión. */
+export const ApprovedSchema = z.object({ id: z.string().uuid(), version: z.number().int() });
+type Approved = z.infer<typeof ApprovedSchema>;
+const CHANGED = 'Una publicación cambió después de que la revisaste: recarga la página y léela otra vez antes de aprobarla';
+
+/**
+ * Programa los borradores listos. A los que les falta algo se quedan como borrador, con lo que les falta. Con `approved`
+ * solo salen esos, y solo si siguen como la persona los leyó.
+ */
+export async function scheduleCampaign(accountId: string, userId: string | null, id: string, approved?: Approved[]) {
   const c = await loadCampaign(accountId, id);
   return alone(`social-campaign:${id}`, BUSY, async () => {
     const { timezone } = await getSettings(accountId);
     const drafts = (await campaignPublications(accountId, id)).filter((p) => p.status === 'borrador');
-    const ready = drafts.filter(isReady);
+    const seen = approved && new Map(approved.map((a) => [a.id, a.version]));
+    const wanted = drafts.filter((p) => !seen || seen.has(p.id));
+    const changed = wanted.filter((p) => seen && seen.get(p.id) !== p.version);
+    const ready = wanted.filter((p) => !changed.includes(p) && isReady(p));
+    if (!ready.length && changed.length) throw new HttpError(409, CHANGED);
     if (!ready.length) throw new HttpError(409, drafts.length ? 'Todavía no hay publicaciones listas: completa lo que les falta' : 'Esta campaña no tiene borradores por programar');
     const { done, problems } = await eachPost(ready, (p) => updatePublication(accountId, userId, p.id, inputOf(p, timezone)));
     if (done) await logEvent({ level: 'info', source: 'admin', message: `Campaña de redes «${c.name}»: ${done} publicación(es) programada(s)`, accountId });
-    return { scheduled: done, incomplete: drafts.length - ready.length, problems, campaign: await getCampaign(accountId, id) };
+    return { scheduled: done, incomplete: drafts.filter((p) => !isReady(p)).length, problems: [...problems, ...changed.map((p) => ({ id: p.id, reason: CHANGED }))], campaign: await getCampaign(accountId, id) };
   });
 }
 
@@ -240,12 +255,16 @@ export async function stopCampaign(accountId: string, id: string) {
   });
 }
 
-/** Una persona confirmó los datos marcados de una publicación. */
-export async function confirmFacts(accountId: string, id: string, postId: string) {
+/** Una persona confirmó los datos marcados de una publicación, tal como los leyó; queda en el registro quién y cuáles. */
+export async function confirmFacts(accountId: string, userId: string | null, id: string, postId: string, version?: number) {
   await loadCampaign(accountId, id);
+  const post = (await campaignPublications(accountId, id)).find((p) => p.id === postId && p.status === 'borrador');
+  if (!post) throw new HttpError(404, 'Publicación no encontrada');
+  if (version !== undefined && version !== post.version) throw new HttpError(409, CHANGED);
   const row = await queryOne(
-    `UPDATE social_publications SET plan = plan - 'review', updated_at = now() WHERE id = $1 AND campaign_id = $2 AND account_id = $3 AND status = 'borrador' RETURNING id`, [postId, id, accountId]);
-  if (!row) throw new HttpError(404, 'Publicación no encontrada');
+    `UPDATE social_publications SET plan = plan - 'review', updated_at = now() WHERE id = $1 AND account_id = $2 AND status = 'borrador' AND version = $3 RETURNING id`, [postId, accountId, post.version]);
+  if (!row) throw new HttpError(409, CHANGED);
+  await logFactsConfirmed(accountId, userId, postId, post.plan.review);
   return getCampaign(accountId, id);
 }
 

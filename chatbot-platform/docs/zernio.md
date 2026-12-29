@@ -243,6 +243,11 @@ Campañas** (`#/publicaciones/campana`, solo administradores).
   llenar. Cada red donde el texto general no cabe lleva la versión corta.
 - **Foto o video:** cada publicación trae una idea; al editarla se sube el archivo o se elige una pieza de Contenido o
   Publicidad. La campaña dice qué le falta a cada una (por ejemplo, Instagram pide foto o video).
+- **Revisar antes de aprobar:** la campaña muestra lo que de verdad va a salir: el texto completo de cada red (el general no
+  aparece si todas llevan el suyo), títulos, enlaces, fotos en grande y videos, y avisos que no frenan (X con más de 280
+  letras). Se programan todas las listas o **solo una**. El panel manda la versión que la persona leyó: si alguien cambió
+  la publicación mientras tanto, no se programa ni se confirman sus datos hasta leerla otra vez. Quién confirmó un dato
+  marcado, y cuál, queda en los registros.
 - **Programar** manda solo las que están listas; **Detener** regresa a borrador lo que falta por salir,
   aunque una red se haya desconectado, y avisa si algo ya iba en camino. Cada una sigue las
   mismas reglas de arriba (un solo envío, cambiar, reintentar).

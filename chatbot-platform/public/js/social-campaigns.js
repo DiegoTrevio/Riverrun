@@ -92,33 +92,37 @@ async function newCampaign(root) {
 /* ------------------------------ Una campaña ------------------------------ */
 
 /** Lo propio de una campaña en la tarjeta de cada publicación: idea de foto, datos por confirmar y lo que le falta. */
-function campaignNotes(c, p) {
+function campaignNotes(c, p, schedule) {
   if (p.status !== 'borrador') {
     return p.comments ? h('p', { class: 'small', style: 'margin:10px 0 0' }, h('a', { href: '#/comentarios' }, p.comments === 1 ? '1 comentario' : `${p.comments} comentarios`)) : null;
   }
-  const confirm = async () => { if (await run(() => api('POST', withAcct(`/api/social-campaigns/${c.id}/posts/${p.id}/confirm`)), 'Datos confirmados')) render(); };
+  const confirm = async () => { if (await run(() => api('POST', withAcct(`/api/social-campaigns/${c.id}/posts/${p.id}/confirm`), { version: p.version }), 'Datos confirmados')) render(); };
   return h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' },
     p.plan.visual && !p.media.length ? h('p', { class: 'small muted', style: 'margin:0' }, 'Idea para la foto o el video: ', h('span', { translate: 'no' }, p.plan.visual)) : null,
     p.plan.review.length ? h('div', { class: 'banner warn' },
       h('p', { style: 'margin:0 0 8px' }, 'Estos datos no están en la información de tu negocio. Corrígelos o confirma que son ciertos: ', h('strong', { translate: 'no' }, p.plan.review.join(', '))),
       h('button', { class: 'small', onclick: confirm }, 'Son correctos')) : null,
     p.missing.length ? h('ul', { class: 'small error', style: 'margin:0' }, p.missing.map((m) => h('li', {}, m))) : null,
-    p.ready ? h('p', { class: 'small with-icon', style: 'margin:0' }, icon('check', 14), 'Lista para programar') : null);
+    p.warnings.length ? h('ul', { class: 'small muted', style: 'margin:0' }, p.warnings.map((w) => h('li', {}, w))) : null,
+    p.ready ? h('div', { class: 'row wrap', style: 'gap:10px;align-items:center' },
+      h('span', { class: 'small with-icon' }, icon('check', 14), 'Lista para programar'),
+      h('button', { class: 'small', onclick: () => schedule([p]) }, 'Programar solo esta')) : null);
 }
 
 async function campaign(root, id) {
   const c = await api('GET', withAcct(`/api/social-campaigns/${id}`));
   if (!root.isConnected) return;
   const s = c.summary;
-  const act = async (method, path, done) => {
-    const r = await run(() => api(method, withAcct(`/api/social-campaigns/${id}${path}`)));
+  const act = async (method, path, done, body) => {
+    const r = await run(() => api(method, withAcct(`/api/social-campaigns/${id}${path}`), body));
     if (!r) return;
-    for (const p of r.problems || []) toast(p.reason, true);
+    for (const reason of new Set((r.problems || []).map((p) => p.reason))) toast(reason, true);
     done(r);
   };
-  const schedule = async () => {
-    if (!(await confirmAction(s.ready === 1 ? 'Se programará 1 publicación y saldrá en su fecha. La escribió la IA: revisa que lo que dice sea cierto.' : `Se programarán ${s.ready} publicaciones y cada una saldrá en su fecha. Las escribió la IA: revisa que lo que dicen sea cierto.`, 'Programar'))) return;
-    await act('POST', '/schedule', (r) => { if (r.scheduled) toast(r.scheduled === 1 ? '1 publicación programada' : `${r.scheduled} publicaciones programadas`); render(); });
+  // Se aprueba lo que está en pantalla: cada publicación viaja con la versión que se leyó.
+  const schedule = async (chosen) => {
+    if (!(await confirmAction(chosen.length === 1 ? 'Se programará 1 publicación y saldrá en su fecha. La escribió la IA: revisa que lo que dice sea cierto.' : `Se programarán ${chosen.length} publicaciones y cada una saldrá en su fecha. Las escribió la IA: revisa que lo que dicen sea cierto.`, 'Programar'))) return;
+    await act('POST', '/schedule', (r) => { if (r.scheduled) toast(r.scheduled === 1 ? '1 publicación programada' : `${r.scheduled} publicaciones programadas`); render(); }, { posts: chosen.map((p) => ({ id: p.id, version: p.version })) });
   };
   const stop = async () => {
     if (!(await confirmAction('Lo que falta por salir volverá a borrador. Lo que ya se publicó se queda en tus redes.', 'Detener'))) return;
@@ -136,9 +140,9 @@ async function campaign(root, id) {
     h('div', { class: 'card' },
       h('div', { class: 'campaign-stats' }, stat(s.ready, 'Listas'), stat(s.incomplete, 'Por completar'), stat(s.scheduled, 'Por salir'), stat(s.published, 'Publicadas'), s.failed ? stat(s.failed, 'Con error') : null, stat(s.comments, 'Comentarios')),
       h('div', { class: 'row wrap', style: 'gap:8px;margin-top:14px' },
-        s.ready ? h('button', { class: 'primary', onclick: schedule }, s.ready === 1 ? 'Programar la que está lista' : `Programar las ${s.ready} listas`) : null,
+        s.ready ? h('button', { class: 'primary', onclick: () => schedule(c.posts.filter((p) => p.ready)) }, s.ready === 1 ? 'Programar la que está lista' : `Programar las ${s.ready} listas`) : null,
         c.posts.some((p) => p.status === 'programada') ? h('button', { class: 'secondary', onclick: stop }, 'Detener campaña') : null,
         !s.scheduled ? h('button', { class: 'danger', onclick: remove }, 'Borrar campaña') : null)),
-    h('div', { class: 'stack' }, c.posts.map((p) => publicationCard(p, c.timezone, { withDay: true, notes: campaignNotes(c, p) }))));
+    h('div', { class: 'stack' }, c.posts.map((p) => publicationCard(p, c.timezone, { withDay: true, full: ['borrador', 'programada'].includes(p.status), notes: campaignNotes(c, p, schedule) }))));
   if (c.posts.some((p) => p.status === 'enviando' || p.status === 'publicando')) poll(async () => { render(); }, 10000, root);
 }

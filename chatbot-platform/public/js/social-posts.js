@@ -134,8 +134,48 @@ function monthGrid(month, items, tz) {
     h('div', { class: 'post-cal-grid' }, cells));
 }
 
-/** Una publicación con su estado por red y sus acciones. `withDay`: con su día (fuera de la lista por días). */
-export function publicationCard(p, tz, { withDay = false, notes = null } = {}) {
+/** Una foto o un video en grande para revisarlo. El video sale de la copia guardada; si no está, queda su enlace. */
+function reviewMedia(x, i) {
+  const url = safeUrl(x.url);
+  if (!url) return null;
+  if (x.type === 'image') {
+    const link = h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' });
+    // Si tampoco está la copia guardada se dice: que falte una foto no debe pasar por «solo texto».
+    const onerror = (e) => { if (e.target.dataset.saved) link.replaceWith(h('p', { class: 'small error', style: 'margin:0' }, `No se pudo mostrar la foto ${i + 1}: revísala en «Editar».`)); else savedCopy(url)(e); };
+    link.append(h('img', { class: 'review-media', src: url, alt: `Foto ${i + 1}: ábrela en grande`, referrerpolicy: 'no-referrer', onerror }));
+    return link;
+  }
+  const video = h('video', { class: 'review-media', src: withAcct(`/api/social-media/preview?url=${encodeURIComponent(url)}`), controls: true, preload: 'metadata' });
+  video.onerror = () => video.replaceWith(h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir el video'));
+  return video;
+}
+
+/**
+ * Lo que de verdad va a salir: el texto completo de cada red (el general no sale en las que llevan el suyo), sus títulos
+ * y enlaces, y todas las fotos y videos. Es lo que se lee antes de aprobar.
+ */
+function reviewBody(p) {
+  const name = (t) => `${networkLabel(t.platform)}${t.username ? ` @${t.username}` : ''}`;
+  const groups = new Map();
+  for (const t of p.targets) {
+    const said = (t.text || '').trim() ? t.text : p.text;
+    groups.set(said, [...(groups.get(said) || []), t]);
+  }
+  if (!groups.size) groups.set(p.text, []);
+  const extra = (label, value) => h('p', { class: 'small', style: 'margin:0' }, h('strong', {}, label), ' ', h('span', { class: 'review-text', translate: 'no' }, value));
+  return h('div', { class: 'stack', style: 'gap:10px;margin-top:10px' },
+    p.media.length ? h('div', { class: 'row wrap', style: 'gap:8px' }, p.media.map(reviewMedia)) : null,
+    [...groups].map(([said, targets]) => h('div', {},
+      groups.size > 1 ? h('p', { class: 'small muted', style: 'margin:0 0 2px' }, `Así sale en ${targets.map(name).join(', ')}:`) : null,
+      said ? h('p', { class: 'social-pub-text', translate: 'no' }, said) : h('p', { class: 'social-pub-text' }, '(sin texto)'))),
+    p.targets.flatMap((t) => [
+      t.options?.title ? extra(`Título en ${name(t)}:`, t.options.title) : null,
+      t.options?.link ? extra(`Enlace en ${name(t)}:`, t.options.link) : null]),
+    p.targets.some((t) => t.platform === 'tiktok') ? h('p', { class: 'small muted', style: 'margin:0' }, 'TikTok: llega a la bandeja de tu cuenta de TikTok y lo terminas de publicar en la app.') : null);
+}
+
+/** Una publicación con su estado por red y sus acciones. `withDay`: con su día (fuera de la lista por días). `full`: completa, para revisarla. */
+export function publicationCard(p, tz, { withDay = false, notes = null, full = false } = {}) {
   const [color, status] = STATUS[p.status] || ['', p.status];
   const act = async (fn, okMsg) => { if (await run(fn, okMsg)) render(); };
   const scheduled = (p.status === 'programada' || p.status === 'borrador') && p.scheduled_for;
@@ -143,7 +183,7 @@ export function publicationCard(p, tz, { withDay = false, notes = null } = {}) {
     h('div', { class: 'social-pub-head' },
       h('strong', { class: 'with-icon' }, scheduled ? icon('clock', 14) : null, withDay ? `${dayLabel(whenOf(p), tz)}, ${timeLabel(whenOf(p), tz)}` : timeLabel(whenOf(p), tz)),
       h('span', { class: `badge ${color}` }, status)),
-    h('div', { class: 'social-pub-body' },
+    full ? reviewBody(p) : h('div', { class: 'social-pub-body' },
       p.media[0] && safeUrl(p.media[0].url) ? (p.media[0].type === 'image'
         ? h('img', { class: 'social-pub-thumb', src: safeUrl(p.media[0].url), alt: '', width: 72, height: 72, loading: 'lazy', referrerpolicy: 'no-referrer', onerror: savedCopy(p.media[0].url) })
         : h('span', { class: 'social-pub-video', 'aria-hidden': 'true' }, icon('video', 26))) : null,

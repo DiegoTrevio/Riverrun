@@ -41,7 +41,6 @@ const PER_CALL = 4;
 const MAX_TOKENS = 2048;
 /** Texto que cabe en las redes cortas (X sin plan de pago, Bluesky). */
 const SHORT_MAX = 270;
-const MAX_REVIEW = 10;
 
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['posts'],
@@ -180,6 +179,6 @@ export async function writeCampaign(ai: AiProvider, accountId: string, brief: Ca
   const trusted = new FactCorpus(sources);
   return posts.map((p) => {
     const review = [p.text, p.short_text, p.title].filter(Boolean).flatMap((t) => [...trusted.unverified(t, trusted), ...unsupportedClaims(t, sources), ...unbackedPromises(t, sources)]);
-    return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual: p.visual, review: [...new Set(review)].slice(0, MAX_REVIEW) };
+    return { text: p.text, short_text: fit(p.short_text || p.text, SHORT_MAX), title: p.title, visual: p.visual, review: [...new Set(review)] };
   });
 }
