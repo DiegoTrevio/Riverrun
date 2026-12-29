@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
-import { chromium } from 'playwright';
+import { chromium, type Route } from 'playwright';
 import { docx, p, xlsx } from '../test/office-files.js';
 import './ux-locale.mts'; // el panel en español (el navegador de pruebas viene en inglés)
 
@@ -215,6 +215,84 @@ try {
   assert.deepEqual([...names].sort(), ['lista de precios.xlsx', 'politicas.docx']);
   assert.ok((await store.listKnowledge(created)).every((k) => !/Costo/.test(k.content)), 'lo privado no se guardó');
   checks.push('Un agente nuevo aprende de varios archivos y cada uno guarda lo suyo');
+
+  // Si se va a otra sección mientras se lee o se crea, al terminar no la regresa ni le redibuja la pantalla; lo leído queda guardado.
+  const reading = { description: 'Hotel frente al mar.', sections: { catalog: 'Habitación doble — $1,800 por noche con desayuno', hours: '', location: 'Av. del Mar 100', faq: '', other: '' }, source: 'hotelpalmas.mx', truncated: false };
+  const slow = async (target: string, answer: (route: Route) => Promise<void>) => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let arrived = () => {};
+    const started = new Promise<void>((resolve) => { arrived = resolve; });
+    await page.route(target, async (route) => { arrived(); await gate; await answer(route); });
+    return { started, release };
+  };
+  /** Se va a Agentes con la petición en camino, la deja terminar y comprueba que sigue ahí, con la misma pantalla. */
+  const leaveMeanwhile = async (target: string, answer: (route: Route) => Promise<void>, start: () => Promise<void>, notice: string, redraws = false) => {
+    const request = await slow(target, answer);
+    await start();
+    await request.started;
+    await page.evaluate(() => { location.hash = '#/agentes'; });
+    await page.getByRole('heading', { name: 'Agentes', level: 1 }).waitFor();
+    await page.locator('main h1').evaluate((title) => { title.setAttribute('data-same-screen', ''); });
+    request.release();
+    await page.waitForFunction((said) => location.hash !== '#/agentes' || !!document.querySelector('dialog[open]') || [...document.querySelectorAll('#toast, #toast-alert')].some((t) => t.textContent?.includes(said)), notice);
+    assert.equal(new URL(page.url()).hash, '#/agentes', 'sigue en la sección que eligió');
+    if (!redraws) assert.equal(await page.locator('[data-same-screen]').count(), 1, 'la pantalla no se volvió a dibujar');
+    assert.equal(await page.getByRole('dialog').count(), 0, 'sin preguntas de otra sección');
+    await page.unroute(target);
+  };
+  const IMPORT = '**/api/onboarding/import**';
+  const next = page.getByRole('button', { name: 'Siguiente →' });
+  const openWizard = async () => { await page.evaluate(() => { location.hash = '#/agentes/nuevo'; }); await next.waitFor(); };
+  await openWizard();
+  await page.getByText('Mi página web', { exact: true }).click();
+  await page.getByLabel('Dirección de tu página').fill('https://hotelpalmas.mx');
+  await leaveMeanwhile(IMPORT, (route) => route.fulfill({ json: { needs_text: true, sections: reading.sections, source: 'hotelpalmas.mx' } }), () => next.click(), 'escribe ahí la información de tu negocio');
+  await openWizard();
+  assert.equal(await page.getByLabel('Lo escribo yo').isChecked(), true, 'al volver le pide escribirlo');
+  await page.getByText('Mi página web', { exact: true }).click();
+  await leaveMeanwhile(IMPORT, (route) => route.fulfill({ json: reading }), () => next.click(), 'Ya leímos tu información');
+  await openWizard();
+  await next.click();
+  await page.waitForURL('**/#/agentes/nuevo?paso=2');
+  checks.push('Irse a otra sección mientras lee su página no la regresa; al volver, sigue con lo leído');
+
+  // Si vuelve antes de que termine, tampoco salta: está viendo otra vez el primer paso.
+  await openWizard();
+  await page.getByLabel('Dirección de tu página').fill('https://hotelpalmas.mx/precios');
+  const early = await slow(IMPORT, (route) => route.fulfill({ json: reading }));
+  await next.click();
+  await early.started;
+  await page.evaluate(() => { location.hash = '#/agentes'; });
+  await page.getByRole('heading', { name: 'Agentes', level: 1 }).waitFor();
+  await openWizard();
+  early.release();
+  await page.locator('#toast').filter({ hasText: 'Ya leímos tu información' }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/agentes/nuevo');
+  await page.unroute(IMPORT);
+  await next.click();
+  await page.waitForURL('**/#/agentes/nuevo?paso=2');
+
+  // «Agregar más» en el segundo paso.
+  await page.getByText('Revisar o corregir lo que aprendió').click();
+  await page.getByLabel('O pega un enlace o escribe lo que deba saber').fill('Aceptamos mascotas pequeñas sin costo.');
+  await leaveMeanwhile(IMPORT, (route) => route.fulfill({ json: { ...reading, source: 'Lo que escribiste', sections: { ...reading.sections, catalog: '', other: 'Aceptamos mascotas pequeñas.' } } }), () => page.getByRole('button', { name: 'Leer y agregar' }).click(), 'lo agregamos a lo que ya sabía');
+
+  // Varios archivos y uno falla: sin nadie que conteste, sigue con los demás y lo dice al volver.
+  await openWizard();
+  await page.getByText('Mis archivos', { exact: true }).click();
+  await page.locator('main').getByLabel('Archivos', { exact: true }).setInputFiles([listFile(180), { name: 'roto.docx', mimeType: `${OFFICE}.wordprocessingml.document`, buffer: Buffer.from('esto no es un Word') }]);
+  await leaveMeanwhile(IMPORT, (route) => route.continue(), () => next.click(), 'Ya leímos tu información');
+  await openWizard();
+  await next.click();
+  await page.waitForURL('**/#/agentes/nuevo?paso=2');
+  await page.getByText('Esto no se agregó').waitFor();
+  await page.getByText('roto.docx').first().waitFor();
+  checks.push('También con «Agregar más» y con un archivo que no se pudo leer, que se avisa al volver');
+
+  await leaveMeanwhile('**/api/chatbots/wizard', (route) => route.continue(), () => page.getByRole('button', { name: 'Crear mi agente' }).click(), 'Tu agente quedó creado', true);
+  await waitFor(async () => await page.locator('main').getByRole('link', { name: /Asistente de Cuenta de pruebas/ }).count() >= 2 || await page.locator('main').getByText('Asistente de Cuenta de pruebas').count() >= 2);
+  checks.push('Irse mientras se crea el agente tampoco la regresa');
 
   // Chat web: el visitante toca una pregunta rápida; al volver a abrir la página ya no estorban.
   const ch = await store.createChannel({ account_id: h.accountId, chatbot_id: h.botId, type: 'webchat', name: 'Sitio', config: { title: 'Hotel Palmas', welcome_message: '¡Hola! ¿Qué necesitas?', color: '#128c7e', quick_replies: ['¿Qué horario tienen?', 'Quiero reservar'] } });
