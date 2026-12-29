@@ -104,7 +104,7 @@ t('varias réplicas pueden migrar simultáneamente una instalación nueva', asyn
   const results = await Promise.allSettled(Array.from({ length: 3 }, () => migrate(db)));
   assert.ok(results.every(r => r.status === 'fulfilled'), JSON.stringify(results));
   const counts = (await db.query('SELECT name, count(*)::int n FROM schema_migrations GROUP BY name')).rows;
-  assert.equal(counts.length, 164);
+  assert.equal(counts.length, 167);
   assert.ok(counts.every(r => r.n === 1));
 });
 
@@ -367,7 +367,7 @@ t('sube desde la versión 054 con redes de Zernio, flujos y campañas sin perder
 
     const applied = await migrate(up);
     assert.equal(applied[0], '055_checkout_ref.sql');
-    assert.equal(applied.at(-1), '170_ad_launch_unconfirmed.sql', '171_ad_daily_budget_unknown.sql', '173_pending_plan_extras.sql', '174_owner_chosen_plan.sql');
+    assert.equal(applied.at(-1), '174_owner_chosen_plan.sql');
     const chans = Object.fromEntries((await q(`SELECT id, config->>'account_id' AS zid, connection_state, disconnect_reason FROM channels WHERE type = 'zernio'`)).map((r) => [r.id, r]));
     assert.equal(chans[mine.id].zid, 'acc_dup', 'se conserva el canal del perfil del negocio');
     assert.deepEqual([chans[old.id].zid, chans[old.id].connection_state, chans[old.id].disconnect_reason], ['', 'close', 'zernio_duplicate'], 'el duplicado queda sin cuenta');
