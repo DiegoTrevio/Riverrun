@@ -224,6 +224,18 @@ t('lanzar pide: administrador, código reciente, versión revisada sin cambios, 
   assert.equal(zer.adsCreated.length, before, 'nada se creó');
 }));
 
+t('se paga solo el anuncio que se leyó: si alguien lo cambió y lo revisó otra vez, no se publica', async () => withLaunch(true, async () => {
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody())).json();
+  await owner('PUT', `/api/ads/whatsapp/${d.id}`, draftBody({ body: 'Otro texto' }));
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/check`)).json().ready_to_launch, true);
+  const before = zer.adsCreated.length;
+  const old = await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150, version: d.version });
+  assert.equal(old.statusCode, 409);
+  assert.match(old.json().error, /cambió después de que lo revisaste/);
+  assert.equal(zer.adsCreated.length, before);
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150, version: 2 })).statusCode, 200);
+}));
+
 t('lanzar crea el anuncio una sola vez, guarda la campaña y programa traer sus cifras', async () => withLaunch(true, async () => {
   const d = (await owner('POST', '/api/ads/whatsapp', draftBody())).json();
   await owner('POST', `/api/ads/whatsapp/${d.id}/check`);

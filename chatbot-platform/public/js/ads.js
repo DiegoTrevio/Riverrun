@@ -630,13 +630,28 @@ function whatsappBox(w, preselectAsset = '') {
   return section;
 }
 
+/** El anuncio tal como lo verá la gente: se lee completo antes de pagarlo. Abierto cuando ya se puede publicar. */
+function fullAd(d, w) {
+  const asset = w.assets.find((a) => a.id === d.asset_id);
+  const src = asset ? withAcct(asset.url || `/api/advertising/assets/${asset.id}/file`) : '';
+  const part = (label, value) => (value ? h('p', { class: 'small', style: 'margin:6px 0 0' }, h('strong', {}, label), ' ', h('span', { class: 'review-text', translate: 'no' }, value)) : null);
+  return h('details', { open: d.ready_to_launch, style: 'margin-top:6px' },
+    h('summary', { class: 'small' }, 'Ver el anuncio completo'),
+    !d.asset_id ? h('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Sin foto ni video')
+      : !asset ? h('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'La foto o el video de este anuncio ya no está: elige otro en «Editar».')
+        : asset.kind === 'video' ? h('video', { class: 'review-media', src, controls: true, preload: 'metadata' })
+          : h('img', { class: 'review-media', src, alt: 'Foto del anuncio', loading: 'lazy' }),
+    part('Título:', d.headline), part('Texto:', d.body), part('Bienvenida en WhatsApp:', d.welcome_text), d.welcome_text ? part('Lo que el cliente ya trae escrito:', d.prefill_text)
+      : d.prefill_text ? h('p', { class: 'small stats-warn', style: 'margin:6px 0 0' }, 'El texto que el cliente ya trae escrito no saldrá: Meta lo pide junto con un mensaje de bienvenida.') : null);
+}
+
 function draftRow(d, w, reload, edit) {
   const [color, label] = DRAFT[d.status] || ['', d.status];
   const act = async (path, msg, body) => { if (await run(() => api('POST', withAcct(`/api/ads/whatsapp/${d.id}/${path}`), body), msg)) await reload(); };
   const publish = async () => {
     const typed = await ask(`Para publicar «${d.name}», escribe el presupuesto diario (${money(d.daily_budget, d.currency)}). Meta lo cobra cada día a la tarjeta de tu cuenta publicitaria mientras el anuncio esté activo.`, '', { title: 'Publicar anuncio', accept: 'Publicar', type: 'number', required: true });
     if (typed === null) return;
-    await act('launch', 'Publicado: Meta lo revisa y empieza a mostrarlo', { confirm_budget: Number(typed) });
+    await act('launch', 'Publicado: Meta lo revisa y empieza a mostrarlo', { confirm_budget: Number(typed), version: d.version });
   };
   const remove = async () => {
     if (!(await confirmAction(`¿Borrar el borrador «${d.name}»?`, 'Borrar'))) return;
@@ -655,6 +670,7 @@ function draftRow(d, w, reload, edit) {
         h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${color}` }, label)),
         h('div', { class: 'small muted' }, `${money(d.daily_budget, d.currency)} al día · ${audience}`),
         h('div', { class: 'small muted' }, d.headline ? `${d.headline} · ` : '', d.body.length > 90 ? `${d.body.slice(0, 90)}…` : d.body),
+        editable ? fullAd(d, w) : null,
         (d.problems || []).map((p) => h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', p)),
         (d.warnings || []).map((p) => h('div', { class: 'small muted' }, icon('alert', 14), ' ', p)),
         d.error ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', d.error) : null,

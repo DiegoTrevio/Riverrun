@@ -152,6 +152,9 @@ t('la vista previa sale de la copia guardada y solo para el negocio dueño', asy
   assert.equal(r.statusCode, 200);
   assert.equal(r.headers['content-type'], 'image/png');
   assert.deepEqual(r.rawPayload, bytes);
+  // Por partes: Safari en iPhone solo reproduce así los videos que se revisan.
+  const part = await h.app.inject({ method: 'GET', url: `/api/social-media/preview?url=${encodeURIComponent(media.url)}`, headers: { cookie: owner.cookie, range: 'bytes=0-3' } });
+  assert.deepEqual([part.statusCode, part.rawPayload.length], [206, 4]);
   assert.equal((await owner('GET', `/api/social-media/preview?url=${encodeURIComponent('https://cdn.zernio.example/otro.png')}`)).statusCode, 404);
   const other = (await pool.query(`INSERT INTO accounts (name) VALUES ('Otro negocio') RETURNING id`)).rows[0].id;
   await h.addUser({ account_id: other, email: 'otra@media.mx', name: 'Otra', password: 'Pz-139-Qx-339-Kv', role: 'admin' });

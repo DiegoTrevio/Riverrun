@@ -125,7 +125,11 @@ export async function whatsappAdsOverview(accountId: string) {
               left(coalesce(a.meta->'copy'->>'headline', ''), 60) AS headline,
               left(coalesce(nullif(a.meta->'copy'->>'texto_principal', ''), a.meta->'copy'->>'texto', ''), 1000) AS body
          FROM creative_assets a LEFT JOIN creative_jobs j ON j.id = a.job_id
-        WHERE a.account_id = $1 AND a.kind IN ('image', 'video') ORDER BY a.created_at DESC LIMIT 60`, [accountId]),
+        WHERE a.account_id = $1 AND a.kind IN ('image', 'video')
+          -- Las recientes y las que ya usa un borrador: un anuncio no se paga sin ver su foto o video.
+          AND (a.id IN (SELECT r.id FROM creative_assets r WHERE r.account_id = $1 AND r.kind IN ('image', 'video') ORDER BY r.created_at DESC LIMIT 60)
+            OR a.id IN (SELECT asset_id FROM ad_whatsapp_drafts WHERE account_id = $1 AND status IN ('draft', 'checked', 'failed')))
+        ORDER BY a.created_at DESC`, [accountId]),
   ]);
   // Cada pieza se sirve desde su apartado (Contenido o Publicidad); las subidas a mano, en el que se subieron (Publicidad si no dicen).
   const { sectionOf } = await import('../creative/jobs.js');
@@ -376,8 +380,10 @@ export function launchBlocker(d: AdDraftRow, confirmBudget: number, launch: Pick
  * «Lanzar»: crea el anuncio en Meta (gasta desde hoy). Se aparta primero («lanzando») para que dos clics no lo creen dos
  * veces; la llave de idempotencia (borrador + versión) cubre además el reintento de uno que quedó en duda.
  */
-export async function launchDraft(accountId: string, id: string, userId: string | null, confirmBudget: number) {
+export async function launchDraft(accountId: string, id: string, userId: string | null, confirmBudget: number, seenVersion?: number) {
   const d = await getDraft(accountId, id);
+  // Se paga solo el anuncio que la persona leyó: si alguien lo cambió y lo revisó otra vez mientras tanto, se vuelve a leer.
+  if (seenVersion !== undefined && seenVersion !== d.version) throw new HttpError(409, 'El anuncio cambió después de que lo revisaste: recarga la página y léelo otra vez antes de publicarlo.');
   const launch = await adsLaunchSettings();
   const blocker = launchBlocker(d, confirmBudget, launch);
   if (blocker) throw new HttpError(launch.enabled ? 409 : 403, blocker);

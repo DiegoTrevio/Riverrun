@@ -14,7 +14,7 @@ import {
 import { assertMediaSize, identifyMedia, mediaFile, MEDIA_VIDEO_MAX_BYTES, mediaOfAsset, uploadPostMedia } from '../social/media.js';
 import { withUploadSlot } from '../upload-slots.js';
 import type { User } from '../types.js';
-import { parse } from './util.js';
+import { parse, sendRanged } from './util.js';
 
 /** Publicaciones en las redes (Zernio): solo el administrador del negocio publica a su nombre. */
 
@@ -116,8 +116,8 @@ export async function socialPostRoutes(api: FastifyInstance) {
     const file = await mediaFile(accountId, url);
     const stat = file ? await fs.promises.stat(file.path).catch(() => null) : null;
     if (!file || !stat) throw new HttpError(404, 'Ese archivo ya no está guardado');
-    reply.header('content-type', file.mime).header('content-length', stat.size).header('cache-control', 'private, max-age=3600').header('x-content-type-options', 'nosniff');
-    return reply.send(fs.createReadStream(file.path));
+    reply.header('content-type', file.mime).header('cache-control', 'private, max-age=3600').header('x-content-type-options', 'nosniff');
+    return sendRanged(req, reply, file.path);
   });
 
   /** Foto o video para una publicación: se revisa su tipo real y se sube a Zernio. */

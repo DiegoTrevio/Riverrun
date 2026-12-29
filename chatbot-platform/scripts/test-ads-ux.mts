@@ -189,7 +189,7 @@ try {
     zer.accounts.set(`ux_${platform}`, { _id: `ux_${platform}`, platform, profileId: 'p', username: 'hotelpalmas', displayName: 'Hotel Palmas', isActive: true });
   }
   h.setScript((req: any) => JSON.stringify({ posts: [...String(req.messages.at(-1).content).matchAll(/^(\d+)\. /gm)].map((m) => ({
-    number: Number(m[1]), text: m[1] === '2' ? 'Reserva la suite hoy por $1,999 MXN.' : 'Despierta frente al mar en nuestra suite. Escríbenos y aparta tu fecha.', short_text: 'Despierta frente al mar.', title: 'La suite', visual: 'La suite al amanecer, con la ventana abierta' })) }));
+    number: Number(m[1]), text: m[1] === '2' ? 'Reserva la suite hoy por $1,999 MXN.' : m[1] === '3' ? `${'Despierta frente al mar y desayuna sin prisa. '.repeat(8)}Aparta tu fecha.` : 'Despierta frente al mar en nuestra suite. Escríbenos y aparta tu fecha.', short_text: 'Despierta frente al mar.', title: 'La suite', visual: 'La suite al amanecer, con la ventana abierta' })) }));
   await page.goto(`${base}/#/publicaciones`);
   await page.getByRole('link', { name: 'Campañas', exact: true }).click();
   await page.getByText('Todavía no hay campañas.').waitFor();
@@ -203,6 +203,8 @@ try {
   await page.getByRole('button', { name: 'Armar campaña' }).click();
   await page.getByRole('button', { name: 'Programar las 2 listas' }).waitFor();
   await page.getByText('Estos datos no están en la información de tu negocio.', { exact: false }).waitFor();
+  // Lo que se aprueba se lee completo, también lo que pasa de 280 letras.
+  assert.ok(await page.getByText(/Despierta frente al mar y desayuna.*Aparta tu fecha\.$/).isVisible(), 'texto completo en la campaña');
   await axeClean(page, 'campaña');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-escritorio.png'), fullPage: true });
   await page.getByRole('button', { name: 'Son correctos' }).click();
@@ -215,14 +217,46 @@ try {
   await page.getByText('Elegir de Contenido o Publicidad').click();
   await page.getByRole('group', { name: 'Piezas de Contenido y Publicidad' }).getByRole('button', { name: 'Foto 1' }).waitFor(); // la pieza que creó el paso de Panorama
   await page.getByRole('button', { name: 'Guardar', exact: false }).click();
-  await page.getByRole('button', { name: 'Programar las 3 listas' }).click();
+  await page.getByRole('button', { name: 'Programar las 3 listas' }).waitFor();
+  // Con fotos y una red con su propio texto se ve lo que sale en cada una. Se programa una sola y luego el resto.
+  await pool.query(`UPDATE social_publications SET media = $2 WHERE account_id = $1 AND campaign_id IS NOT NULL AND text LIKE 'Reserva%'`, [h.accountId, JSON.stringify([{ url: 'https://media.zernio.test/suite.png', type: 'image', name: 'suite.png' }, { url: 'https://media.zernio.test/suite.mp4', type: 'video', name: 'suite.mp4' }])]);
+  await pool.query(`INSERT INTO social_publication_targets (publication_id, account_id, social_account_id, zernio_account_id, platform, username, text_override)
+    SELECT p.id, p.account_id, s.id, s.zernio_account_id, s.platform, s.username, 'Solo para Instagram: la suite te espera.' FROM social_publications p JOIN social_accounts s ON s.account_id = p.account_id AND s.platform = 'instagram'
+     WHERE p.account_id = $1 AND p.campaign_id IS NOT NULL AND p.text LIKE 'Reserva%'`, [h.accountId]);
+  await page.reload();
+  await page.getByText('Así sale en Instagram @hotelpalmas:').waitFor();
+  await page.getByText('Solo para Instagram: la suite te espera.').waitFor();
+  await page.getByRole('link', { name: 'Abrir el video' }).waitFor();
+  await page.getByText('No se pudo mostrar la foto 1', { exact: false }).waitFor();
+  await axeClean(page, 'campaña con fotos y texto por red');
+  if (shots) await page.screenshot({ path: path.join(shots, 'campana-revision.png'), fullPage: true });
+  // De vuelta como estaba: esos archivos no se subieron de verdad.
+  await pool.query(`DELETE FROM social_publication_targets WHERE text_override LIKE 'Solo para Instagram%'`);
+  await pool.query(`UPDATE social_publications SET media = '[]' WHERE account_id = $1 AND text LIKE 'Reserva%'`, [h.accountId]);
+  await page.reload();
+  await page.locator('.social-publication').first().getByRole('button', { name: 'Programar solo esta' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Programar', exact: true }).click();
+  await page.getByRole('button', { name: 'Programar las 2 listas' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Programar', exact: true }).click();
+  await page.getByRole('button', { name: 'Programar las 2 listas' }).waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Detener campaña' }).waitFor();
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications WHERE status = 'programada' AND campaign_id IS NOT NULL`)).rows[0].n, 3);
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Campaña sin desbordamiento a 390 px');
   if (shots) await page.screenshot({ path: path.join(shots, 'campana-celular.png'), fullPage: true });
-  checks.push('Campaña de redes: armar, confirmar un dato, editar sin publicar, programar todas y celular');
+  checks.push('Campaña de redes: armar, confirmar un dato, ver completo lo que sale en cada red, editar sin publicar, programar una o todas y celular');
+
+  // Un anuncio listo para publicar se lee completo antes de pagarlo.
+  const longAd = `${'Casa con jardín y terraza en el centro. '.repeat(5)}Agenda tu visita.`;
+  await pool.query(`INSERT INTO ad_whatsapp_drafts (account_id, connection_id, ad_account_id, name, headline, body, daily_budget, status, version, checked_version, welcome_text) VALUES ($1, $2, 'act_1', 'Visita la casa', 'Conoce Casa Olivos', $3, 100, 'checked', 1, 1, 'Hola, ¿qué día te queda bien?')`, [h.accountId, panoConn, longAd]);
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  await page.goto(`${base}/#/anuncios?tab=whatsapp`);
+  await page.getByText('Ver el anuncio completo').first().waitFor();
+  await page.getByText(longAd, { exact: true }).waitFor();
+  await page.getByText('Hola, ¿qué día te queda bien?').waitFor();
+  await axeClean(page, 'anuncio completo');
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-completo.png'), fullPage: true });
+  checks.push('Anuncio a WhatsApp: se lee completo antes de publicarlo');
 
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');

@@ -240,8 +240,59 @@ t('Instagram pide foto; agregarla no da por ciertos los datos marcados: hay que 
   await pool.query(`UPDATE social_publications SET plan = '{"review":["1999"]}' WHERE id = $1`, [p.id]);
   await edit({ facts_confirmed: true });
   assert.equal((await now()).summary.ready, 1, 'confirmada desde el editor');
+  assert.equal((await pool.query(`SELECT 1 FROM event_logs WHERE message LIKE '%se confirmó como cierto 1999' AND details->>'publication' = $1`, [p.id])).rowCount, 1, 'queda quién lo confirmó');
   assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_publications WHERE id = $1`, [p.id])).rows[0].n, 0);
+});
+
+t('se aprueba solo lo que se leyó: una publicación sola, y no la que alguien cambió mientras tanto', async () => {
+  const c = await create({ posts: 3 });
+  const url = `/api/social-campaigns/${c.id}`;
+  const seen = (p: any) => ({ id: p.id, version: p.version });
+  const [first, flagged, third] = c.posts;
+  // Otra persona cambia la tercera después de que la dueña abrió la campaña.
+  const edited = await owner('PUT', `/api/social-publications/${third.id}`, { mode: 'draft', version: third.version, text: 'Otro texto para la suite.', date: day(13), time: '10:30', targets: [{ social_account_id: nets.linkedin }] });
+  assert.equal(edited.statusCode, 200, edited.body);
+  const before = zernioPosts().length;
+  const stale = await owner('POST', `${url}/schedule`, { posts: [seen(third)] });
+  assert.equal(stale.statusCode, 409);
+  assert.match(stale.json().error, /cambió después de que la revisaste/);
+  assert.equal(zernioPosts().length, before);
+  // Juntas: sale la que se leyó y se avisa de la que cambió.
+  const r = await owner('POST', `${url}/schedule`, { posts: [seen(first), seen(third)] });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual([r.json().scheduled, r.json().problems.map((p: any) => p.id)], [1, [third.id]]);
+  assert.equal(zernioPosts().length, before + 1);
+  assert.equal(r.json().campaign.posts.find((p: any) => p.id === third.id).status, 'borrador');
+  // Aprobar una marcada no la confirma: sigue esperando.
+  assert.equal((await owner('POST', `${url}/schedule`, { posts: [seen(flagged)] })).statusCode, 409);
+  // Los datos se confirman sobre el texto que se leyó, y queda registrado cuáles y quién.
+  assert.equal((await owner('POST', `${url}/posts/${flagged.id}/confirm`, { version: flagged.version + 1 })).statusCode, 409);
+  assert.ok((await owner('GET', url)).json().posts[1].plan.review.length);
+  assert.equal((await owner('POST', `${url}/posts/${flagged.id}/confirm`, { version: flagged.version })).statusCode, 200);
+  const log = (await pool.query(`SELECT message, details FROM event_logs WHERE account_id = $1 AND details->>'publication' = $2`, [h.accountId, flagged.id])).rows;
+  assert.equal(log.length, 1);
+  assert.match(log[0].message, /1,?999/);
+  assert.ok(log[0].details.user);
+  await owner('POST', `${url}/stop`);
+  assert.equal((await owner('DELETE', url)).statusCode, 200);
+});
+
+t('quien revisa ve todos los datos marcados, aunque sean muchos, y los avisos de cada red', async () => {
+  scripted = (nums) => JSON.stringify({ posts: nums.map((n) => ({
+    number: n, title: '', visual: '', short_text: `Corto ${n}`,
+    text: n === 1 ? `Paquetes: ${Array.from({ length: 12 }, (_, i) => `$${7101 + i * 111} MXN`).join(', ')}.` : 'La suite te espera.' })) });
+  try {
+    const c = await create({ posts: 2 });
+    for (let i = 0; i < 12; i++) assert.match(c.posts[0].plan.review.join(' ').replace(/,/g, ''), new RegExp(String(7101 + i * 111)));
+    const p = c.posts[1];
+    assert.deepEqual(p.warnings, []);
+    await owner('PUT', `/api/social-publications/${p.id}`, { mode: 'draft', version: p.version, text: LONG, date: day(13), time: '10:30', targets: [{ social_account_id: nets.twitter }] });
+    const now = (await owner('GET', `/api/social-campaigns/${c.id}`)).json().posts[1];
+    assert.match(now.warnings[0], /más de 280 caracteres/);
+    assert.equal(now.ready, true, 'es un aviso, no un freno');
+    assert.equal((await owner('DELETE', `/api/social-campaigns/${c.id}`)).statusCode, 200);
+  } finally { scripted = null; }
 });
 
 t('lo publicado cuenta los comentarios de la gente y se conserva al borrar la campaña', async () => {

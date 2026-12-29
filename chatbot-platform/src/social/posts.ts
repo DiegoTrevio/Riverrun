@@ -336,6 +336,7 @@ export async function createPublication(accountId: string, userId: string | null
     return { ...(await getPublication(accountId, existing.id)), warnings };
   }
   await logEvent({ level: 'info', source: 'admin', message: `Publicación ${input.mode === 'draft' ? 'guardada como borrador' : input.mode === 'now' ? 'enviada a publicar' : 'programada'} (${accounts.length} red${accounts.length === 1 ? '' : 'es'})`, accountId });
+  if (input.facts_confirmed) await logFactsConfirmed(accountId, userId, created, copied?.plan?.review ?? []);
   if (input.mode !== 'draft') await send(accountId, created, input.mode === 'now');
   return { ...(await getPublication(accountId, created)), warnings };
 }
@@ -353,6 +354,11 @@ function pendingFacts(review: string[], input: PublicationInput): string[] {
   const texts = [input.text, ...input.targets.flatMap((t) => [t.text ?? '', ...Object.values(t.options ?? {}).map((v) => String(v ?? ''))])].filter((t) => t.trim());
   const present = new Set(texts.flatMap((t) => [...none.unverified(t, none), ...unsupportedClaims(t, []), ...unbackedPromises(t, [])]));
   return review.filter((r) => present.has(r));
+}
+
+/** Queda registrado quién dio por ciertos los datos marcados y cuáles eran. */
+export async function logFactsConfirmed(accountId: string, userId: string | null, publicationId: string, facts: string[]) {
+  if (facts.length) await logEvent({ level: 'info', source: 'admin', message: `Publicación: se confirmó como cierto ${facts.join(', ')}`, accountId, details: { publication: publicationId, user: userId } });
 }
 
 function assertFactsReady(facts: string[], mode: PublicationInput['mode']) {
@@ -404,6 +410,7 @@ export async function updatePublication(accountId: string, userId: string | null
   } finally {
     await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [p.id]);
   }
+  if (input.facts_confirmed) await logFactsConfirmed(accountId, userId, p.id, p.plan?.review ?? []);
   if (sendAfter) await send(accountId, p.id, input.mode === 'now');
   else await scheduleFollowUp(p.id);
   return { ...(await getPublication(accountId, p.id)), warnings };
