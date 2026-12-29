@@ -8,7 +8,8 @@ import { logEvent } from '../logs.js';
 import { safeEqual } from '../secret.js';
 import { ChannelConfigSchemas, type Channel, type ChannelType, type ImageAsset } from '../types.js';
 import { INBOUND_MEDIA_MAX_BYTES, signedImageUrl } from './media.js';
-import type { ChannelAdapter, InboundMessage } from './types.js';
+import { fetchSend, NotSentError, splitText, type TextLimit } from './delivery.js';
+import { withExtraFiles, type ChannelAdapter, type InboundMessage } from './types.js';
 
 /**
  * Messenger e Instagram usan la misma Messenger Platform de Meta (Graph API).
@@ -18,14 +19,14 @@ class GraphClient {
   constructor(private token: string, private version: string) {}
 
   async call<T = any>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-    if (!this.token) throw new Error('Falta el token de acceso de la página');
+    if (!this.token) throw new NotSentError('Falta el token de acceso de la página');
     const url = `${config.metaGraphUrl}/${this.version}/${path}${path.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(this.token)}`;
-    const res = await fetch(url, {
+    const res = await fetchSend(url, () => ({
       method,
       headers: body ? { 'content-type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30000),
-    });
+    }));
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(`Meta ${path.split('?')[0]} → ${res.status}: ${data.error?.message ?? 'error'}`);
     return data as T;
@@ -35,30 +36,7 @@ class GraphClient {
 /** Instagram rechaza textos de más de 1000 bytes (UTF-8): se dividen en partes por palabras. */
 const INSTAGRAM_TEXT_BYTES = 1000;
 
-export function splitByBytes(text: string, max: number): string[] {
-  if (Buffer.byteLength(text) <= max) return [text];
-  const out: string[] = [];
-  let cur = '';
-  for (const word of text.split(/(?<=\s)/)) {
-    if (Buffer.byteLength(cur + word) <= max) {
-      cur += word;
-      continue;
-    }
-    if (cur.trim()) out.push(cur.trim());
-    cur = '';
-    // Una "palabra" más larga que el límite se corta por caracteres.
-    let rest = word;
-    while (Buffer.byteLength(rest) > max) {
-      let n = rest.length;
-      while (Buffer.byteLength(rest.slice(0, n)) > max) n--;
-      out.push(rest.slice(0, n));
-      rest = rest.slice(n);
-    }
-    cur = rest;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
+export const splitByBytes = (text: string, max: number): string[] => splitText(text, { max, unit: 'bytes' });
 
 const graphFor = (channel: Channel) => new GraphClient(channel.config.page_access_token, channel.config.graph_version || 'v21.0');
 
@@ -66,9 +44,11 @@ class MetaTransport implements Transport {
   private dispatchGuard?:()=>Promise<void>;
   setDispatchGuard(guard:()=>Promise<void>){this.dispatchGuard=guard;}
   private graph: GraphClient;
+  textLimit: TextLimit;
 
   constructor(public kind: ChannelType, private channel: Channel, private recipientId: string) {
     this.graph = graphFor(channel);
+    this.textLimit = kind === 'instagram' ? { max: INSTAGRAM_TEXT_BYTES, unit: 'bytes' } : { max: 2000, unit: 'chars' };
   }
 
   private async typing(delayMs: number) {
@@ -98,7 +78,7 @@ class MetaTransport implements Transport {
 
   async sendImage(image: ImageAsset, caption: string, delayMs: number) {
     if (!config.publicBaseUrl.startsWith('https://')) {
-      throw new Error('Para enviar imágenes por Messenger/Instagram define PUBLIC_BASE_URL con HTTPS (Meta descarga la imagen desde esa URL)');
+      throw new NotSentError('Para enviar imágenes por Messenger/Instagram define PUBLIC_BASE_URL con HTTPS (Meta descarga la imagen desde esa URL)');
     }
     await this.typing(Math.min(delayMs, 1500));
     await this.dispatchGuard?.();
@@ -163,6 +143,11 @@ class MetaTransport implements Transport {
   }
 }
 
+/** Nombre del archivo en la dirección (un «%» suelto no debe costar el archivo). */
+function decodeURIComponentSafe(s: string): string {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 const ATTACHMENT_TYPES: Record<string, InboundMessage['type']> = {
   image: 'image',
   audio: 'audio',
@@ -171,6 +156,14 @@ const ATTACHMENT_TYPES: Record<string, InboundMessage['type']> = {
   location: 'location',
   sticker: 'sticker',
 };
+
+/** Un evento de Meta puede traer varios archivos (varias fotos en un envío): cada uno es un mensaje. */
+function parseEvents(ev: any): InboundMessage[] {
+  const first = parseEvent(ev);
+  if (!first?.media) return first ? [first] : [];
+  const files = (ev.message?.attachments ?? []).slice(1).map((a: any) => ({ type: ATTACHMENT_TYPES[a?.type] ?? 'other', media: a?.payload?.url ? { url: a.payload.url } : undefined }));
+  return withExtraFiles(first, files);
+}
 
 function parseEvent(ev: any): InboundMessage | null {
   const timestamp = Math.floor(Number(ev.timestamp ?? Date.now()) / 1000);
@@ -192,13 +185,16 @@ function parseEvent(ev: any): InboundMessage | null {
     // Clic en anuncio de Facebook/Instagram (Click-to-Messenger / Click-to-Instagram Direct).
     const ad = !fromMe ? fromMetaReferral(ev.referral ?? m.referral) : null;
     const extra = { ...payload, ...(ad ? { ad } : {}) };
-    if (typeof m.text === 'string' && m.text) return { ...base, type: 'text', text: m.text, ...extra };
     const att = m.attachments?.[0];
+    const text = typeof m.text === 'string' ? m.text : '';
+    // Texto junto con un archivo: van en el mismo mensaje (la vista previa de un enlace no es un archivo).
+    const withFile = !!att?.payload?.url && ['image', 'audio', 'video', 'file'].includes(att.type);
+    if (text && !withFile) return { ...base, type: 'text', text, ...extra };
     // Eco de un mensaje con botones (plantilla): su texto, para reconocerlo como propio.
     if (att?.type === 'template' && typeof att.payload?.text === 'string' && att.payload.text) return { ...base, type: 'text', text: att.payload.text };
     if (att) {
       const type = ATTACHMENT_TYPES[att.type] ?? 'other';
-      return { ...base, type, text: '', media: att.payload?.url ? { url: att.payload.url } : undefined, ...(ad ? { ad } : {}) };
+      return { ...base, type, text, media: att.payload?.url ? { url: att.payload.url } : undefined, ...(ad ? { ad } : {}) };
     }
     return null;
   }
@@ -247,8 +243,7 @@ function metaAdapter(type: 'messenger' | 'instagram', label: string, objectName:
       for (const entry of body.entry ?? []) {
         if (ownId && String(entry.id) !== String(ownId)) continue; // evento de otra página/cuenta
         for (const ev of entry.messaging ?? []) {
-          const m = parseEvent(ev);
-          if (m) messages.push(m);
+          messages.push(...parseEvents(ev));
         }
       }
       return { messages };
@@ -261,6 +256,13 @@ function metaAdapter(type: 'messenger' | 'instagram', label: string, objectName:
       // La URL viene en el webhook: se revisa cada salto para no llegar a la red interna del servidor.
       const r = await fetchPublic(msg.media.url, { maxBytes: INBOUND_MEDIA_MAX_BYTES, accept: '*/*' }).catch(() => null);
       return r ? { buffer: r.body, mimeType: r.mime || 'audio/mp4' } : null;
+    },
+
+    /** Foto, documento o video del cliente: igual que el audio, desde la dirección que manda Meta. */
+    async downloadMedia(_channel, msg) {
+      if (!msg.media?.url?.startsWith('https://')) return null;
+      const r = await fetchPublic(msg.media.url, { maxBytes: INBOUND_MEDIA_MAX_BYTES, accept: '*/*' }).catch(() => null);
+      return r ? { buffer: r.body, mimeType: r.mime || 'application/octet-stream', fileName: decodeURIComponentSafe(r.url.pathname.split('/').pop() ?? '') } : null;
     },
 
     async setup(channel) {

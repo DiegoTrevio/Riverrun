@@ -10,6 +10,23 @@ export function sniffMime(b: Buffer): string {
 }
 
 /**
+ * Tipo de una nota de voz por sus bytes. Lo que declara la red no siempre sirve: Instagram y Messenger las entregan como
+ * video/mp4 y otras sin tipo, y así no se transcribían. Si no se reconoce, queda el declarado (sin parámetros).
+ */
+export function audioMime(b: Buffer, declared: string): string {
+  const ascii = (from: number, to: number) => b.subarray(from, to).toString('latin1');
+  if (ascii(0, 4) === 'OggS') return 'audio/ogg';
+  if (ascii(4, 8) === 'ftyp') return 'audio/mp4';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'audio/wav';
+  if (ascii(0, 4) === 'fLaC') return 'audio/flac';
+  if (ascii(0, 3) === 'ID3') return 'audio/mpeg';
+  // AAC (ADTS) y MP3 empiezan igual; los dos bits de «capa» en cero son de AAC.
+  if (b.length > 1 && b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return 'audio/aac';
+  if (b.length > 1 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'audio/mpeg';
+  return declared.split(';')[0].trim();
+}
+
+/**
  * Una foto con cabecera válida pero cortada (subida interrumpida) no es una foto completa.
  * PNG termina en el bloque IEND, JPEG tiene el marcador de fin FFD9 y WEBP declara su tamaño en la cabecera.
  */

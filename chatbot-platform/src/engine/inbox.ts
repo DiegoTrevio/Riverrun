@@ -13,7 +13,10 @@ import { coordinated, DeliveryUncertain,detached } from './coordination.js';
 export class InboundQueue {
   private stopped=false;
   private timer?:NodeJS.Timeout;
-  private running?:Promise<void>;
+  /** Clientes que se reciben a la vez: un audio lento de uno no hace esperar a los demás. */
+  private lanes=new Set<Promise<void>>();
+  /** Clientes (canal y persona) con una recepción en curso: los mensajes de una misma persona van en orden. */
+  private busy=new Set<string>();
   private controls?:Promise<void>;
   private hints=new Set<number>();
   /** Llegó otra recepción mientras se procesaban las anteriores: se repasa al terminar, sin esperar al siguiente sondeo. */
@@ -41,48 +44,71 @@ export class InboundQueue {
   }
   private wake() {
     if(this.stopped) return;
-    if(!this.controls) this.controls=detached(()=>this.runDue(true)).catch(()=>console.warn('[inbox] Control conservado para recuperación.')).finally(()=>{this.controls=undefined;});
-    if(this.running) {this.again=true;return;}
-    this.running=detached(()=>this.runDue(false)).catch(()=>console.warn('[inbox] Recepciones conservadas; PostgreSQL no disponible.')).finally(()=>{this.running=undefined;if(this.again) {this.again=false;this.wake();}});
+    if(!this.controls) this.controls=detached(()=>this.runControls()).catch(()=>console.warn('[inbox] Control conservado para recuperación.')).finally(()=>{this.controls=undefined;});
+    if(this.lanes.size>=config.queue.concurrency) {this.again=true;return;}
+    const lane=detached(()=>this.runLane()).catch(()=>console.warn('[inbox] Recepciones conservadas; PostgreSQL no disponible.')).finally(()=>{this.lanes.delete(lane);if(this.again) {this.again=false;this.wake();}});
+    this.lanes.add(lane);
   }
-  async runDue(controlsOnly=false) {
+  /** Una línea de recepción: toma a la siguiente persona que nadie atiende hasta que no quede ninguna. */
+  private async runLane() {
+    // Lo que no se pudo tomar (otro proceso lo tiene o no hay lugar) espera a la siguiente vuelta.
+    const skipped=new Set<string>();
+    while(!this.stopped) {
+      const taken=[...this.busy,...skipped];
+      const row=await queryOne(`SELECT * FROM inbound_receipts WHERE ((state='pending' AND run_at<=now()) OR (state='running' AND lease_until<now())) AND NOT from_me
+        AND channel_id::text||':'||external_id<>ALL($1::text[]) ORDER BY id LIMIT 1`,[taken]);
+      tick('inbox');
+      if(!row||this.stopped) return;
+      const person=`${row.channel_id}:${row.external_id}`;
+      if(this.busy.has(person)) continue;
+      this.busy.add(person);
+      try {if(!await this.runRow(row)) skipped.add(person);} finally {this.busy.delete(person);}
+    }
+  }
+  /** Lo que escribe el negocio desde su teléfono: va aparte y primero, para detener al asistente cuanto antes. */
+  private async runControls() {
     if(this.stopped) return;
-    const rows=await query(`SELECT * FROM inbound_receipts WHERE ((state='pending' AND run_at<=now()) OR (state='running' AND lease_until<now())) AND from_me=$1 ORDER BY id LIMIT 10`,[controlsOnly]);
+    const rows=await query(`SELECT * FROM inbound_receipts WHERE ((state='pending' AND run_at<=now()) OR (state='running' AND lease_until<now())) AND from_me ORDER BY id LIMIT 10`);
     tick('inbox');
     for(const row of rows) {
       tick('inbox');
       if(this.stopped) break;
-      await coordinated(`${row.from_me?'control':'inbound'}:${row.channel_id}:${row.external_id}`,`receipt:${row.id}`,async()=>{
-        const receipt=await queryOne(`UPDATE inbound_receipts r SET state='running',lease_until=now()+interval '5 minutes',attempts=r.attempts+1
-          FROM (SELECT state FROM inbound_receipts WHERE id=$1) o
-          WHERE r.id=$1 AND ((r.state='pending' AND r.run_at<=now()) OR (r.state='running' AND r.lease_until<now())) RETURNING r.*,o.state='running' AS recovered`,[row.id]);
-        if(!receipt) return;
-        const channel=await store.getChannel(row.channel_id);
-        if(!channel) return;
-        // Cada vez que se toma cuenta como intento, también si se retomó porque el proceso murió con ella en curso: una
-        // recepción que tumba el proceso no se retoma para siempre.
-        if(receipt.recovered&&receipt.attempts>config.queue.attempts) {
-          await query(`UPDATE inbound_receipts SET state='dead',reason='recovered_too_often',lease_until=NULL WHERE id=$1`,[row.id]);
-          await logEvent({level:'error',source:'system',message:'inbound_receipt_dead',accountId:channel.account_id,channelId:channel.id,details:{receipt_id:row.id,reason:'recovered_too_often',attempts:receipt.attempts}}).catch(()=>undefined);
-          this.hints.delete(row.id);await this.failed(channel);
-          return;
-        }
-        try {
-          const prior=await queryOne(`SELECT m.meta FROM messages m JOIN conversations c ON c.id=m.conversation_id JOIN contacts ct ON ct.id=c.contact_id
-            WHERE c.channel_id=$1 AND ct.external_id=$2 AND m.external_message_id=$3`,[channel.id,row.external_id,row.message_id]);
-          if(prior?.meta?.receipt_ready===false) throw new DeliveryUncertain();
-          await this.receive(channel,receipt.payload);
-          await query(`UPDATE inbound_receipts SET state='done',payload='{}',lease_until=NULL,reason=NULL WHERE id=$1`,[row.id]);
-          this.hints.delete(row.id);
-        } catch(e:any) {
-          if(!(e instanceof DeliveryUncertain)) await logEvent({level:'error',source:'system',message:'inbound_receipt_failed',accountId:channel.account_id,channelId:channel.id,details:{receipt_id:row.id,error:String(e?.message??e).slice(0,500)}}).catch(()=>undefined);
-          const dead=e instanceof DeliveryUncertain||receipt.attempts>=config.queue.attempts;
-          await query(`UPDATE inbound_receipts SET state=$2,reason=$3,lease_until=NULL,run_at=now()+$4*interval '1 millisecond' WHERE id=$1`,[row.id,dead?'dead':'pending',e instanceof DeliveryUncertain?'receipt_interrupted':'receipt_processing',Math.min(config.queue.maxRetryMs,config.queue.retryMs*2**(receipt.attempts-1))]);
-          if(dead) {this.hints.delete(row.id);await this.failed(channel);}
-        }
-      },!row.from_me);
+      await this.runRow(row);
     }
   }
-  async stop() {this.stopped=true;clearInterval(this.timer);await Promise.allSettled([this.running,this.controls]);this.hints.clear();}
-  get size() {return this.hints.size+(this.running?1:0)+(this.controls?1:0);}
+  private async runRow(row:any):Promise<boolean> {
+    let missing=false;
+    const r=await coordinated(`${row.from_me?'control':'inbound'}:${row.channel_id}:${row.external_id}`,`receipt:${row.id}`,async()=>{
+      const receipt=await queryOne(`UPDATE inbound_receipts r SET state='running',lease_until=now()+interval '5 minutes',attempts=r.attempts+1
+        FROM (SELECT state FROM inbound_receipts WHERE id=$1) o
+        WHERE r.id=$1 AND ((r.state='pending' AND r.run_at<=now()) OR (r.state='running' AND r.lease_until<now())) RETURNING r.*,o.state='running' AS recovered`,[row.id]);
+      if(!receipt) return;
+      const channel=await store.getChannel(row.channel_id);
+      if(!channel) {missing=true;return;}
+      // Cada vez que se toma cuenta como intento, también si se retomó porque el proceso murió con ella en curso: una
+      // recepción que tumba el proceso no se retoma para siempre.
+      if(receipt.recovered&&receipt.attempts>config.queue.attempts) {
+        await query(`UPDATE inbound_receipts SET state='dead',reason='recovered_too_often',lease_until=NULL WHERE id=$1`,[row.id]);
+        await logEvent({level:'error',source:'system',message:'inbound_receipt_dead',accountId:channel.account_id,channelId:channel.id,details:{receipt_id:row.id,reason:'recovered_too_often',attempts:receipt.attempts}}).catch(()=>undefined);
+        this.hints.delete(row.id);await this.failed(channel);
+        return;
+      }
+      try {
+        const prior=await queryOne(`SELECT m.meta FROM messages m JOIN conversations c ON c.id=m.conversation_id JOIN contacts ct ON ct.id=c.contact_id
+          WHERE c.channel_id=$1 AND ct.external_id=$2 AND m.external_message_id=$3`,[channel.id,row.external_id,row.message_id]);
+        if(prior?.meta?.receipt_ready===false) throw new DeliveryUncertain();
+        await this.receive(channel,receipt.payload);
+        await query(`UPDATE inbound_receipts SET state='done',payload='{}',lease_until=NULL,reason=NULL WHERE id=$1`,[row.id]);
+        this.hints.delete(row.id);
+      } catch(e:any) {
+        if(!(e instanceof DeliveryUncertain)) await logEvent({level:'error',source:'system',message:'inbound_receipt_failed',accountId:channel.account_id,channelId:channel.id,details:{receipt_id:row.id,error:String(e?.message??e).slice(0,500)}}).catch(()=>undefined);
+        const dead=e instanceof DeliveryUncertain||receipt.attempts>=config.queue.attempts;
+        await query(`UPDATE inbound_receipts SET state=$2,reason=$3,lease_until=NULL,run_at=now()+$4*interval '1 millisecond' WHERE id=$1`,[row.id,dead?'dead':'pending',e instanceof DeliveryUncertain?'receipt_interrupted':'receipt_processing',Math.min(config.queue.maxRetryMs,config.queue.retryMs*2**(receipt.attempts-1))]);
+        if(dead) {this.hints.delete(row.id);await this.failed(channel);}
+      }
+    },!row.from_me);
+    return r.acquired&&!missing;
+  }
+  async stop() {this.stopped=true;clearInterval(this.timer);await Promise.allSettled([...this.lanes,this.controls]);this.hints.clear();}
+  get size() {return this.hints.size+this.lanes.size+(this.controls?1:0);}
 }

@@ -33,9 +33,10 @@ Ahora: webhook validado → transacción de recibos únicos → 200 → worker d
 - Recepción única por canal, cliente, ID externo y dirección; eventos repetidos no repiten transcripciones, medios ni reglas. Recibos done borran su payload y su deduplicación se retiene 30 días.
 - `revision` conserva los mensajes llegados durante una ejecución. Nuevos recibos aún no convertidos en messages también provocan restart, con el límite de reinicios existente.
 - Locks de sesión cubren llamadas lentas; vencer una fecha no permite robar un trabajo que sigue con su lock. Al morir el proceso PostgreSQL libera locks; otro worker recupera el estado running vencido.
+- Las recepciones de clientes distintos se procesan a la vez (hasta `QUEUE_CONCURRENCY`); las de un mismo cliente, una por una.
 - Reintento exponencial configurable y estado dead. Llegar otro webhook no borra una revisión pendiente ni reinicia un contador fallido arbitrariamente.
 - Los recibos de una respuesta humana tienen prioridad y no esperan un slot de IA. Una persona puede atender sin esperar a que termine una llamada al proveedor; los futuros envíos del agente se cancelan por versión de control.
-- Los mensajes, fotos y archivos pasan por el mismo registro de entrega. Errores explícitos HTTP 4xx o bloqueo sandbox se reconocen como rechazo; timeout, caída de conexión y 5xx quedan inciertos.
+- Los mensajes, fotos y archivos pasan por el mismo registro de entrega. Errores explícitos HTTP 4xx, fallas antes de enviar (falta configuración, no se pudo conectar o subir el archivo) o bloqueo sandbox se reconocen como rechazo; timeout, conexión cortada a medias y 5xx quedan inciertos, salvo que ya haya llegado el eco del mensaje. Un 429 o una conexión que no se abrió se repiten dentro del turno.
 - Una operación interrumpida tras un envío confirmado o una cita también se retiene para revisión: no se regeneran ni repiten efectos automáticamente. La interfaz permite reintentar errores sin entrega, o confirmar revisión/atención de los mensajes pendientes con permiso administrativo.
 - Los eventos del motor se esperan antes de confirmar processed, manteniendo vivo su contexto de coordinación. Un cierre no anuncia que acabó un turno cuyos eventos aún están en curso.
 

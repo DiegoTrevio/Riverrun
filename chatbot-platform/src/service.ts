@@ -21,7 +21,8 @@ import { clampInbound, cleanText, deepClean, toPlainText } from './engine/text.j
 import { adapterFor } from './channels/index.js';
 import { INBOUND_MEDIA_MAX_BYTES, removeInboundFiles, saveInboundMedia, type StoredMedia } from './channels/media.js';
 import { config } from './config.js';
-import { limited } from './identity/rate-limit.js';
+import { countHit, limited } from './identity/rate-limit.js';
+import { audioMime } from './files.js';
 import { gate, pausedByEngine } from './engine/activation.js';
 import { describeInbound, type InboundMessage } from './channels/types.js';
 import { describeWithMedia, understandMedia } from './engine/media-understanding.js';
@@ -55,6 +56,24 @@ import { configureAlertDelivery, processAlertReceipts } from './automation/alert
 
 /** Antigüedad máxima de un mensaje entrante para responderlo automáticamente. */
 const MAX_MESSAGE_AGE_SECONDS = 30 * 60;
+/** Un mensaje atrasado se avisa al equipo si es de las últimas 24 horas (más viejo suele ser historial de la red). */
+const LATE_NOTICE_MAX_SECONDS = 24 * 3600;
+/** Si leer un audio o una foto falló rápido, se intenta otra vez; si tardó más que esto, no (hay otros mensajes esperando). */
+const QUICK_FAILURE_MS = 10_000;
+
+/** Repite una vez una lectura con IA que falló rápido por algo pasajero (saturación, un corte). */
+async function readWithRetry<T>(read: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await read();
+  } catch (e) {
+    const err = e as { status?: number; notDispatched?: boolean };
+    const permanent = e instanceof AiBudgetBlocked || err.notDispatched || (!!err.status && err.status < 500 && err.status !== 429);
+    if (permanent || Date.now() - started > QUICK_FAILURE_MS) throw e;
+    await new Promise((r) => setTimeout(r, 1000));
+    return read();
+  }
+}
 
 export type TransportFactory = (channel: Channel, contact: Contact) => Transport;
 
@@ -330,7 +349,7 @@ export class ChatService {
           THEN COALESCE((a.settings->'alert_timing'->>'escalate_minutes')::int, 0) ELSE 0 END AS escalate_min
       FROM conversations c
       JOIN accounts a ON a.id = c.account_id
-      JOIN LATERAL (SELECT direction, created_at FROM messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) m ON true
+      JOIN LATERAL (SELECT direction, created_at FROM messages WHERE conversation_id = c.id AND NOT (direction = 'out' AND status IN ('failed', 'cancelled')) ORDER BY id DESC LIMIT 1) m ON true
       WHERE c.status = 'human' AND m.direction = 'in' AND m.created_at > now() - interval '24 hours'
     ) x WHERE x.remind_due OR (x.escalate_min > 0 AND x.waiting_min >= x.escalate_min)
     ORDER BY x.waiting_min DESC
@@ -476,6 +495,13 @@ export class ChatService {
     } catch (e: any) {
       await logEvent({ level: 'error', source: 'channel', message: e?.message ?? String(e), accountId: channel.account_id, channelId: channel.id, conversationId });
       await store.markAllProcessed(conversationId);
+      if ((await countHit(`channel-broken:${channel.id}`, 3_600_000)) === 1) {
+        await this.automator.alertTeam(channel.account_id, {
+          title: '⚠️ Un cliente no recibió la respuesta',
+          body: `${customerLabel(contact)} (${channel.name}): el canal no está bien configurado y el asistente no puede contestar. Revisa la conexión del canal; puede haber otros clientes igual.`,
+          link: `#/conversation/${conversationId}`, conversationId, kind: 'ai_error',
+        }).catch(() => undefined);
+      }
       return { status: 'nothing' };
     }
     // Cupo mensual del plan: al agotarse el asistente deja de responder solo (y se avisa al equipo una vez al mes).
@@ -519,6 +545,8 @@ export class ChatService {
         kind: 'ai_error',
         roles: ['admin','agent'],
       });
+      // El cliente escribió otra vez mientras ese envío quedaba sin confirmar: lo nuevo sí se contesta.
+      if (work?.reason === 'delivery_uncertain' && (await this.releaseUncertain(conversationId))) await this.queue.schedule(conversationId, 0);
     } catch (e: any) {
       // Sin aviso registrado, la marca se libera: los recordatorios lo retoman en la siguiente vuelta.
       await query('UPDATE conversation_work SET alerted_at=NULL WHERE conversation_id=$1', [conversationId]).catch(() => undefined);
@@ -570,8 +598,9 @@ export class ChatService {
         const audio = await adapter.downloadAudio(channel, msg);
         if (audio) {
           const started = Date.now();
-          const seconds = msg.media?.seconds || audioSeconds(audio.buffer, audio.mimeType);
-          const result = await accountAi(this.ai,channel.account_id,bot?.id??null,'transcription').transcribe(audio.buffer, audio.mimeType, seconds);
+          const mime = audioMime(audio.buffer, audio.mimeType);
+          const seconds = msg.media?.seconds || audioSeconds(audio.buffer, mime);
+          const result = await readWithRetry(() => accountAi(this.ai,channel.account_id,bot?.id??null,'transcription').transcribe(audio.buffer, mime, seconds));
           const text = typeof result === 'string' ? result : result.content;
           if (text) content = `[Nota de voz del cliente, transcrita]: "${text}"`;
           // Se registra para el costo por cuenta. Sin duración de la plataforma, se estima (~2 KB por segundo de Opus).
@@ -588,6 +617,8 @@ export class ChatService {
             latency_ms: Date.now() - started,
             audio_seconds: seconds,
           });
+        } else {
+          await logEvent({ level: 'warn', source: 'channel', message: 'La plataforma no entregó la nota de voz: no se transcribió', ...logBase });
         }
       } catch (e: any) {
         await logEvent({ level: 'warn', source: 'ai', message: `No se pudo transcribir la nota de voz: ${e?.message ?? e}`, ...logBase });
@@ -617,7 +648,8 @@ export class ChatService {
     if (media && bot?.ai.understand_media && bot.active && channel.account_active !== false && conv.status !== 'human' && (media.kind === 'image' || media.kind === 'document') && triggers && !(await mediaCapped())) {
       const started = Date.now();
       try {
-        const understood = await understandMedia(accountAi(this.ai, channel.account_id, bot.id, 'media'), media);
+        const file = media;
+        const understood = await readWithRetry(() => understandMedia(accountAi(this.ai, channel.account_id, bot.id, 'media'), file));
         if (understood) {
           // Lo que se lee (una tarjeta en una foto, un número en un Word) se enmascara igual que lo que escribe el cliente.
           media.ai_summary = maskSensitive(understood.summary);
@@ -686,6 +718,7 @@ export class ChatService {
       }
     }
 
+    if (stale && current.status !== 'human') await this.noticeLate(channel, contact, conv.id, msg);
     if (!triggers) return { conversationId: conv.id, messageId: inserted.id };
     // Automatizaciones (bajas, reglas por mensaje, secuencias): corren aunque atienda una persona o el bot esté apagado.
     if (channel.account_active !== false) {
@@ -722,9 +755,51 @@ export class ChatService {
     }
     await this.automator.settle(conv.id);
     await store.updateMessage(inserted.id, {meta:{receipt_ready:true}});
+    await this.releaseUncertain(conv.id);
     // El cliente volvió a escribir: si su conversación quedó en revisión por una falla que se puede repetir, se reintenta.
     await this.queue.schedule(conv.id, bot!.ai.debounce_seconds * 1000, true);
     return { conversationId: conv.id, messageId: inserted.id };
+  }
+
+  /**
+   * Una conversación en revisión por un envío sin confirmar no deja mudo al asistente: si el cliente escribió después, lo
+   * anterior se da por atendido (el equipo ya tiene su aviso y ese envío nunca se repite) y se contesta lo nuevo. Si el
+   * proceso se cortó a la mitad de una cita o una cotización, sí espera a una persona.
+   */
+  private async releaseUncertain(conversationId: string): Promise<boolean> {
+    const released = await query(`WITH cut AS (
+        SELECT max(m.id) AS id FROM messages m
+          WHERE m.conversation_id = $1 AND m.direction = 'in' AND NOT m.processed
+            AND EXISTS (SELECT 1 FROM delivery_attempts d WHERE d.operation_key = 'turn:' || $1::text || ':' || m.id AND d.part >= 0 AND d.state IN ('sending', 'sent', 'uncertain'))
+            AND NOT EXISTS (SELECT 1 FROM delivery_attempts d WHERE d.operation_key = 'turn:' || $1::text || ':' || m.id AND d.part < 0 AND d.state = 'sending')
+      ), work AS (
+        UPDATE conversation_work w SET state = 'done', reason = NULL, updated_at = now() FROM cut
+          WHERE w.conversation_id = $1 AND w.state = 'dead' AND w.reason = 'delivery_uncertain' AND cut.id IS NOT NULL
+            AND EXISTS (SELECT 1 FROM messages n WHERE n.conversation_id = $1 AND n.direction = 'in' AND NOT n.processed AND n.id > cut.id AND COALESCE(n.meta->>'receipt_ready', '') <> 'false')
+          RETURNING cut.id
+      )
+      UPDATE messages m SET processed = true FROM work WHERE m.conversation_id = $1 AND m.direction = 'in' AND NOT m.processed AND m.id <= work.id RETURNING m.id`, [conversationId]);
+    if (released.length) await logEvent({ level: 'info', source: 'engine', message: 'El cliente volvió a escribir tras un envío sin confirmar: el asistente retoma la conversación', conversationId });
+    return released.length > 0;
+  }
+
+  /** Llegó con mucho retraso (el canal estuvo desconectado): no se contesta solo, pero el equipo se entera. Un aviso por canal y hora. */
+  private async noticeLate(channel: Channel, contact: Contact, conversationId: string, msg: InboundMessage) {
+    const age = Date.now() / 1000 - msg.timestamp;
+    if (msg.captureOnly || msg.type === 'reaction' || age > LATE_NOTICE_MAX_SECONDS || !channel.active || channel.account_active === false) return;
+    try {
+      if ((await countHit(`late-notice:${channel.id}`, 3_600_000)) !== 1) return;
+      const wait = age < 5400 ? `${Math.round(age / 60)} minutos` : `${Math.round(age / 3600)} horas`;
+      await this.automator.alertTeam(channel.account_id, {
+        title: '⏰ Llegaron mensajes con retraso',
+        body: `${customerLabel(contact)} (${channel.name}) escribió hace ${wait}, pero el mensaje apenas llegó. El asistente no contesta solo lo que llega con más de 30 minutos de retraso. Puede haber otros clientes igual: revisa las conversaciones de este canal.`,
+        link: `#/conversation/${conversationId}`,
+        conversationId,
+        kind: 'ai_error',
+      });
+    } catch (e: any) {
+      await logEvent({ level: 'error', source: 'system', message: `No se pudo avisar de un mensaje con retraso: ${e?.message ?? e}`, accountId: channel.account_id, conversationId });
+    }
   }
 
   /** Descarga la foto o el documento del cliente y lo guarda con sus bytes originales. Si el canal no puede o el archivo es muy grande, devuelve el motivo. */
@@ -807,7 +882,13 @@ export class ChatService {
       (msg.text ? (await store.recentOutgoing(conv.id)).find((m) => sameText(m.content, msg.text)) ?? null : null) ??
       (msg.type === 'image' || msg.type === 'video' || msg.type === 'document' || msg.type === 'audio' ? await store.findRecentOutgoingMediaEcho(conv.id, msg.type) : null);
     if (known) {
-      if (!known.external_message_id) await store.updateMessage(known.id, { external_message_id: msg.messageId });
+      // El eco confirma que salió un envío que había quedado sin respuesta de la red.
+      const confirmed = known.status === 'uncertain';
+      if (!known.external_message_id || confirmed) await store.updateMessage(known.id, { external_message_id: msg.messageId });
+      if (confirmed) {
+        await store.confirmEchoed(known.id);
+        await store.settleConfirmedTurn(conv.id, known.id);
+      }
       return;
     }
     // Respuesta privada a un comentario (la mandó el negocio desde Comentarios): queda en la conversación sin pausar al asistente.
