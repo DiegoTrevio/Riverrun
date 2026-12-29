@@ -133,6 +133,15 @@ try {
   }
   checked('Reservar: foco al título de cada paso, días con su texto visible, error en su campo, «Revisa tu correo» y confirmación con el enlace (claro y oscuro)');
 
+  /** Qué elemento tiene el foco, también dentro del widget. */
+  const focusedTag = (page: any): Promise<string | undefined> => page.evaluate(() => { let el: any = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el?.tagName; });
+  /** Llega al campo de escribir solo con el teclado. */
+  const tabToField = async (page: any) => {
+    await page.keyboard.press('Shift+Tab');
+    for (let i = 0; i < 8; i++) { await page.keyboard.press('Tab'); if (await focusedTag(page) === 'TEXTAREA') return; }
+    assert.fail('con teclado no se llega al campo de escribir');
+  };
+
   // 3. Widget en el sitio de un cliente (otra página, otro idioma): español, registro que anuncia y quién habla.
   for (const width of [390, 1440]) {
     const ctx = await browser.newContext({ viewport: { width, height: 900 } }); const page = await ctx.newPage();
@@ -145,9 +154,10 @@ try {
     await log.waitFor();
     assert.equal(await log.evaluate((l: any) => l.closest('[lang]')?.getAttribute('lang')), 'es');
     assert.match(await log.locator('.msg').first().innerText(), /^Hotel Palmas:/);
-    // Abrir el chat lleva el foco al campo: con teclado se ve su contorno.
+    // Abrir el chat lleva el foco al campo; en el celular, al botón de cerrar (el teclado taparía la bienvenida). Con teclado se ve su contorno.
     const box = page.getByRole('textbox', { name: 'Mensaje' });
-    await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+    assert.equal(await focusedTag(page), width === 390 ? 'BUTTON' : 'TEXTAREA');
+    await tabToField(page);
     assert.notEqual(await box.evaluate((el: any) => getComputedStyle(el).outlineStyle), 'none', 'el campo enfocado tiene contorno');
     await box.fill('Quiero reservar una habitación');
     await page.getByRole('button', { name: 'Enviar' }).click();
@@ -206,7 +216,7 @@ try {
     await page.getByRole('log', { name: 'Conversación' }).locator('.msg').first().waitFor();
     await audit(page, `widget · ${theme} · sistema ${scheme}`, { theme: scheme });
     const box = page.getByRole('textbox', { name: 'Mensaje' });
-    await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+    await tabToField(page);
     assert.notEqual(await box.evaluate((el: any) => getComputedStyle(el).outlineStyle), 'none', `contorno del campo (${theme}, ${scheme})`);
     const bg = await page.getByRole('log', { name: 'Conversación' }).evaluate((l: any) => getComputedStyle(l.closest('.panel')).backgroundColor);
     await ctx.close();
