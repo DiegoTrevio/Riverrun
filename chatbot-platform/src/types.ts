@@ -288,6 +288,8 @@ export interface KnowledgeItem {
   sort_order: number;
   /** Página web de la que se importó (para volver a sincronizar). */
   source_url?: string | null;
+  /** Archivo, página o nota de la que se aprendió; vacío si se escribió a mano. */
+  source_name?: string | null;
 }
 
 /** Reglas de envío: momentos concretos y condiciones de contexto interpretadas por la IA. */

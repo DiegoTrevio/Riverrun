@@ -35,9 +35,9 @@ t('el límite vive en la base: sobrevive a reconstruir la app', async () => {
   }
 });
 
-t('las importaciones con IA cuentan en la base por cuenta (20 por hora)', async () => {
-  const { checkImportRate } = await import('../src/knowledge-import.js');
+t('las importaciones con IA cuentan en la base por cuenta (40 por hora: alcanza para subir varios archivos)', async () => {
+  const { checkImportRate, IMPORTS_PER_HOUR } = await import('../src/knowledge-import.js');
   const acc = '00000000-0000-4000-8000-00000000abcd';
-  for (let i = 0; i < 20; i++) await checkImportRate(acc);
+  for (let i = 0; i < IMPORTS_PER_HOUR; i++) await checkImportRate(acc);
   await assert.rejects(checkImportRate(acc), /muchas importaciones seguidas/);
 });
