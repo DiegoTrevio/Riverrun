@@ -814,7 +814,9 @@
     "teach.js|button|Quitar|click|0",
     "teach.js|input||change|0",
     "teach.js|button|Elegir archivos|click|0",
-    "teach.js|btn||click|0"
+    "teach.js|btn||click|0",
+    "creative-fidelity.js|button|Comparar con mi foto|click|0",
+    "creative.js|select||change|6"
   ],
   "sin_presionar": {
     "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
@@ -1241,6 +1243,8 @@
     "teach.js|button|Guardar y enseñar|click|0": "Otra prueba: test:teach:ux lo presiona",
     "teach.js|button|No guardar este|click|0": "Estado no alcanzado: button «No guardar este» solo aparece en un estado que el recorrido no prepara",
     "teach.js|input||change|1": "Estado no alcanzado: input solo aparece en un estado que el recorrido no prepara",
-    "teach.js|button|Descartar|click|0": "Estado no alcanzado: button «Descartar» solo aparece en un estado que el recorrido no prepara"
+    "teach.js|button|Descartar|click|0": "Estado no alcanzado: button «Descartar» solo aparece en un estado que el recorrido no prepara",
+    "creative-fidelity.js|button|Comparar con mi foto|click|0": "Otra prueba: test:creative:ux lo presiona",
+    "creative.js|select||change|6": "Estado no alcanzado: select solo aparece en un estado que el recorrido no prepara"
   }
 }
