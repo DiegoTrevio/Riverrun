@@ -19,7 +19,7 @@ import json
 import time
 from pathlib import Path
 
-from . import prompts
+from . import looks, prompts
 from . import video_scripts as vs
 from .service_work import ServiceError, describe_file
 
@@ -182,6 +182,10 @@ def build_prompt(project, kind: str, opts, n: int) -> str:
              f"What the business wants: {ask}." if ask else "",
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              VARIATIONS[(n - 1) % len(VARIATIONS)]]
+    if kind != "anuncios_graficos" and looks.is_real(project):                       # a graphic ad is a design; these two are photographs
+        nota = str((style or {}).get("nota") or "")
+        parts += ["It must pass for a photograph taken with a real camera.", prompts.anti_ai(project, still=True),
+                  prompts.people_text(project, nota, ask)]
     words = _ad_words(project)
     if kind == "anuncios_graficos" and getattr(opts, "con_texto", False) and words:
         parts.append("The only words allowed in the image are, written exactly: " + " / ".join(f'"{w}"' for w in words)

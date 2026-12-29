@@ -38,6 +38,7 @@ import uuid
 from pathlib import Path
 
 from . import prompts, looks
+from .assemble import DEFAULT_FPS, frame_rate
 from .service_work import ServiceError, describe_file
 
 TOOL_OF = {"video_corregir": "corregir", "video_alargar": "alargar", "video_cambiar_producto": "cambiar_producto",
@@ -45,6 +46,8 @@ TOOL_OF = {"video_corregir": "corregir", "video_alargar": "alargar", "video_camb
 TOOL_KINDS = tuple(TOOL_OF)
 GENJUTSU = ("cambiar_producto", "mover", "mover_ligero")
 _PRICE = re.compile(r"[$€£]\s?\d[\d.,]*|\d[\d.,]*\s?(%|mxn|usd|pesos|dólares|dolares)|\b(mxn|usd|eur)\b", re.I)
+LOOK_REAL = ("make it look like unedited footage from a real camera: natural skin and material texture, natural light and "
+             "colors, no CGI sheen")
 NO_NEW_TEXT = "Do not add any new on-screen text, prices, logos or watermarks."
 
 
@@ -89,7 +92,7 @@ def probe(path: Path) -> dict:
     try:
         out = subprocess.run(
             [_ffbin("ffprobe"), "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-             "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
+             "format=duration:stream=codec_type,width,height,avg_frame_rate", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=FF_TIMEOUT, stdin=subprocess.DEVNULL)
         data = json.loads(out.stdout or "{}")
     except (subprocess.TimeoutExpired, ValueError) as exc:
@@ -103,7 +106,7 @@ def probe(path: Path) -> dict:
     if not video or seconds <= 0:
         raise ServiceError("invalid", "Ese video no se puede leer")
     return {"seconds": seconds, "width": int(video.get("width") or 0), "height": int(video.get("height") or 0),
-            "audio": any(s.get("codec_type") == "audio" for s in streams)}
+            "fps": frame_rate(video.get("avg_frame_rate")), "audio": any(s.get("codec_type") == "audio" for s in streams)}
 
 
 def clean_instruction(text: str) -> str:
@@ -397,8 +400,9 @@ def concat(first: Path, second: Path, dest: Path, with_audio: bool) -> None:
 
     info = probe(first)
     w, h = info["width"] - info["width"] % 2, info["height"] - info["height"] % 2
-    scale = (f"[0:v]scale={w}:{h},setsar=1,fps=30[a];[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,"
-             f"crop={w}:{h},setsar=1,fps=30[b];")
+    fps = info["fps"] if 23 <= info["fps"] <= 60 else DEFAULT_FPS       # the original's own rate: no repeated frames
+    scale = (f"[0:v]scale={w}:{h},setsar=1,fps={fps}[a];[1:v]scale={w}:{h}:force_original_aspect_ratio=increase,"
+             f"crop={w}:{h},setsar=1,fps={fps}[b];")
     if with_audio:
         graph, maps = scale + "[a][0:a][b][1:a]concat=n=2:v=1:a=1[v][au]", ["-map", "[v]", "-map", "[au]"]
     else:
@@ -450,7 +454,7 @@ def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tup
         return [], ""
     from . import video_scripts as vs
     from .media import extract_frames
-    from .qc import review_take
+    from .qc import HARD_FLOORS, review_take
     from .video_studio import director_model
 
     try:
@@ -466,7 +470,10 @@ def _claude_problems(project, path: Path, spec: dict, cfg_rev: dict, log) -> tup
         return [], ""
     if review.get("passed"):
         return [], ""
-    return (review.get("problems") or ["no se parece lo suficiente al producto"]), review.get("fix_hint") or ""
+    fake = looks.is_real(project) and float(review.get("realism") or 0) < HARD_FLOORS["realism"]
+    problems = review.get("problems") or ["se ve artificial, no como grabado de verdad" if fake
+                                          else "no se parece lo suficiente al producto"]
+    return problems, review.get("fix_hint") or (LOOK_REAL if fake else "")
 
 
 def _edit_cost(project, spec: dict) -> float:

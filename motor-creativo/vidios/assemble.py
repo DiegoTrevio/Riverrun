@@ -42,13 +42,37 @@ def _run(cmd: list[str]):
         raise AssembleError(f"ffmpeg falló:\n{proc.stderr[-2000:]}")
 
 
+DEFAULT_FPS = 30
+
+
+def frame_rate(text: str | None) -> int:
+    """ffprobe's «24000/1001» → 24; 0 when unknown."""
+    num, _, den = str(text or "").partition("/")
+    try:
+        return round(float(num) / float(den or 1))
+    except (ValueError, ZeroDivisionError):
+        return 0
+
+
+def edit_fps(wanted, clips: list[Path]) -> int:
+    """Frames per second of the edit: the asked number, or («auto»/empty) the one most clips already have.
+
+    AI clips come at 24 fps; forcing them to 30 repeats one frame in four and the motion stutters. Networks take 24–60."""
+    if wanted not in (None, "", "auto"):
+        return int(wanted)
+    rates = [r for r in (probe(c)["fps"] for c in clips) if 23 <= r <= 60]
+    return max(rates, key=rates.count) if rates else DEFAULT_FPS
+
+
 def probe(path: Path) -> dict:
     out = subprocess.run(
-        [_bin("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path)],
+        [_bin("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type,avg_frame_rate", "-of", "json", str(path)],
         capture_output=True, text=True, check=True,
     ).stdout
     data = json.loads(out)
+    rate = next((s.get("avg_frame_rate") for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
     return {
+        "fps": frame_rate(rate),
         "duration": float(data["format"]["duration"]),
         "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
     }
@@ -94,7 +118,7 @@ def assemble(project: Project, clips: list[Path], out: Path | None = None, log=p
         raise AssembleError("No hay tomas terminadas para montar. Corre primero 'generar'.")
     edit = project.data.get("edit") or {}
     w, h = tuple(edit.get("size") or target_size(project))
-    fps = int(edit.get("fps", 30))
+    fps = edit_fps(edit.get("fps"), clips)
     xf = max(0.0, float(edit.get("crossfade", 0.25)))
     out = out or project.output_dir / "final.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)

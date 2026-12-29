@@ -57,7 +57,8 @@ def build_prompt(project, opts) -> str:
              f"What the business wants: {ask}." if ask else "",
              f"Brand voice: {facts['voice']}." if facts["voice"] != "—" else "",
              f"{looks.adjective(project)}, premium, each concept with a different idea, setting and composition."
-             + ("" if looks.is_real(project) else f" {looks.text(project, 'photo')}")]
+             + (f" {prompts.anti_ai(project, still=True)}" if looks.is_real(project)
+                else f" {looks.text(project, 'photo')}"), prompts.people_text(project, ask)]
     words = [str(copy.get(k) or "").strip() for k in ("title", "cta") if copy.get(k)]
     if opts.con_texto and words:
         parts.append("The only words allowed in the image are, written exactly: " +

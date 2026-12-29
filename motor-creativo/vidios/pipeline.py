@@ -328,6 +328,8 @@ def run_qc(project: Project, state: State, sid: str, n: int, shot: dict, descrip
                      + qc_text(direction_of(project)))
         result = review_take(frames, ref_paths, description, shot_text, qc.get("model", "claude-sonnet-5-5"),
                              float(qc.get("min_score", 7)), client=qc_client, noun=prompts.noun_of(project),
+                             # a cheap 480p draft only has to get the shot right; it is not repeated for its finish
+                             floors={"realism": 0} if project.tier == "borrador" else None,
                              style_rule=looks.qc_rule(project))
     except Exception as exc:  # QC must never kill a run
         log(f"  ⚠ QC no pudo revisar {sid} take {n}: {exc}")

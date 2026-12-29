@@ -99,8 +99,65 @@ def art_direction(project: Project) -> str:
     return fill(_clean(art_direction_text(direction_of(project))), project)
 
 
-def constraints_for(project: Project, extra: str = "") -> str:
-    """Global constraints + profile constraints + what the brief says to avoid + the anti-'AI look' list."""
+# Words (English prompts and Spanish briefs) that mean the piece shows a person or part of one.
+_PEOPLE = re.compile(
+    r"\b(hands?|fingers?|wrists?|person|people|presenter|wom[ae]n|m[ae]n|girls?|boys?|child(ren)?|kids?|family|"
+    r"someone|customers?|riders?|drivers?|(her|his|their|smiling) faces?|(on|bare) (a |her |his |the )?(foot|feet)|"
+    r"lower legs?|worn (on|by)|wearing|manos?|personas?|mujer(es)?|hombres?|niñ[oa]s?|familias?|clientes?|gente|pareja|"
+    r"mamá|papá|rostros?)\b", re.I)
+# What looks like a person but is not: «no faces», «sin personas», a watch's hands, hand-stitched, man-made.
+_NO_PEOPLE = re.compile(
+    r"\b(no|without|sin|ningun[ao]?) ((any|visible) )?(faces?|people|persons?|hands?|personas?|gente|manos?|rostros?)\b|"
+    r"\b(seconds?|minutes?|hours?|clock|watch|sweep) hands?\b|\b(hand|man|family)-\w+|\bfamily (room|size|car)\b|"
+    r"\b(hecho|hecha|cosid[oa]|pintad[oa]|tejid[oa])s? a mano\b|\bsegunda mano\b", re.I)
+
+
+def people_text(project: Project, *texts: str) -> str:
+    """How real people and hands look, only when one of `texts` shows them ('' otherwise or in a drawn style)."""
+    from . import looks
+
+    shown = _NO_PEOPLE.sub(" ", " ".join(t for t in texts if t))
+    if not looks.is_real(project) or not _PEOPLE.search(shown):
+        return ""
+    return _clean(project.settings.get("realism_people"))
+
+
+def anti_ai(project: Project, still: bool = False) -> str:
+    """What keeps a piece from looking AI-made: a list of exclusions for video, positive wording for stills."""
+    from . import looks
+
+    key = "anti_ai_photo" if still else "anti_ai_look"
+    return looks.text(project, "avoid", _clean(project.settings.get(key)))
+
+
+def fit_sections(sections: list[tuple[str, str, float]], limit: int) -> str:
+    """Joins (label, text, priority) sections; while the prompt is longer than `limit`, the lowest priority goes first.
+
+    Priority 9 is never dropped. If only those are left and they still do not fit, the middle is cut and the last one
+    reaches the model whole (photos and scenes end with their constraints: no text, no people, no extra product…)."""
+    def sentence(label: str, text: str) -> str:
+        line = f"{label}: {text}" if label else text
+        return line if line.endswith((".", "!", "?")) else line + "."
+
+    parts = [p for p in sections if p[1]]
+    while True:
+        lines = [sentence(label, text) for label, text, _ in parts]
+        prompt = " ".join(lines)
+        droppable = [p for p in parts if p[2] < 9]
+        if len(prompt) <= limit:
+            return prompt
+        if not droppable:
+            break
+        parts.remove(min(droppable, key=lambda p: p[2]))
+    room = limit - len(lines[-1]) - 1
+    if room <= 0:
+        return prompt[:limit]
+    return f"{' '.join(lines[:-1])[:room].rstrip()} {lines[-1]}"
+
+
+def constraints_for(project: Project, extra: str = "", still: bool = False, with_anti_ai: bool = True) -> str:
+    """Global constraints + profile constraints + what the brief says to avoid + what keeps it from looking AI-made
+    (`with_anti_ai=False` when the caller sends that part on its own, with its own priority)."""
     from .brief import direction_of
 
     from . import looks
@@ -112,7 +169,7 @@ def constraints_for(project: Project, extra: str = "") -> str:
     # Estilo dibujado: el producto se reconoce pero va dibujado (no «mismos materiales»); lo que delata un mal render
     # de ese estilo reemplaza a la lista anti-«look de IA» de la foto real.
     base = looks.text(project, "constraints", settings.get("constraints") or "")
-    parts = [base, extra_c, looks.text(project, "avoid", _clean(settings.get("anti_ai_look"))),
+    parts = [base, extra_c, anti_ai(project, still) if with_anti_ai else "",
              f"Avoid: {avoid.rstrip('.')}." if avoid else "", extra]
     return fill(_clean(" ".join(p for p in parts if p)), project)
 
@@ -122,9 +179,17 @@ def camera_spec(project: Project, job: dict) -> str:
     return pick(project, job.get("lens")) or _clean(project.settings.get("photo_camera"))
 
 
-def look_of(style: dict) -> str:
-    """camera_look + grade as two clean sentences (never 'precision rich deep blacks')."""
-    parts = [_clean(style.get("camera_look")), _clean(style.get("grade"))]
+def look_of(project: Project, still: bool = False) -> str:
+    """camera_look + grade of the style as two clean sentences (never 'precision rich deep blacks').
+
+    A photo has its own lens (camera_spec or the product photo's camera), so the style's cinema lens is left out. When
+    the client's brief already sets the light or the mood, the style's color grade is left out too: a sunny terrace
+    graded in «desaturated teal, deep blacks» is what makes an image look fake."""
+    from .brief import direction_of
+
+    style, wanted = project.style, direction_of(project)
+    parts = ["" if still else _clean(style.get("camera_look")),
+             "" if wanted.get("light") or wanted.get("mood") else _clean(style.get("grade"))]
     parts = [x.rstrip(" .,;") for x in parts if x]
     return ". ".join(x[:1].upper() + x[1:] for x in parts)
 
@@ -164,7 +229,6 @@ def build_prompt(
     fix_hint: str = "",
     has_end_frame: bool = False,  # ancla doble: el último cuadro también es el producto real (vidios/anchors.py)
 ) -> str:
-    style = project.style
     settings = project.settings
     noun = noun_of(project)
 
@@ -199,8 +263,12 @@ def build_prompt(
                 "text or logos."
             )
 
+    from . import looks
+
+    core = _clean(settings.get("realism_core")) if looks.is_real(project) else ""
     # (label, text, priority) — lower priority is dropped first if the prompt is too long for the model
-    sections: list[tuple[str, str, int]] = [
+    sections: list[tuple[str, str, float]] = [
+        ("", core, 8.7),
         ("", refs, 9),
         ("", subject_line(project, description), 9),
         ("Action", pick(project, shot.get("action")), 9),
@@ -208,9 +276,12 @@ def build_prompt(
         ("Setting", environment_for(project), 8),
         ("Lighting", style_value(project, "light"), 7),
         ("Art direction", art_direction(project), 8),
-        ("Look", look_of(style), 4),
+        ("Look", look_of(project), 4),
         ("Physics", physics_for(project, shot), 6),
         _style_section(project),
+        ("People", people_text(project, pick(project, shot.get("action")), pick(project, shot.get("camera")),
+                               str(shot.get("extra") or ""), str(project.data.get("extra_prompt") or ""),
+                               art_direction(project)), 7),
     ]
     if project.fmt.get("audio") and project.vehicle.get("sound"):
         sections.append(("Sound", _clean(project.vehicle.get("sound")), 2))
@@ -225,25 +296,9 @@ def build_prompt(
 
         if not can_orbit(project, safe):
             sections.append(("Product", _clean(fill(str(safe["constraint"]), project)), 9))
-    sections.append(("Constraints", constraints_for(project), 8))
-
-    limit = int(project.model.get("prompt_max_chars", 4000))
-
-    def sentence(text: str) -> str:
-        return text if text.endswith((".", "!", "?")) else text + "."
-
-    def render(parts):
-        return " ".join(sentence(f"{label}: {text}" if label else text) for label, text, _ in parts if text)
-
-    parts = list(sections)
-    prompt = render(parts)
-    while len(prompt) > limit:
-        droppable = [p for p in parts if p[2] < 9]
-        if not droppable:
-            return prompt[:limit]
-        parts.remove(min(droppable, key=lambda p: p[2]))
-        prompt = render(parts)
-    return prompt
+    sections.append(("", anti_ai(project), 6))
+    sections.append(("Constraints", constraints_for(project, with_anti_ai=False), 8.5))
+    return fit_sections(sections, int(project.model.get("prompt_max_chars", 4000)))
 
 
 def build_payload(
@@ -293,7 +348,6 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
     """Still-image prompt for the optional keyframe step: the first frame of the shot."""
     from . import looks
 
-    style = project.style
     tags = reference_tags(project, n_refs)
     art = art_direction(project)
     real = looks.is_real(project)
@@ -306,7 +360,8 @@ def build_keyframe_prompt(project: Project, shot: dict, description: str, n_refs
         f"Setting: {environment_for(project)}.",
         f"Lighting: {style_value(project, 'light')}.",
         f"Art direction: {art}." if art else "",
-        f"Look: {look_of(style)}.",
+        f"Look: {look_of(project, still=True)}." if look_of(project, still=True) else "",
+        people_text(project, pick(project, shot.get("action"))),
         ("Real photograph, no CGI, no text, no logos added, no watermark." if real
          else f"{looks.text(project, 'photo')} No text, no logos added, no watermark."),
     ]
@@ -407,7 +462,7 @@ def build_image_prompt(
 
     realism = looks.text(p, "photo", _clean(p.settings.get("realism_photo")) or (
         "Photorealistic high-end commercial product photograph, shot on a real camera, not CGI, not a render."))
-    parts: list[tuple[str, str, int]] = [
+    parts: list[tuple[str, str, float]] = [
         ("", realism, 9),
         ("", f"Use {tags} as the exact visual reference for the {noun}; reproduce it faithfully." if n_refs else "", 9),
         ("", subject_line(p, description), 9),
@@ -418,33 +473,18 @@ def build_image_prompt(
         ("Setting", environment_for(p), 7),
         ("Lighting", style_value(p, "light"), 7),
         ("Art direction", art_direction(p), 8),
-        ("Look", look_of(p.style), 4),
+        ("Look", look_of(p, still=True), 4),
         ("Materials", physics_for(p, shot, still=True), 5),
         ("Notes", _clean(f"{p.data.get('extra_prompt') or ''} {shot.get('extra') or ''}"), 8),
+        ("People", people_text(p, scene, pick(p, shot.get("framing")), str(shot.get("extra") or ""),
+                               str(p.data.get("extra_prompt") or ""), art_direction(p), fix_hint), 8),
         ("Important fix", _clean(fix_hint), 9),
     ]
     constraints = constraints_for(p, "The image contains no added text, letters, captions or watermarks beyond what "
-                                     "is printed on the real product.")
-    parts.append(("Constraints", constraints, 8))
+                                     "is printed on the real product.", still=True)
+    parts.append(("Constraints", constraints, 9))
 
-    limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
-
-    def render(items):
-        out = []
-        for label, text, _ in items:
-            if text:
-                s = f"{label}: {text}" if label else text
-                out.append(s if s.endswith((".", "!", "?")) else s + ".")
-        return " ".join(out)
-
-    prompt = render(parts)
-    while len(prompt) > limit:
-        droppable = [x for x in parts if x[2] < 9 and x[1]]
-        if not droppable:
-            return prompt[:limit]
-        parts.remove(min(droppable, key=lambda x: x[2]))
-        prompt = render(parts)
-    return prompt
+    return fit_sections(parts, int((model_cfg or {}).get("prompt_max_chars", 3000)))
 
 
 def build_image_payload(project: Project, model_cfg: dict, prompt: str, ref_urls: list[str],
@@ -624,40 +664,42 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
     from . import looks
 
     real = looks.is_real(p)
-    parts = [
-        ("Photorealistic high-end commercial photograph of an EMPTY scene prepared for product photography, shot on "
-         "a real camera, not CGI." if real else
-         f"{looks.adjective(p)} image of an EMPTY scene prepared for a product shot."),
-        looks.text(p, "scene", _clean(p.settings.get("realism_scene"))),
-        f"Scene: {empty}.",
-        f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
-        f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
-        f"a {noun}.",
-        f"Composition: {pick(p, job.get('framing'))}." if job.get("framing") else "",
-        f"Layout: {fill(_clean(layout), p)}." if layout else "",
-        f"Setting: {environment_for(p)}.",
-        (f"Camera: match the product photo exactly ({_clean((job.get('view') or {}).get('camera'))}); the floor and "
-         "horizon must be seen from that same height, angle and lens so the product sits on it naturally."
-         if (job.get("view") or {}).get("camera") else ""),
-        f"Camera and lens: {camera_spec(p, job)}." if camera_spec(p, job) and not (job.get("view") or {}).get("camera")
-        else "",
-        f"Lighting: {style_value(p, 'light')}.",
-        f"Art direction: {art_direction(p)}; keep every prop out of the clear product area." if art_direction(p) else "",
-        (f"The key light must come from the same direction as on the product photo ({_clean((job.get('view') or {}).get('light'))}), "
-         "so shadows on the floor fall the same way." if (job.get("view") or {}).get("light") else ""),
-        f"Look: {look_of(p.style)}.",
-        f"Notes: {_clean(job.get('extra'))}." if job.get("extra") else "",
-        f"Edit request: {_clean(job.get('edit'))}." if job.get("edit") else "",
-        f"Important fix: {_clean(fix_hint)}." if fix_hint else "",
-        f"Constraints: no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, "
-        "no logos, no watermarks; " + ("a believable real location with natural perspective." if real
-                                       else "a believable place drawn in that same style, with clear perspective."),
-        looks.text(p, "avoid", _clean(p.settings.get("anti_ai_look"))),
-        (f"Avoid: {_clean(direction_of(p).get('avoid')).rstrip('.')}." if direction_of(p).get("avoid") else ""),
+    view = job.get("view") or {}
+    art = art_direction(p)
+    avoid = _clean(direction_of(p).get("avoid")).rstrip(".")
+    # (label, text, priority): with a short prompt limit (Z-Image 800, Ideogram 2048) the look goes first; the clear
+    # product area and the "no product, no people, no text" rules always arrive (fit_sections).
+    sections: list[tuple[str, str, float]] = [
+        ("", ("Photorealistic photograph of an EMPTY scene prepared for product photography, shot on a real camera, not "
+              "CGI" if real else f"{looks.adjective(p)} image of an EMPTY scene prepared for a product shot"), 9),
+        ("", looks.text(p, "scene", _clean(p.settings.get("realism_scene"))), 6 if real else 9),
+        ("Scene", empty, 9),
+        ("", (f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
+              f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
+              f"a {noun}"), 9),
+        ("Composition", pick(p, job.get("framing")), 7),
+        ("Layout", fill(_clean(layout), p), 8),
+        ("Setting", environment_for(p), 8),
+        ("Camera", (f"match the product photo exactly ({_clean(view.get('camera'))}); the floor and horizon must be seen "
+                    "from that same height, angle and lens so the product sits on it naturally"
+                    if view.get("camera") else ""), 8),
+        ("Camera and lens", "" if view.get("camera") else camera_spec(p, job), 5),
+        ("Lighting", style_value(p, "light"), 8),
+        ("Art direction", f"{art}; keep every prop out of the clear product area" if art else "", 7),
+        ("", (f"The key light must come from the same direction as on the product photo ({_clean(view.get('light'))}), so "
+              "shadows on the floor fall the same way" if view.get("light") else ""), 8),
+        ("Look", look_of(p, still=True), 3),
+        ("Notes", _clean(job.get("extra")), 7),
+        ("Edit request", _clean(job.get("edit")), 9),
+        ("Important fix", _clean(fix_hint), 9),
+        ("", anti_ai(p, still=True), 4),
+        ("Avoid", avoid, 7),
+        ("Constraints", (f"no {noun}, no products, no packaging, no vehicles, no people, no hands, no text, no letters, no "
+                         "logos, no watermarks; "
+                         + ("a believable real location with natural perspective" if real
+                            else "a believable place drawn in that same style, with clear perspective")), 9),
     ]
-    prompt = " ".join(x for x in parts if x)
-    limit = int((model_cfg or {}).get("prompt_max_chars", 3000))
-    return prompt[:limit]
+    return fit_sections(sections, int((model_cfg or {}).get("prompt_max_chars", 3000)))
 
 
 def image_cost(model_cfg: dict, count: int) -> float:
