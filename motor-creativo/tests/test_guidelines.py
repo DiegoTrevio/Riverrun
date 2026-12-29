@@ -184,6 +184,7 @@ def test_a_video_prompt_that_is_too_long_never_loses_what_must_not_appear(projec
             "guion": {"titulo": "t", "angulo": "a", "escenas": [{"visual": "The bottle on a table", "voz": ""}], "cierre": ""}}
     text = video_studio.build_prompt(p, spec, 0, 0, False)
     assert len(text) <= limit and "cold blue light, night scenes" in text
+    assert "do not add accessories" in text or limit < 1100      # la regla contra productos falsos tampoco se pierde
 
 
 def test_an_offer_that_starts_with_sin_is_not_a_prohibition():

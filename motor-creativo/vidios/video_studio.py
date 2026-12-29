@@ -462,14 +462,22 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     # Lo que pidió el negocio va primero; si no cabe entero se recorta, y lo que no debe aparecer entra aunque no quepan
     # las demás restricciones.
     avoid = str(direction_of(project).get("avoid") or "").rstrip(". ")
+    # Lo mínimo que se intenta: no inventar nada del producto y lo que el negocio no quiere ver; si ni eso cabe, lo segundo.
     never = f"Avoid: {avoid}" if avoid else ""
-    left = limit - len(" ".join(_closed(p) for p in parts + [never] if p)) - 2
+    least = " ".join(p for p in (prompts.truth_rule(project), never) if p)
+
+    def room_with(rule: str) -> int:
+        return limit - len(" ".join(_closed(p) for p in parts + [rule] if p)) - 2
+
+    left = room_with(least)
+    if left < MIN_DIRECTION:
+        left = room_with(never)
     asked = prompts.art_direction(project)
     if asked and len(asked) > left:
         asked = asked[:left].rsplit(" ", 1)[0] if left >= MIN_DIRECTION else ""
     parts.append(asked)
-    # Las restricciones completas; si no caben, sin la lista contra el «look de IA»; si tampoco, lo que el negocio no quiere ver.
-    for extra in (prompts.constraints_for(project), prompts.constraints_for(project, with_anti_ai=False), never):
+    # Las restricciones completas; si no caben, sin la lista contra el «look de IA»; si tampoco, lo mínimo.
+    for extra in (prompts.constraints_for(project), prompts.constraints_for(project, with_anti_ai=False), least, never):
         if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:
             parts.append(extra)
             break

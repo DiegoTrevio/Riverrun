@@ -156,9 +156,15 @@ interface Passage { heading: string; text: string }
  * Pasajes de renglones completos (un precio nunca se separa de su producto). Cada uno recuerda su encabezado, y una
  * pregunta no se queda al final sin su respuesta.
  */
-export function passages(content: string): Passage[] {
+export const passages = (content: string): Passage[] => split(content, NO_CONTEXT).passages;
+
+/** Bajo qué encabezado termina un texto y si termina a media tabla: con eso empieza la parte que sigue. */
+interface Context { heading: string; row: boolean }
+const NO_CONTEXT: Context = { heading: '', row: false };
+
+function split(content: string, from: Context): { passages: Passage[]; end: Context } {
   const out: Passage[] = [];
-  let heading = '', startHeading = '', previousRow = false;
+  let heading = from.heading, startHeading = from.heading, previousRow = from.row;
   let lines: string[] = [];
   let size = 0;
   const flush = (carry: string[] = []) => {
@@ -184,7 +190,21 @@ export function passages(content: string): Passage[] {
     size += line.length + 1;
   }
   flush();
-  return out;
+  return { passages: out, end: { heading, row: previousRow } };
+}
+
+/** Un tema largo de un archivo se guarda en varios elementos (ver source-items.ts): los que comparten esta clave son el mismo documento. */
+const documentKey = (k: KnowledgeItem): string | null => {
+  const source = k.source_name || k.source_url;
+  return source ? JSON.stringify([source, k.category, k.title]) : null;
+};
+
+/** Si de un documento guardado en varios elementos falta alguno, los que van se marcan: hay más que no se ve. */
+export function markPartialDocuments(chosen: KnowledgeItem[], all: KnowledgeItem[]): KnowledgeItem[] {
+  const present = new Map(chosen.map((k) => [k.id, k]));
+  const incomplete = new Set(all.filter((k) => !present.has(k.id) || present.get(k.id)!.partial).map(documentKey));
+  incomplete.delete(null);
+  return chosen.map((k) => (!k.partial && incomplete.has(documentKey(k)) ? { ...k, partial: true } : k));
 }
 
 /** Texto de la búsqueda completa, de lo más viejo a lo más nuevo (para la búsqueda por significado). */
@@ -233,9 +253,14 @@ const itemSize = (k: KnowledgeItem) => k.title.length + k.content.length + ITEM_
  */
 export function selectKnowledge(items: KnowledgeItem[], query: string | KnowledgeQuery, budget: number): KnowledgeItem[] {
   if (items.reduce((n, k) => n + itemSize(k), 0) <= budget) return items;
+  const contexts = new Map<string, Context>();
   const candidates = items.flatMap((k, item): Candidate[] => {
     if (k.always_include) return [];
-    const parts = k.content.length <= WHOLE_ITEM_CHARS ? [{ heading: '', text: k.content }] : passages(k.content);
+    // La segunda parte de un documento sigue bajo el encabezado (o las columnas) con que terminó la primera.
+    const key = documentKey(k);
+    const { passages: found, end } = split(k.content, (key && contexts.get(key)) || NO_CONTEXT);
+    if (key) contexts.set(key, end);
+    const parts = k.content.length <= WHOLE_ITEM_CHARS ? [{ heading: found[0]?.heading ?? '', text: k.content }] : found;
     const titleKeys = new Set(tokens(`${k.title} ${k.category}`).map(searchKey));
     return parts.map((p, order) => ({ item, order, ...p, keys: new Set(tokens(`${p.heading} ${p.text}`).map(searchKey)), titleKeys, score: 0 }));
   });
@@ -252,15 +277,16 @@ export function selectKnowledge(items: KnowledgeItem[], query: string | Knowledg
   }
   const partsOf = (item: number) => candidates.filter((c) => c.item === item).length;
   // En el orden original, para que el principio del prompt cambie lo menos posible (mejor caché).
-  return items.flatMap((k, i) => {
+  const result = items.flatMap((k, i) => {
     if (k.always_include) return [k];
     const picked = chosen.get(i);
     if (!picked) return [];
     const content = assemble(picked);
     if (picked.length < partsOf(i)) return [{ ...k, content, partial: true }];
-    // Completo. Si el original trae mucho espacio en blanco que no se contó, va sin él.
-    return [k.content.length > content.length + PASSAGE_CHARS ? { ...k, content } : k];
+    // Completo. Si el original trae mucho espacio en blanco que no se contó, va sin él; si sigue a otra parte, con su encabezado.
+    return [picked.some((c) => c.order === 0 && c.heading) || k.content.length > content.length + PASSAGE_CHARS ? { ...k, content } : k];
   });
+  return markPartialDocuments(result, items);
 }
 
 /** Une los pasajes elegidos en su orden; donde falta algo en medio, se marca. */

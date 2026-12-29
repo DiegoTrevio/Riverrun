@@ -128,9 +128,9 @@ function usable(posts: Written[], kept: Map<number, Written>, o: { last?: boolea
   return out;
 }
 
-/** Los precios y las ofertas de un texto que el negocio no dio. */
+/** Los precios y las ofertas de un texto que el negocio no dio. Una cuenta explicada («$1,000 más IVA (16 %): $1,160») no es un precio inventado. */
 const offersIn = (text: string, trusted: FactCorpus, sources: string[]) => [
-  ...extractMoney(text).filter((m) => !trusted.hasMoney(m)), ...trusted.unsupportedOffers(text), ...unbackedOffers(text, sources),
+  ...extractMoney(text).filter((m) => trusted.unverified(text, trusted).includes(m)), ...trusted.unsupportedOffers(text), ...unbackedOffers(text, sources),
 ];
 const inventsOffer = (p: Written, trusted: FactCorpus, sources: string[]) => [p.text, p.short_text, p.title].some((t) => offersIn(t, trusted, sources).length > 0);
 

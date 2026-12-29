@@ -521,6 +521,21 @@ t('la campaña sigue los lineamientos: se le dicen a la IA, se revisan, se corri
   assert.ok(blind.posts.every((p: any) => p.plan.rules.some((r: string) => /No pudimos comprobar/.test(r))));
 });
 
+t('una cuenta explicada con el precio del negocio no se trata como precio inventado', async () => {
+  let writes = 0;
+  h.setScript((req: any) => {
+    if (req.json_schema?.name !== 'social_campaign') return JSON.stringify({ posts: [] });
+    writes++;
+    return JSON.stringify({ posts: [1, 2].map((n) => ({ number: n, short_text: '', title: '', visual: n === 1 ? 'Letrero: $1,000 más IVA (16%): $1,160' : 'Letrero: $1,999',
+      text: n === 1 ? 'Suite por $1,000 más IVA (16%): $1,160.' : 'Le esperamos en la terraza.' })) });
+  });
+  const c = await create({ posts: 2, name: 'Suites', offer: 'Suite a $1,000 más IVA (16%)' });
+  assert.equal(writes, 1, 'no se vuelve a pedir');
+  assert.deepEqual(c.posts.map((p: any) => p.plan.review), [[], []]);
+  assert.match(JSON.stringify(c.posts[0].plan), /1,160/, 'conserva la idea de foto');
+  assert.doesNotMatch(JSON.stringify(c.posts[1].plan), /1,999/, 'lo inventado sigue sin pasar');
+});
+
 t('una publicación con un precio inventado y sin seguir un lineamiento se corrige de una sola vez; corregir un lineamiento no mete datos inventados', async () => {
   await owner('PUT', '/api/brand-identity', { profile: { voice: { formality: 'usted', words_avoid: ['barato'] }, guidelines: '' } });
   const prompts: string[] = [];

@@ -99,6 +99,28 @@ test('los pasajes no separan la pregunta de su respuesta ni pierden texto', () =
   assert.ok(passages(table).slice(1).every((p) => p.heading === 'Producto | Chico | Grande'), 'cada parte de una tabla recuerda sus columnas');
 });
 
+test('un documento guardado en varios elementos conserva sus columnas y avisa que hay más', () => {
+  const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => `Artículo ${from + i} | $${from + i + 1000} | $${from + i + 2000}`).join('\n');
+  const table = { title: 'Servicios y precios', category: 'productos', source_name: 'precios.xlsx' };
+  const items = [
+    one(`Producto | Chico | Grande\n${rows(1, 90)}`, { ...table, id: 'p1' }),
+    one(rows(91, 90), { ...table, id: 'p2' }),
+    one(`${rows(181, 20)}\nTapete azul | $77 | $88`, { ...table, id: 'p3' }),
+  ];
+  // Un renglón de en medio y uno de un elemento corto, que va completo.
+  for (const [question, row] of [['precio del artículo 150', 'Artículo 150 | $1150 | $2150'], ['cuánto cuesta el tapete azul', 'Tapete azul | $77 | $88']]) {
+    const found = selectKnowledge(items, question, 2_500).find((k) => k.content.includes(row));
+    assert.ok(found, question);
+    assert.equal(found.partial, true, 'la IA sabe que la lista sigue');
+    assert.ok(found.content.startsWith('Producto | Chico | Grande\n'), 'dice qué es cada columna');
+  }
+  // Otro archivo con el mismo tema no hereda nada, y uno completo no se marca.
+  const other = one(rows(900, 2), { ...table, id: 'o', source_name: 'otra.xlsx' });
+  const found = selectKnowledge([...items, other], 'artículo 900', 2_500).find((k) => k.id === 'o')!;
+  assert.deepEqual([found.partial, found.content], [undefined, other.content]);
+  assert.deepEqual(selectKnowledge(items, 'artículo', 50_000), items, 'si todo cabe, va igual');
+});
+
 const BUSINESS = [
   'Arrachera 300 g $340\nCerveza nacional $60\nMartes 20% de descuento en alimentos.\nPrecios más IVA.\nSalón privado $4,500 por 5 horas. Para apartar se pide 30%.\nCasa en Cumbres $3,850,000. Enganche mínimo 10%.\nManejamos Nupec y Hills. El salón es para 40 personas.\nCirugía $2,400. Anticipo de 50%.',
 ];

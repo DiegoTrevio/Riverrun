@@ -7,7 +7,7 @@ import { validEmbedding, type AiProvider } from '../ai/provider.js';
 import { logEvent } from '../logs.js';
 import * as store from '../store/index.js';
 import type { Chatbot, KnowledgeItem } from '../types.js';
-import { PASSAGE_GAP, queryText, selectKnowledge, type KnowledgeQuery } from './knowledge-search.js';
+import { PASSAGE_GAP, markPartialDocuments, queryText, selectKnowledge, type KnowledgeQuery } from './knowledge-search.js';
 
 export const knowledgeHash = (k: KnowledgeItem) => createHash('sha256').update(`${k.category}\n${k.title}\n${k.content}`).digest('hex');
 const hashSql = "encode(digest(k.category || E'\\n' || k.title || E'\\n' || k.content, 'sha256'), 'hex')";
@@ -221,7 +221,7 @@ export async function semanticKnowledge(bot: Chatbot, items: KnowledgeItem[], se
     // documentos que todavía no se preparan.
     const byWords = selectKnowledge(freshItems.filter((k) => !k.always_include), search, free - used);
     await record(selected.size ? 'selected' : 'fallback', selected.size ? 'available' : 'context_budget');
-    return [...essential, ...mergeExcerpts([...selected.values()], byWords)];
+    return markPartialDocuments([...essential, ...mergeExcerpts([...selected.values()], byWords)], freshItems);
   } catch {
     await record('fallback', 'provider_or_query_failed');
     console.warn('[knowledge] Búsqueda semántica no disponible; se utiliza búsqueda por palabras.');
