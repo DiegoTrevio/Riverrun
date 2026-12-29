@@ -5,7 +5,7 @@ import { platformSecret } from '../platform-secrets.js';
 import { credentialAllowed } from '../outbound-guard.js';
 import { chargeCents, extraChargeCents, teamChargeCents } from './tax.js';
 import { acceptedPriceOf, type AcceptedPrice } from './accepted-price.js';
-import { ProviderError, WebhookError, type BillingProvider, type DisputeInfo, type PaymentInfo, type Plan, type RefundInfo, type SubStatus, type SubscriptionState, type WebhookResult } from './types.js';
+import { ProviderError, WebhookError, type BillingProvider, type DisputeInfo, type Extras, type PaymentInfo, type Plan, type RefundInfo, type SubStatus, type SubscriptionState, type WebhookResult } from './types.js';
 
 const cfg = () => config.billing.stripe;
 /** Prefijos de las claves de prueba de Stripe (modo test). Las de producción empiezan por sk_live_ o rk_live_. */
@@ -142,6 +142,22 @@ async function priceOf(plan: Plan) {
     ? { price: plan.stripe_price_id }
     : { price_data: { currency: plan.currency.toLowerCase(), unit_amount: unitAmount(chargeCents(plan), plan.currency), recurring: { interval: plan.billing_interval === 'year' ? 'year' : 'month' }, product: await ensureProduct(plan) } };
 }
+
+/** Un concepto que se cobra aparte del plan: su producto en Stripe, su monto con IVA y su cantidad (0 = no se cobra). */
+interface ExtraConcept { product: string; name: string; cents: number; quantity: number }
+
+const extraConcepts = (plan: Plan, want: Extras): ExtraConcept[] => [
+  { product: EXTRA_SOCIAL_PRODUCT, name: 'Red social extra', cents: extraChargeCents(plan), quantity: Math.max(0, want.social) },
+  { product: TEAM_PRODUCT, name: 'Equipo de agentes', cents: teamChargeCents(plan), quantity: want.team ? 1 : 0 },
+];
+
+/** Renglón nuevo de un concepto aparte, con el periodo y la moneda del plan. */
+async function extraItem(plan: Plan, c: ExtraConcept) {
+  return { quantity: c.quantity, price_data: { currency: plan.currency.toLowerCase(), unit_amount: unitAmount(c.cents, plan.currency), recurring: { interval: plan.billing_interval === 'year' ? 'year' : 'month' }, product: await ensureProduct(plan, c.product, c.name) } };
+}
+
+/** Renglones de todo lo que se cobra aparte (vacío si no hay nada). */
+const extraItems = (plan: Plan, want: Extras) => Promise.all(extraConcepts(plan, want).filter((c) => c.quantity > 0).map((c) => extraItem(plan, c)));
 
 const STATUS: Record<string, SubStatus> = {
   active: 'active', trialing: 'active', past_due: 'past_due', unpaid: 'past_due', canceled: 'canceled', incomplete_expired: 'canceled', incomplete: 'incomplete', paused: 'past_due',
@@ -364,24 +380,33 @@ export const stripe: BillingProvider = {
     await call('POST', `/v1/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`, { cancel_at_period_end: cancel ? 'true' : 'false' });
   },
 
-  async schedulePlanChange(sub, plan) {
+  async schedulePlanChange(sub, plan, want) {
     const s = await call('GET', `/v1/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`);
-    const price = planItem(s.items?.data)?.price?.id;
-    if (!price) throw new ProviderError('Stripe: la suscripción no tiene un concepto que cambiar');
+    const current: any[] = s.items?.data ?? [];
+    const planNow = planItem(current);
+    if (!planNow?.price?.id) throw new ProviderError('Stripe: la suscripción no tiene un concepto que cambiar');
+    // Se canceló por fuera (portal de Stripe) y su aviso no ha llegado: programar un cambio la mantendría viva.
+    if (s.cancel_at_period_end || s.cancel_at) throw new ProviderError('Stripe: la suscripción se va a cancelar');
+    const again = sub.pending_plan_key === plan.key;
+    if (again && (productOf(planNow) === productId(plan.key) || planNow.price.id === plan.stripe_price_id)) return false;
     let scheduleId = typeof s.schedule === 'string' ? s.schedule : s.schedule?.id;
     if (!scheduleId) scheduleId = (await call('POST', '/v1/subscription_schedules', { from_subscription: sub.provider_subscription_id })).id;
-    const sched = await call('GET', `/v1/subscription_schedules/${encodeURIComponent(scheduleId)}`);
+    const sched = await call('GET', `/v1/subscription_schedules/${encodeURIComponent(scheduleId)}?expand[]=phases.items.price`);
     const now = sched.current_phase ?? sched.phases?.[0];
     if (!now?.start_date || !now?.end_date) throw new ProviderError('Stripe: el calendario de la suscripción no tiene su periodo');
     // Lo pagado sigue hasta su fin (sin reembolso); el plan nuevo empieza con el siguiente cobro y luego sigue solo.
+    // Las fases sustituyen todos los conceptos: la primera conserva los de hoy y la segunda lleva también lo que se cobra aparte.
+    const accepted = again ? planItem((sched.phases ?? []).find((p: any) => p.start_date >= now.end_date)?.items)?.price?.id : undefined;
+    const next = [{ ...(accepted ? { price: accepted } : await priceOf(plan)), quantity: 1 }, ...(await extraItems(plan, want))];
     await call('POST', `/v1/subscription_schedules/${encodeURIComponent(scheduleId)}`, {
       end_behavior: 'release',
       proration_behavior: 'none',
       phases: [
-        { items: [{ price, quantity: 1 }], start_date: now.start_date, end_date: now.end_date },
-        { items: [{ ...(await priceOf(plan)), quantity: 1 }], iterations: 1, metadata: { account_id: sub.account_id, plan_key: plan.key } },
+        { items: current.map((i) => ({ price: i.price.id, quantity: i.quantity ?? 1 })), start_date: now.start_date, end_date: now.end_date },
+        { items: next, iterations: 1, metadata: { account_id: sub.account_id, plan_key: plan.key } },
       ],
     });
+    return true;
   },
 
   async cancelScheduledChange(sub) {
@@ -419,7 +444,7 @@ export const stripe: BillingProvider = {
     // Un solo cambio a la suscripción (todo o nada): por cada concepto (redes extra, Equipo) conserva o crea uno con su
     // cantidad y quita cualquier otro (precio viejo o duplicado). Sin prorratear: se cobra completo desde el siguiente periodo.
     const items: Record<string, unknown>[] = [];
-    const concept = async (product: string, name: string, cents: number, quantity: number) => {
+    const concept = async ({ product, name, cents, quantity }: ExtraConcept) => {
       const found = current.filter((i: any) => productOf(i) === product);
       const unit = unitAmount(cents, plan.currency);
       const fits = (i: any) => i.price?.unit_amount === unit && String(i.price?.currency ?? '').toUpperCase() === plan.currency.toUpperCase() && i.price?.recurring?.interval === interval;
@@ -427,10 +452,9 @@ export const stripe: BillingProvider = {
       if (keep && found.length === 1 && keep.quantity === quantity) return;
       items.push(...found.filter((i: any) => i !== keep).map((i: any) => ({ id: i.id, deleted: 'true' })));
       if (keep) items.push({ id: keep.id, quantity });
-      else if (quantity > 0) items.push({ quantity, price_data: { currency: plan.currency.toLowerCase(), unit_amount: unit, recurring: { interval }, product: await ensureProduct(plan, product, name) } });
+      else if (quantity > 0) items.push(await extraItem(plan, { product, name, cents, quantity }));
     };
-    await concept(EXTRA_SOCIAL_PRODUCT, 'Red social extra', extraChargeCents(plan), Math.max(0, want.social));
-    await concept(TEAM_PRODUCT, 'Equipo de agentes', teamChargeCents(plan), want.team ? 1 : 0);
+    for (const c of extraConcepts(plan, want)) await concept(c);
     if (items.length) await call('POST', path, { items, proration_behavior: 'none' });
   },
 

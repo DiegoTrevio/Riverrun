@@ -21,6 +21,7 @@ export const fake = {
     portalConfigs: [] as string[],
     /** Calendarios de suscripción (cambio anual → mensual al terminar el periodo). */
     schedules: {} as Record<string, any>,
+    prices: {} as Record<string, any>,
     /** Cobros con su movimiento de saldo (GET /v1/charges/:id?expand[]=balance_transaction): el tipo de cambio. */
     charges: {} as Record<string, any>,
     /** Webhooks creados en la cuenta (POST /v1/webhook_endpoints). */
@@ -141,7 +142,20 @@ const stripeUrl = await serve((req, raw, res) => {
     if (sc[2]) {
       sched.status = 'released';
       if (fake.stripe.subs[sched.subscription]) fake.stripe.subs[sched.subscription].schedule = null;
-    } else if (req.method === 'POST') sched.update = body;
+    } else if (req.method === 'POST') {
+      sched.update = body;
+      // Como Stripe: cada renglón queda con un precio propio (el que se dio, o uno nuevo si se armó con price_data).
+      sched.phases = [0, 1].map((n) => {
+        const items: any[] = [];
+        for (let i = 0; body.has(`phases[${n}][items][${i}][quantity]`); i++) {
+          const k = (f: string) => body.get(`phases[${n}][items][${i}]${f}`);
+          const id = k('[price]') ?? `price_${++fake.stripe.n}`;
+          if (!k('[price]')) fake.stripe.prices[id] = { id, product: k('[price_data][product]'), unit_amount: Number(k('[price_data][unit_amount]')), currency: k('[price_data][currency]'), recurring: { interval: k('[price_data][recurring][interval]') } };
+          items.push({ price: fake.stripe.prices[id] ?? { id }, quantity: Number(k('[quantity]')) });
+        }
+        return { start_date: n ? sched.current_phase.end_date : sched.current_phase.start_date, items };
+      });
+    }
     return json(res, 200, sched);
   }
   if (path === '/v1/webhook_endpoints' && req.method === 'GET') return json(res, 200, { data: fake.stripe.webhookEndpoints });

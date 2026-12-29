@@ -13,28 +13,13 @@ import type pg from 'pg';
 import { HttpError } from '../access.js';
 import { query, withTransaction } from '../db.js';
 import { logEvent } from '../logs.js';
-import { money, providers, tell } from './service.js';
-import { chargeCents, extraChargeCents, taxPercent, teamChargeCents } from './tax.js';
+import { chargeWithExtras, connectedSql, offersTeam, socialExtras, wantedExtras } from './extras.js';
+import { lockBilling, money, providers, tell } from './service.js';
+import { extraChargeCents, taxPercent, teamChargeCents } from './tax.js';
 import type { Plan, Subscription } from './types.js';
 
 type Client = pg.PoolClient;
-type ExtrasPlan = Pick<Plan, 'price_cents' | 'currency' | 'social_accounts_included' | 'social_account_extra_cents'> & Partial<Pick<Plan, 'team_addon_cents'>>;
-
-/** Redes conectadas que el plan cobra aparte. */
-export function socialExtras(plan: ExtrasPlan, connected: number): number {
-  if (!(Number(plan.social_account_extra_cents) > 0)) return 0;
-  return Math.max(0, connected - Number(plan.social_accounts_included ?? 0));
-}
-
-/** Cobro de un periodo: el plan más sus redes extra y, si está encendido, el Equipo de agentes; todo con IVA. */
-export const chargeWithExtras = (plan: ExtrasPlan, extras: number, team = false) =>
-  chargeCents(plan) + extras * extraChargeCents(plan) + (team ? teamChargeCents({ currency: plan.currency, team_addon_cents: plan.team_addon_cents ?? 0 }) : 0);
-
-/** El plan ofrece el Equipo de agentes como complemento (tiene precio). */
-export const offersTeam = (plan: Pick<Plan, 'team_addon_cents'> | null | undefined) => Number(plan?.team_addon_cents ?? 0) > 0;
-
-/** Redes que cuentan: todas las que no se han desconectado (también las que piden reconectar: Zernio las sigue cobrando). */
-const connectedSql = `(SELECT count(*)::int FROM social_accounts s WHERE s.account_id = x.account_id AND s.status <> 'disconnected')`;
+export { chargeWithExtras, offersTeam, socialExtras };
 
 /** Lo que cambió en el cobro de una cuenta, para el registro y el aviso. */
 interface Change { plan: Plan; connected: number; extras: number; before: number; team: boolean; teamBefore: boolean; provider: string }
@@ -42,28 +27,29 @@ interface Change { plan: Plan; connected: number; extras: number; before: number
 /**
  * Con el candado ya tomado: compara lo que se debe cobrar aparte (redes extra y Equipo) con lo que ya se cobra y, si
  * difiere, ajusta el proveedor y lo anota. Si el proveedor falla, lanza y la transacción no anota nada.
+ * Con un cambio programado en Stripe (anual → mensual), el siguiente cobro ya es del plan nuevo: se ajusta ese cambio, no
+ * el periodo en curso (que ya está pagado).
  */
 async function adjustLocked(client: Client, accountId: string): Promise<Change | null> {
   const sub = (await client.query<Subscription>(`SELECT * FROM subscriptions WHERE account_id = $1`, [accountId])).rows[0];
   if (!sub || !adjustable(sub)) return null;
-  const plan = (await client.query<Plan>(`SELECT * FROM plans WHERE key = $1`, [sub.plan_key])).rows[0];
+  const plan = (await client.query<Plan>(`SELECT * FROM plans WHERE key = $1`, [sub.pending_plan_key || sub.plan_key])).rows[0];
   if (!plan) return null;
-  const connected = Number((await client.query<{ n: number }>(`SELECT ${connectedSql} AS n FROM (SELECT $1::uuid AS account_id) x`, [accountId])).rows[0]?.n ?? 0);
-  const extras = socialExtras(plan, connected);
-  const before = Number(sub.social_extras ?? 0);
-  // Un plan sin precio para el Equipo no lo cobra aunque el dueño lo haya pedido antes de un cambio de plan.
-  const team = !!sub.team_addon && offersTeam(plan);
-  const teamBefore = !!sub.team_addon_billed;
+  const { connected, social: extras, team } = await wantedExtras(sub, plan, async (sql, params) => (await client.query<{ n: number }>(sql, params)).rows);
+  const scheduled = !!sub.pending_plan_key;
+  const before = Number((scheduled ? sub.pending_social_extras : sub.social_extras) ?? 0);
+  const teamBefore = !!(scheduled ? sub.pending_team_addon : sub.team_addon_billed);
   if (extras === before && team === teamBefore) return null;
-  await providers[sub.provider].setExtras(sub, plan, { social: extras, team });
-  await client.query(`UPDATE subscriptions SET social_extras = $2, team_addon_billed = $3, updated_at = now() WHERE account_id = $1`, [accountId, extras, team]);
+  if (scheduled) {
+    // Si el plan nuevo ya empezó y solo falta su aviso, se ajusta la suscripción como siempre.
+    const waiting = await providers.stripe.schedulePlanChange!(sub, plan, { social: extras, team });
+    if (!waiting) await providers.stripe.setExtras(sub, plan, { social: extras, team });
+    await client.query(`UPDATE subscriptions SET pending_social_extras = $2, pending_team_addon = $3, updated_at = now() WHERE account_id = $1`, [accountId, extras, team]);
+  } else {
+    await providers[sub.provider].setExtras(sub, plan, { social: extras, team });
+    await client.query(`UPDATE subscriptions SET social_extras = $2, team_addon_billed = $3, updated_at = now() WHERE account_id = $1`, [accountId, extras, team]);
+  }
   return { plan, connected, extras, before, team, teamBefore, provider: sub.provider };
-}
-
-/** El candado de cobro de la cuenta (el de applyState y changePlan): un cambio de plan o un aviso del proveedor no se cruza con este. */
-async function lock(client: Client, accountId: string) {
-  await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
-  await client.query(`SELECT pg_advisory_xact_lock(hashtext('billing-apply:' || $1))`, [accountId]);
 }
 
 /** Registra el cambio y avisa a los administradores con el nuevo monto mensual. */
@@ -99,7 +85,7 @@ async function announce(accountId: string, c: Change) {
  */
 export async function syncSocialExtras(accountId: string): Promise<boolean> {
   const changed = await withTransaction(async (client) => {
-    await lock(client, accountId);
+    await lockBilling(client, accountId);
     return adjustLocked(client, accountId);
   });
   if (!changed) return false;
@@ -116,7 +102,7 @@ export async function syncSocialExtras(accountId: string): Promise<boolean> {
  */
 export async function setTeamAddon(accountId: string, on: boolean): Promise<boolean> {
   const changed = await withTransaction(async (client) => {
-    await lock(client, accountId);
+    await lockBilling(client, accountId);
     const sub = (await client.query<Subscription>(`SELECT * FROM subscriptions WHERE account_id = $1`, [accountId])).rows[0];
     if (on) {
       const plan = sub ? (await client.query<Plan>(`SELECT * FROM plans WHERE key = $1`, [sub.plan_key])).rows[0] : undefined;
@@ -134,11 +120,11 @@ export async function setTeamAddon(accountId: string, on: boolean): Promise<bool
 
 /**
  * Se ajusta una suscripción vigente que cobra sola: no una que se cancela al final del periodo, con los cobros detenidos
- * por una disputa, con un cambio de plan esperando su primer cobro (el monto ya lo fijó ese cambio) o vencida en Mercado
- * Pago (ahí cambiar el monto no cobra lo pendiente; se ajusta al volver a pagar).
+ * por una disputa, con un cambio de plan de Mercado Pago esperando su primer cobro (el monto ya lo fijó ese cambio) o
+ * vencida en Mercado Pago (ahí cambiar el monto no cobra lo pendiente; se ajusta al volver a pagar).
  */
 const adjustable = (s: Subscription) => !!s.provider_subscription_id && ['active', 'past_due'].includes(s.status) && !s.cancel_at_period_end
-  && !s.collection_paused && !s.pending_plan_key && !(s.provider === 'mercadopago' && s.status === 'past_due');
+  && !s.collection_paused && !(s.pending_plan_key && s.provider !== 'stripe') && !(s.provider === 'mercadopago' && s.status === 'past_due');
 
 /** Por qué no se puede encender el Equipo como complemento en esta suscripción (vacío si se puede). */
 export function teamAddonBlocker(sub: Subscription | null | undefined, plan: Plan | null | undefined): string {
@@ -153,11 +139,13 @@ export function teamAddonBlocker(sub: Subscription | null | undefined, plan: Pla
 /** Revisa todas las cuentas cuyo cobro aparte (redes extra o Equipo) cambió. Devuelve cuántas ajustó. */
 export async function syncAllSocialExtras(): Promise<number> {
   const rows = await query<{ account_id: string }>(
-    `SELECT x.account_id FROM subscriptions x JOIN plans p ON p.key = x.plan_key
-     WHERE (p.social_account_extra_cents > 0 OR x.social_extras > 0 OR x.team_addon OR x.team_addon_billed) AND x.provider_subscription_id <> '' AND x.status IN ('active', 'past_due')
-       AND x.pending_plan_key = '' AND NOT x.collection_paused AND NOT x.cancel_at_period_end AND NOT (x.provider = 'mercadopago' AND x.status = 'past_due')
-       AND ((CASE WHEN p.social_account_extra_cents > 0 THEN greatest(0, ${connectedSql} - p.social_accounts_included) ELSE 0 END) <> x.social_extras
-            OR (x.team_addon AND p.team_addon_cents > 0) <> x.team_addon_billed)
+    `SELECT x.account_id FROM subscriptions x JOIN plans p ON p.key = coalesce(nullif(x.pending_plan_key, ''), x.plan_key)
+     CROSS JOIN LATERAL (SELECT CASE WHEN x.pending_plan_key <> '' THEN x.pending_social_extras ELSE x.social_extras END AS social,
+                                CASE WHEN x.pending_plan_key <> '' THEN x.pending_team_addon ELSE x.team_addon_billed END AS team) billed
+     WHERE (p.social_account_extra_cents > 0 OR billed.social > 0 OR x.team_addon OR billed.team) AND x.provider_subscription_id <> '' AND x.status IN ('active', 'past_due')
+       AND (x.pending_plan_key = '' OR x.provider = 'stripe') AND NOT x.collection_paused AND NOT x.cancel_at_period_end AND NOT (x.provider = 'mercadopago' AND x.status = 'past_due')
+       AND ((CASE WHEN p.social_account_extra_cents > 0 THEN greatest(0, ${connectedSql} - p.social_accounts_included) ELSE 0 END) <> billed.social
+            OR (x.team_addon AND p.team_addon_cents > 0) <> billed.team)
      ORDER BY random() LIMIT 100`);
   let done = 0;
   for (const r of rows) {
