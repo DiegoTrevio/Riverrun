@@ -76,7 +76,7 @@ export const lengthPlan = (key, start) => {
   return { starts_on: start, ends_on: addDays(start, l.days - 1), posts: l.posts };
 };
 /** La duración que corresponde a lo que está puesto (vacío si la persona lo cambió a mano). */
-export const lengthOf = (c) => LENGTHS.find((l) => addDays(c.starts_on, l.days - 1) === c.ends_on && l.posts === Number(c.posts))?.key ?? '';
+export const lengthOf = (c) => (Number.isNaN(Date.parse(c.starts_on)) ? '' : LENGTHS.find((l) => addDays(c.starts_on, l.days - 1) === c.ends_on && l.posts === Number(c.posts))?.key ?? '');
 
 /** Redes elegidas de entrada: todas, menos las que solo aceptan video (YouTube), que piden uno por publicación. */
 export function defaultNetworks(accounts, rules = {}) {
@@ -92,11 +92,12 @@ export const countryChoice = (value) => {
   const key = codes(value).sort().join(',');
   return COUNTRY_CHOICES.some(([k]) => k === key) ? key : 'otros';
 };
+const COUNTRY_OF = { MXN: 'MX', USD: 'US', CAD: 'CA', GBP: 'GB', AUD: 'AU', COP: 'CO', CLP: 'CL', PEN: 'PE', ARS: 'AR' };
 /** Países y presupuesto con que empieza un anuncio, según la moneda en que cobra Meta y el tope de la instalación. */
 export function adDefaults(currency, maxDaily) {
-  const strong = ['USD', 'EUR', 'GBP', 'CAD', 'AUD'].includes(currency);
-  const suggested = strong ? 5 : 100;
-  return { countries: currency === 'USD' ? 'US' : 'MX', daily_budget: maxDaily > 0 ? Math.min(suggested, maxDaily) : suggested };
+  const suggested = ['USD', 'EUR', 'GBP', 'CAD', 'AUD'].includes(currency) ? 5 : currency === 'MXN' || !currency ? 100 : 0;
+  // En otras monedas no se adivina: sin país ni presupuesto puestos, la persona los elige y nadie gasta donde no quería.
+  return { countries: COUNTRY_OF[currency || 'MXN'] ?? '', daily_budget: suggested && (maxDaily > 0 ? Math.min(suggested, maxDaily) : suggested) };
 }
 /** Lo que gastaría en un mes (30 días) si se deja encendido. */
 export const monthlySpend = (daily) => Math.round((Number(daily) || 0) * 30 * 100) / 100;

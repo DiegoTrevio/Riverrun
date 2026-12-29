@@ -40,6 +40,7 @@ after(async () => {
 
 test('el nombre sale de la primera frase del objetivo, corto y sin partir palabras', () => {
   assert.equal(nameFromGoal('Llenar la suite en enero. Sobre todo entre semana.'), 'Llenar la suite en enero');
+  assert.equal(nameFromGoal('Vender suites a $1.500 la noche'), 'Vender suites a $1.500 la noche');
   const long = nameFromGoal('Que más familias de Monterrey y Saltillo reserven la suite con vista al mar para sus vacaciones');
   assert.ok([...long].length <= 60 && long.endsWith('…'));
   assert.equal(CampaignInputSchema.shape.name.parse(undefined), '');

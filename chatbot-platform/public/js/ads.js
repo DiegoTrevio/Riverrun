@@ -281,7 +281,11 @@ export async function viewAds(root, params = new URLSearchParams()) {
   }
   root.append(panelHost);
   renderPanel(currentTab);
-  if (openNew && currentTab === 'whatsapp') panelHost.querySelector('[data-wa-new]')?.click();
+  if (openNew && currentTab === 'whatsapp') {
+    panelHost.querySelector('[data-wa-new]')?.click();
+    // Se abre una vez: al redibujar la pantalla no vuelve a salir en blanco.
+    history.replaceState(history.state, '', '#/anuncios?tab=whatsapp');
+  }
 }
 
 /** Fila de 5 KPIs ejecutivos con íconos y estado visual. */
@@ -604,9 +608,10 @@ function whatsappBox(w, preselectAsset = '') {
   const section = h('section', { class: 'card', 'aria-labelledby': 'ads-wa-title' });
   const list = h('div', {});
   const formBox = h('div', {});
-  const reload = async () => {
+  /** `keepForm`: solo la lista; el formulario abierto (quizá ya es otro) se queda como está. */
+  const reload = async ({ keepForm = false } = {}) => {
     const n = await api('GET', withAcct('/api/ads/whatsapp'));
-    w = n; drawList(); fill(formBox);
+    w = n; drawList(); if (!keepForm) fill(formBox);
   };
   const drawList = () => fill(list, w.drafts.length
     ? h('ul', { class: 'social-accounts' }, w.drafts.map((d) => draftRow(d, w, reload, (draft) => fill(formBox, draftForm(w, draft, reload)))))
@@ -680,7 +685,14 @@ function draftForm(w, draft, reload, preselectAsset = '') {
     account: `${first.connection_id}|${first.platform_id}`, asset_id: initialAsset, name: '', headline: '', body: '',
     ...adDefaults(first.currency, w.max_daily_budget), age_min: 18, age_max: 65, welcome_text: '', prefill_text: '',
   };
-  if (draft) d.account = `${draft.connection_id}|${draft.ad_account_id}`;
+  if (draft) {
+    d.account = `${draft.connection_id}|${draft.ad_account_id}`;
+    // El nombre que salió del título lo sigue si el título cambia.
+    if (draft.name === draft.headline) d.name = '';
+  }
+  /** La cuenta del borrador ya no está conectada: hay que elegir otra. */
+  const accountGone = !w.ad_accounts.some((a) => `${a.connection_id}|${a.platform_id}` === d.account);
+  if (accountGone) d.account = '';
 
   const previewHost = h('div', { class: 'wa-preview-wrap' });
   // Antes que cualquier campo: todos la usan para refrescar la vista previa.
@@ -731,6 +743,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
   };
 
   const accountPick = h('select', { onchange: (e) => { d.account = e.target.value; drawPreview(); } },
+    accountGone ? h('option', { value: '', selected: true }, 'Elige una cuenta') : null,
     w.ad_accounts.map((a) => h('option', { value: `${a.connection_id}|${a.platform_id}`, selected: d.account === `${a.connection_id}|${a.platform_id}` },
       `${a.name || a.platform_id} (${a.currency || '—'}) · ${a.display_name || a.username || 'Meta'}`)));
   const assetLabel = (a, i) => (a.kind === 'video'
@@ -837,7 +850,11 @@ function draftForm(w, draft, reload, preselectAsset = '') {
   /** Guarda el borrador y, con `check`, se lo manda a Meta a revisar (no crea nada ni gasta). */
   let savedId = draft?.id || '';
   const save = async (check) => {
+    const missing = (el, message) => { el.focus(); toast(message, true); };
     if (check && !d.asset_id) return toast('Elige o sube una foto o un video', true);
+    if (!d.headline.trim()) return missing(headlineInput, 'Escribe el título del anuncio');
+    if (!d.account) return missing(accountPick, 'Elige la cuenta publicitaria que paga el anuncio');
+    if (!String(d.countries || '').trim()) return missing(otherCountries.querySelector('input'), 'Elige el país donde se muestra');
     const [connection_id, ad_account_id] = d.account.split('|');
     const body = {
       connection_id, ad_account_id, asset_id: d.asset_id || null, name: d.name.trim() || d.headline, headline: d.headline, body: d.body, daily_budget: d.daily_budget,
@@ -853,10 +870,12 @@ function draftForm(w, draft, reload, preselectAsset = '') {
       if (check) {
         status.textContent = 'Meta está revisando tu anuncio…';
         const checked = await run(() => api('POST', withAcct(`/api/ads/whatsapp/${r.id}/check`)));
-        if (!checked) return;
+        // El borrador ya quedó guardado: se ve en la lista aunque Meta no haya contestado.
+        if (!checked) { await reload({ keepForm: true }); return; }
         if (checked.ready_to_launch) toast(w.launch_enabled ? 'Meta lo aceptó: ya lo puedes publicar' : 'Meta lo aceptó. Podrás publicarlo cuando el administrador lo permita'); else toast('Meta pide un cambio: lo ves en tu anuncio', true);
       }
-      await reload();
+      await reload({ keepForm: true });
+      studio.remove();
     } finally {
       status.textContent = '';
       for (const b of actions) b.disabled = false;
@@ -876,7 +895,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
   } }, COUNTRY_CHOICES.map(([v, l]) => h('option', { value: v, selected: v === country }, l)));
 
   const monthly = h('p', { class: 'small muted', style: 'margin:-6px 0 14px' });
-  const drawMonthly = () => { monthly.textContent = `Si lo dejas encendido, son unos ${money(monthlySpend(d.daily_budget), selectedAccount()?.currency || 'MXN')} al mes. Lo pausas cuando quieras.`; };
+  const drawMonthly = () => { monthly.hidden = !(Number(d.daily_budget) > 0); monthly.textContent = `Si lo dejas encendido, son unos ${money(monthlySpend(d.daily_budget), selectedAccount()?.currency || 'MXN')} al mes. Lo pausas cuando quieras.`; };
   const budgetInput = liveInput(num(d, 'daily_budget', { min: 1, step: 1 }));
   budgetInput.addEventListener('input', drawMonthly);
   accountPick.addEventListener('change', drawMonthly);
@@ -895,12 +914,12 @@ function draftForm(w, draft, reload, preselectAsset = '') {
       field('Texto del anuncio', bodyInput),
       field('Presupuesto diario', budgetInput, `Tope por anuncio: ${count(w.max_daily_budget)}.`),
       monthly,
-      w.ad_accounts.length > 1 ? field('Cuenta publicitaria de Meta', accountPick) : null,
+      field('País donde se muestra', countryPick),
+      otherCountries,
+      w.ad_accounts.length > 1 || accountGone ? field('Cuenta publicitaria de Meta', accountPick) : null,
       h('details', { style: 'margin-bottom:14px' },
-        h('summary', { class: 'small', style: 'font-weight:600;color:var(--accent-ink)' }, 'Cambiar países, edades, mensaje inicial o nombre'),
+        h('summary', { class: 'small', style: 'font-weight:600;color:var(--accent-ink)' }, 'Cambiar edades, mensaje inicial o nombre'),
         h('div', { style: 'margin-top:10px' },
-          field('País donde se muestra', countryPick),
-          otherCountries,
           field('Edades', h('div', { class: 'ad-studio-grid2' }, liveInput(num(d, 'age_min', { min: 13, max: 65, 'aria-label': 'Edad mínima' })), liveInput(num(d, 'age_max', { min: 13, max: 65, 'aria-label': 'Edad máxima' })))),
           field('Mensaje de bienvenida (opcional)', area(d, 'welcome_text', { maxlength: 300 }), 'Lo que el cliente ve al abrir WhatsApp.'),
           field('Texto que el cliente ya trae escrito', text(d, 'prefill_text', { maxlength: 160 }), 'Por ejemplo «Hola, quiero informes».'),

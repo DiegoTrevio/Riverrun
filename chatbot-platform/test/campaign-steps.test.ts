@@ -62,6 +62,7 @@ test('la duración pone fechas y cantidad que caben (una por día), y se reconoc
   }
   assert.deepEqual(lengthPlan('semana', '2027-01-30'), { starts_on: '2027-01-30', ends_on: '2027-02-05', posts: 3 });
   assert.equal(lengthOf({ ...lengthPlan('semana', '2027-01-30'), posts: 4 }), '');
+  assert.equal(lengthOf({ ...lengthPlan('semana', '2027-01-30'), starts_on: '' }), '', 'una fecha a medio escribir no falla');
 });
 
 test('las redes vienen elegidas, menos las que solo aceptan video; con una sola, esa', () => {
@@ -73,6 +74,8 @@ test('las redes vienen elegidas, menos las que solo aceptan video; con una sola,
 test('un anuncio empieza con un presupuesto chico en su moneda, bajo el tope, y el país de esa moneda', () => {
   assert.deepEqual(adDefaults('MXN', 1000), { countries: 'MX', daily_budget: 100 });
   assert.deepEqual(adDefaults('USD', 1000), { countries: 'US', daily_budget: 5 });
+  assert.deepEqual(adDefaults('COP', 1000), { countries: 'CO', daily_budget: 0 }, 'en otra moneda no se adivina el presupuesto');
+  assert.equal(adDefaults('EUR', 1000).countries, '', 'el euro no dice el país: se elige');
   assert.equal(adDefaults('MXN', 60).daily_budget, 60);
   assert.equal(monthlySpend(100), 3000);
   assert.deepEqual(['MX', 'us, mx', 'CO', ''].map(countryChoice), ['MX', 'MX,US', 'otros', 'otros']);

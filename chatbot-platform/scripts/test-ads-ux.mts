@@ -201,6 +201,10 @@ try {
   assert.equal(await page.getByLabel(/LinkedIn/).isChecked(), true, 'las redes conectadas vienen elegidas');
   await page.getByLabel(/Instagram/).uncheck();
   await page.getByText(/^6 publicaciones, del /).waitFor();
+  // Una fecha a medias no rompe la pantalla.
+  await page.getByText('Cambiar fechas, hora, cantidad o nombre').click();
+  await page.getByLabel('Empieza', { exact: true }).fill('');
+  await page.getByText('Elige las fechas.').waitFor();
   await page.getByRole('button', { name: '1 semana' }).click();
   await page.getByText(/^3 publicaciones, del /).waitFor();
   await axeClean(page, 'campaña nueva');
@@ -247,7 +251,7 @@ try {
   await page.getByText(/son unos \$3,000\.00 al mes/).waitFor();
   await page.locator('.wa-preview-card', { hasText: 'Aparta tu suite' }).waitFor();
   assert.equal(await page.getByLabel('Cuenta publicitaria de Meta').count(), 0, 'con una sola cuenta no se pregunta');
-  await page.getByText('Cambiar países, edades, mensaje inicial o nombre').click();
+  await page.getByText('Cambiar edades, mensaje inicial o nombre').click();
   await page.getByLabel('Códigos de país').waitFor({ state: 'hidden' });
   await page.getByLabel('País donde se muestra').selectOption('otros');
   await page.getByLabel('Códigos de país').waitFor();

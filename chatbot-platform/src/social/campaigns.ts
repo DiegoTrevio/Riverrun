@@ -38,7 +38,7 @@ export type CampaignInput = z.infer<typeof CampaignInputSchema>;
 
 /** Nombre corto a partir del objetivo: su primera frase, sin partir palabras. */
 export function nameFromGoal(goal: string): string {
-  const first = goal.split(/[\n.!?]/).map((x) => x.trim()).find(Boolean) ?? goal.trim();
+  const first = goal.split(/[\n!?]|\.(?=\s|$)/).map((x) => x.trim()).find(Boolean) ?? goal.trim();
   return fit(first, 60);
 }
 
