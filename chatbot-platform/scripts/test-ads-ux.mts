@@ -276,6 +276,26 @@ try {
   if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-completo.png'), fullPage: true });
   checks.push('Anuncio a WhatsApp: se lee completo antes de publicarlo');
 
+  // Uno que no se sabe si salió: ni publicar, ni editar, ni borrar; lo libera quien ya lo buscó en Meta.
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'unconfirmed', checked_version = NULL, error = 'No sabemos si el anuncio se publicó: puede estar activo y gastando.' WHERE name = 'Visita la casa'`);
+  await page.reload();
+  const doubt = page.locator('.social-account', { hasText: 'Visita la casa' });
+  await doubt.getByText('Sin confirmar', { exact: true }).waitFor();
+  for (const name of ['Publicar', 'Revisar', 'Editar', 'Borrar', 'Pausar']) assert.equal(await doubt.getByRole('button', { name, exact: true }).count(), 0, name);
+  await axeClean(page, 'anuncio sin confirmar');
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-sin-confirmar.png'), fullPage: true });
+  await doubt.getByRole('button', { name: 'Sí se publicó' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Sí, está publicado' }).click();
+  await doubt.getByText('Publicado', { exact: true }).waitFor();
+  assert.equal((await pool.query(`SELECT status FROM ad_whatsapp_drafts WHERE name = 'Visita la casa'`)).rows[0].status, 'launched');
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'unconfirmed' WHERE name = 'Visita la casa'`);
+  await page.reload();
+  await doubt.getByRole('button', { name: 'No se publicó' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ya revisé, no está' }).click();
+  await doubt.getByRole('button', { name: 'Editar' }).waitFor();
+  assert.equal((await pool.query(`SELECT status FROM ad_whatsapp_drafts WHERE name = 'Visita la casa'`)).rows[0].status, 'failed');
+  checks.push('Anuncio a WhatsApp sin confirmar: no deja publicar otro hasta decir si salió');
+
   // Anuncio a WhatsApp desde «Campañas»: sin cuenta publicitaria se dice qué falta; con ella, el formulario abre ya listo.
   await page.setViewportSize({ width: 1366, height: 1000 });
   await page.goto(`${base}/#/campanas`);
@@ -312,6 +332,68 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Campañas sin desbordamiento a 390 px');
   if (shots) await page.screenshot({ path: path.join(shots, 'campanas-celular.png'), fullPage: true });
   checks.push('Campañas: qué falta, crear un anuncio a WhatsApp con foto, revisarlo con Meta en un solo paso y celular');
+
+  // La próxima publicación se lee en la hora del negocio aunque la computadora esté en otra zona horaria.
+  await pool.query(`UPDATE accounts SET settings = settings || '{"timezone":"America/Tijuana"}' WHERE id = $1`, [h.accountId]);
+  const campaignId = (await pool.query(`INSERT INTO social_campaigns (account_id, name, goal, starts_on, ends_on) VALUES ($1, 'Suites de enero', 'Vender', '2031-01-10', '2031-01-20') RETURNING id`, [h.accountId])).rows[0].id;
+  // 10:30 de la mañana en Tijuana; en Tokio ya es el día siguiente.
+  await pool.query(`INSERT INTO social_publications (account_id, campaign_id, status, text, scheduled_for) VALUES ($1, $2, 'programada', 'Aparta tu suite', '2031-01-15T18:30:00Z')`, [h.accountId, campaignId]);
+  const abroad = await browser.newContext({ viewport: { width: 1366, height: 1000 }, timezoneId: 'Asia/Tokyo' });
+  await abroad.addCookies(await context.cookies());
+  await abroad.addInitScript((id) => localStorage.setItem('cp-account', id), h.accountId);
+  const far = await abroad.newPage();
+  far.on('pageerror', (e) => errors.push(e.message));
+  await far.goto(`${base}/#/campanas`);
+  const next = far.locator('.activity-item', { hasText: 'Suites de enero' }).getByText('Próxima publicación:', { exact: false });
+  await next.waitFor();
+  assert.match(await next.innerText(), /15\/0?1\/(20)?31,? 10:30/, 'la hora del negocio, no la de la computadora');
+  await abroad.close();
+  checks.push('Campañas: la próxima publicación sale en la hora del negocio desde una computadora en otra zona horaria');
+
+  // Meta termina de actualizar mientras se escribe: la pantalla no se redibuja hasta que la persona acaba.
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  const setSyncing = (on: boolean) => pool.query(`UPDATE ad_connections SET sync_started_at = CASE WHEN $2 THEN now() ELSE NULL END, synced_at = CASE WHEN $2 THEN NULL ELSE now() END WHERE id = $1`, [panoConn, on]);
+  const adsPoll = () => page.waitForResponse((r) => new URL(r.url()).pathname === '/api/ads' && r.request().method() === 'GET', { timeout: 20_000 });
+  /** La consulta ya contestó: se deja un momento para que la pantalla se redibuje si iba a hacerlo. */
+  const syncFinishes = async () => { const answered = page.waitForResponse(async (r) => new URL(r.url()).pathname === '/api/ads' && !(await r.json()).connections.some((c: any) => c.syncing), { timeout: 20_000 }); await setSyncing(false); await answered; await page.waitForTimeout(1500); };
+  await setSyncing(true);
+  await page.goto(`${base}/#/anuncios?tab=whatsapp`);
+  await page.reload();
+  await page.getByRole('button', { name: 'Armar anuncio' }).click();
+  await page.getByLabel('Título', { exact: true }).fill('Título a medias');
+  await page.getByLabel('Texto del anuncio').fill('Texto que no se debe perder.');
+  await syncFinishes();
+  assert.equal(await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).count(), 1, 'el formulario sigue abierto al terminar la actualización');
+  assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), 'Título a medias');
+  assert.equal(await page.getByLabel('Texto del anuncio').inputValue(), 'Texto que no se debe perder.');
+  // Al cerrar el formulario sí se traen las cifras nuevas.
+  const refreshed = adsPoll();
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await refreshed;
+  await page.getByRole('button', { name: 'Armar anuncio' }).waitFor();
+  // Desde «Usar en anuncio» el formulario abre con la pieza; al cancelarlo, la actualización no lo vuelve a abrir.
+  await setSyncing(true);
+  await page.goto(`${base}/#/anuncios?tab=whatsapp&asset=${piece}`);
+  await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).waitFor();
+  await syncFinishes();
+  const refreshedPiece = adsPoll();
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await refreshedPiece;
+  await page.waitForTimeout(1500);
+  await page.getByRole('button', { name: 'Armar anuncio' }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).count(), 0, 'el formulario cancelado no se vuelve a abrir');
+  // Lo mismo con las metas del revisor a medio escribir; al cambiar de pestaña se actualiza.
+  await setSyncing(true);
+  await page.reload();
+  await page.getByRole('tab', { name: /Revisor y ventas/ }).click();
+  await page.getByLabel('Meta de costo por chat').fill('37');
+  await syncFinishes();
+  assert.equal(await page.getByLabel('Meta de costo por chat').inputValue(), '37', 'la meta a medio escribir sigue ahí');
+  const refreshedAgain = adsPoll();
+  await page.getByRole('tab', { name: /Resumen y campañas/ }).click();
+  await refreshedAgain;
+  await page.getByRole('heading', { name: 'Campañas', exact: true }).waitFor();
+  checks.push('Anuncios: si la red termina de actualizar mientras se escribe, no se pierde el anuncio ni las metas, y las cifras se actualizan después');
 
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');

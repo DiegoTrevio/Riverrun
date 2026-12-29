@@ -49,6 +49,8 @@ export interface Subscription {
   pending_plan_since: Date | null;
   /** Monto pactado con el proveedor para ese plan (con IVA). */
   pending_amount_cents: number;
+  /** Plan que el dueño eligió y aún no se confirma: al confirmarse sustituye al asignado a mano (vacío = ninguno). */
+  owner_plan_key?: string;
   /** Riverrun detuvo sus cobros por una disputa abierta (no es un pago pendiente). */
   collection_paused: boolean;
   /** Redes extra que ya se cobran en el proveedor (`syncSocialExtras`). */
@@ -57,6 +59,9 @@ export interface Subscription {
   team_addon?: boolean;
   /** El Equipo ya se cobra en el proveedor (lo último que se le pidió y confirmó). */
   team_addon_billed?: boolean;
+  /** Stripe: redes extra y Equipo que ya lleva el cambio programado (`pending_plan_key`), que se cobran cuando empiece. */
+  pending_social_extras?: number;
+  pending_team_addon?: boolean;
 }
 
 /** Lo que se cobra aparte del plan cada periodo: redes extra y el Equipo de agentes. */
@@ -180,9 +185,11 @@ export interface BillingProvider {
   changePlan(sub: Subscription, plan: Plan, o: { upgrade: boolean }): Promise<SubscriptionState>;
   /**
    * Programa el cambio al plan para el final del periodo pagado, sin reembolso (anual → mensual, PAY-11). Solo Stripe
-   * (con un calendario de la suscripción); `cancelScheduledChange` lo deshace.
+   * (con un calendario de la suscripción); `cancelScheduledChange` lo deshace. `want`: lo que se cobra
+   * aparte con el plan nuevo; volver a llamarla con otro `want` corrige el cambio ya programado sin
+   * tocar el precio del plan que el cliente aceptó. Devuelve false, sin cambiar nada, si el plan nuevo ya empezó.
    */
-  schedulePlanChange?(sub: Subscription, plan: Plan): Promise<void>;
+  schedulePlanChange?(sub: Subscription, plan: Plan, want: Extras): Promise<boolean>;
   cancelScheduledChange?(sub: Subscription): Promise<void>;
   /**
    * Cobra lo que va aparte del plan cada periodo, desde el siguiente cobro y sin prorratear: `social` redes extra y, con

@@ -81,6 +81,17 @@ export const PlanBody = z.object({
   max_payments: planFields.max_payments.default(null),
   active: z.boolean().default(true),
 }).refine(dayOk, DAY_MSG).refine((p) => !p.ends_on || p.ends_on >= p.starts_on, { message: 'La fecha de fin es antes del inicio', path: ['ends_on'] });
+/**
+ * Al cambiar el día de un pago recurrente, el periodo que ya se cobró queda cubierto completo: si no, pasar del 5 al 20
+ * con el 5 ya cobrado crearía otro cobro ese mismo mes. El periodo es el mes, o la semana o quincena contada desde el
+ * inicio. Se calcula en la base, sobre el `last_due` de ese momento. Cambiar la frecuencia no entra aquí:
+ * el plan sigue desde el último cobro. ($9 frecuencia, $10 día y $11 inicio, ya editados.)
+ */
+const COVERED_THROUGH = `CASE
+                WHEN last_due IS NULL OR frequency <> $9 OR day = $10 THEN last_due
+                WHEN frequency = 'monthly' THEN (date_trunc('month', last_due::timestamp) + interval '1 month - 1 day')::date
+                WHEN frequency = 'weekly' THEN last_due + 6 - mod(mod(last_due - $11::date, 7) + 7, 7)
+                ELSE last_due + 13 - mod(mod(last_due - $11::date, 14) + 14, 14) END`;
 const PlanPatch = z.object(planFields).partial().refine(dayOk, DAY_MSG);
 
 const SettingsBody = z.object({
@@ -385,13 +396,14 @@ export async function receivableRoutes(api: FastifyInstance, service: ChatServic
     await query(
       `UPDATE receivable_plans SET conversation_id = $2, concept = $3, amount_cents = $4, currency = $5, payment_link = $6, reference = $7, reminders = $8,
               frequency = $9, day = $10, starts_on = $11, ends_on = $12, max_payments = $13, active = $14,
+              last_due = ${COVERED_THROUGH},
               approved_at = CASE WHEN $15::boolean THEN NULL ELSE approved_at END, approved_by = CASE WHEN $15::boolean THEN NULL ELSE approved_by END, updated_at = now() WHERE id = $1`,
       [p.id, merged.conversation_id, merged.concept, merged.amount_cents, merged.currency, merged.payment_link, merged.reference,
         merged.reminders ? JSON.stringify(merged.reminders) : null, merged.frequency, merged.day, merged.starts_on, merged.ends_on, merged.max_payments, merged.active, reapprove],
     );
     if (reapprove) await askApproval(req.user, p.account_id, merged, true);
     await logMoneyChange(req.user, p, merged, 'pago recurrente');
-    // Lo ya cobrado no cambia: los cambios aplican a los cobros que se creen de aquí en adelante.
+    // Lo ya cobrado no cambia: los cambios aplican a los cobros que se creen de aquí en adelante. Un día nuevo empieza en el periodo que sigue al ya cobrado.
     const created = merged.active ? await runPlans(service.receivables, new Date(), p.id) : 0;
     await logEvent({ level: 'info', source: 'admin', message: `Pago recurrente actualizado por ${req.user.email}: ${merged.concept}${merged.active ? '' : ' (pausado)'}`, accountId: p.account_id });
     return { plan: planOut((await getPlan(p.id))!, await todayOf(p.account_id)), created };

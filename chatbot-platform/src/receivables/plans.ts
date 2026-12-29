@@ -27,6 +27,7 @@ export interface ReceivablePlan {
   ends_on: string | null;
   max_payments: number | null;
   payments_created: number;
+  /** Hasta qué fecha está cobrado: el último vencimiento creado, o el fin de su periodo si después se cambió el día. */
   last_due: string | null;
   active: boolean;
   created_by: string | null;

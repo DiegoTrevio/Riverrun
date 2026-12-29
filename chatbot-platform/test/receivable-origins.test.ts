@@ -125,6 +125,52 @@ t('reanudar un plan pausado no cobra los periodos que pasaron mientras estuvo en
   assert.ok(rows.every((x) => x.due === today(2) || x.due >= today(85)), JSON.stringify(rows));
 });
 
+t('cambiar el día de un pago recurrente no cobra dos veces el mismo periodo: el día nuevo empieza en el siguiente', async () => {
+  const first = `${addMonths(`${today(0).slice(0, 7)}-01`, 1).slice(0, 7)}-01`; // el día 1 del mes que viene
+  const plus = (n: number) => new Date(Date.parse(`${first}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+  const weekday = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay();
+  const runOn = (d: string) => runPlans(h.service.receivables, new Date(`${d}T18:00:00Z`));
+  const create = async (frequency: string, day: number) => {
+    const r = await h.authed('POST', acc('/api/receivable-plans'), { contact_id: contactId, concept: `Cambio de día (${frequency})`, amount_cents: 60000, frequency, day, starts_on: first });
+    assert.equal(r.statusCode, 201, r.body);
+    return r.json().plan.id as string;
+  };
+  const edit = async (id: string, body: Record<string, unknown>) => {
+    const r = await h.authed('PUT', `/api/receivable-plans/${id}`, body);
+    assert.equal(r.statusCode, 200, r.body);
+    return r.json().plan;
+  };
+  const dues = async (id: string) => (await bySource('recurring', `${id}:%`)).map((x) => x.due);
+  const month2 = addMonths(first, 1).slice(0, 7);
+
+  const monthly = await create('monthly', 5);
+  const weekly = await create('weekly', weekday(plus(1)));
+  const biweekly = await create('biweekly', weekday(plus(1)));
+  const switched = await create('weekly', weekday(plus(1)));
+  const untouched = await create('monthly', 5);
+  await runOn(first);
+  assert.deepEqual([await dues(monthly), await dues(weekly), await dues(biweekly)], [[plus(4)], [plus(1)], [plus(1)]]);
+
+  assert.equal((await edit(monthly, { day: 20 })).next_due, `${month2}-20`);
+  assert.equal((await edit(weekly, { day: weekday(plus(4)) })).next_due, plus(11));
+  await edit(biweekly, { day: weekday(plus(4)) });
+  // Guardar el mismo día no mueve nada, y cambiar de semanal a mensual sigue cobrando el día elegido de ese mes.
+  assert.equal((await edit(untouched, { day: 5, concept: 'Mismo día' })).next_due, `${month2}-05`);
+  await edit(switched, { frequency: 'monthly', day: 25 });
+
+  await runOn(plus(4));
+  assert.deepEqual(await dues(weekly), [plus(1), plus(11)], 'la misma semana no se cobra otra vez');
+  assert.deepEqual(await dues(biweekly), [plus(1)], 'la misma quincena no se cobra otra vez');
+  await runOn(plus(15));
+  await runOn(plus(19));
+  assert.deepEqual(await dues(monthly), [plus(4)], 'el mismo mes no se cobra otra vez');
+  assert.deepEqual((await dues(biweekly)).slice(0, 2), [plus(1), plus(18)]);
+  assert.equal((await dues(switched)).at(-1), plus(24));
+  await runOn(`${month2}-20`);
+  assert.deepEqual(await dues(monthly), [plus(4), `${month2}-20`]);
+  await pool.query(`UPDATE receivable_plans SET active = false WHERE id = ANY($1)`, [[monthly, weekly, biweekly, switched, untouched]]);
+});
+
 t('API v1: registrar, consultar y desactivar un pago recurrente', async () => {
   const key = (await h.authed('POST', '/api/api-keys', { account_id: h.accountId, name: 'ERP', scope: 'write' })).json().key;
   const v1 = (method: string, url: string, payload?: unknown) => h.app.inject({ method: method as any, url, payload: payload as any, headers: { authorization: `Bearer ${key}` } });

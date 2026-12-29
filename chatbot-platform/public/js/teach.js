@@ -1,7 +1,7 @@
-import { api, area, field, fill, h, run, toast } from './core.js';
+import { api, area, field, fill, h, run, state, toast } from './core.js';
 import { icon } from './icons.js';
 import { knownTexts, mergeDocs, parsePasted, priceConflicts, privateColumns, withoutColumns } from './knowledge-check.js';
-import { aiLock } from './session.js';
+import { aiLock, aiPaused } from './session.js';
 
 /* ------------------------------ Enseñarle al agente con archivos, enlaces o texto ------------------------------ */
 
@@ -90,12 +90,27 @@ export function filePicker({ onChange = () => undefined } = {}) {
   };
 }
 
+/** Tarjetas a medio llenar, por agente: redibujar la pantalla o cambiar de sección no borra lo escrito ni los archivos elegidos. */
+const boxes = new Map();
+/** Lo de una persona no se le muestra a otra que entre después en la misma pestaña. */
+const userId = () => state.me?.user.id;
+const mine = (botId) => `${userId()}:${botId}`;
+
 /**
  * Tarjeta para enseñarle: archivos (varios a la vez), enlaces o texto, todo en el mismo lugar. Lo leído llega junto a
- * `onRead(resultados, fallas)` para revisarlo; lo que falló se queda en la tarjeta con su motivo.
+ * `onRead(resultados, fallas)` para revisarlo; lo que falló se queda en la tarjeta con su motivo. Con `keep` (la llave del
+ * agente) se vuelve a mostrar la misma tarjeta, también si estaba leyendo.
  */
-export function teachBox({ endpoint, onRead, title = 'Enséñale a tu agente', intro = 'Dale lo que ya tienes: tu menú, tu lista de precios, tu página o tus políticas. Lo lee, lo ordena y tú lo revisas antes de guardarlo.', button = 'Leer mi información' }) {
+export function teachBox({ keep, onRead, ...options }) {
+  const box = (keep && boxes.get(mine(keep))) || createTeachBox(options);
+  if (keep) boxes.set(mine(keep), box);
+  return box.show(onRead);
+}
+
+function createTeachBox({ endpoint, title = 'Enséñale a tu agente', intro = 'Dale lo que ya tienes: tu menú, tu lista de precios, tu página o tus políticas. Lo lee, lo ordena y tú lo revisas antes de guardarlo.', button = 'Leer mi información' }) {
   const m = { text: '' };
+  let onRead;
+  let reading = false;
   const picker = filePicker();
   const pasted = area(m, 'text', { placeholder: 'www.minegocio.com\n\nO escribe: Aceptamos tarjeta. El envío cuesta $80…', maxlength: 50000 });
   const status = h('p', { class: 'small muted', role: 'status', style: 'margin:0' });
@@ -108,19 +123,24 @@ export function teachBox({ endpoint, onRead, title = 'Enséñale a tu agente', i
     const sources = all.slice(0, MAX_FILES * 2);
     const later = all.slice(MAX_FILES * 2);
     if (!sources.length) return toast('Elige un archivo, pega un enlace o escribe tu información', true);
+    const reader = userId();
+    reading = true;
     btn.disabled = true;
+    pasted.readOnly = true; // al terminar, el cuadro queda solo con lo que falte por leer
     picker.setBusy(true);
     fill(problems);
     const failed = [];
     let done = 0;
     const progress = () => { status.textContent = sources.length === 1 ? 'Leyendo tu información… puede tardar hasta un minuto.' : `Leyendo… ${done} de ${sources.length} listos.`; };
     progress();
-    const results = await readAll(endpoint, sources, (i, state, message) => {
-      if (state !== 'reading') { done++; progress(); }
-      if (state === 'error') failed.push({ source: sources[i], message });
-      if (sources[i].file) picker.setState(sources[i].file, state, message);
+    const results = await readAll(endpoint, sources, (i, step, message) => {
+      if (step !== 'reading') { done++; progress(); }
+      if (step === 'error') failed.push({ source: sources[i], message });
+      if (sources[i].file) picker.setState(sources[i].file, step, message);
     });
-    btn.disabled = false;
+    reading = false;
+    btn.disabled = !!aiPaused();
+    pasted.readOnly = false;
     picker.setBusy(false);
     status.textContent = '';
     picker.keep(failed.map((x) => x.source.file).filter(Boolean));
@@ -128,16 +148,29 @@ export function teachBox({ endpoint, onRead, title = 'Enséñale a tu agente', i
     m.text = [...lost.map((x) => x.source), ...later].map((s) => s.url || s.text).join('\n');
     pasted.value = m.text;
     if (lost.length || later.length) fill(problems, h('div', { class: 'banner warn' }, later.length ? h('p', { style: 'margin:0' }, `Se leen hasta ${MAX_FILES * 2} a la vez: los enlaces que faltan siguen en el cuadro.`) : null, lost.map((x) => h('p', { style: 'margin:0' }, `${x.source.name}: ${x.message}`))));
+    if (userId() !== reader) return; // salió mientras leía: lo suyo no llega a quien entre después
     const read = results.filter(Boolean);
     if (read.length) await onRead(read, failed.map((x) => ({ name: x.source.name, message: x.message })));
     else toast(sources.length === 1 ? failed[0].message : 'No se pudo leer ninguno. Revisa el motivo junto a cada uno.', true);
   });
-  return h('section', { class: 'card import-card stack' },
+  const actions = h('div', { class: 'row' });
+  const el = h('section', { class: 'card import-card stack' },
     h('div', {}, h('h2', { style: 'margin:0 0 4px' }, title), h('p', { class: 'muted', style: 'margin:0' }, intro)),
     picker.el,
     field('O pega un enlace o escribe lo que deba saber', pasted),
     problems,
-    h('div', { class: 'row' }, aiLock(btn), status));
+    actions);
+  return {
+    /** Lo leído va a la revisión de la pantalla actual, y el botón refleja si la IA está en pausa ahora. */
+    show(next) {
+      onRead = next;
+      btn.disabled = reading;
+      btn.removeAttribute('title');
+      btn.removeAttribute('aria-describedby');
+      fill(actions, aiLock(btn), status);
+      return el;
+    },
+  };
 }
 
 const filled = (doc) => Object.keys(SECTION_LABELS).filter((k) => (doc.sections[k] || '').trim());
@@ -164,7 +197,8 @@ export function privateNotice(docs, onChange) {
 
 /** Lo leído y aún sin guardar de cada agente: leer otra cosa o cambiar de sección no lo borra. */
 const unsaved = new Map();
-export const hasUnsaved = (botId) => !!unsaved.get(botId)?.length;
+window.addEventListener('sessionended', () => { boxes.clear(); unsaved.clear(); });
+export const hasUnsaved = (botId) => !!unsaved.get(mine(botId))?.length;
 
 /**
  * Revisar lo leído y guardarlo todo junto. Cada archivo guarda lo suyo: si ya se había enseñado, se reemplaza solo eso.
@@ -172,7 +206,7 @@ export const hasUnsaved = (botId) => !!unsaved.get(botId)?.length;
  */
 export function reviewCard(box, { bot, results, items, onSaved }) {
   const known = new Set(items.map((i) => i.source_name).filter(Boolean));
-  let docs = mergeDocs(unsaved.get(bot.id) ?? [], results.map(documentFrom), [...known]);
+  let docs = mergeDocs(unsaved.get(mine(bot.id)) ?? [], results.map(documentFrom), [...known]);
   const loose = items.filter((i) => !i.source_name && !i.source_url);
   const m = { replace: false };
   const warnings = h('div', { class: 'stack' });
@@ -194,7 +228,7 @@ export function reviewCard(box, { bot, results, items, onSaved }) {
       // Lo ya guardado sale de la lista: al reintentar se guarda solo lo que falta.
       if (!ok) { save.disabled = false; draw(); return; }
       docs = docs.filter((d) => d !== doc);
-      unsaved.set(bot.id, docs);
+      unsaved.set(mine(bot.id), docs);
     }
     toast('Listo: tu agente ya lo sabe. Haz la prueba en «Probar».');
     onSaved();
@@ -209,7 +243,7 @@ export function reviewCard(box, { bot, results, items, onSaved }) {
       docs.length > 1 ? h('button', { type: 'button', class: 'small', 'aria-label': `No guardar ${doc.name}`, onclick: () => { docs = docs.filter((d) => d !== doc); draw(); } }, 'No guardar este') : null);
   };
   const draw = () => {
-    unsaved.set(bot.id, docs);
+    unsaved.set(mine(bot.id), docs);
     if (!docs.length) return fill(box);
     const same = loose.filter((i) => docs.some((d) => filled(d).some((k) => SECTION_TITLES[k] === i.title)));
     const title = h('h2', { style: 'margin:0', tabindex: '-1' }, 'Revisa lo que aprendió');

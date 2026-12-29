@@ -354,7 +354,7 @@ async function sendGonePieces(accountId: string, out: RuleTurn): Promise<string 
        JOIN price_items pi ON pi.id::text = p.source_ref AND pi.account_id = d.account_id
        LEFT JOIN ad_campaigns c ON c.connection_id = d.connection_id AND c.account_id = d.account_id AND c.platform_id = d.platform_campaign_id AND d.platform_campaign_id <> ''
       WHERE d.account_id = $1 AND d.status = 'launched' AND coalesce(c.status, '') !~* 'paus|archiv|delet|complet|ended' AND pi.status IN ('reserved', 'sold')
-      ORDER BY d.daily_budget DESC, d.id LIMIT 200`,
+      ORDER BY d.daily_budget DESC NULLS LAST, d.id LIMIT 200`,
     [accountId],
   );
   if (!rows.length) return null;

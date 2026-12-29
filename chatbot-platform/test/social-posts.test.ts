@@ -11,6 +11,7 @@ const { platformWebhookSecret } = await import('../src/channels/zernio.js');
 const { config } = await import('../src/config.js');
 const { zonedToUtc } = await import('../src/automation/time.js');
 const { zernioFootprint } = await import('../src/channels/zernio-connect.js');
+const { checkPublication, holdPausedPublications } = await import('../src/social/posts.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -121,7 +122,7 @@ t('programar: el cuerpo exacto (hora del negocio, texto por red, título), la ll
       { platform: 'linkedin', accountId: 'acc_pl', customContent: 'Abrimos nuestra nueva suite. ¡Te esperamos!' },
       { platform: 'youtube', accountId: 'acc_py', platformSpecificData: { title: 'Tour por la suite' } },
     ],
-    metadata: { publication_id: scheduled.id, send_seq: 1 }, scheduledFor: zonedToUtc(date, '10:30', tz).toISOString(), timezone: tz,
+    metadata: { publication_id: scheduled.id, send_seq: 1 }, externalId: scheduled.id, scheduledFor: zonedToUtc(date, '10:30', tz).toISOString(), timezone: tz,
   });
   assert.deepEqual(scheduled.targets.map((x: any) => [x.platform, x.status]), [['instagram', 'pendiente'], ['linkedin', 'pendiente'], ['youtube', 'pendiente']]);
 });
@@ -179,6 +180,119 @@ t('si Zernio no contesta, queda "enviando" y la revisión la reenvía con la mis
   assert.deepEqual(mine.map((x) => x.headers['idempotency-key']), [`pub-${id}-1`, `pub-${id}-1`]);
   assert.equal([...zer.publications.values()].filter((x) => x.metadata?.publication_id === id).length, 1);
   assert.equal((await owner('GET', `/api/social-publications/${id}`)).json().status, 'publicada');
+});
+
+const uncertainAlerts = async () => (await pool.query(`SELECT count(*)::int AS n FROM notifications WHERE account_id = $1 AND title LIKE '%No sabemos si una publicación salió%'`, [h.accountId])).rows[0].n;
+const readPub = async (id: string) => (await owner('GET', `/api/social-publications/${id}`)).json();
+const disconnected = { status: 403, body: { error: { code: 'ACCOUNT_DISCONNECTED', message: 'Account disconnected' } } };
+/** Un primer envío que se cortó: `created` dice si la red sí alcanzó a crearla. */
+async function lostSend(text: string, created: boolean, extra: Record<string, unknown> = { mode: 'now' }) {
+  if (created) zer.postLost = 1;
+  else ext.fail.add('/api/v1/posts');
+  try {
+    const r = await owner('POST', '/api/social-publications', { text, targets: [{ social_account_id: nets.linkedin.socialId }], ...extra });
+    assert.equal(r.json().status, 'enviando', r.body);
+    return r.json().id as string;
+  } finally {
+    zer.postLost = 0;
+    ext.fail.delete('/api/v1/posts');
+  }
+}
+async function resendRejected(reply: { status: number; body: any }) {
+  zer.postReject = reply;
+  try {
+    await h.fastForward();
+  } finally {
+    zer.postReject = null;
+  }
+}
+
+t('el primer envío se cortó pero sí salió: se encuentra en Zernio, no se manda otra vez y no vuelve a borrador', async () => {
+  const before = await uncertainAlerts();
+  const now = await lostSend('Brunch de domingo', true);
+  const later = await lostSend('Cata de vinos', true, { mode: 'schedule', date: tomorrow(), time: '17:00' });
+  const sent = posts().length;
+  await h.fastForward();
+  assert.equal(posts().length, sent, 'Zernio soltó la llave: otro envío la duplicaría');
+  assert.deepEqual([(await readPub(now)).status, (await readPub(later)).status], ['publicada', 'programada']);
+  assert.equal(await uncertainAlerts(), before, 'no se alarma al equipo por algo que sí salió');
+  // La programada se puede detener: quedó ligada a la de Zernio.
+  const zid = [...zer.publications.values()].find((x) => x.metadata?.publication_id === later)._id;
+  assert.equal((await owner('POST', `/api/social-publications/${later}/cancel`)).statusCode, 200);
+  assert.ok(!zer.publications.has(zid));
+});
+
+t('el reenvío se rechaza por repetida y la repetida es ella misma: queda como publicada', async () => {
+  const id = await lostSend('Martes de tacos', true);
+  const post = [...zer.publications.values()].find((x) => x.metadata?.publication_id === id);
+  delete post.externalId; // solo se llega a ella por el aviso de repetida
+  await resendRejected({ status: 409, body: { error: 'Duplicate content', details: { existingPostId: post._id } } });
+  assert.equal((await readPub(id)).status, 'publicada');
+});
+
+t('el reenvío se rechaza y Zernio no la tiene: queda en duda (no borrador), con un solo aviso; un aviso tardío de la red la corrige', async () => {
+  const before = await uncertainAlerts();
+  const id = await lostSend('Noche de boleros', false);
+  await resendRejected(disconnected);
+  const p = await readPub(id);
+  assert.equal(p.status, 'fallida');
+  assert.match(p.error, /revisa en tus redes antes de volver a publicarla/i);
+  assert.deepEqual([p.can.edit, p.can.retry, p.can.delete], [false, false, true], 'no se puede reenviar de un clic');
+  const alerted = await uncertainAlerts();
+  assert.ok(alerted > before, 'se avisa al equipo');
+  const n = posts().length;
+  await h.fastForward();
+  assert.equal(posts().length, n, 'no se vuelve a mandar');
+  assert.equal(await uncertainAlerts(), alerted, 'una sola vez');
+  // De otro negocio no la toca; del suyo, sí.
+  const event = (externalId: string) => ({ event: 'post.published', post: { id: 'zp_tardia', status: 'published', metadata: { publication_id: id, send_seq: 1 }, platforms: [{ platform: 'linkedin', accountId: 'acc_pl', status: 'published', platformPostUrl: 'https://linkedin.test/p/boleros' }] }, profiles: [{ id: nets.linkedin.profileId, externalId }] });
+  await deliver(event(crypto.randomUUID()));
+  await h.idle();
+  assert.equal((await readPub(id)).status, 'fallida');
+  await deliver(event(h.accountId));
+  await h.idle();
+  const fixed = await readPub(id);
+  assert.deepEqual([fixed.status, fixed.error, fixed.targets[0].url], ['publicada', '', 'https://linkedin.test/p/boleros']);
+});
+
+t('el reenvío topa con un límite o no se puede preguntar por ella: sigue "enviando" y se intenta después', async () => {
+  const id = await lostSend('Clase de yoga', false);
+  await resendRejected({ status: 429, body: { error: 'Rate limited', details: { rateLimitedUntil: 'x' } } });
+  assert.equal((await readPub(id)).status, 'enviando');
+  zer.postListFail = true;
+  try {
+    await resendRejected(disconnected);
+  } finally {
+    zer.postListFail = false;
+  }
+  assert.equal((await readPub(id)).status, 'enviando');
+  await h.fastForward();
+  assert.equal((await readPub(id)).status, 'publicada');
+  assert.equal([...zer.publications.values()].filter((x) => x.metadata?.publication_id === id).length, 1);
+});
+
+t('en duda pasadas 23 h: se busca antes de rendirse, y la que revivió por un aviso no se queda en "enviando"', async () => {
+  const old = (id: string) => pool.query(`UPDATE social_publications SET sent_at = now() - interval '25 hours' WHERE id = $1`, [id]);
+  const out = await lostSend('Función de títeres', true);
+  const lost = await lostSend('Torneo de ajedrez', false);
+  await old(out);
+  await old(lost);
+  const sent = posts().length;
+  await h.fastForward();
+  assert.equal(posts().length, sent, 'la llave ya venció: no se reenvía');
+  assert.deepEqual([(await readPub(out)).status, (await readPub(lost)).status], ['publicada', 'fallida']);
+  // La red avisa tarde de una sola cuenta: se vuelve a seguir; si Zernio no contesta al preguntarle, se dice.
+  ext.fail.add('/posts/zp_ajedrez');
+  try {
+    await deliver({ event: 'post.platform.published', post: { id: 'zp_ajedrez', metadata: { publication_id: lost, send_seq: 1 } }, platform: { name: 'linkedin', status: 'published', publishedUrl: 'https://linkedin.test/p/ajedrez' }, account: { accountId: 'acc_pl' }, profiles: [{ id: nets.linkedin.profileId, externalId: h.accountId }] });
+    await h.idle();
+    const revived = await readPub(lost);
+    assert.deepEqual([revived.status, revived.targets[0].status], ['enviando', 'publicada']);
+    await h.fastForward();
+  } finally {
+    ext.fail.delete('/posts/zp_ajedrez');
+  }
+  assert.equal((await readPub(lost)).status, 'fallida');
 });
 
 t('cambiar lo programado: primero en Zernio (si falla, nada cambia aquí); versión vieja 409; a borrador sin borrarla', async () => {
@@ -282,6 +396,79 @@ t('sin webhook: la revisión pregunta a Zernio cómo va', async () => {
   await h.fastForward();
   const p = (await owner('GET', `/api/social-publications/${r.json().id}`)).json();
   assert.deepEqual([p.status, p.targets[0].url], ['publicada', 'https://linkedin.test/p/jazz']);
+});
+
+t('cuenta en pausa: lo que está por salir se retira de Zernio, queda como borrador con el motivo y se avisa una vez', async () => {
+  const make = async (text: string, minutes: number, network = 'linkedin', media: any[] = []) => {
+    const r = await owner('POST', '/api/social-publications', { mode: 'schedule', date: tomorrow(), time: '13:00', text, media, targets: [{ social_account_id: nets[network].socialId, options: network === 'youtube' ? { title: 'Tour' } : {} }] });
+    assert.equal(r.statusCode, 200, r.body);
+    await pool.query(`UPDATE social_publications SET scheduled_for = now() + make_interval(mins => $2) WHERE id = $1`, [r.json().id, minutes]);
+    return { id: r.json().id as string, zernio: () => [...zer.publications.values()].find((x) => x.metadata?.publication_id === r.json().id) };
+  };
+  const status = async (id: string) => (await pool.query(`SELECT status, error, scheduled_for, busy_until FROM social_publications WHERE id = $1`, [id])).rows[0];
+  const alerts = async () => (await pool.query(`SELECT body FROM notifications WHERE account_id = $1 AND title LIKE '%no saldrá: tu cuenta está en pausa%'`, [h.accountId])).rows;
+  const soon = await make('Desayuno de mañana', 30);
+  const stuck = await make('Cena maridaje', 40);
+  const later = await make('Bodas en la playa', 26 * 60);
+  const leaving = await make('Recorrido en video', 10, 'youtube', [video]);
+  const lost = await make('Taller de coctelería', 27 * 60);
+  // Al corriente no se toca nada.
+  assert.equal(await holdPausedPublications(), 0);
+  assert.equal(soon.zernio().status, 'scheduled');
+
+  await pool.query(`UPDATE accounts SET status = 'paused', pause_reason = 'payment' WHERE id = $1`, [h.accountId]);
+  try {
+    // Zernio falla con una: las demás sí se detienen y esa se intenta otra vez en la siguiente vuelta.
+    ext.fail.add(`/posts/${stuck.zernio()._id}`);
+    try {
+      assert.equal(await holdPausedPublications(), 1);
+    } finally {
+      ext.fail.delete(`/posts/${stuck.zernio()._id}`);
+    }
+    assert.equal(soon.zernio().status, 'draft', 'Zernio ya no la publica');
+    const held = await status(soon.id);
+    assert.deepEqual([held.status, held.busy_until], ['borrador', null]);
+    assert.match(held.error, /cuenta está en pausa/);
+    assert.ok(held.scheduled_for, 'conserva su fecha');
+    assert.equal((await status(stuck.id)).status, 'programada');
+    assert.equal((await status(later.id)).status, 'programada', 'lo lejano espera: si paga antes, sale sin volver a programarlo');
+    assert.equal((await status(leaving.id)).status, 'programada', 'YouTube ya está subiendo el video');
+    const about = async (text: string) => (await alerts()).filter((a) => a.body.includes(text)).length;
+    const team = await about('Desayuno de mañana');
+    assert.ok(team >= 1);
+    assert.equal(await about('Cena maridaje'), 0);
+
+    assert.equal(await holdPausedPublications(), 1);
+    assert.equal(stuck.zernio().status, 'draft');
+    const after = (await alerts()).length;
+    assert.equal(await holdPausedPublications(), 0);
+    assert.equal((await alerts()).length, after, 'no se repite el aviso');
+    assert.deepEqual([await about('Desayuno de mañana'), await about('Cena maridaje')], [team, team], 'un aviso por persona');
+
+    // Zernio la detuvo pero su respuesta se perdió, y la revisión lo descubre: también queda el motivo y el aviso.
+    await pool.query(`UPDATE social_publications SET scheduled_for = now() + interval '1 hour' WHERE id = $1`, [lost.id]);
+    zer.putLost = 1;
+    assert.equal(await holdPausedPublications(), 0);
+    zer.putLost = 0;
+    assert.equal(lost.zernio().status, 'draft');
+    await checkPublication({ publication_id: lost.id, confirm: true });
+    const found = await status(lost.id);
+    assert.equal(found.status, 'borrador');
+    assert.match(found.error, /cuenta está en pausa/);
+    assert.equal(await about('Taller de coctelería'), team);
+
+    // Desactivada (sin pausa) tampoco publica.
+    await pool.query(`UPDATE accounts SET status = 'active', pause_reason = '', active = false WHERE id = $1`, [h.accountId]);
+    await pool.query(`UPDATE social_publications SET scheduled_for = now() + interval '1 hour' WHERE id = $1`, [later.id]);
+    assert.equal(await holdPausedPublications(), 1);
+    assert.equal(later.zernio().status, 'draft');
+  } finally {
+    await pool.query(`UPDATE accounts SET status = 'active', pause_reason = '', active = true WHERE id = $1`, [h.accountId]);
+  }
+  // De vuelta al corriente se programa otra vez y el motivo se borra.
+  const back = await owner('PUT', `/api/social-publications/${soon.id}`, { mode: 'schedule', date: tomorrow(), time: '13:00', text: 'Desayuno de mañana', targets: [{ social_account_id: nets.linkedin.socialId }] });
+  assert.equal(back.statusCode, 200, back.body);
+  assert.deepEqual([back.json().status, back.json().error, soon.zernio().status], ['programada', '', 'scheduled']);
 });
 
 t('permisos y modo de prueba: el agente no publica; en sandbox solo se guardan borradores', async () => {

@@ -60,7 +60,9 @@ Cada negocio elige en **Ajustes → Idioma con tus clientes** si atiende en espa
 - **Al cambiarlo:** los textos que siguen como venían de fábrica (en Ajustes y en cada asistente: idioma, mensajes de respaldo, de pase a persona, palabras para pedir a una persona, frases prohibidas) pasan al otro idioma. Lo que el negocio escribió a mano se queda igual. Los asistentes nuevos nacen en el idioma del negocio.
 - **Cotizaciones:** el mensaje que acompaña la cotización y el desglose en el chat salen en el idioma del asistente (Agente → Personalidad → Idioma): «Here is your FINAL quote… including tax». La moneda la pone la lista de precios o la calculadora.
 
-Las pruebas están en `test/business-language.test.ts`.
+- **Al agendar en el chat:** el aviso de que un horario se acaba de ocupar o no está disponible (con los horarios que sí hay) y el enlace de la videollamada o quién va a llamar salen en el idioma del asistente y, en español, de tú o de usted según su trato. El nombre del servicio sale como lo escribió el negocio.
+
+Las pruebas están en `test/business-language.test.ts` y `test/booking-language.test.ts`.
 
 ## Correos al equipo
 

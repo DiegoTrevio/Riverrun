@@ -244,10 +244,13 @@ export async function listPublications(accountId: string, f: z.infer<typeof List
 
 /* ------------------------------ Crear, cambiar, cancelar ------------------------------ */
 
+async function isPaused(accountId: string): Promise<boolean> {
+  const a = await queryOne<{ active: boolean; status: string }>(`SELECT active, status FROM accounts WHERE id = $1`, [accountId]);
+  return !a?.active || a.status === 'paused';
+}
 /** Un negocio suspendido o en pausa no publica (como con los mensajes). */
 async function assertActiveAccount(accountId: string) {
-  const a = await queryOne<{ active: boolean; status: string }>(`SELECT active, status FROM accounts WHERE id = $1`, [accountId]);
-  if (!a?.active || a.status === 'paused') throw new HttpError(403, 'Tu cuenta está en pausa: no se puede publicar en las redes');
+  if (await isPaused(accountId)) throw new HttpError(403, 'Tu cuenta está en pausa: no se puede publicar en las redes');
 }
 
 /** Valida todo lo que no depende de Zernio y devuelve lo necesario para guardar. */
@@ -427,9 +430,9 @@ export async function updatePublication(accountId: string, userId: string | null
 
 /**
  * Regresa a borrador una publicación programada, tal como está. No pide que sus redes sigan conectadas ni que la cuenta
- * esté activa: detener debe servir justo cuando algo anda mal.
+ * esté activa: detener debe servir justo cuando algo anda mal. `reason` se muestra en el borrador.
  */
-export async function unschedulePublication(accountId: string, id: string) {
+export async function unschedulePublication(accountId: string, id: string, reason = '') {
   const { p, targets } = await loadPublication(accountId, id);
   if (p.status !== 'programada' || !publicView(p, targets).can.cancel) throw new HttpError(409, 'Ya no se puede detener: está publicándose o ya salió');
   const claimed = await queryOne<PublicationRow>(
@@ -444,10 +447,58 @@ export async function unschedulePublication(accountId: string, id: string) {
       const body = { ...bodyOf({ ...claimed, media }, targets, 'draft'), isDraft: true };
       await changeInZernio(p.id, () => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
     }
-    await query(`UPDATE social_publications SET status = 'borrador', version = version + 1, updated_at = now() WHERE id = $1`, [p.id]);
+    await query(`UPDATE social_publications SET status = 'borrador', error = $2, version = version + 1, updated_at = now() WHERE id = $1`, [p.id, reason]);
     await query(`UPDATE social_publication_targets SET status = 'pendiente', updated_at = now() WHERE publication_id = $1`, [p.id]);
   } finally {
     await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [p.id]);
+  }
+}
+
+/** Con cuánta anticipación se retira lo programado de una cuenta en pausa: lo de más adelante sigue en pie por si paga antes. */
+const HOLD_AHEAD_MIN = 120;
+const HELD = 'No salió porque tu cuenta está en pausa. Reactívala y vuelve a programarla.';
+let holding = false;
+
+async function tellHeld(accountId: string, text: string) {
+  const start = `${text.slice(0, 80)}${text.length > 80 ? '…' : ''}`;
+  await deps.alertTeam(accountId, {
+    title: '⚠️ Una publicación no saldrá: tu cuenta está en pausa',
+    body: `"${start}" quedó como borrador en Publicaciones. Reactiva tu cuenta y vuelve a programarla.`,
+    link: '#/publicaciones', kind: 'social_alert',
+  });
+}
+
+/**
+ * Lo programado vive en Zernio y sale solo a su hora, aunque la cuenta ya esté en pausa o desactivada: antes de que
+ * salga se regresa a borrador y se avisa al equipo. La que falla (Zernio caído) se intenta otra vez en la siguiente
+ * vuelta, sin detener a las demás. Devuelve cuántas detuvo.
+ */
+export async function holdPausedPublications(): Promise<number> {
+  if (holding) return 0;
+  holding = true;
+  try {
+    const due = await query<{ id: string; account_id: string; text: string; scheduled_for: string; platforms: string[] }>(
+      `SELECT p.id, p.account_id, p.text, p.scheduled_for, array(SELECT t.platform FROM social_publication_targets t WHERE t.publication_id = p.id) AS platforms
+         FROM social_publications p JOIN accounts a ON a.id = p.account_id
+        WHERE p.status = 'programada' AND (NOT a.active OR a.status = 'paused') AND (p.busy_until IS NULL OR p.busy_until < now())
+          AND p.scheduled_for > now() AND p.scheduled_for <= now() + make_interval(mins => $1) ORDER BY p.scheduled_for`, [HOLD_AHEAD_MIN]);
+    let held = 0;
+    for (const p of due) {
+      // En sus últimos minutos ya no se puede cambiar: la red la está recibiendo.
+      if (Date.parse(p.scheduled_for) - Date.now() <= Math.max(2, ...p.platforms.map(EDIT_MARGIN_MIN)) * 60_000) continue;
+      try {
+        // Pudo pagar mientras se detenían las anteriores.
+        if (!(await isPaused(p.account_id))) continue;
+        await unschedulePublication(p.account_id, p.id, HELD);
+        held++;
+        await tellHeld(p.account_id, p.text);
+      } catch (e) {
+        await logEvent({ level: 'warn', source: 'channel', message: `Cuenta en pausa: no se pudo detener (o avisar de) una publicación programada: ${(e as Error)?.message ?? e}`, accountId: p.account_id });
+      }
+    }
+    return held;
+  } finally {
+    holding = false;
   }
 }
 
@@ -511,7 +562,8 @@ interface BodyTarget { platform: string; zernio_account_id: string; text_overrid
 
 /**
  * Cuerpo de Zernio: texto, archivos, una entrada por cuenta (con su texto y opciones), la hora (o "ya") y en metadata el
- * id de la publicación con su número de envío (así un evento de un envío anterior no se confunde con el actual).
+ * id de la publicación con su número de envío (así un evento de un envío anterior no se confunde con el actual). El
+ * externalId es por donde se puede buscar en Zernio (metadata no se puede filtrar).
  */
 function bodyOf(p: { id: string; text: string; media: PostMedia[]; scheduled_for: string | Date | null; timezone: string; send_seq: number }, targets: BodyTarget[], when: 'now' | 'schedule' | 'draft') {
   return {
@@ -527,6 +579,7 @@ function bodyOf(p: { id: string; text: string; media: PostMedia[]; scheduled_for
       return { platform: t.platform, accountId: t.zernio_account_id, ...(t.text_override ? { customContent: t.text_override } : {}), ...(Object.keys(data).length ? { platformSpecificData: data } : {}) };
     }),
     metadata: { publication_id: p.id, send_seq: p.send_seq },
+    externalId: p.id,
     ...(when === 'now' ? { publishNow: true } : when === 'schedule' && p.scheduled_for ? { scheduledFor: new Date(p.scheduled_for).toISOString(), timezone: p.timezone || 'UTC' } : {}),
   };
 }
@@ -544,6 +597,12 @@ async function buildBody(pubId: string, now: boolean, resend: boolean) {
 /** ¿La red seguro no recibió la publicación? (un rechazo claro o el límite propio, que no llamó). */
 const surelyNotSent = (e: unknown) =>
   e instanceof ZernioBusyError || (e instanceof HttpError && e.statusCode < 500) || (e instanceof ZernioError && e.status >= 400 && e.status < 500 && !(e.status === 409 && /idempotency/i.test(JSON.stringify(e.data ?? {}))));
+
+/** Un tope de llamadas o de la cuenta pasa solo: no dice nada de la publicación, se intenta después. */
+const isLimit = (e: unknown) => e instanceof ZernioBusyError || (e instanceof ZernioError && e.status === 429);
+
+/** Lo que dijo la red, en corto, para guardarlo con la publicación. */
+const reasonOf = (e: unknown) => String((e as any)?.data?.error?.message ?? (e as any)?.data?.error ?? (e as any)?.message ?? e).slice(0, 500);
 
 /** Un error de Zernio llega como un aviso claro para el panel. */
 function explain(e: unknown): HttpError | unknown {
@@ -581,7 +640,9 @@ async function changeInZernio<T>(pubId: string, fn: () => Promise<T>): Promise<T
 /**
  * Envía a Zernio. Se aparta primero (dos clics o dos réplicas no la envían dos veces), se deja anotada la revisión antes
  * de llamar (si el proceso se reinicia a medio envío, la revisión lo retoma) y lleva Idempotency-Key: si la respuesta no
- * llega, queda "enviando" y la revisión la vuelve a mandar con la misma llave, que Zernio reconoce y no duplica.
+ * llega, queda "enviando" y la revisión la busca en Zernio y, si no está, la vuelve a mandar con la misma llave.
+ *
+ * Que rechacen un reenvío no dice nada del primer envío: pudo salir. Por eso no regresa a borrador (ver settleResend).
  */
 async function send(accountId: string, pubId: string, now: boolean, resend = false) {
   const claimed = await queryOne<PublicationRow>(
@@ -600,24 +661,70 @@ async function send(accountId: string, pubId: string, now: boolean, resend = fal
     const r = await clientForAccount(accountId).call<any>('POST', '/posts', body, { idempotencyKey: `pub-${pubId}-${claimed.send_seq}`, timeoutMs: 120_000, scopedLimits: true });
     await applyPost(pubId, r?.post ?? r, { event: 'create' });
   } catch (e) {
-    await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [pubId]);
     // Lo que falló antes de pedirla por primera vez (volver a subir un archivo) seguro no salió.
-    if (!asked || surelyNotSent(e)) {
-      const why = String((e as any)?.data?.error?.message ?? (e as any)?.data?.error ?? (e as any)?.message ?? e).slice(0, 500);
-      await query(`UPDATE social_publications SET status = 'borrador', error = $2 WHERE id = $1`, [pubId, why]);
-      // Lo rechazó la red sin que nadie esté mirando (reenvío de la revisión): se avisa al equipo.
-      if (resend) {
-        await deps.alertTeam(accountId, { title: '⚠️ Una publicación no salió', body: `La red la rechazó: ${why}. Quedó como borrador en Publicaciones para corregirla.`, link: '#/publicaciones', kind: 'social_alert' });
-      }
+    const rejected = !asked || surelyNotSent(e);
+    if (rejected && !resend) {
+      await query(`UPDATE social_publications SET busy_until = NULL, status = 'borrador', error = $2 WHERE id = $1`, [pubId, reasonOf(e)]);
       throw explain(e);
     }
+    const settled = rejected && !isLimit(e) && (await settleResend(claimed, e));
+    await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [pubId]);
+    if (settled) return scheduleFollowUp(pubId);
     // No se sabe si llegó: la revisión lo confirma o lo vuelve a mandar con la misma llave.
-    await scheduleCheck(pubId, new Date(Date.now() + 2 * 60_000));
+    await scheduleCheck(pubId, new Date(Date.now() + (resend ? 10 : 2) * 60_000));
     await logEvent({ level: 'warn', source: 'channel', message: `Zernio no confirmó una publicación; se revisará en unos minutos: ${(e as any)?.message ?? e}`, accountId });
     return;
   }
   await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [pubId]);
   await scheduleFollowUp(pubId);
+}
+
+/**
+ * La red rechazó un reenvío. El primer envío pudo salir, así que se busca en Zernio: si está, se toma como quedó; si no
+ * aparece, queda como fallida y en duda (no como borrador, que se podría mandar otra vez sin revisar). Devuelve false si
+ * no se pudo preguntar: sigue "enviando" y se intenta después.
+ */
+async function settleResend(p: PublicationRow, e: unknown): Promise<boolean> {
+  try {
+    await keepClaim(p.id);
+    const found = await findInZernio(p, e);
+    if (found) await applyPost(p.id, found, { event: 'check' });
+    else await leaveInDoubt(p, `La red rechazó el segundo intento (${reasonOf(e).slice(0, 300)}) y no sabemos si el primero salió: revisa en tus redes antes de volver a publicarla`);
+    return true;
+  } catch (err) {
+    await logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo confirmar si una publicación salió; se reintentará: ${(err as any)?.message ?? err}`, accountId: p.account_id });
+    return false;
+  }
+}
+
+/** La publicación de este mismo envío en Zernio: la que señala el rechazo por repetida, o la que lleva nuestro id. */
+async function findInZernio(p: PublicationRow, e?: unknown): Promise<any | null> {
+  const client = clientFor(null, 'background');
+  const ours = (post: any) => !!idOf(post) && post?.metadata?.publication_id === p.id && Number(post.metadata.send_seq) === p.send_seq;
+  const existing = e instanceof ZernioError ? e.data?.details?.existingPostId ?? e.data?.error?.details?.existingPostId : null;
+  if (existing) {
+    const r = await client.call<any>('GET', `/posts/${enc(String(existing))}`).catch((err) => {
+      if (err instanceof ZernioError && err.status === 404) return null;
+      throw err;
+    });
+    const post = r?.post ?? r;
+    if (ours(post)) return post;
+  }
+  const { items } = await client.listPages(`/posts?externalId=${enc(p.id)}`, 'posts', 5);
+  return items.find(ours) ?? null;
+}
+
+const UNCONFIRMED = 'Zernio no confirmó la publicación: revisa en tus redes antes de volver a publicarla';
+
+/** No se sabe si salió: ni borrador ni «Reintentar». Quien la hizo revisa sus redes y decide; se avisa una vez al equipo. */
+async function leaveInDoubt(p: PublicationRow, error: string) {
+  const row = await queryOne<{ text: string }>(
+    `UPDATE social_publications SET status = 'fallida', error = $2, notified_at = now(), updated_at = now() WHERE id = $1 AND status = 'enviando' AND zernio_post_id IS NULL RETURNING text`, [p.id, error]);
+  if (!row) return;
+  await deps.alertTeam(p.account_id, {
+    title: '⚠️ No sabemos si una publicación salió', body: `"${row.text.slice(0, 80)}${row.text.length > 80 ? '…' : ''}": la red no lo confirmó. Revisa en tus redes antes de volver a publicarla.`,
+    link: '#/publicaciones', kind: 'social_alert',
+  });
 }
 
 /** Lo que sigue en Zernio (programado o publicándose) se revisa después de su hora, por si el webhook no avisa. */
@@ -700,7 +807,7 @@ export async function handlePostEvent(event: string, body: any) {
   let p = zid ? await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE zernio_post_id = $1`, [zid]) : null;
   const meta = post?.metadata ?? {};
   if (!p && /^[0-9a-f-]{36}$/i.test(String(meta.publication_id ?? '')) && Number.isInteger(Number(meta.send_seq))) {
-    p = await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1 AND zernio_post_id IS NULL AND status = 'enviando' AND send_seq = $2`,
+    p = await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1 AND zernio_post_id IS NULL AND status IN ('enviando', 'fallida') AND send_seq = $2`,
       [String(meta.publication_id), Number(meta.send_seq)]);
   }
   if (!p) return;
@@ -708,6 +815,11 @@ export async function handlePostEvent(event: string, body: any) {
   if (external.length && !external.some((x: string) => x === p!.account_id || x.startsWith(`${p!.account_id}:`))) {
     await logEvent({ level: 'warn', source: 'webhook', message: `Zernio: evento ${event} de una publicación con un perfil de otro negocio; se ignora` });
     return;
+  }
+  // Estaba en duda y sí llegó a Zernio: vuelve a seguirse desde aquí, con lo que diga este aviso y la revisión.
+  if (zid && !p.zernio_post_id) {
+    const revived = await query(`UPDATE social_publications SET status = 'enviando', error = '', notified_at = NULL, zernio_post_id = $2, updated_at = now() WHERE id = $1 AND status = 'fallida' AND zernio_post_id IS NULL RETURNING id`, [p.id, zid]);
+    if (revived.length) await scheduleCheck(p.id, new Date(Date.now() + 60_000));
   }
   const at = typeof body?.timestamp === 'string' && !Number.isNaN(Date.parse(body.timestamp)) ? new Date(body.timestamp).toISOString() : null;
   if (event.startsWith('post.platform.')) {
@@ -744,10 +856,11 @@ async function adoptFromZernio(pubId: string, post: any) {
     [pubId, at, typeof post.content === 'string' ? post.content : null]);
 }
 
-/** Un día después de su hora sigue «programada»: no salió, o nadie lo confirmó. Se dice, en lugar de dejarla por salir para siempre. */
-async function giveUp(pubId: string) {
-  await query(`UPDATE social_publications SET status = 'fallida', error = 'Zernio no confirmó la publicación: revisa en tus redes antes de volver a publicarla', updated_at = now() WHERE id = $1 AND status = 'programada'`, [pubId]);
-  await afterStatus(pubId);
+/** Un día después de su hora sigue «programada» o «enviando»: no salió, o nadie lo confirmó. Se dice, en lugar de dejarla así para siempre. */
+async function giveUp(p: PublicationRow) {
+  await leaveInDoubt(p, UNCONFIRMED);
+  await query(`UPDATE social_publications SET status = 'fallida', error = $2, updated_at = now() WHERE id = $1 AND status IN ('programada', 'enviando')`, [p.id, UNCONFIRMED]);
+  await afterStatus(p.id);
 }
 
 /**
@@ -758,16 +871,21 @@ export async function checkPublication(payload: { publication_id?: string; confi
   const p = await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1`, [String(payload.publication_id ?? '')]);
   if (!p || FINAL.includes(p.status) || (p.status === 'borrador' && !(payload.confirm && p.zernio_post_id))) return;
   const until = (p.scheduled_for ? Date.parse(p.scheduled_for) : Date.parse(p.sent_at ?? p.created_at)) + 24 * 3600_000;
-  const again = () => (Date.now() < until ? scheduleCheck(p.id, new Date(Date.now() + 10 * 60_000), { confirm: payload.confirm }) : giveUp(p.id));
+  const again = () => (Date.now() < until ? scheduleCheck(p.id, new Date(Date.now() + 10 * 60_000), { confirm: payload.confirm }) : giveUp(p));
   try {
     if (p.status === 'enviando' && !p.zernio_post_id) {
+      if (p.busy_until && Date.parse(p.busy_until) > Date.now()) return again();
+      // Con un error del servidor Zernio pudo crearla y soltar la llave: primero se busca, y solo si no está se reenvía.
+      const found = await findInZernio(p);
+      if (found) {
+        await applyPost(p.id, found, { event: 'check' });
+        return scheduleFollowUp(p.id);
+      }
       // Zernio recuerda la llave 24 h: dentro de ese plazo, reenviar no duplica.
       if (p.sent_at && Date.now() - Date.parse(p.sent_at) < 23 * 3600_000) {
-        if (p.busy_until && Date.parse(p.busy_until) > Date.now()) return again();
         await send(p.account_id, p.id, !p.scheduled_for, true);
       } else {
-        await query(`UPDATE social_publications SET status = 'fallida', error = 'Zernio no confirmó la publicación: revisa en tus redes antes de volver a publicarla' WHERE id = $1 AND status = 'enviando'`, [p.id]);
-        await afterStatus(p.id);
+        await leaveInDoubt(p, UNCONFIRMED);
       }
       return;
     }
@@ -775,20 +893,23 @@ export async function checkPublication(payload: { publication_id?: string; confi
     const r = await clientFor(null, 'background').call<any>('GET', `/posts/${enc(p.zernio_post_id)}`);
     await applyPost(p.id, r?.post ?? r, { event: 'check' });
     if (payload.confirm) await adoptFromZernio(p.id, r?.post ?? r);
+    // Se detuvo por la pausa, pero la respuesta de Zernio se había perdido: falta decir por qué.
+    if (payload.confirm && p.status === 'programada' && (await isPaused(p.account_id))) {
+      const stopped = await query(`UPDATE social_publications SET error = $2 WHERE id = $1 AND status = 'borrador' AND error = '' RETURNING id`, [p.id, HELD]);
+      if (stopped.length) await tellHeld(p.account_id, p.text);
+    }
   } catch (e) {
     if (e instanceof ZernioError && e.status === 404) {
       await query(`UPDATE social_publications SET status = 'cancelada' WHERE id = $1 AND status NOT IN ('publicada', 'borrador')`, [p.id]);
       return;
     }
-    // Rechazada al reenviar: ya quedó como borrador y se avisó.
-    if (e instanceof HttpError && e.statusCode < 500 && e.statusCode !== 409) return;
     await logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo revisar una publicación; se reintentará: ${(e as any)?.message ?? e}`, accountId: p.account_id });
     return again();
   }
   const after = await queryOne<{ status: string; scheduled_for: string | null }>(`SELECT status, scheduled_for FROM social_publications WHERE id = $1`, [p.id]);
   if (after && !FINAL.includes(after.status) && after.status !== 'borrador') {
     // Con la fecha de ahora: la revisión pudo descubrir que se movió.
-    if (after.scheduled_for ? Date.now() >= Date.parse(after.scheduled_for) + 24 * 3600_000 : Date.now() >= until) return giveUp(p.id);
+    if (after.scheduled_for ? Date.now() >= Date.parse(after.scheduled_for) + 24 * 3600_000 : Date.now() >= until) return giveUp(p);
     await scheduleCheck(p.id, new Date(Math.max(Date.now() + 10 * 60_000, after.scheduled_for ? Date.parse(after.scheduled_for) + 5 * 60_000 : 0)));
   }
 }

@@ -16,7 +16,7 @@ import {
   callMetaMcpTool, connectMetaMcpToken, disconnectMetaMcp, finishMetaMcpOAuth, inspectMetaMcpTool, listMetaMcpTools,
   META_MCP_NONCE_COOKIE, metaMcpEnabled, metaMcpOverview, startMetaMcpOAuth, syncMetaMcp, updateMetaMcpSettings, uploadAssetToMetaMcp,
 } from '../ads/meta-mcp.js';
-import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
+import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, resolveUnconfirmed, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { withUploadSlot } from '../upload-slots.js';
 import { assertVerified } from './onboarding.js';
 import { parse } from './util.js';
@@ -160,6 +160,13 @@ export async function adsRoutes(api: FastifyInstance) {
     const { confirm_budget, version } = parse(z.object({ confirm_budget: z.coerce.number().positive(), version: z.number().int().optional(), account_id: z.string().uuid().optional() }), req.body ?? {});
     if (await limited(`ads-wa-launch:${accountId}`, 30, 60 * 60_000)) throw new HttpError(429, 'Publicaste muchos anuncios en la última hora; espera un poco.');
     return launchDraft(accountId, id, req.user.id, confirm_budget, version);
+  });
+
+  /** Un anuncio «sin confirmar»: la persona ya vio en Meta si salió. No publica nada. */
+  api.post('/api/ads/whatsapp/:id/resolve', admins, async (req: any) => {
+    const accountId = await accountOf(req);
+    const { published } = parse(z.object({ published: z.boolean(), account_id: z.string().uuid().optional() }), req.body ?? {});
+    return resolveUnconfirmed(accountId, idParam(req), req.user.id, published);
   });
 
   api.post('/api/ads/whatsapp/:id/pause', admins, async (req: any) => {

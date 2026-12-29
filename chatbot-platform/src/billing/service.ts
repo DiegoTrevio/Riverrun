@@ -16,9 +16,11 @@ import { mercadopago } from './mercadopago.js';
 import { stripe } from './stripe.js';
 import type pg from 'pg';
 import { openCardCheck, startTrialFromState } from './card-check.js';
+import { chargeWithExtras, wantedExtras } from './extras.js';
 import { chargeCents } from './tax.js';
 import { cardClaim, stateCardKeys } from './trial-claims.js';
 import type { BillingProvider, PaymentInfo, Plan, ProviderName, Subscription, SubscriptionState } from './types.js';
+import { ProviderError } from './types.js';
 
 export const providers: Record<ProviderName, BillingProvider> = { stripe, mercadopago };
 export const enabledProviders = () => Object.values(providers).filter((p) => p.enabled());
@@ -100,10 +102,19 @@ export async function beginCheckout(accountId: string, provider: ProviderName, p
   await query(
     `INSERT INTO subscriptions (account_id, provider, plan_key, status, checkout_provider, checkout_ref, checkout_at) VALUES ($1,$2,$3,'incomplete',$2,$4,now())
      ON CONFLICT (account_id) DO UPDATE SET checkout_provider = $2, checkout_ref = $4, checkout_at = now(), updated_at = now(),
-       provider = CASE WHEN subscriptions.status IN ('incomplete', 'canceled') THEN $2 ELSE subscriptions.provider END,
+       -- El proveedor va con la suscripción guardada: una cancelada conserva el suyo hasta que la nueva quede pagada.
+       provider = CASE WHEN subscriptions.status = 'incomplete' OR (subscriptions.status = 'canceled' AND subscriptions.provider_subscription_id = '') THEN $2 ELSE subscriptions.provider END,
        plan_key = CASE WHEN subscriptions.status IN ('incomplete', 'canceled') THEN $3 ELSE subscriptions.plan_key END`,
     [accountId, provider, planKey, ref],
   );
+}
+
+/**
+ * Anota el plan que el dueño eligió y que falta confirmar (vacío = ninguno). El plan asignado a mano se conserva hasta que
+ * `applyStateLocked` (o `promotePendingPlan`) vea esa elección cobrada o autorizada (PAY-8).
+ */
+export async function setOwnerPlan(accountId: string, planKey: string): Promise<void> {
+  await query(`UPDATE subscriptions SET owner_plan_key = $2, updated_at = now() WHERE account_id = $1`, [accountId, planKey]);
 }
 
 /** Un plan privado solo es para la cuenta a la que el superadmin se lo asignó (accounts.plan). */
@@ -186,6 +197,15 @@ export async function queueAction(o: { provider: ProviderName; kind: ActionKind;
   );
 }
 
+/**
+ * El candado de cobro de la cuenta (el de `applyState`), hasta que termine la transacción: programar, corregir, deshacer o
+ * cancelar un cambio de plan no se cruza con un aviso del proveedor ni con la revisión de redes extra y Equipo.
+ */
+export async function lockBilling(client: pg.PoolClient, accountId: string): Promise<void> {
+  await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('billing-apply:' || $1))`, [accountId]);
+}
+
 /** Lo que cuesta un plan al mes (los anuales, su doceava parte): para saber si un cambio sube o baja. */
 const monthly = (p: Plan) => (p.billing_interval === 'year' ? p.price_cents / 12 : p.price_cents);
 
@@ -206,8 +226,11 @@ export async function startReplacement(o: { accountId: string; email: string; pl
   const sub = await getSubscription(o.accountId);
   const paidUntil = sub?.status === 'past_due' ? null : sub?.current_period_end ?? null;
   const startAt = paidUntil && paidUntil > new Date() ? paidUntil : undefined;
-  return openCardCheck({ accountId: o.accountId, ip: o.ip, provider: 'mercadopago', planKey: o.plan.key, replacement: true,
+  const url = await openCardCheck({ accountId: o.accountId, ip: o.ip, provider: 'mercadopago', planKey: o.plan.key, replacement: true,
     open: () => createCheckoutSession({ accountId: o.accountId, email: o.email, plan: o.plan, base: o.base, provider: 'mercadopago', startAt }) });
+  // Con el mismo plan (cambiar la tarjeta o reanudar) el dueño no eligió otro: un plan asignado a mano se queda.
+  if (o.plan.key === sub?.plan_key) await setOwnerPlan(o.accountId, '');
+  return url;
 }
 
 /**
@@ -226,8 +249,6 @@ export async function changePlan(o: { accountId: string; email: string; planKey:
   if (sub.plan_key === o.planKey && !pending) throw new HttpError(400, 'Ya tienes ese plan');
   const plan = await getPlan(o.planKey);
   if (!plan?.active || !(await planOpenTo(plan, o.accountId))) throw new HttpError(404, 'Ese plan no está disponible');
-  // El dueño elige su plan: desde aquí manda la suscripción, no el plan que el superadministrador había asignado (PAY-8).
-  await query(`UPDATE accounts SET plan_source = 'provider' WHERE id = $1`, [o.accountId]);
   const from = await getPlan(sub.plan_key);
   // Mensual → anual es subir (se cobra hoy, con prorrateo); anual → mensual es bajar y espera al fin del año pagado (PAY-11).
   // Entre planes del mismo periodo se compara el precio mensual equivalente.
@@ -236,24 +257,62 @@ export async function changePlan(o: { accountId: string; email: string; planKey:
   const upgrade = !from || toAnnual || (!toMonthly && monthly(plan) > monthly(from));
   if (!upgrade) await assertFitsPlan(o.accountId, plan);
   if (sub.provider === 'mercadopago' && from && from.billing_interval !== plan.billing_interval) {
-    return { url: await startReplacement({ accountId: o.accountId, email: o.email, plan, base: o.base, ip: o.ip }) };
+    const url = await startReplacement({ accountId: o.accountId, email: o.email, plan, base: o.base, ip: o.ip });
+    await setOwnerPlan(o.accountId, plan.key);
+    return { url };
   }
   const acc0 = await queryOne<{ name: string }>(`SELECT name FROM accounts WHERE id = $1`, [o.accountId]);
   if (sub.provider === 'stripe' && pending) {
     // Elegir otro plan (o quedarse con el actual) deshace el cambio programado.
-    await providers.stripe.cancelScheduledChange!(sub);
-    await query(`UPDATE subscriptions SET pending_plan_key = '', pending_plan_since = NULL, pending_amount_cents = 0, updated_at = now() WHERE account_id = $1`, [o.accountId]);
+    await withTransaction(async (client) => {
+      await lockBilling(client, o.accountId);
+      await providers.stripe.cancelScheduledChange!(sub);
+      await client.query(`UPDATE subscriptions SET pending_plan_key = '', pending_plan_since = NULL, pending_amount_cents = 0, owner_plan_key = '', updated_at = now() WHERE account_id = $1`, [o.accountId]);
+    });
     if (plan.key === sub.plan_key) {
       await logEvent({ level: 'info', source: 'admin', message: `Cambio de plan programado cancelado (stripe): sigue ${plan.key}`, accountId: o.accountId });
       await tell(o.accountId, `Sigues con el plan ${plan.name}`, `Cancelamos el cambio que tenías programado: tu cuenta "${acc0?.name ?? ''}" sigue con el plan ${plan.name}.`);
       return {};
     }
   }
+  // El plan que el superadministrador haya asignado se conserva hasta que este cambio quede hecho (PAY-8). Se anota antes de
+  // pedirlo, por si el aviso del proveedor llega primero. Quedarse con el plan actual no es elegir otro.
+  await setOwnerPlan(o.accountId, plan.key === sub.plan_key ? '' : plan.key);
+  // Si el proveedor lo rechazó, se olvida (en Mercado Pago sigue lo que ya estaba programado; en Stripe se deshizo arriba).
+  // Si no respondió, quizá sí lo hizo y lo cobró: se conserva para cuando llegue su aviso.
+  const undoChoice = async (e: unknown) => {
+    if (e instanceof ProviderError && (e.status === 0 || e.status >= 500)) return;
+    await setOwnerPlan(o.accountId, sub.provider === 'mercadopago' ? sub.owner_plan_key ?? '' : '');
+  };
   if (sub.provider === 'stripe' && toMonthly) {
-    await providers.stripe.schedulePlanChange!(sub, plan);
-    await query(`UPDATE subscriptions SET pending_plan_key = $2, pending_plan_since = now(), pending_amount_cents = $3, updated_at = now() WHERE account_id = $1`, [o.accountId, plan.key, chargeCents(plan)]);
+    // Las redes extra y el Equipo se siguen cobrando con el plan nuevo; si cambian antes de que empiece, `syncSocialExtras`
+    // corrige lo programado.
+    let extras: { social: number; team: boolean };
+    let chosenByOther: string | null = null;
+    try {
+      extras = await withTransaction(async (client) => {
+        await lockBilling(client, o.accountId);
+        // Se vuelve a leer con el candado: el dueño pudo encender o apagar el Equipo mientras tanto.
+        const fresh = (await client.query<Subscription>(`SELECT * FROM subscriptions WHERE account_id = $1`, [o.accountId])).rows[0];
+        if (fresh?.provider_subscription_id !== sub.provider_subscription_id || fresh.cancel_at_period_end || fresh.pending_plan_key) {
+          // Otro cambio se adelantó: lo elegido por el dueño es lo que ese cambio dejó programado, no esto.
+          chosenByOther = fresh?.pending_plan_key ?? '';
+          throw new HttpError(409, 'Tu plan cambió mientras tanto: recarga la página y vuelve a intentarlo.');
+        }
+        const want = await wantedExtras(fresh, plan, async (sql, params) => (await client.query<{ n: number }>(sql, params)).rows);
+        await providers.stripe.schedulePlanChange!(fresh, plan, want);
+        await client.query(
+          `UPDATE subscriptions SET pending_plan_key = $2, pending_plan_since = now(), pending_amount_cents = $3, pending_social_extras = $4, pending_team_addon = $5, updated_at = now() WHERE account_id = $1`,
+          [o.accountId, plan.key, chargeCents(plan), want.social, want.team]);
+        return want;
+      });
+    } catch (e) {
+      if (chosenByOther === null) await undoChoice(e);
+      else await setOwnerPlan(o.accountId, chosenByOther);
+      throw e;
+    }
     await logEvent({ level: 'info', source: 'admin', message: `Cambio de plan programado (stripe): ${sub.plan_key || '—'} → ${plan.key}, al terminar el periodo anual`, accountId: o.accountId });
-    await tell(o.accountId, `Tu plan cambia a ${plan.name}`, `El plan ${plan.name} de tu cuenta "${acc0?.name ?? ''}" empieza al terminar tu año pagado, el ${fmt(sub.current_period_end)} (${money(chargeCents(plan), plan.currency)} con IVA). Hasta entonces sigues con ${from ? `el plan ${from.name}` : 'tu plan actual'}; no hay reembolso por el año en curso.`);
+    await tell(o.accountId, `Tu plan cambia a ${plan.name}`, `El plan ${plan.name} de tu cuenta "${acc0?.name ?? ''}" empieza al terminar tu año pagado, el ${fmt(sub.current_period_end)} (${money(chargeWithExtras(plan, extras.social, extras.team), plan.currency)} con IVA). Hasta entonces sigues con ${from ? `el plan ${from.name}` : 'tu plan actual'}; no hay reembolso por el año en curso.`);
     return { scheduled: true, starts_at: sub.current_period_end };
   }
   // Mercado Pago cobra el monto nuevo hasta la siguiente renovación (no cobra la diferencia): al subir, el plan nuevo y
@@ -267,6 +326,7 @@ export async function changePlan(o: { accountId: string; email: string; planKey:
   try {
     state = await providers[sub.provider].changePlan(sub, plan, { upgrade });
   } catch (e) {
+    await undoChoice(e);
     if (deferred) await setPending(sub.pending_plan_key ?? '', sub.pending_plan_since ?? null, sub.pending_amount_cents ?? 0);
     throw e;
   }
@@ -401,8 +461,15 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
   // Sustitución pedida desde el panel (cambiar tarjeta, reanudar, mensual ↔ anual): la nueva es el pago iniciado.
   const replacing = !!prev?.checkout_ref && prev.checkout_provider === state.provider && prev.checkout_ref === state.subscriptionId
     && !!prev.provider_subscription_id && prev.provider_subscription_id !== state.subscriptionId && state.status === 'active';
-  // Un aviso de una suscripción vieja (ya reemplazada) no debe pisar a la actual.
-  if (prev && prev.provider_subscription_id && prev.provider_subscription_id !== state.subscriptionId && prev.provider === state.provider && ['active', 'past_due'].includes(prev.status) && !['active', 'incomplete'].includes(state.status)) return accountId;
+  // Un aviso de otra suscripción que no está pagada no pisa a la de la cuenta, sea o no del mismo proveedor: el fin de la
+  // de Stripe después de pasarse a Mercado Pago pausaba una cuenta que ya paga la nueva. Tampoco un pago abierto y sin
+  // terminar (o que se abandonó) le quita lo ya pagado: la suscripción nueva cuenta cuando llega pagada.
+  const other = !!prev?.provider_subscription_id && prev.provider_subscription_id !== state.subscriptionId;
+  const live = !!prev && ['active', 'past_due'].includes(prev.status);
+  if (other && ((live && state.status !== 'active') || (prev.status === 'canceled' && ['canceled', 'incomplete'].includes(state.status)))) return accountId;
+  // La vieja que ya se va a cancelar y termina antes (o el mismo día) tampoco, aunque siga al corriente hasta entonces.
+  if (other && state.cancelAtPeriodEnd && (live || prev.status === 'canceled') && prev.current_period_end && state.periodEnd
+    && new Date(prev.current_period_end) >= state.periodEnd) return accountId;
   // Una segunda suscripción pagada mientras la vigente sigue cobrando (p. ej. dos pestañas de pago): se conserva la vigente
   // y la otra se cancela y se reembolsa sola, una sola vez (`processBillingActions`). Sin esto se cobraría dos veces.
   if (!replacing && state.status === 'active' && prev?.provider_subscription_id && ['active', 'past_due'].includes(prev.status) && !prev.cancel_at_period_end
@@ -436,6 +503,21 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
     state = { ...state, status: prev.status };
   }
   const pastDueSince = state.status === 'past_due' ? prev?.past_due_since ?? now : null;
+  // Una sustitución no es una contratación nueva: sigue del estado en que estaba (al corriente o con pago pendiente).
+  const was = prev?.provider_subscription_id === state.subscriptionId || (replacing && ['active', 'past_due'].includes(prev!.status)) ? prev!.status : 'incomplete';
+  const waitingCard = acc.status === 'paused' && acc.pause_reason === 'card';
+  // ¿Se confirmó lo que eligió el dueño? Una contratación o sustitución recién autorizada, o el cambio de plan que pidió.
+  // Desde ahí manda la suscripción; mientras tanto (pago abandonado o rechazado) sigue el plan asignado a mano (PAY-8).
+  const chosen = prev?.owner_plan_key ?? '';
+  const ownerPaid = !!chosen && state.status === 'active' && !!state.planKey && state.planKey === planKey
+    && (was === 'incomplete' || replacing || (chosen === planKey && (was === 'past_due' || waitingCard || planKey !== prev!.plan_key)));
+  const manualPlan = acc.plan_source === 'manual' && !ownerPaid;
+  const trialFuture = !!state.trialEnd && state.trialEnd > now;
+  const lost = acc.status === 'paused' && acc.pause_reason === 'dispute_lost';
+  // Antes de guardar la suscripción: si el proceso cae a la mitad, el aviso repetido ya no la vería como nueva. La prueba con
+  // tarjeta y la cuenta con una disputa perdida esperan a que se revise su tarjeta (más abajo).
+  if (ownerPaid && !(trialFuture && waitingCard) && !lost) await ownerPlanApplies(accountId, planKey);
+
   // El periodo ya pagado no se pierde si el proveedor no lo informa.
   const periodEnd = state.periodEnd ?? (prev?.provider_subscription_id === state.subscriptionId ? prev.current_period_end : null);
   await query(
@@ -467,15 +549,15 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
 
   // Stripe: el plan programado (anual → mensual) llegó con la renovación, o la suscripción se va a cancelar: ya no está pendiente.
   if (state.provider === 'stripe' && prev?.pending_plan_key && prev.provider_subscription_id === state.subscriptionId && (planKey === prev.pending_plan_key || state.cancelAtPeriodEnd)) {
+    // Si ya empezó, lo que se cobra aparte es lo que llevaba el cambio programado.
+    if (planKey === prev.pending_plan_key) await query(`UPDATE subscriptions SET social_extras = pending_social_extras, team_addon_billed = pending_team_addon WHERE account_id = $1`, [accountId]);
     await query(`UPDATE subscriptions SET pending_plan_key = '', pending_plan_since = NULL, pending_amount_cents = 0, updated_at = now() WHERE account_id = $1`, [accountId]);
   }
-  // Una sustitución no es una contratación nueva: sigue del estado en que estaba (al corriente o con pago pendiente).
-  const was = prev?.provider_subscription_id === state.subscriptionId || (replacing && ['active', 'past_due'].includes(prev!.status)) ? prev!.status : 'incomplete';
   const plan = planKey ? await getPlan(planKey) : null;
 
   // El plan cambió (p. ej. llegó el programado): la cuenta pudo crecer desde que se pidió el cambio. Se aplica igual, pero se
   // avisa de lo que ya no cabe (PAY-27). Un plan puesto a mano por el superadmin no cambia con la suscripción.
-  if (plan && prev?.plan_key && planKey !== prev.plan_key && state.status === 'active' && acc.plan_source !== 'manual') {
+  if (plan && prev?.plan_key && planKey !== prev.plan_key && state.status === 'active' && !manualPlan) {
     const over = await overPlanLimits(accountId, plan);
     if (over.length) {
       const title = `Tu cuenta no cabe en el plan ${plan.name}`;
@@ -503,15 +585,15 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
   }
 
   // Prueba con tarjeta: el proveedor confirmó la tarjeta y el primer cobro es al terminar la prueba (`trialEnd`).
-  const trialFuture = !!state.trialEnd && state.trialEnd > now;
-  const waitingCard = acc.status === 'paused' && acc.pause_reason === 'card';
   // La tarjeta ya se confirmó: la verificación abierta quedó completa (el freno cuenta las que no se completan). Solo al
   // pasar a activa (o al llegar la suscripción que sustituye a otra): los avisos de una que ya lo estaba (cancelar y
   // reanudar) no completan las demás.
   if (state.status === 'active' && (was !== 'active' || replacing)) await query(`UPDATE card_checks SET completed_at = now() WHERE account_id = $1 AND completed_at IS NULL`, [accountId]);
 
   if (state.status === 'active' && trialFuture && waitingCard) {
-    await startTrialFromState({ ...state, accountId }, acc.name, later, client);
+    const result = await startTrialFromState({ ...state, accountId }, acc.name, later, client);
+    // Con la misma conexión: esta transacción ya tiene tomada la cuenta.
+    if (ownerPaid && result === 'trial') await ownerPlanApplies(accountId, planKey, (sql, params) => client.query(sql, params));
   } else if (state.status === 'active') {
     // Cuenta al corriente: se activa (sale de prueba o de pausa) y se anota el plan contratado.
     // Solo al pasar a "al corriente" se reactiva la cuenta: una renovación mensual no deshace una pausa manual del superadmin.
@@ -521,7 +603,6 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
     const activate = was !== 'active' || (!trialFuture && (acc.status === 'trial' || waitingCard));
     // Tras perder una disputa, solo otra tarjeta reactiva la cuenta (PAY-5). Con la misma, la suscripción nueva se cancela
     // y se reembolsa; si no se sabe qué tarjeta es, sigue en pausa y lo revisa el superadministrador.
-    const lost = acc.status === 'paused' && acc.pause_reason === 'dispute_lost';
     const sameCard = lost && !!state.cardKey && (await cardClaim(stateCardKeys(state))).disputed;
     const cardOk = !lost || (!!state.cardKey && !sameCard);
     if (lost && activate && !cardOk) {
@@ -537,6 +618,7 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
         later.push(() => notifySuperadmins(accountId, `Revisa la tarjeta: ${acc.name}`, `"${acc.name}" perdió una disputa y volvió a contratar (${state.provider} ${state.subscriptionId}), pero no se pudo confirmar que sea otra tarjeta. Sigue en pausa: si es otra tarjeta, reactívala en Cuentas.`, { urgent: true }));
       }
     }
+    if (ownerPaid && lost && cardOk) await ownerPlanApplies(accountId, planKey);
     // La pausa a mano del superadministrador (y la de un contracargo) no la quita un pago; su plan asignado no se pisa (PAY-8).
     await query(
       `UPDATE accounts SET status = CASE WHEN $3::boolean AND NOT (status = 'paused' AND pause_reason IN ('dispute', 'manual')) THEN 'active' ELSE status END,
@@ -545,7 +627,7 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
          plan = CASE WHEN plan_source = 'manual' THEN plan ELSE COALESCE(NULLIF($2, ''), plan) END, updated_at = now() WHERE id = $1`,
       [accountId, planKey, activate && cardOk],
     );
-    if (acc.plan_source === 'manual' && planKey && planKey !== acc.plan) {
+    if ((manualPlan || !cardOk) && acc.plan_source === 'manual' && planKey && planKey !== acc.plan) {
       await logEvent({ level: 'warn', source: 'admin', message: `La suscripción (${state.provider}) dice el plan ${planKey}, pero se conserva ${acc.plan || '—'}, el plan que asignó el superadministrador`, accountId });
       later.push(() => notifySuperadmins(accountId, `Plan distinto en la suscripción: ${acc.name}`, `La suscripción de "${acc.name}" dice ${planKey}, pero la cuenta conserva ${acc.plan || 'sin plan'} (asignado a mano). Revísalo en Cuentas.`));
     }
@@ -572,13 +654,21 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
   return accountId;
 }
 
+/** El plan que eligió el dueño ya se confirmó: desde aquí manda la suscripción y no el plan asignado a mano (PAY-8). */
+async function ownerPlanApplies(accountId: string, planKey: string, run: (sql: string, params: unknown[]) => Promise<unknown> = query): Promise<void> {
+  await run(`UPDATE accounts SET plan = $2, plan_source = 'provider', updated_at = now() WHERE id = $1`, [accountId, planKey]);
+  await run(`UPDATE subscriptions SET owner_plan_key = '', updated_at = now() WHERE account_id = $1`, [accountId]);
+}
+
 /**
  * ¿Este cobro empieza el plan programado? Tiene que ser de esa suscripción, posterior al cambio y por el monto pactado:
- * un cobro de antes, o con el monto anterior, todavía es del plan de siempre.
+ * un cobro de antes, o con el monto anterior, todavía es del plan de siempre. En Stripe el plan anterior es el anual (más
+ * caro), así que el monto no los distingue: el periodo cobrado tiene que empezar después de haber programado el cambio.
  */
-export function startsPendingPlan(sub: Pick<Subscription, 'pending_plan_key' | 'pending_plan_since' | 'pending_amount_cents' | 'provider_subscription_id'> | null | undefined, payment: PaymentInfo): boolean {
+export function startsPendingPlan(sub: Pick<Subscription, 'pending_plan_key' | 'pending_plan_since' | 'pending_amount_cents' | 'provider_subscription_id' | 'provider'> | null | undefined, payment: PaymentInfo): boolean {
   return !!sub?.pending_plan_key && !!sub.pending_plan_since && sub.provider_subscription_id === payment.subscriptionId
-    && new Date(payment.paidAt) >= new Date(sub.pending_plan_since) && payment.totalCents >= sub.pending_amount_cents;
+    && new Date(payment.paidAt) >= new Date(sub.pending_plan_since) && payment.totalCents >= sub.pending_amount_cents
+    && (sub.provider !== 'stripe' || (!!payment.periodStart && new Date(payment.periodStart) >= new Date(sub.pending_plan_since)));
 }
 
 /**
@@ -593,7 +683,18 @@ export async function promotePendingPlan(accountId: string, provider: ProviderNa
     if (!sub || sub.provider !== provider || !startsPendingPlan(sub, payment)) return;
     const plan = await getPlan(sub.pending_plan_key);
     if (!plan) return;
-    await query(`UPDATE subscriptions SET plan_key = $2, pending_plan_key = '', pending_plan_since = NULL, updated_at = now() WHERE account_id = $1`, [accountId, plan.key]);
+    await query(`UPDATE subscriptions SET plan_key = $2, pending_plan_key = '', pending_plan_since = NULL, owner_plan_key = '',
+         social_extras = CASE WHEN provider = 'stripe' THEN pending_social_extras ELSE social_extras END,
+         team_addon_billed = CASE WHEN provider = 'stripe' THEN pending_team_addon ELSE team_addon_billed END, updated_at = now() WHERE account_id = $1`, [accountId, plan.key]);
+    // El superadministrador asignó otro plan después de que el dueño pidió este cambio: se conserva el suyo y se le avisa.
+    const acc = await queryOne<{ name: string; plan: string; plan_source: string }>(`SELECT name, plan, plan_source FROM accounts WHERE id = $1`, [accountId]);
+    if (acc?.plan_source === 'manual' && sub.owner_plan_key !== plan.key) {
+      if (acc.plan !== plan.key) {
+        await logEvent({ level: 'warn', source: 'admin', message: `Se cobró el cambio a ${plan.key} (${provider}), pero se conserva ${acc.plan || '—'}, el plan que asignó el superadministrador`, accountId });
+        later.push(() => notifySuperadmins(accountId, `Plan distinto en la suscripción: ${acc.name}`, `La suscripción de "${acc.name}" dice ${plan.key}, pero la cuenta conserva ${acc.plan || 'sin plan'} (asignado a mano). Revísalo en Cuentas.`));
+      }
+      return;
+    }
     await query(`UPDATE accounts SET plan = $2, plan_source = 'provider', updated_at = now() WHERE id = $1`, [accountId, plan.key]);
     await logEvent({ level: 'info', source: 'admin', message: `Cambio de plan aplicado con el cobro (${provider}): ${sub.plan_key || '—'} → ${plan.key}`, accountId });
     later.push(() => tell(accountId, `Ya tienes el plan ${plan.name}`, `Recibimos el cobro de tu plan ${plan.name} (${money(payment.totalCents, payment.currency)}): desde hoy tu cuenta tiene todo lo que incluye.`));
@@ -722,7 +823,10 @@ export async function cancelLongUnpaid(now = new Date()): Promise<number> {
   // suscripción «cancelada» aquí que el proveedor siga cobrando.
   const rows = await query<{ account_id: string; name: string; provider: ProviderName; provider_subscription_id: string }>(
     `WITH canceled AS (
-       UPDATE subscriptions s SET status = 'canceled', cancel_at_period_end = false, updated_at = now() FROM accounts a
+       UPDATE subscriptions s SET status = 'canceled', cancel_at_period_end = false, updated_at = now(),
+         -- La siguiente fecha de cobro de Mercado Pago no es un periodo pagado: contratar otra vez no debe esperarla.
+         current_period_end = CASE WHEN s.provider = 'mercadopago' THEN LEAST(s.current_period_end, s.past_due_since) ELSE s.current_period_end END
+       FROM accounts a
        WHERE a.id = s.account_id AND s.status = 'past_due' AND s.access_ended_at IS NOT NULL AND a.status = 'paused'
          AND s.access_ended_at <= $1::timestamptz - make_interval(days => $2)
        RETURNING s.account_id, a.name, s.provider, s.provider_subscription_id

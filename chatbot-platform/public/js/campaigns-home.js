@@ -10,7 +10,7 @@ import { isSuper, withAcct } from './session.js';
  */
 
 const AD = {
-  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], launched: ['green', 'Publicado'],
+  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], unconfirmed: ['orange', 'Sin confirmar'], launched: ['green', 'Publicado'],
   paused: ['', 'Pausado'], failed: ['red', 'No se publicó'],
 };
 const RECENT = 6;
@@ -54,16 +54,16 @@ function pathCard({ id, ico, title, about, steps, start }) {
     h('div', { class: 'campaign-path-go' }, p.ready ? h('a', { class: 'btn primary', href: start.href }, icon('plus', 16), start.label) : stepAction(p.next, true)));
 }
 
-/** Campañas de redes y anuncios en una sola lista, lo más nuevo primero. */
-function recentList(campaigns, ads) {
+/** Campañas de redes y anuncios en una sola lista, lo más nuevo primero. Las horas van en la zona del negocio (`timezone`). */
+function recentList(campaigns, ads, timezone) {
   const items = [
     ...campaigns.map((c) => ({
       at: c.created_at, ico: 'megaphone', name: c.name, href: `#/publicaciones/campana/${c.id}`,
-      detail: c.next_at ? `Próxima publicación: ${fmtDate(c.next_at)}` : c.total === 1 ? '1 publicación' : `${c.total} publicaciones`,
+      detail: c.next_at ? `Próxima publicación: ${fmtDate(c.next_at, timezone)}` : c.total === 1 ? '1 publicación' : `${c.total} publicaciones`,
       badge: c.failed ? ['red', 'Con error'] : c.scheduled ? ['green', 'En marcha'] : c.drafts ? ['orange', 'Por revisar'] : ['', 'Terminada'],
     })),
     ...ads.map((a) => ({
-      at: a.created_at, ico: 'whatsapp', name: a.name, href: '#/anuncios?tab=whatsapp', detail: `Anuncio a WhatsApp · ${money(a.daily_budget, a.currency)} al día`, badge: AD[a.status] || ['', a.status],
+      at: a.created_at, ico: 'whatsapp', name: a.name, href: '#/anuncios?tab=whatsapp', detail: a.daily_budget == null ? 'Anuncio a WhatsApp' : `Anuncio a WhatsApp · ${money(a.daily_budget, a.currency)} al día`, badge: AD[a.status] || ['', a.status],
     })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, RECENT);
   if (!items.length) return h('p', { class: 'muted' }, 'Aquí verás tus campañas y anuncios en cuanto armes el primero.');
@@ -78,7 +78,7 @@ export async function viewCampaignsHome(root) {
   if (!root.isConnected) return;
   const who = { superadmin: isSuper() };
   const recent = h('div', {});
-  fill(recent, recentList(social.items, setup.ads));
+  fill(recent, recentList(social.items, setup.ads, social.timezone));
   root.append(
     h('h1', {}, 'Campañas'),
     h('p', { class: 'muted' }, 'Elige cómo quieres atraer clientes. Nada se publica ni se cobra hasta que tú lo apruebas.'),

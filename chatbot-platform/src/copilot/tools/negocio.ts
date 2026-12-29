@@ -421,10 +421,10 @@ export const publicar = defineTool({
 /* ------------------------------ Anuncio a WhatsApp ------------------------------ */
 
 const AD_STATUS: Record<string, string> = {
-  draft: 'borrador', checked: 'revisado por Meta', launching: 'publicándose', launched: 'publicado', paused: 'pausado', failed: 'no se publicó',
+  draft: 'borrador', checked: 'revisado por Meta', launching: 'publicándose', unconfirmed: 'sin confirmar (no se sabe si Meta lo publicó; no armes otro igual)', launched: 'publicado', paused: 'pausado', failed: 'no se publicó',
 };
 const adOut = (d: any) => ({
-  id: d.id, nombre: d.name, estado: AD_STATUS[d.status] ?? d.status, listo_para_publicar: d.ready_to_launch, presupuesto_diario: d.daily_budget,
+  id: d.id, nombre: d.name, estado: AD_STATUS[d.status] ?? d.status, listo_para_publicar: d.ready_to_launch, presupuesto_diario: d.daily_budget ?? 'Meta no lo indica',
   moneda: d.currency, titulo: d.headline, texto: String(d.body ?? '').slice(0, 300), paises: d.countries, edades: `${d.age_min}-${d.age_max}`,
   problemas: d.problems?.length ? d.problems : undefined, avisos: d.warnings?.length ? d.warnings : undefined, error: d.error || undefined,
   publicado: d.launched_at ?? undefined,
@@ -538,7 +538,7 @@ export const pausarAnuncioWhatsapp = defineTool({
     const d = w.drafts.find((x: any) => x.id === a.anuncio_id);
     if (!d) throw new ToolError('no_encontrado', 'Ese anuncio no existe');
     if (d.status !== 'launched') throw new ToolError('datos_invalidos', `El anuncio está ${AD_STATUS[d.status] ?? d.status}; solo se pausan los publicados.`);
-    return { title: `Pausar el anuncio «${d.name}»`, lines: [`Presupuesto: ${d.daily_budget} ${d.currency} al día.`] };
+    return { title: `Pausar el anuncio «${d.name}»`, lines: [d.daily_budget == null ? 'Presupuesto diario: Meta no lo indica.' : `Presupuesto: ${d.daily_budget} ${d.currency} al día.`] };
   },
   async execute(a, ctx) {
     await ctx.call.send('POST', path`/api/ads/whatsapp/${a.anuncio_id}/pause`, {});

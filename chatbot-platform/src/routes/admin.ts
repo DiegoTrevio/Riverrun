@@ -50,7 +50,7 @@ import { systemStatus } from '../monitor.js';
 import { listIncidents } from '../observability/incidents.js';
 import { diagnosticsReport, refreshDiagnostics } from '../diagnostics.js';
 import { assertWithinLimit, effectiveLimits, LimitsSchema, usageOf } from '../billing/limits.js';
-import { billingEnabled, paymentDue } from '../billing/service.js';
+import { billingEnabled, paymentDue, setOwnerPlan } from '../billing/service.js';
 import { deleteAccountFully } from '../accounts/delete.js';
 import { deletionDate } from '../accounts/retention.js';
 import { parse } from './util.js';
@@ -518,7 +518,11 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     // el plan que asigna no lo pisa la suscripción.
     if (status === 'paused' && before.status !== 'paused') await query(`UPDATE accounts SET pause_reason = 'manual' WHERE id = $1`, [before.id]);
     if (status && status !== 'paused' && before.status === 'paused') await query(`UPDATE accounts SET pause_reason = '' WHERE id = $1`, [before.id]);
-    if (b.plan !== undefined && b.plan !== before.plan) await query(`UPDATE accounts SET plan_source = 'manual' WHERE id = $1`, [before.id]);
+    if (b.plan !== undefined && b.plan !== before.plan) {
+      await query(`UPDATE accounts SET plan_source = 'manual' WHERE id = $1`, [before.id]);
+      // Lo último que se decidió es este plan: un pago que el dueño haya dejado abierto ya no lo sustituye.
+      await setOwnerPlan(before.id, '');
+    }
     const changes = [b.active === false ? 'desactivada' : '', status && status !== before.status ? `estado: ${status}` : '', trialEnds !== undefined ? `prueba hasta ${trialEnds?.toISOString().slice(0, 10) ?? '—'}` : '',
       b.ai_usd_override !== undefined ? `tope de IA: ${b.ai_usd_override === null ? 'el del plan' : `USD ${b.ai_usd_override}/mes`}` : '',
       b.keep_data !== undefined && b.keep_data !== before.keep_data ? (b.keep_data ? 'se conservan sus datos' : 'retención normal') : '',

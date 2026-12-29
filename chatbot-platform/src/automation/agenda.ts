@@ -224,6 +224,8 @@ export class Agenda {
     force?: boolean;
     /** Persona pedida (por el cliente o el equipo). Si no, primero quien atiende la conversación (si el servicio lo pide) o el reparto. */
     assignedUserId?: string | null;
+    /** Idioma de los horarios que se ofrecen si este ya se ocupó (el del asistente). Si no se dice, el del negocio. */
+    lang?: Lang;
   }): Promise<BookResult> {
     const raw = await astore.getService(o.serviceId);
     if (!raw || raw.account_id !== o.accountId || !raw.active) return { ok: false, reason: 'Servicio no disponible', alternatives: [] };
@@ -283,7 +285,7 @@ export class Agenda {
     });
 
     if (!result) {
-      const en = settings.language === 'en';
+      const en = (o.lang ?? settings.language) === 'en';
       const alternatives = spreadSlots(await freeSlots(service, settings, new Date(), { days: 14 }), 3, 4).map(
         (s) => (en ? `${localDate(s.start, tz, 'en')} at ${localTime(s.start, tz, 'en')}` : `${spanishDate(s.start, tz)} a las ${spanishTime(s.start, tz)}`),
       );

@@ -194,7 +194,8 @@ administradores), con lista por día y calendario del mes.
   publicaciones por hora en cada cuenta; el panel lo avisa antes.
 - **Un solo envío:** el formulario lleva un id (enviarlo dos veces devuelve la misma publicación), la publicación se
   aparta mientras se habla con Zernio y cada envío lleva `Idempotency-Key`. Si Zernio no contesta, queda *Enviando…* y
-  la revisión la vuelve a mandar con la misma llave (Zernio no la duplica) o, pasadas 23 h, la marca como fallida.
+  la revisión la busca en Zernio por `externalId` (pudo crearla aunque contestara con error). Si está, se toma como
+  quedó; si no, la vuelve a mandar con la misma llave o, pasadas 23 h, la marca como fallida.
 - **Estado por red:** Zernio avisa por el webhook (`post.*` y `post.platform.*`, sin cuenta arriba: se ubica por el id de
   la publicación y se exige que el perfil del evento sea del negocio) y, si no avisa, una revisión le pregunta. Un
   evento más viejo no cambia lo guardado; una red publicada solo pasa a fallida si Zernio lo dice después. Si falla
@@ -205,9 +206,18 @@ administradores), con lista por día y calendario del mes.
   duplicar una cancelada hay que volver a subirlos). Lo publicado no se cancela; se puede quitar de la lista (en la red
   sigue). Al borrar un negocio, lo programado se quita de Zernio.
 - **Si la red la rechaza** (cuenta desconectada, contenido repetido…), queda como borrador con el motivo; corregirla y
-  volver a enviarla desde el mismo formulario la manda de nuevo. Si el rechazo llega en un reenvío automático, se avisa
-  al equipo. La revisión de cada publicación queda anotada antes de llamar a Zernio y no se rinde si Zernio falla.
+  volver a enviarla desde el mismo formulario la manda de nuevo. La revisión de cada publicación queda
+  anotada antes de llamar a Zernio y no se rinde si Zernio falla.
+- **Si el primer envío se cortó y la red rechaza el reenvío**, el primero pudo haber salido: se vuelve a buscar en Zernio
+  (también por el `existingPostId` del aviso de repetida). Si está, se toma como quedó.
+  Si no aparece, queda como *No salió* con el aviso de revisar las redes antes de volver a publicarla, sin *Editar* ni
+  *Reintentar*, y se avisa al equipo una vez; si Zernio confirma después que sí salió, se corrige sola. Un límite de
+  llamadas (429) no decide nada: sigue *Enviando…* y se intenta después.
 - En `OUTBOUND_MODE=sandbox` solo se guardan borradores. Un negocio suspendido o en pausa no publica.
+- **Cuenta en pausa con publicaciones programadas:** cada minuto se retira de Zernio lo que saldría en las próximas 2
+  horas; vuelve a borrador (con su fecha, texto y archivos) con el motivo, y se avisa al equipo. Lo de más adelante sigue
+  programado: si la cuenta se reactiva antes, sale sin hacer nada. Lo que ya volvió a borrador se programa a mano. Lo que
+  estaba a menos de 2 minutos de salir (20 con YouTube) al pausar la cuenta ya no se alcanza a detener.
 
 ### Programar desde Contenido y Publicidad
 

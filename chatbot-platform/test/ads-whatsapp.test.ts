@@ -4,7 +4,7 @@
  * instalación, administrador con código reciente, la versión revisada sin cambios, el presupuesto escrito de nuevo y bajo
  * el tope, y una llave de idempotencia que impide un segundo anuncio al reintentar. Pausar y reanudar la campaña.
  */
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,6 +77,8 @@ before(async () => {
   photo = await asset(h.accountId, 'image', 'foto.png');
   video = await asset(h.accountId, 'video', 'video.mp4');
 });
+// Tantos anuncios en segundos gastan las 60 llamadas a Zernio por minuto de un negocio, que aquí no se prueban.
+beforeEach(async () => { if (ok) await pool.query(`UPDATE rate_limits SET hits = 0 WHERE key LIKE 'zernio-acct:%'`); });
 after(async () => {
   if (h) await h.app.close();
   await pool.end();
@@ -265,21 +267,99 @@ t('lanzar crea el anuncio una sola vez, guarda la campaña y programa traer sus 
   assert.equal((await owner('DELETE', `/api/ads/whatsapp/${d.id}`)).statusCode, 409);
 }));
 
-t('si el lanzamiento falla sin respuesta clara, revisar y lanzar otra vez reusa la llave: no hay un segundo anuncio', async () => withLaunch(true, async () => {
-  const d = (await owner('POST', '/api/ads/whatsapp', draftBody())).json();
+/** Un anuncio ya revisado y listo para lanzar. */
+async function ready(over: Record<string, unknown> = {}) {
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody(over))).json();
   await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
+  return d.id as string;
+}
+const launchIt = (id: string) => owner('POST', `/api/ads/whatsapp/${id}/launch`, { confirm_budget: 150 });
+const createdFor = (id: string) => zer.adsCreated.filter((c) => c.idempotencyKey.includes(id)).length;
+
+t('si se corta la conexión y el anuncio sí se creó: queda «sin confirmar», nada lo publica de nuevo y reintentar recupera el mismo', async () => withLaunch(true, async () => {
+  const id = await ready();
+  zer.adsMessagingDrop = true;
+  const r = await launchIt(id);
+  assert.equal(r.statusCode, 502, r.body);
+  assert.match(r.json().error, /No sabemos si el anuncio se publicó/);
+  assert.equal(createdFor(id), 1, 'Meta sí lo creó');
+  assert.equal((await draftRow(id)).status, 'unconfirmed');
+  // Editar (llave nueva), revisar o borrar abrirían la puerta a un segundo anuncio.
+  assert.equal((await owner('PUT', `/api/ads/whatsapp/${id}`, draftBody({ body: 'Otro texto' }))).statusCode, 409);
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/check`)).statusCode, 409);
+  assert.equal((await owner('DELETE', `/api/ads/whatsapp/${id}`)).statusCode, 409);
+  const shown = (await owner('GET', '/api/ads/whatsapp')).json().drafts.find((d: any) => d.id === id);
+  assert.deepEqual([shown.ready_to_launch, shown.can_retry], [false, true]);
+  // Un rechazo al reintentar (p. ej. la llave de Zernio) no dice nada del primer intento: sigue la duda.
+  zer.adsMessagingFail = { status: 401, body: { error: 'Unauthorized' } };
+  assert.equal((await launchIt(id)).statusCode, 502);
+  assert.equal((await draftRow(id)).status, 'unconfirmed');
+  assert.equal((await launchIt(id)).statusCode, 200);
+  assert.equal(createdFor(id), 1, 'el mismo anuncio, no otro');
+  const row = await draftRow(id);
+  assert.equal(row.status, 'launched');
+  assert.match(row.platform_campaign_id, /^cmp_/);
+}));
+
+t('pasado el plazo en que Zernio reconoce la llave ya no se reintenta: solo una persona que revisó en Meta lo libera', async () => withLaunch(true, async () => {
+  const id = await ready();
+  zer.adsMessagingDrop = true;
+  await launchIt(id);
+  await pool.query(`UPDATE ad_whatsapp_drafts SET retry_until = now() - interval '1 minute' WHERE id = $1`, [id]);
+  assert.equal((await launchIt(id)).statusCode, 409);
+  assert.equal(createdFor(id), 1);
+  assert.equal((await agent('POST', `/api/ads/whatsapp/${id}/resolve`, { published: true })).statusCode, 403);
+  const yes = await owner('POST', `/api/ads/whatsapp/${id}/resolve`, { published: true });
+  assert.equal(yes.json().status, 'launched');
+  assert.match(yes.json().warnings[0], /Meta/);
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/resolve`, { published: false })).statusCode, 409, 'ya resuelto');
+}));
+
+t('una falla del servidor (5xx) deja la duda y no se reintenta con la llave; si no se publicó, se revisa y sale con llave nueva', async () => withLaunch(true, async () => {
+  const id = await ready();
   zer.adsMessagingFail = { status: 502, body: { error: { type: 'platform_error', message: 'Meta timed out' } } };
-  const r = await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150 });
+  const r = await launchIt(id);
   assert.equal(r.statusCode, 502);
-  assert.equal((await draftRow(d.id)).status, 'failed');
-  await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
-  assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150 })).statusCode, 200);
-  assert.equal(zer.adsCreated.filter((c) => c.idempotencyKey === `riverrun-ctwa-${d.id}-v1`).length, 1);
-  // Uno que se quedó «lanzando» (el proceso se cayó) pasa a «falló» después de unos minutos.
-  const stuck = (await owner('POST', '/api/ads/whatsapp', draftBody())).json();
-  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'launching', launch_started_at = now() - interval '10 minutes' WHERE id = $1`, [stuck.id]);
+  assert.doesNotMatch(r.json().error, /no lo aceptaron/, 'no se cuenta como rechazo');
+  assert.equal((await draftRow(id)).status, 'unconfirmed');
+  assert.equal((await launchIt(id)).statusCode, 409);
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/resolve`, { published: false })).json().status, 'failed');
+  assert.equal((await launchIt(id)).statusCode, 409, 'primero se revisa otra vez');
+  await owner('POST', `/api/ads/whatsapp/${id}/check`);
+  assert.equal((await launchIt(id)).statusCode, 200);
+  assert.deepEqual(zer.adsCreated.filter((c) => c.idempotencyKey.includes(id)).map((c) => c.idempotencyKey), [`riverrun-ctwa-${id}-v2`]);
+}));
+
+t('una respuesta que llega tarde no reabre el anuncio: una falla no pisa lo que siguió y un éxito lo deja publicado', async () => withLaunch(true, async () => {
+  for (const [fail, expected] of [[{ status: 422, body: { error: { code: 'budget_too_low', message: 'x' } } }, 'unconfirmed'], [null, 'launched']] as const) {
+    const id = await ready();
+    zer.adsMessagingFail = fail;
+    // Mientras Zernio responde, el intento se da por atorado y pasa a «sin confirmar».
+    zer.adsMessagingBefore = async () => { await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'unconfirmed', retry_until = now() + interval '1 hour' WHERE id = $1`, [id]); };
+    await launchIt(id);
+    assert.equal((await draftRow(id)).status, expected);
+  }
+}));
+
+t('un rechazo claro de Meta sí queda como «no se publicó» y se puede corregir; uno que dejó algo creado, no', async () => withLaunch(true, async () => {
+  const id = await ready();
+  zer.adsMessagingFail = { status: 422, body: { error: { code: 'budget_too_low', message: 'Budget too low' } } };
+  assert.match((await launchIt(id)).json().error, /presupuesto diario es menor/);
+  assert.equal((await draftRow(id)).status, 'failed');
+  assert.equal((await owner('PUT', `/api/ads/whatsapp/${id}`, draftBody())).statusCode, 200);
+  const left = await ready();
+  zer.adsMessagingFail = { status: 400, body: { error: { code: 'invalid_field_value', message: 'x', created: [{ type: 'campaign', id: '1', cleanup: 'left_behind' }] } } };
+  await launchIt(left);
+  assert.equal((await draftRow(left)).status, 'unconfirmed');
+}));
+
+t('uno que se quedó «lanzando» (el proceso se cayó) pasa a «sin confirmar» y se puede reintentar con la misma llave', async () => withLaunch(true, async () => {
+  const id = await ready();
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'launching', launch_started_at = now() - interval '10 minutes' WHERE id = $1`, [id]);
   assert.ok((await releaseStuckLaunches()) >= 1);
-  assert.equal((await draftRow(stuck.id)).status, 'failed');
+  assert.equal((await draftRow(id)).status, 'unconfirmed');
+  assert.equal((await launchIt(id)).statusCode, 200);
+  assert.equal(createdFor(id), 1);
 }));
 
 t('si Meta crea el anuncio pero no lo enciende, queda en pausa sin gastar y se dice por qué', async () => withLaunch(true, async () => {
