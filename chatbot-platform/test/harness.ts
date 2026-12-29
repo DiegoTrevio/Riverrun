@@ -105,6 +105,10 @@ export const zer = {
    */
   adsCreated: [] as any[],
   adsMessagingFail: null as null | { status: number; body: any },
+  /** El anuncio se crea, pero la conexión se corta antes de responder (una sola vez). */
+  adsMessagingDrop: false,
+  /** Algo que pasa mientras se espera la respuesta (una sola vez). */
+  adsMessagingBefore: null as null | (() => Promise<void>),
   adsActivationFails: false,
   adStatusChanges: [] as Array<{ campaignId: string; status: string; platform: string }>,
 };
@@ -119,7 +123,7 @@ export const metaFake = {
 const extServer = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
   req.on('data', (c) => chunks.push(c));
-  req.on('end', () => {
+  req.on('end', async () => {
     const raw = Buffer.concat(chunks).toString('utf8');
     const url = new URL(req.url!, 'http://x');
     let body: any = raw;
@@ -329,6 +333,7 @@ const extServer = http.createServer((req, res) => {
         return json(200, { authUrl: `https://zernio.example/ads-auth/${++ext.n}`, state: 'st' });
       }
       if (p === '/ads/messaging' && m === 'POST') {
+        if (zer.adsMessagingBefore) { const f = zer.adsMessagingBefore; zer.adsMessagingBefore = null; await f(); }
         if (zer.adsMessagingFail) { const f = zer.adsMessagingFail; zer.adsMessagingFail = null; return json(f.status, f.body); }
         if (!zer.accounts.has(body.accountId)) return json(404, { error: { type: 'not_found', message: 'Account not found' } });
         for (const f of ['adAccountId', 'name', 'headline', 'body']) if (!body[f]) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: `${f} is required`, param: f } });
@@ -344,6 +349,7 @@ const extServer = http.createServer((req, res) => {
           message: zer.adsActivationFails ? 'activation_failed: Meta refused to activate the ad' : 'Ad created and submitted for review' };
         zer.adsCreated.push({ ...body, idempotencyKey: key });
         if (key) zer.idem.set(`ads:${key}`, JSON.stringify(out));
+        if (zer.adsMessagingDrop) { zer.adsMessagingDrop = false; return req.socket.destroy(); }
         return json(201, out);
       }
       const statusMatch = /^\/ads\/campaigns\/([^/]+)\/status$/.exec(p);
