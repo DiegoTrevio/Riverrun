@@ -569,6 +569,7 @@ equipo lo marca como pagado.
   - una mensualidad o una cuota cada semana o cada 2 semanas, con su día (el 31 cae en el último día de los meses cortos);
   - tiene fecha de inicio, y opcionalmente de fin o un número de pagos;
   - el cobro de cada periodo se crea `RECEIVABLE_RECURRING_LEAD_DAYS` días antes (7 por defecto);
+  - cambiar el día (`PUT /api/receivable-plans/:id`) no vuelve a cobrar el mes, la semana o la quincena que ya se cobró: el día nuevo empieza en el periodo siguiente;
   - pausar o borrar el plan no toca los cobros que ya creó, y al llegar a su fin el plan se desactiva solo.
 - **Anticipo de cita** (en el servicio de la agenda: monto fijo y cuántas horas antes de la cita vence):
   - al agendar, por el asistente, el panel o la página pública, se registra el cobro;
