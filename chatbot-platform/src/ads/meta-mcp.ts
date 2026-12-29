@@ -1500,7 +1500,8 @@ async function syncMetaMcpTrackedDrafts(
     const matchedAdId = adIds.find((id) => referralSet.has(id)) ?? adIds[0] ?? '';
     const name = safeStr(c.campaignName || campId, 120) || campId;
     const headline = safeStr(name, 60);
-    const budgetAmt = Number(c.budget?.amount) > 0 ? Number(c.budget.amount) : 1;
+    // Sin presupuesto diario en la campaña (está en el conjunto de anuncios o es un total) se guarda «no se sabe».
+    const budgetAmt = c.budget?.type === 'daily' && Number(c.budget.amount) > 0 ? Number(c.budget.amount) : null;
     const currency = safeStr(c.currency, 8).toUpperCase();
     const launchedAt = createdAtByCampaign.get(campId) ?? null;
 

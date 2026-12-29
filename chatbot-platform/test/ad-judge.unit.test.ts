@@ -127,6 +127,14 @@ test('10 escalar: ≤ 0.7T con al menos 10 chats sugiere +20 % (nunca lo aplica)
   is(j({ spend: 700, chats: 10, sales: 2 }, { target_cost_per_sale: 500 }), 'escalar', 'escalar');
 });
 
+test('10 escalar sin conocer el presupuesto diario: sugiere subirlo, sin inventar de cuánto a cuánto', () => {
+  const r = j({ spend: 700, chats: 10, daily_budget: null });
+  is(r, 'escalar', 'escalar');
+  assert.equal(r.suggested_budget, undefined);
+  assert.match(r.reason, /Sugerencia: subir el presupuesto 20 %\./);
+  assert.doesNotMatch(r.reason, /\(de \$/);
+});
+
 test('11 seguir: dentro de la meta, con las cifras', () => {
   const r = j({ spend: 450, chats: 5 }); // 90
   is(r, 'seguir', 'seguir');
