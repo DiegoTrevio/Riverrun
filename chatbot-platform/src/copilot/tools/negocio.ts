@@ -421,7 +421,7 @@ export const publicar = defineTool({
 /* ------------------------------ Anuncio a WhatsApp ------------------------------ */
 
 const AD_STATUS: Record<string, string> = {
-  draft: 'borrador', checked: 'revisado por Meta', launching: 'publicándose', launched: 'publicado', paused: 'pausado', failed: 'no se publicó',
+  draft: 'borrador', checked: 'revisado por Meta', launching: 'publicándose', unconfirmed: 'sin confirmar (no se sabe si Meta lo publicó; no armes otro igual)', launched: 'publicado', paused: 'pausado', failed: 'no se publicó',
 };
 const adOut = (d: any) => ({
   id: d.id, nombre: d.name, estado: AD_STATUS[d.status] ?? d.status, listo_para_publicar: d.ready_to_launch, presupuesto_diario: d.daily_budget,

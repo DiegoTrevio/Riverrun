@@ -599,7 +599,7 @@ function campaignsBox(campaigns, total) {
 /* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
 
 const DRAFT = {
-  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], launched: ['green', 'Publicado'],
+  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], unconfirmed: ['orange', 'Sin confirmar'], launched: ['green', 'Publicado'],
   paused: ['', 'Pausado'], failed: ['red', 'No se publicó'],
 };
 const EDITABLE = new Set(['draft', 'checked', 'failed']);
@@ -657,10 +657,24 @@ function fullAd(d, w) {
 function draftRow(d, w, reload, edit) {
   const [color, label] = DRAFT[d.status] || ['', d.status];
   const act = async (path, msg, body) => { if (await run(() => api('POST', withAcct(`/api/ads/whatsapp/${d.id}/${path}`), body), msg)) await reload(); };
+  // Aunque falle se recarga: pudo quedar «sin confirmar» y ya no se debe publicar otra vez.
+  const launch = async (msg, typed) => { await run(() => api('POST', withAcct(`/api/ads/whatsapp/${d.id}/launch`), { confirm_budget: Number(typed), version: d.version }), msg); await reload({ keepForm: true }); };
   const publish = async () => {
     const typed = await ask(`Para publicar «${d.name}», escribe el presupuesto diario (${money(d.daily_budget, d.currency)}). Meta lo cobra cada día a la tarjeta de tu cuenta publicitaria mientras el anuncio esté activo.`, '', { title: 'Publicar anuncio', accept: 'Publicar', type: 'number', required: true });
     if (typed === null) return;
-    await act('launch', 'Publicado: Meta lo revisa y empieza a mostrarlo', { confirm_budget: Number(typed), version: d.version });
+    await launch('Publicado: Meta lo revisa y empieza a mostrarlo', typed);
+  };
+  const retry = async () => {
+    const typed = await ask(`Antes busca «${d.name}» en el Administrador de anuncios de Meta: si ya está, elige «Sí se publicó». Si no lo encuentras, se repite la misma petición: si ya había salido, normalmente se recupera ese mismo anuncio; si no, se publica ahora y Meta lo cobra cada día. Escribe el presupuesto diario (${money(d.daily_budget, d.currency)}).`, '', { title: 'Volver a intentar', accept: 'Volver a intentar', type: 'number', required: true });
+    if (typed !== null) await launch('El anuncio está publicado', typed);
+  };
+  const notPublished = async () => {
+    if (!(await confirmAction(`¿Ya buscaste «${d.name}» en el Administrador de anuncios de Meta y no está? Si está y lo publicas otra vez, pagarás los dos.`, 'Ya revisé, no está'))) return;
+    await act('resolve', 'Listo: revísalo y publícalo cuando quieras', { published: false });
+  };
+  const wasPublished = async () => {
+    if (!(await confirmAction(`¿Viste «${d.name}» en el Administrador de anuncios de Meta? Quedará como publicado y se pausa desde ahí.`, 'Sí, está publicado'))) return;
+    await act('resolve', 'Quedó como publicado', { published: true });
   };
   const remove = async () => {
     if (!(await confirmAction(`¿Borrar el borrador «${d.name}»?`, 'Borrar'))) return;
@@ -679,7 +693,7 @@ function draftRow(d, w, reload, edit) {
         h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${color}` }, label)),
         h('div', { class: 'small muted' }, `${money(d.daily_budget, d.currency)} al día · ${audience}`),
         h('div', { class: 'small muted' }, d.headline ? `${d.headline} · ` : '', d.body.length > 90 ? `${d.body.slice(0, 90)}…` : d.body),
-        editable ? fullAd(d, w) : null,
+        editable || d.status === 'unconfirmed' ? fullAd(d, w) : null,
         (d.problems || []).map((p) => h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', p)),
         (d.warnings || []).map((p) => h('div', { class: 'small muted' }, icon('alert', 14), ' ', p)),
         d.error ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', d.error) : null,
@@ -687,7 +701,10 @@ function draftRow(d, w, reload, edit) {
       h('div', { class: 'social-account-actions' },
         editable ? h('button', { class: 'small', onclick: () => act('check', 'Meta lo revisó') }, 'Revisar') : null,
         d.ready_to_launch && w.launch_enabled ? h('button', { class: 'small primary', onclick: publish }, 'Publicar') : null,
-        d.status === 'launched' ? h('button', { class: 'small', onclick: pause }, 'Pausar') : null,
+        d.can_retry && w.launch_enabled ? h('button', { class: 'small primary', onclick: retry }, 'Volver a intentar') : null,
+        d.status === 'unconfirmed' ? h('button', { class: 'small', onclick: wasPublished }, 'Sí se publicó') : null,
+        d.status === 'unconfirmed' ? h('button', { class: 'small', onclick: notPublished }, 'No se publicó') : null,
+        d.status === 'launched' && d.platform_campaign_id ? h('button', { class: 'small', onclick: pause }, 'Pausar') : null,
         d.status === 'paused' && w.launch_enabled ? h('button', { class: 'small', onclick: () => act('resume', 'Reanudado') }, 'Reanudar') : null,
         editable ? h('button', { class: 'small', onclick: () => edit(d) }, 'Editar') : null,
         editable ? h('button', { class: 'small', onclick: remove }, 'Borrar') : null)));

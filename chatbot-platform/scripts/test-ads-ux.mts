@@ -276,6 +276,20 @@ try {
   if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-completo.png'), fullPage: true });
   checks.push('Anuncio a WhatsApp: se lee completo antes de publicarlo');
 
+  // Uno que no se sabe si salió: ni publicar, ni editar, ni borrar; lo libera quien ya lo buscó en Meta.
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'unconfirmed', checked_version = NULL, error = 'No sabemos si el anuncio se publicó: puede estar activo y gastando.' WHERE name = 'Visita la casa'`);
+  await page.reload();
+  const doubt = page.locator('.social-account', { hasText: 'Visita la casa' });
+  await doubt.getByText('Sin confirmar', { exact: true }).waitFor();
+  for (const name of ['Publicar', 'Revisar', 'Editar', 'Borrar', 'Pausar']) assert.equal(await doubt.getByRole('button', { name, exact: true }).count(), 0, name);
+  await axeClean(page, 'anuncio sin confirmar');
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-sin-confirmar.png'), fullPage: true });
+  await doubt.getByRole('button', { name: 'No se publicó' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ya revisé, no está' }).click();
+  await doubt.getByRole('button', { name: 'Editar' }).waitFor();
+  assert.equal((await pool.query(`SELECT status FROM ad_whatsapp_drafts WHERE name = 'Visita la casa'`)).rows[0].status, 'failed');
+  checks.push('Anuncio a WhatsApp sin confirmar: no deja publicar otro hasta decir si salió');
+
   // Anuncio a WhatsApp desde «Campañas»: sin cuenta publicitaria se dice qué falta; con ella, el formulario abre ya listo.
   await page.setViewportSize({ width: 1366, height: 1000 });
   await page.goto(`${base}/#/campanas`);

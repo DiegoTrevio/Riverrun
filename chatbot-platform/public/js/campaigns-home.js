@@ -10,7 +10,7 @@ import { isSuper, withAcct } from './session.js';
  */
 
 const AD = {
-  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], launched: ['green', 'Publicado'],
+  draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], unconfirmed: ['orange', 'Sin confirmar'], launched: ['green', 'Publicado'],
   paused: ['', 'Pausado'], failed: ['red', 'No se publicó'],
 };
 const RECENT = 6;
