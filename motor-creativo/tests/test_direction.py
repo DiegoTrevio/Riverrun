@@ -48,7 +48,7 @@ def test_direction_from_claude_drives_every_prompt(project_dir):  # noqa: F811
     hero = prompts.build_scene_prompt(p, _set_job(p, "01-hero"))
     assert "sunlit stone terrace" in hero and "golden-hour" in hero and "peonies" in hero
     assert "keep every prop out of the clear product area" in hero and "Avoid: cold blue light" in hero
-    assert "no plastic or waxy surfaces" in hero.lower()
+    assert "Surfaces keep their natural texture" in hero            # fotos y escenas: en positivo, sin lista de prohibiciones
 
     photo = prompts.build_image_prompt(p, _set_job(p, "03-lifestyle"), "perfume bottle", 2)
     assert "Setting: a sunlit stone terrace" in photo and "Mood: warm, tender" in photo

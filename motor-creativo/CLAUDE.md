@@ -135,6 +135,14 @@ Conceptos: **subject** = perfil en `config/subjects/<tipo>.yaml` con `category: 
   de cámara real en vez de adjetivos), `anti_ai_look` en las restricciones. Escenas: `default_scene_model: grok-image-2`
   (Grok Imagine Image 2.0, `xai/grok-imagine-image-2.0`, $0.04, esquema verificado dic 2026). Nivel `realista`:
   `seedance-2.5-i2v` (`bytedance/seedance-2.5/image-to-video`, `image_url` + `end_image_url`) desde el primer cuadro fiel.
+  **Que no parezca IA** (pruebas en `tests/test_se_vea_real.py`): `realism_people` (piel, manos, mirada) entra con
+  `prompts.people_text` solo si la toma, el guion o el pedido muestran personas; `realism_phone` para el presentador a
+  cámara (celular, no comercial; con `cine` vuelve a `realism`); `realism_core` = frase corta que resiste los límites
+  chicos. `anti_ai_look` es para video; fotos y escenas usan `anti_ai_photo`, en positivo (la guía de Grok Imagine pide no
+  listar prohibiciones ni nombrar polvo o rayones). `prompts.fit_sections` recorta por prioridad y nunca pierde la última
+  sección (sin producto, personas ni letras). `look_of` omite el color del estilo si el pedido trae luz o ambiente, y en
+  fotos omite su lente de cine. QC: `HARD_FLOORS["realism"] = 6`. Montaje: `edit.fps`/`video_ad.fps` = `auto` conserva los
+  cuadros por segundo de las tomas (`assemble.edit_fps`); 24 → 30 repetía cuadros.
 - **Fidelidad del video** (`vidios/anchors.py`, pruebas en `tests/test_realismo.py`; niveles `realista`, `realista_hd`
   1080p y `realista_kling` = Kling O3 con `first_frame_url` + `last_frame_url` + fotos, por `tiers.<n>.first_frame`).
   Claves de nivel: `anchors` (ancla doble: `images.end_keyframe` recorta el primer cuadro con `end_frame.zoom/shift` o la

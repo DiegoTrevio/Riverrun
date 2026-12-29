@@ -15,7 +15,7 @@ import string
 import tempfile
 from pathlib import Path
 
-from .assemble import _bin, _run, probe
+from .assemble import _bin, _run, edit_fps, probe
 from .config import ConfigError, Project, deep_merge
 
 DEFAULTS = {  # used only if settings.yaml has no video_ad section (the YAML is the source of truth)
@@ -23,7 +23,7 @@ DEFAULTS = {  # used only if settings.yaml has no video_ad section (the YAML is 
     "hook": {"box": [0.1, 0.17, 0.8, 0.12], "size": 0.055, "font": "display", "color": "text"},
     "crossfade": 0.3, "push_in": 1.04, "trim": "center", "min_clip_seconds": 1.5,
     "safe_zones": ["meta_stories", "tiktok"], "audio_fade": 1.2, "loudness_lufs": -14, "template": "cierre-video",
-    "size": [1080, 1920], "fps": 30, "crf": 18, "blur_pad": {"blur": 40, "darken": 0.15},
+    "size": [1080, 1920], "fps": "auto", "crf": 18, "blur_pad": {"blur": 40, "darken": 0.15},
     "photos": {"max": 5, "min_seconds": 2.0, "max_seconds": 4.0, "zoom": 1.12, "close_up": 1.4, "cover_from": 0.7},
 }
 
@@ -462,6 +462,7 @@ def make_video_ad(project: Project, objective: str | None = None, duration: floa
     if total_target <= card_s + 1:
         raise ConfigError(f"La duración ({total_target:g} s) debe ser mayor que el cierre ({card_s:g} s) + 1 s")
     clips = selected_clips(project, tier)
+    cfg["fps"] = edit_fps(cfg.get("fps"), clips)
     photos = [] if clips or tier else still_images(project, photos_from)
     if photos:
         with tempfile.TemporaryDirectory() as tmp:

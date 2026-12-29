@@ -36,13 +36,16 @@ DEFAULT_MATCH = ("the same {noun} as the references in every image (shape, propo
 MEDIA = {
     "video": {
         "intro": "The next {n} image(s) are FRAMES sampled in order from one generated video clip.",
-        "realism": "looks like real footage from a cinema camera, plausible physics, lighting and motion blur",
+        "realism": ("could pass for footage filmed with a real camera: plausible physics, lighting and motion blur; real skin "
+                    "(pores, uneven tone, not waxy or airbrushed), natural eyes and hands; no CGI sheen or HDR glow"),
         "follows": "the action and camera match what the clip was supposed to show",
         "prompt": "video prompt",
     },
     "image": {
         "intro": "The next {n} image(s) are the GENERATED commercial photograph(s) to review.",
-        "realism": "looks like a real professional photograph (lighting, shadows, reflections, scale, materials)",
+        "realism": ("could pass for a photograph taken with a real camera: lighting, shadows, reflections, scale and materials "
+                    "agree; real skin (pores, uneven tone, not waxy or airbrushed), natural eyes and hands; no CGI sheen, "
+                    "HDR glow or oversaturated colors"),
         "follows": "the composition, scene and empty space for text match what the photo was supposed to show",
         "prompt": "image prompt",
     },
@@ -75,7 +78,8 @@ Reply with ONLY a JSON object:
   "fix_hint": "one short English instruction to add to the {prompt_kind} that would fix the worst problem, or empty string"}}"""
 
 WEIGHTS = {"vehicle_match": 0.4, "artifacts": 0.3, "realism": 0.2, "follows_shot": 0.1}
-HARD_FLOORS = {"vehicle_match": 6, "artifacts": 5}
+# realism: without its own floor, a faithful product in a scene that looks like CGI passed (10·0.4 + 9·0.3 + 3·0.2 + 9·0.1 = 8.2).
+HARD_FLOORS = {"vehicle_match": 6, "artifacts": 5, "realism": 6}
 
 
 def parse_json(text: str) -> dict:
@@ -86,7 +90,7 @@ def parse_json(text: str) -> dict:
 
 
 def score(review: dict, min_score: float, floors: dict | None = None) -> dict:
-    """Combine sub-scores into one score and a pass/fail with hard floors on fidelity and artifacts."""
+    """Combine sub-scores into one score and a pass/fail with hard floors on fidelity, artifacts and realism (or style)."""
     vals = {}
     for k in WEIGHTS:
         try:

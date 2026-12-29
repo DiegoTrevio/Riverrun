@@ -47,7 +47,8 @@ def load_character(project, cid: str | None) -> dict | None:
     if not isinstance(data, dict) or data.get("id") != cid:
         return None
     return {"id": cid, "nombre": str(data.get("nombre") or "Personaje"),
-            "descripcion": str(data.get("descripcion") or ""), "voz": str(data.get("voz") or "")}
+            "descripcion": str(data.get("descripcion") or ""), "voz": str(data.get("voz") or ""),
+            "tipo": str(data.get("tipo") or "persona")}
 
 
 def character_id(job: dict) -> str:
@@ -84,6 +85,7 @@ def build_brief(project, opts) -> str:
     parts = [f"A fictional, original brand character named {opts.nombre} (not a real or famous person or animal).",
              f"Look and personality: {desc}." if desc else "",
              "Friendly and approachable, photorealistic, consistent face and features in every view.",
+             " ".join(str(project.settings.get("realism_people") or "").split()) if opts.tipo == "persona" else "",
              "Wearing or holding the product shown in the item photos, exactly as it looks." if opts.con_producto else "",
              "No text, no logos, no watermarks."]
     return " ".join(p for p in parts if p)[: int(settings(project).get("brief_max", 4000))]

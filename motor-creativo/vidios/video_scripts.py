@@ -49,6 +49,8 @@ myth vs fact, day in the life, ...). Rules:
 - The product looks exactly like in its photos: never describe changes to it.
 - No prices, discounts, numbers, guarantees, awards or claims that are not in the real facts above.
 - No text on screen, no logos, no brand names drawn in the image.
+- Each visual is one simple physical action and one camera move in an ordinary, specific real place. Leave out what AI
+  video gets wrong: close-ups of fingers doing fine work, crowds, mirrors, readable screens or writing, fast spins.
 - "visual" in English (for the video model), max 45 words; "voz" and "cierre" in {language}.
 - People only as described in "Who speaks"; never famous or real people.
 Reply with ONLY JSON:
@@ -232,11 +234,11 @@ FALLBACK = [
     ("Presentación", "Muestra el producto de cerca y en uso.",
      ["Slow push-in on the product on a clean surface, soft natural light",
       "Hands pick up the product and use it, close-up",
-      "Hero shot of the product, camera orbits slowly"]),
+      "Hero shot of the product, slow push-in"]),
     ("Detalle", "Enseña los detalles que se ven en las fotos.",
      ["Macro shot gliding over the product's texture and finish",
       "The product in its everyday setting, gentle handheld movement",
-      "Final wide shot of the product, light flare crossing it"]),
+      "Final wide shot of the product, soft daylight, camera still"]),
     ("Momento de uso", "El producto dentro de un día normal del cliente.",
      ["Morning light in a real home, the product on a table",
       "Someone uses the product, seen from the shoulder, no face",

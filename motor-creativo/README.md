@@ -201,6 +201,11 @@ pediste y Seedance 2.5 solo le da movimiento (mismo precio por segundo que `fina
   y repite la toma si cambió, aun sin llave de Anthropic (`fidelity_check`; con la llave, Claude revisa lo demás).
 - `--calidad realista_hd` hace lo mismo en 1080p (≈2.3× el precio por segundo) y `--calidad realista_kling` usa Kling
   O3 con primer cuadro, último cuadro y tus fotos a la vez: el respaldo para tomas con manos o personas.
+- **Que no parezca IA**: si la toma, el guion o el pedido muestran personas, se pide piel, manos y mirada reales
+  (`realism_people`); el presentador se graba como con celular (`realism_phone`); el color dramático del estilo cede ante
+  la luz que pediste, y la revisión reprueba lo que se ve artificial aunque el producto esté bien (menos de 6 de 10 en
+  realismo; el borrador no). Eso puede repetir más tomas, siempre dentro de `qc.max_retries` y tu presupuesto.
+- El montaje conserva los cuadros por segundo de las tomas (`fps: auto`); pide un número en `edit.fps` para cambiarlo.
 - En el servicio, `comercial` con `"vista_previa": true` hace solo los cuadros de inicio y fin de cada toma (centavos)
   para aprobarlos; el comercial después los reutiliza sin cobrarlos otra vez.
 

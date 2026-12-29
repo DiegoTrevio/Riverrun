@@ -426,8 +426,10 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     vtag = prompts.video_tags(project, 1)[0] if has_video else ""
     shape = "" if spec.get("foto") else f"{ratio_of(spec['formato'])} "      # image to video follows the photo's shape
     real = looks.is_real(project)
+    phone = bool(actor) and spec.get("cine") is None      # a presenter talks like a customer recording on a phone
     parts = [f"{shape}social media video ad, {int(spec['duracion'])} seconds, "
-             + ("photorealistic, filmed like a real commercial, not CGI." if real
+             + (("photorealistic, real footage recorded on a phone, not CGI." if phone
+                 else "photorealistic, filmed like a real commercial, not CGI.") if real
                 else f"{looks.text(project, 'video')}")]
     if actor:
         parts.append(f"The presenter is the person in {prompts.reference_tags(project, 1)[0]}: {actor['descripcion']}. "
@@ -452,7 +454,12 @@ def build_prompt(project, spec: dict, n_actor: int, n_product: int, has_video: b
     if len(scenes) > room:                      # the spoken lines and the closing rules always stay whole
         scenes = scenes[:max(0, room)].rsplit(" ", 1)[0]
     parts += [scenes] + tail
-    for extra in (prompts.art_direction(project), prompts.constraints_for(project)):
+    settings = project.settings
+    human = not actor or actor.get("tipo", "persona") == "persona"      # a brand character may be a cat or a dog
+    visuals = " ".join(sc.get("visual") or "" for sc in spec["guion"]["escenas"])
+    people = prompts.people_text(project, "person" if actor else visuals) if human else ""
+    how = " ".join(str(settings.get("realism_phone" if phone else "realism") or "").split()) if real else ""
+    for extra in (prompts.art_direction(project), prompts.constraints_for(project), people, how):
         if extra and len(" ".join(_closed(p) for p in parts + [extra] if p)) <= limit:   # brief/constraints only if they fit
             parts.append(extra)
     return " ".join(_closed(p) for p in parts if p)[:limit]
@@ -554,9 +561,10 @@ def _portrait_url(ctx, project, client, state, actor: dict) -> str:
         if cost > ctx.budget_left() + 1e-9:
             raise ServiceError("budget_exceeded", "El retrato del presentador pasa el tope de gasto de este trabajo")
         payload = {"prompt": ("Photorealistic vertical portrait photo of a fictional person (not a real or famous "
-                              f"person): {actor['descripcion']}. Waist-up, facing the camera, friendly natural "
-                              "expression, softly lit real home interior, natural skin texture, shot on a phone. "
-                              "No text, no logos.")}
+                              f"person): {actor['descripcion']}. Waist-up, facing the camera, relaxed natural "
+                              "expression, in a lived-in real home lit by a window on one side, shot on a phone. "
+                              + " ".join(str(project.settings.get("realism_people") or "").split())
+                              + " No text, no logos.")}
         fields = model.get("fields") or {}
         if fields.get("aspect_ratio"):
             payload[fields["aspect_ratio"]] = "9:16"
