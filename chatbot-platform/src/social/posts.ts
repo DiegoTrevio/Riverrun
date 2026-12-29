@@ -244,10 +244,13 @@ export async function listPublications(accountId: string, f: z.infer<typeof List
 
 /* ------------------------------ Crear, cambiar, cancelar ------------------------------ */
 
+async function isPaused(accountId: string): Promise<boolean> {
+  const a = await queryOne<{ active: boolean; status: string }>(`SELECT active, status FROM accounts WHERE id = $1`, [accountId]);
+  return !a?.active || a.status === 'paused';
+}
 /** Un negocio suspendido o en pausa no publica (como con los mensajes). */
 async function assertActiveAccount(accountId: string) {
-  const a = await queryOne<{ active: boolean; status: string }>(`SELECT active, status FROM accounts WHERE id = $1`, [accountId]);
-  if (!a?.active || a.status === 'paused') throw new HttpError(403, 'Tu cuenta está en pausa: no se puede publicar en las redes');
+  if (await isPaused(accountId)) throw new HttpError(403, 'Tu cuenta está en pausa: no se puede publicar en las redes');
 }
 
 /** Valida todo lo que no depende de Zernio y devuelve lo necesario para guardar. */
@@ -427,9 +430,9 @@ export async function updatePublication(accountId: string, userId: string | null
 
 /**
  * Regresa a borrador una publicación programada, tal como está. No pide que sus redes sigan conectadas ni que la cuenta
- * esté activa: detener debe servir justo cuando algo anda mal.
+ * esté activa: detener debe servir justo cuando algo anda mal. `reason` se muestra en el borrador.
  */
-export async function unschedulePublication(accountId: string, id: string) {
+export async function unschedulePublication(accountId: string, id: string, reason = '') {
   const { p, targets } = await loadPublication(accountId, id);
   if (p.status !== 'programada' || !publicView(p, targets).can.cancel) throw new HttpError(409, 'Ya no se puede detener: está publicándose o ya salió');
   const claimed = await queryOne<PublicationRow>(
@@ -444,10 +447,58 @@ export async function unschedulePublication(accountId: string, id: string) {
       const body = { ...bodyOf({ ...claimed, media }, targets, 'draft'), isDraft: true };
       await changeInZernio(p.id, () => clientForAccount(accountId).call('PUT', `/posts/${enc(claimed.zernio_post_id!)}`, body, { timeoutMs: 120_000, scopedLimits: true }));
     }
-    await query(`UPDATE social_publications SET status = 'borrador', version = version + 1, updated_at = now() WHERE id = $1`, [p.id]);
+    await query(`UPDATE social_publications SET status = 'borrador', error = $2, version = version + 1, updated_at = now() WHERE id = $1`, [p.id, reason]);
     await query(`UPDATE social_publication_targets SET status = 'pendiente', updated_at = now() WHERE publication_id = $1`, [p.id]);
   } finally {
     await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [p.id]);
+  }
+}
+
+/** Con cuánta anticipación se retira lo programado de una cuenta en pausa: lo de más adelante sigue en pie por si paga antes. */
+const HOLD_AHEAD_MIN = 120;
+const HELD = 'No salió porque tu cuenta está en pausa. Reactívala y vuelve a programarla.';
+let holding = false;
+
+async function tellHeld(accountId: string, text: string) {
+  const start = `${text.slice(0, 80)}${text.length > 80 ? '…' : ''}`;
+  await deps.alertTeam(accountId, {
+    title: '⚠️ Una publicación no saldrá: tu cuenta está en pausa',
+    body: `"${start}" quedó como borrador en Publicaciones. Reactiva tu cuenta y vuelve a programarla.`,
+    link: '#/publicaciones', kind: 'social_alert',
+  });
+}
+
+/**
+ * Lo programado vive en Zernio y sale solo a su hora, aunque la cuenta ya esté en pausa o desactivada: antes de que
+ * salga se regresa a borrador y se avisa al equipo. La que falla (Zernio caído) se intenta otra vez en la siguiente
+ * vuelta, sin detener a las demás. Devuelve cuántas detuvo.
+ */
+export async function holdPausedPublications(): Promise<number> {
+  if (holding) return 0;
+  holding = true;
+  try {
+    const due = await query<{ id: string; account_id: string; text: string; scheduled_for: string; platforms: string[] }>(
+      `SELECT p.id, p.account_id, p.text, p.scheduled_for, array(SELECT t.platform FROM social_publication_targets t WHERE t.publication_id = p.id) AS platforms
+         FROM social_publications p JOIN accounts a ON a.id = p.account_id
+        WHERE p.status = 'programada' AND (NOT a.active OR a.status = 'paused') AND (p.busy_until IS NULL OR p.busy_until < now())
+          AND p.scheduled_for > now() AND p.scheduled_for <= now() + make_interval(mins => $1) ORDER BY p.scheduled_for`, [HOLD_AHEAD_MIN]);
+    let held = 0;
+    for (const p of due) {
+      // En sus últimos minutos ya no se puede cambiar: la red la está recibiendo.
+      if (Date.parse(p.scheduled_for) - Date.now() <= Math.max(2, ...p.platforms.map(EDIT_MARGIN_MIN)) * 60_000) continue;
+      try {
+        // Pudo pagar mientras se detenían las anteriores.
+        if (!(await isPaused(p.account_id))) continue;
+        await unschedulePublication(p.account_id, p.id, HELD);
+        held++;
+        await tellHeld(p.account_id, p.text);
+      } catch (e) {
+        await logEvent({ level: 'warn', source: 'channel', message: `Cuenta en pausa: no se pudo detener (o avisar de) una publicación programada: ${(e as Error)?.message ?? e}`, accountId: p.account_id });
+      }
+    }
+    return held;
+  } finally {
+    holding = false;
   }
 }
 
@@ -775,6 +826,11 @@ export async function checkPublication(payload: { publication_id?: string; confi
     const r = await clientFor(null, 'background').call<any>('GET', `/posts/${enc(p.zernio_post_id)}`);
     await applyPost(p.id, r?.post ?? r, { event: 'check' });
     if (payload.confirm) await adoptFromZernio(p.id, r?.post ?? r);
+    // Se detuvo por la pausa, pero la respuesta de Zernio se había perdido: falta decir por qué.
+    if (payload.confirm && p.status === 'programada' && (await isPaused(p.account_id))) {
+      const stopped = await query(`UPDATE social_publications SET error = $2 WHERE id = $1 AND status = 'borrador' AND error = '' RETURNING id`, [p.id, HELD]);
+      if (stopped.length) await tellHeld(p.account_id, p.text);
+    }
   } catch (e) {
     if (e instanceof ZernioError && e.status === 404) {
       await query(`UPDATE social_publications SET status = 'cancelada' WHERE id = $1 AND status NOT IN ('publicada', 'borrador')`, [p.id]);
