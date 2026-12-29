@@ -313,6 +313,23 @@ try {
   if (shots) await page.screenshot({ path: path.join(shots, 'campanas-celular.png'), fullPage: true });
   checks.push('Campañas: qué falta, crear un anuncio a WhatsApp con foto, revisarlo con Meta en un solo paso y celular');
 
+  // La próxima publicación se lee en la hora del negocio aunque la computadora esté en otra zona horaria.
+  await pool.query(`UPDATE accounts SET settings = settings || '{"timezone":"America/Tijuana"}' WHERE id = $1`, [h.accountId]);
+  const campaignId = (await pool.query(`INSERT INTO social_campaigns (account_id, name, goal, starts_on, ends_on) VALUES ($1, 'Suites de enero', 'Vender', '2031-01-10', '2031-01-20') RETURNING id`, [h.accountId])).rows[0].id;
+  // 10:30 de la mañana en Tijuana; en Tokio ya es el día siguiente.
+  await pool.query(`INSERT INTO social_publications (account_id, campaign_id, status, text, scheduled_for) VALUES ($1, $2, 'programada', 'Aparta tu suite', '2031-01-15T18:30:00Z')`, [h.accountId, campaignId]);
+  const abroad = await browser.newContext({ viewport: { width: 1366, height: 1000 }, timezoneId: 'Asia/Tokyo' });
+  await abroad.addCookies(await context.cookies());
+  await abroad.addInitScript((id) => localStorage.setItem('cp-account', id), h.accountId);
+  const far = await abroad.newPage();
+  far.on('pageerror', (e) => errors.push(e.message));
+  await far.goto(`${base}/#/campanas`);
+  const next = far.locator('.activity-item', { hasText: 'Suites de enero' }).getByText('Próxima publicación:', { exact: false });
+  await next.waitFor();
+  assert.match(await next.innerText(), /15\/0?1\/(20)?31,? 10:30/, 'la hora del negocio, no la de la computadora');
+  await abroad.close();
+  checks.push('Campañas: la próxima publicación sale en la hora del negocio desde una computadora en otra zona horaria');
+
   assert.deepEqual(errors, [], 'sin errores de JavaScript en la página');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
 } finally {
