@@ -41,7 +41,8 @@ import type { AgendaContext, BookResult } from '../automation/agenda.js';
 import type { AutomationEvent } from '../automation/types.js';
 import type { PipelineContext } from '../automation/pipelines.js';
 import type { ChannelType } from '../types.js';
-import { ENGLISH_AGENT, voiceOf } from '../locale.js';
+import { ENGLISH_AGENT, langOfVoice, voiceOf, type Lang } from '../locale.js';
+import { callDetailsMessage, slotFallback, slotTakenMessage } from './booking-messages.js';
 
 /** Conexiones opcionales del motor con la automatización y la agenda. */
 export interface EngineExtensions {
@@ -50,7 +51,7 @@ export interface EngineExtensions {
   pipeline?(conv: Conversation): Promise<PipelineContext | null>;
   agenda?: {
     contextFor(accountId: string, contact: Contact, channelType: ChannelType): Promise<AgendaContext | null>;
-    book(o: { accountId: string; serviceId: string; slotKey: string; conversation: Conversation; contact: Contact; source: 'bot'; assignedUserId?: string | null }): Promise<BookResult>;
+    book(o: { accountId: string; serviceId: string; slotKey: string; conversation: Conversation; contact: Contact; source: 'bot'; assignedUserId?: string | null; lang?: Lang }): Promise<BookResult>;
     cancel(appointmentId: string, reason: string, by: 'bot'): Promise<unknown>;
   };
   /** Cotizaciones en PDF con la lista de precios de la cuenta. */
@@ -115,18 +116,6 @@ interface QuoteDelivery {
  * este tiempo. Antes, repetir la pregunta es seguir la misma solicitud (se le recuerda lo que ya se le dijo).
  */
 export const NEW_REQUEST_COOLDOWN_MINUTES = 30;
-
-function joinOptions(list: string[]) {
-  return list.length > 1 ? `${list.slice(0, -1).join(', ')} o ${list[list.length - 1]}` : list[0];
-}
-
-/** Respuesta segura cuando la IA propone un horario inexistente: horarios reales de la agenda. */
-function slotFallback(agenda: AgendaContext | null): string {
-  const svc = agenda?.services.find((s) => (agenda.slots[s.id] ?? []).length);
-  if (!agenda || !svc) return 'Por ahora no tengo horarios disponibles; déjame revisarlo con el equipo y te aviso.';
-  const opts = agenda.slots[svc.id].slice(0, 3).map((x) => x.label);
-  return `Ese horario no lo tengo disponible. Para ${svc.name} te puedo ofrecer ${joinOptions(opts)}. ¿Cuál te acomoda?`;
-}
 
 export interface SavedItem {
   message: SavedMessage;
@@ -520,7 +509,7 @@ export class Engine {
       const base = { ...plan, booking: null, quote: null, contextImages: [], savedCodes: [], questionLast: false, goalCompleted: false, flowStep: 0, remember: [], intents: plan.intents.filter((i) => !stageIntents.has(normalize(i))) };
       if (bookingIssue && !factIssues) {
         // La IA insistió en un horario que no existe: se ofrecen horarios reales.
-        plan = { ...base, action: 'reply', messages: [slotFallback(agendaCtx)], images: [] };
+        plan = { ...base, action: 'reply', messages: [slotFallback(agendaCtx, voiceOf(bot.personality))], images: [] };
       } else if (bot.rules.unknown_info_behavior === 'handoff') {
         plan = { ...base, action: 'handoff', messages: [], images: [], handoffReason: 'El bot no pudo dar una respuesta verificada' };
       } else {
@@ -597,7 +586,8 @@ export class Engine {
       if (plan.booking.action === 'book') {
         // Lo que la persona ya dijo (la propiedad, la zona, el motivo…) va en la cita: quien la atiende sabe a qué va.
         const notes = bookingNotes([...bot.data_fields, ...accountFields], contact.data);
-        const r = await this.ext.agenda.book({ accountId: conv.account_id, serviceId: plan.booking.serviceId, slotKey: plan.booking.slot, conversation: conv, contact, source: 'bot', assignedUserId: plan.booking.userId, ...(notes ? { notes } : {}) });
+        const voice = voiceOf(bot.personality);
+        const r = await this.ext.agenda.book({ accountId: conv.account_id, serviceId: plan.booking.serviceId, slotKey: plan.booking.slot, conversation: conv, contact, source: 'bot', assignedUserId: plan.booking.userId, lang: langOfVoice(voice), ...(notes ? { notes } : {}) });
         if (!r.ok) {
           plan = {
             ...plan,
@@ -605,16 +595,13 @@ export class Engine {
             images: [], contextImages: [], savedCodes: [], questionLast: false,
             // Sin cita no se cumple el objetivo ni se avanza de etapa (ni salen sus fotos).
             goalCompleted: false, flowStep: 0,
-            messages: [r.alternatives.length ? `Uy, ese horario se acaba de ocupar. Te puedo ofrecer ${joinOptions(r.alternatives)}. ¿Cuál te acomoda?` : 'Uy, ese horario se acaba de ocupar. ¿Te puedo ofrecer otro día?'],
+            messages: [slotTakenMessage(r.alternatives, voice)],
           };
           await log('warn', 'engine', `No se pudo agendar: ${r.reason}`);
         } else {
           booked = true;
           // Llamadas: con quién y, si es videollamada, el enlace (la IA no lo conoce al escribir).
-          const ap = r.appointment;
-          const extra = ap.meeting_url
-            ? `📹 Este es el enlace para la videollamada${ap.assigned_user_name ? ` con ${ap.assigned_user_name}` : ''}: ${ap.meeting_url}`
-            : ap.kind === 'call' && ap.assigned_user_name ? `📞 Te llamará ${ap.assigned_user_name} a esa hora.` : '';
+          const extra = callDetailsMessage(r.appointment, voice);
           if (extra) plan = { ...plan, messages: [...plan.messages, extra] };
         }
       } else {
