@@ -189,7 +189,7 @@ export const AiSettingsSchema = z.object({
       required_fields: z.array(z.string().max(60)).max(20).default([]),
       /** Calculadora de la cuenta con que se cotiza ('' = la lista simple: la IA elige conceptos y cantidades). */
       calculator_id: z.string().max(40).default(''),
-      /** Con calculadora: mandar el desglose (conceptos, IVA y total) en el chat. */
+      /** Mandar el desglose (conceptos, IVA y total) en el chat. */
       send_summary: z.boolean().default(true),
       /** Mandar el PDF con el formato del negocio. */
       send_pdf: z.boolean().default(true),

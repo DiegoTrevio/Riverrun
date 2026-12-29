@@ -6,7 +6,8 @@ import { unsupportedClaims } from './claims.js';
 import type { LeakDetector } from './leak.js';
 import { asksQuestion, contactNameKey, declines, isAnswered, questionList, questionProgress, repeatsQuestion, type QuestionProgress } from './questions.js';
 import { cardNumbersIn, isSensitiveField } from './safety.js';
-import { checkInputs, evaluateCalculator, parseHumanNumber, type CalculatorDefinition } from '../quotes/calculator.js';
+import { countedByUnit, customerSaidQuantity, newerQuantity, quantitiesIn } from '../quotes/quantities.js';
+import { checkInputs, citationProblem, evaluateCalculator, parseHumanNumber, type CalculatorDefinition } from '../quotes/calculator.js';
 import { countEmojis, deepClean, FactCorpus, limitEmojis, MASKED_MONEY_RE, normalize, stripEmojis, toWhatsappFormat, truncateChars } from './text.js';
 import { fixArithmetic, fixHiddenArithmetic } from './arithmetic.js';
 import { voiceOf } from '../locale.js';
@@ -79,7 +80,7 @@ export function acceptedIn(text: string, words: string): boolean {
 /** Lo que el validador necesita saber para cotizar. */
 export interface QuoteValidation {
   /** Conceptos activos de la lista de precios, por clave en mayúsculas. */
-  items: Record<string, { id: string; name: string; exact: boolean }>;
+  items: Record<string, { id: string; name: string; exact: boolean; unit?: string }>;
   /** Datos que el cliente debe dar antes de cotizar. */
   requiredFields: { key: string; label: string }[];
   /** Ya hay una cotización en revisión en esta solicitud. */
@@ -89,6 +90,11 @@ export interface QuoteValidation {
   calculator?: CalculatorDefinition | null;
   /** Cotización enviada que el cliente todavía puede aceptar en el chat (ni vencida, ni aceptada, ni ya anotada). */
   acceptable?: { id: string; folio: string } | null;
+  /**
+   * Lo que llevaba la cotización que ya se le envió en esta solicitud: si solo cambia una parte («agrégale decoración»), lo
+   * demás se conserva aunque el mensaje donde lo pidió ya no esté a la vista.
+   */
+  previous?: { quantities: Record<string, number>; inputs: Record<string, string> } | null;
 }
 
 /** Lo que el validador necesita saber de la agenda. */
@@ -155,49 +161,7 @@ export interface ValidationInput {
   accountFields?: DataField[];
 }
 
-const NUMBER_WORDS: Record<string, number> = {
-  un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13,
-  catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21,
-  veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29,
-  treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100,
-  doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500,
-  seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900,
-  docena: 12, docenas: 12, media: 0.5, medio: 0.5,
-};
-
-/** Cantidades que se pueden leer en un texto: cifras («1,500», «2.5») y palabras («ciento cincuenta», «dos docenas»). */
-export function quantitiesIn(text: string): number[] {
-  const t = normalize(text);
-  const out: number[] = [];
-  for (const m of t.matchAll(/\d[\d.,]*/g)) {
-    const raw = m[0].replace(/[.,]$/, '');
-    for (const v of [raw.replace(/,/g, ''), raw.replace(/\./g, '').replace(',', '.'), raw.replace(/[.,]/g, '')]) {
-      const n = Number(v);
-      if (Number.isFinite(n)) out.push(n);
-    }
-  }
-  // Palabras seguidas («ciento cincuenta y dos», «dos mil», «dos docenas»).
-  let total = 0, current = 0, any = false;
-  const flush = () => { if (any) out.push(total + current); total = 0; current = 0; any = false; };
-  for (const w of t.split(/[^\p{L}]+/u)) {
-    if (w === 'y' && any) continue;
-    if (w === 'mil') { total += (current || 1) * 1000; current = 0; any = true; continue; }
-    const v = NUMBER_WORDS[w];
-    if (v === undefined) { flush(); continue; }
-    if (w.startsWith('docena')) { current = (current || 1) * 12; any = true; continue; }
-    current += v;
-    any = true;
-  }
-  flush();
-  return out;
-}
-
-/** ¿El cliente dijo esa cantidad? La cita debe estar en sus mensajes y contener el número. */
-export function customerSaidQuantity(qty: number, quote: string, sources: string[]): boolean {
-  const q = normalize(quote).trim();
-  if (q.length < 1 || !sources.some((s) => normalize(s).includes(q))) return false;
-  return quantitiesIn(quote).some((n) => Math.abs(n - qty) < 1e-9);
-}
+export { customerSaidQuantity, quantitiesIn } from '../quotes/quantities.js';
 
 // Una cotización aproximada no se anuncia como final.
 const FINAL_CLAIM_RE = /(?<![\p{L}])(?:te|le)\s+(?:env[ií]o|comparto|mando|paso|adjunto)\s+(?:la|tu|su)\s+cotizaci[oó]n\s+(?:final|definitiva|formal)(?![\p{L}])|(?<![\p{L}])(?:es|ser[aá])\s+(?:una\s+|la\s+)?cotizaci[oó]n\s+(?:final|definitiva)(?![\p{L}])/iu;
@@ -486,6 +450,13 @@ function dropSentences(messages: string[], test: (sentenceNorm: string, sentence
  */
 /** «Permítame un momento mientras calculo», «le preparo la cotización»: una promesa que el sistema no cumple después. */
 const QUOTE_STALL_RE = /\b(permit[ae]me|deme|dame|un momento|en breve|enseguida|ahorita)\b[^.?!\n]{0,60}\b(calcul|cotiz|prepar|envi|mand)\w*|\b(calculo|estoy calculando|voy a calcular|(le|te) (preparo|calculo|envio|mando)|recalcul)\w*/;
+/** «Te comparto tu cotización», «aquí tienes el presupuesto», «here is your quote»: solo es verdad si el sistema la envía en esta respuesta. */
+const QUOTE_PROMISE_RE = /\b(te|le) (comparto|envio|mando|paso|dejo|preparo|adjunto|hago|armo|genero)( \p{L}+){0,3} (cotizacion|presupuesto)\b|\b(aqui|ahi) (te |le )?(tienes?|esta|va|dejo)( \p{L}+){0,2} (cotizacion|presupuesto)\b|\b(preparando|calculando|generando|armando)( \p{L}+){0,3} (cotizacion|presupuesto)\b|\b(here is|here's|sending you|sharing|preparing|i'll send you|i'll prepare|i will send you)( \p{L}+){0,3} (quote|estimate)\b/u;
+/** «Dame un momento y calculo tu precio», «en breve te la envío»: lo mismo, sin nombrar la cotización. */
+const QUOTE_LATER_RE = /\b(permit[ae]me|deme|dame|un momento|en breve|enseguida|ahorita)\b[^.?!\n]{0,60}\b(calcul|cotiz|prepar|(te|le) la (envi|mand|compart))\w*|\b(estoy calculando|voy a (calcular|cotizar)|(te|le) (calculo|cotizo))\b/;
+/** Lo mismo, pero condicionado a algo que falta («te preparo la cotización en cuanto me digas la fecha») no promete nada ya. */
+const QUOTE_CONDITION_RE = /\b(cuando|en cuanto|una vez|si me|si gustas|si quieres|antes|necesito|falta|once|as soon as|if you|need|before)\b/;
+const QUOTE_PROMISED = 'Dijiste que compartes la cotización, pero no la preparaste: sin quote.action no se envía nada. Si ya tienes lo necesario, prepárala ahora con quote.action; si falta un dato, pregúntalo y no digas que la envías.';
 const QUOTE_STALL = 'Prometiste calcular o enviar la cotización después, pero nada se envía después de esta respuesta. Si ya tienes los datos y los precios, escribe la cotización ahora, con cada operación y sus números; si es un caso que atiende un asesor, usa action = "handoff".';
 const NO_QUOTE_TOOL = 'Este agente no envía cotizaciones del sistema (no uses quote.action): si el cliente ya dio los datos, escribe tú la cotización en el mensaje con los precios y reglas de la información del negocio, con cada operación y sus números (p. ej. «Paneles: 40 ÷ 2.50 = 16 paneles × $1,000 = $16,000», luego subtotal, IVA y total). El sistema revisa las cuentas.';
 
@@ -982,9 +953,21 @@ export function validateDecision(input: ValidationInput): ValidationResult {
    * escribió ninguno, se le pide escribirla. Nunca en el último intento: el cliente no se queda sin respuesta.
    */
   const shouldWriteQuote = () =>
-    !input.final && action !== 'handoff' && action !== 'no_reply' &&
+    !input.final && !input.quotes && action !== 'handoff' && action !== 'no_reply' &&
     !messages.some((m) => /\$\s?\d/.test(m)) && input.groundingSources.some((g) => /\$\s?\d/.test(g));
   if (q.action === 'none' && shouldWriteQuote() && messages.some((m) => QUOTE_STALL_RE.test(normalize(m)))) retryable.push(QUOTE_STALL);
+  // Con cotizador: decir que la envía sin prepararla deja al cliente esperando algo que no llega.
+  const promisesQuote = (n: string) => (QUOTE_PROMISE_RE.test(n) || QUOTE_LATER_RE.test(n)) && !QUOTE_CONDITION_RE.test(n);
+  if (q.action === 'none' && input.quotes && !input.quotes.open && action !== 'handoff' && action !== 'no_reply'
+    && !messages.some((m) => m.includes('?')) && messages.some((m) => sentences(m).some((x) => promisesQuote(normalize(x))))) {
+    quoteIssue = true;
+    if (!input.final) retryable.push(QUOTE_PROMISED);
+    else {
+      const ask = { en: 'To prepare your quote, could you confirm what you need and how many?', usted: 'Para prepararle la cotización, ¿me confirma qué necesita y en qué cantidad?', tu: 'Para prepararte la cotización, ¿me confirmas qué necesitas y en qué cantidad?' }[voiceOf(bot.personality)];
+      messages = [...dropSentences(messages, promisesQuote), ask];
+      fixes.push('El asistente dijo que enviaba la cotización sin prepararla: se cambió por una pregunta');
+    }
+  }
   if (q.action === 'prepare') {
     const qv = input.quotes;
     if (!qv) {
@@ -995,8 +978,9 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     else if (action === 'handoff' || action === 'no_reply') fixes.push('Cotización ignorada: la respuesta no llega al cliente');
     else {
       const problems: string[] = [];
-      const sources = [input.customerText, ...(input.customerDataSources ?? input.customerSources ?? [])];
+      const sources = [...(input.customerDataSources ?? input.customerSources ?? []), input.customerText];
       const lines: { itemId: string; code: string; qty: number }[] = [];
+      const citedAs = new Map<string, Set<string>>();
       for (const it of q.items.slice(0, 100)) {
         const code = it.item_code.trim().toUpperCase();
         const item = qv.items[code];
@@ -1005,12 +989,31 @@ export function validateDecision(input: ValidationInput): ValidationResult {
           problems.push(`La cantidad de «${item.name}» no es válida (${it.qty}).`);
           continue;
         }
-        if (it.qty !== 1 && !customerSaidQuantity(it.qty, it.qty_quote, sources)) {
+        const kept = qv.previous?.quantities[code] === it.qty;
+        if (it.qty !== 1 && !kept && !customerSaidQuantity(it.qty, it.qty_quote, sources)) {
           problems.push(`El cliente no dijo la cantidad de «${item.name}» (${it.qty}): pregúntasela antes de cotizar, o copia en qty_quote sus palabras exactas.`);
           continue;
         }
-        if (lines.some((l) => l.code === code)) continue;
-        lines.push({ itemId: item.id, code, qty: it.qty });
+        // Con cantidad 1 no se pide la cita, así que «80 personas» cotizado como 1 persona pasaría: el cliente la dijo.
+        const counted = it.qty === 1 && !kept && !customerSaidQuantity(1, it.qty_quote, sources) ? countedByUnit(item.unit ?? '', sources) : null;
+        if (counted !== null) {
+          problems.push(`Para «${item.name}» el cliente dijo ${counted} (se cobra por ${item.unit}), no 1: usa esa cantidad, con sus palabras exactas en qty_quote.`);
+          continue;
+        }
+        const newer = input.final ? null : newerQuantity(it.qty, `${it.qty_quote} ${item.unit ?? ''}`, sources);
+        if (newer !== null && !q.items.some((x) => x !== it && x.qty === newer)) {
+          problems.push(`Parece que el cliente cambió la cantidad de «${item.name}» de ${it.qty} a ${newer}: usa la última que pidió para ese concepto, con sus palabras exactas en qty_quote. Si hablaba de otra cosa, deja la tuya.`);
+          continue;
+        }
+        const at = lines.findIndex((l) => l.code === code);
+        if (at < 0) { lines.push({ itemId: item.id, code, qty: it.qty }); citedAs.set(code, new Set([normalize(it.qty_quote)])); continue; }
+        // El mismo concepto dos veces: con otras palabras del cliente («2 el sábado», «3 el domingo») se suma; repetido, no.
+        const cited = citedAs.get(code)!;
+        const sum = Math.round((lines[at].qty + it.qty) * 1000) / 1000;
+        if (cited.has(normalize(it.qty_quote))) continue;
+        if (sum > 10_000) { problems.push(`La cantidad de «${item.name}» no es válida (${sum}).`); continue; }
+        cited.add(normalize(it.qty_quote));
+        lines[at] = { ...lines[at], qty: sum };
       }
       if (!q.items.length) problems.push('Para cotizar indica los conceptos de la lista de precios (items).');
       const have = { ...(input.knownData ?? {}), ...saveData };
@@ -1063,7 +1066,7 @@ export function validateDecision(input: ValidationInput): ValidationResult {
     else if (action === 'handoff' || action === 'no_reply') fixes.push('Cotización ignorada: la respuesta no llega al cliente');
     else {
       const problems: string[] = [];
-      const sources = [input.customerText, ...(input.customerDataSources ?? input.customerSources ?? [])];
+      const sources = [...(input.customerDataSources ?? input.customerSources ?? []), input.customerText];
       const said = (quote: string) => {
         const t = normalize(quote).trim();
         return t.length > 0 && sources.some((s) => normalize(s).includes(t));
@@ -1075,16 +1078,26 @@ export function validateDecision(input: ValidationInput): ValidationResult {
         if (!def || raw[def.key] !== undefined) continue;
         const value = it.value.trim();
         if (!value) continue;
-        if (!said(it.quote)) {
+        const kept = qv.previous?.inputs[def.key] === value;
+        if (!kept && !said(it.quote)) {
           problems.push(`El cliente no dijo «${def.label}» con esas palabras: pregúntaselo, o copia en quote sus palabras exactas.`);
           continue;
         }
         if (def.type === 'number') {
           const n = parseHumanNumber(value);
-          if (n === null || !customerSaidQuantity(n, it.quote, sources)) {
+          if (n === null || (!kept && !customerSaidQuantity(n, it.quote, sources))) {
             problems.push(`El número de «${def.label}» (${value}) no es el que dijo el cliente: usa el número de sus palabras.`);
             continue;
           }
+          // «2 metros de alto» después de «40 metros» es otro dato, no un cambio: si ya lo usa otro dato, no se avisa.
+          const newer = input.final ? null : newerQuantity(n, `${it.quote} ${def.label} ${def.unit}`, sources);
+          if (newer !== null && !q.inputs.some((x) => x !== it && quantitiesIn(`${x.value} ; ${x.quote}`).includes(newer))) {
+            problems.push(`Parece que el cliente cambió «${def.label}» de ${value} a ${newer}: usa lo último que pidió, con sus palabras exactas en quote. Si hablaba de otra cosa, deja la tuya.`);
+            continue;
+          }
+        } else if (!kept) {
+          const wrong = citationProblem(def, value, it.quote);
+          if (wrong) { problems.push(wrong); continue; }
         }
         raw[def.key] = value;
       }

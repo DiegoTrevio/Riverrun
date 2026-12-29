@@ -698,36 +698,41 @@ async function tabQuotes(root, bot) {
   const active = templates.filter((t) => t.status === 'active');
   const calcs = calculators.filter((c) => c.active || c.id === m.calculator_id);
   const current = calculators.find((c) => c.id === m.calculator_id) || null;
+  // Qué recibe el cliente, en una sola pregunta (por dentro son dos ajustes).
+  const delivery = { how: m.send_pdf === false ? 'chat' : m.send_summary === false ? 'pdf' : 'both' };
+  const setDelivery = () => { m.send_summary = delivery.how !== 'pdf'; m.send_pdf = delivery.how !== 'chat'; };
+  const activeCalc = current?.active ? current : null;
+  const [stateColor, stateText] = !m.enabled ? ['', 'Apagadas']
+    : !items.length ? ['orange', 'Faltan tus precios']
+      : ['green', activeCalc ? 'Listas: calcula con tus reglas' : 'Listas: usa tu lista de precios'];
   root.append(
-    // Lo principal: escribir productos, precios y reglas; el sistema arma la calculadora y la lista de precios.
+    h('div', { class: 'card' },
+      h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, 'Cotizaciones de este agente'), h('span', { class: `badge ${stateColor}` }, stateText)),
+      h('p', { class: 'small muted' }, 'El cliente pide precio en el chat, el agente pregunta lo que falte y el sistema hace las cuentas con tus precios. La IA nunca inventa ni calcula montos.'),
+      check(m, 'enabled', 'Enviar cotizaciones a los clientes'),
+      items.length
+        ? h('p', { class: 'small' }, `${items.length} ${items.length === 1 ? 'concepto activo' : 'conceptos activos'} en tu `, h('a', { href: '#/cotizaciones/precios' }, 'lista de precios'), '.')
+        : h('div', { class: 'banner warn', role: 'status' }, h('strong', {}, 'Primero agrega tus precios. '), 'Si cada cosa tiene su precio, ', h('a', { href: '#/cotizaciones/precios?id=new' }, 'agrégalas a tu lista'), '. Si el precio depende de medidas u opciones, escríbelo abajo con tus palabras.'),
+      field('Qué recibe el cliente', select(delivery, 'how', [['both', 'El desglose en el chat y el PDF'], ['chat', 'Solo el desglose en el chat'], ['pdf', 'El total en el chat y el PDF']], setDelivery)),
+      h('details', {}, h('summary', {}, 'Más opciones'),
+        calcs.length ? field('Con qué cotiza', select(m, 'calculator_id', [['', 'Con la lista de precios: el agente elige conceptos y cantidades'], ...calcs.map((c) => [c.id, `Con las reglas de «${c.name}»${c.active ? '' : ' (apagada)'}`])]),
+          'Con reglas, el agente solo pide los datos y el sistema calcula cantidades y precios.') : null,
+        field('Formato del PDF', select(m, 'template_id', [['', active.length ? 'El más reciente de la cuenta' : 'El formato del sistema'], ...active.map((t) => [t.id, `${t.name} (versión ${t.version})`])]),
+          h('span', {}, 'Sube o cambia formatos en ', h('a', { href: '#/cotizaciones/formatos' }, 'Cotizaciones → Formatos'), '.')),
+        check(m, 'allow_final', 'Permitir cotizaciones finales (alguien del equipo las aprueba antes de enviarlas)'),
+        bot.data_fields.length
+          ? field('Datos que pide antes de cotizar', h('div', {}, bot.data_fields.map((f) => h('label', { class: 'check' },
+              h('input', { type: 'checkbox', checked: m.required_fields.includes(f.key), onchange: (e) => { m.required_fields = e.target.checked ? [...m.required_fields, f.key] : m.required_fields.filter((k) => k !== f.key); } }),
+              f.label || f.key))), 'Aparecen en el formato con {{cliente.clave}}.')
+          : h('p', { class: 'small muted' }, 'Si quieres que pida datos antes de cotizar (nombre, fecha del evento…), agrégalos en Preguntas en orden.'))),
+    // Cuando el precio depende de medidas, opciones o escalones: el negocio lo escribe y el sistema arma las reglas.
     quoteBuilderCard(bot, {
       calculator: current,
       onApplied: async (calc) => {
-        const saved = await saveBot(bot, { ai: { quotes: { ...m, enabled: true, calculator_id: calc.id, send_summary: m.send_summary || !m.send_pdf } } });
+        const saved = await saveBot(bot, { ai: { quotes: { ...m, enabled: true, calculator_id: calc.id } } });
         if (saved) render();
       },
     }),
-    h('div', { class: 'card' },
-      h('h3', {}, 'Cómo se envía'),
-      check(m, 'enabled', 'Preparar y enviar cotizaciones en PDF'),
-      h('p', { class: 'small muted' },
-        'Cuando el cliente pide una cotización, el agente elige los conceptos de tu lista de precios y las cantidades que dio el cliente; el sistema calcula los montos, llena tu formato y envía el PDF. ',
-        'Si algún precio es «desde», un rango o «por confirmar», la cotización sale APROXIMADA y así se dice en el archivo y en el chat.'),
-      items.length
-        ? h('p', { class: 'small' }, `${items.length} ${items.length === 1 ? 'concepto activo' : 'conceptos activos'} en tu `, h('a', { href: '#/cotizaciones/precios' }, 'lista de precios'), '.')
-        : h('p', { class: 'banner warn', role: 'status' }, 'Tu lista de precios está vacía: el agente no cotiza hasta que agregues conceptos. ', h('a', { href: '#/cotizaciones/precios?id=new' }, 'Agregar conceptos')),
-      field('Calculadora', select(m, 'calculator_id', [['', 'Sin calculadora: el agente elige conceptos de la lista'], ...calcs.map((c) => [c.id, `${c.name}${c.active ? '' : ' (apagada)'}`])]),
-        'Con calculadora, el agente solo pide los datos (medidas, opciones…) y el sistema calcula cantidades, escalones, IVA y total con tus reglas. Si una regla lo indica o falta un precio, pasa con un asesor.'),
-      check(m, 'send_summary', 'Con calculadora: mandar el desglose en el chat (conceptos, IVA y total)'),
-      check(m, 'send_pdf', 'Mandar el PDF con tu formato'),
-      field('Formato', select(m, 'template_id', [['', active.length ? 'El más reciente de la cuenta' : 'El formato del sistema'], ...active.map((t) => [t.id, `${t.name} (versión ${t.version})`])]),
-        h('span', {}, 'Sube o cambia formatos en ', h('a', { href: '#/cotizaciones/formatos' }, 'Cotizaciones → Formatos'), '.')),
-      check(m, 'allow_final', 'Permitir cotizaciones finales (alguien del equipo las aprueba antes de enviarlas)'),
-      bot.data_fields.length
-        ? field('Datos que pide antes de cotizar', h('div', {}, bot.data_fields.map((f) => h('label', { class: 'check' },
-            h('input', { type: 'checkbox', checked: m.required_fields.includes(f.key), onchange: (e) => { m.required_fields = e.target.checked ? [...m.required_fields, f.key] : m.required_fields.filter((k) => k !== f.key); } }),
-            f.label || f.key))), 'Aparecen en el formato con {{cliente.clave}}.')
-        : h('p', { class: 'small muted' }, 'Si quieres que pida datos antes de cotizar (nombre, fecha del evento…), agrégalos en Preguntas en orden.')),
     saveBar(() => saveBot(bot, { ai: { quotes: m } })));
 }
 

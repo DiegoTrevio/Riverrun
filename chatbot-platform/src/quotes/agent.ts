@@ -62,6 +62,11 @@ interface Hooks {
   alertTeam?(accountId: string, o: { title: string; body: string; link?: string; kind?: string; conversationId?: string }): Promise<void>;
 }
 
+/** Más conceptos que esto en el chat no se leen bien: va el mensaje corto con el total y el PDF. */
+const MAX_CHAT_LINES = 12;
+/** Una cotización que sigue «en preparación» después de esto se quedó a medias (un reinicio al enviarla). */
+const STUCK_DRAFT_MS = 10 * 60_000;
+
 const customerLabel = (c: Contact) => c.name || c.push_name || c.phone || 'Un cliente';
 
 /** Lo que llevan los eventos de cotización (reglas automáticas y webhooks). */
@@ -81,9 +86,9 @@ export class Quotes {
     const calculator = await this.calculatorFor(conv, cfg.calculator_id);
     const request = await queryOne<{ id: string }>('SELECT id FROM conversation_requests WHERE conversation_id = $1 ORDER BY number DESC LIMIT 1', [conv.id]);
     const requestId = request ? Number(request.id) : null;
-    const [settings, open, lastSent] = await Promise.all([
+    const open = await this.releaseStuck(conv, await (requestId ? qstore.openQuoteForRequest(conv.account_id, requestId) : qstore.openQuoteForConversation(conv.account_id, conv.id)));
+    const [settings, lastSent] = await Promise.all([
       qstore.getQuoteSettings(conv.account_id),
-      requestId ? qstore.openQuoteForRequest(conv.account_id, requestId) : qstore.openQuoteForConversation(conv.account_id, conv.id),
       qstore.lastSentQuote(conv.account_id, conv.id),
     ]);
     return {
@@ -92,10 +97,38 @@ export class Quotes {
       allowFinal: cfg.allow_final,
       templateId: cfg.template_id || null,
       calculator,
-      // Sin calculadora la lista simple sigue como siempre: mensaje con el total y PDF.
-      sendSummary: calculator ? cfg.send_summary !== false : false,
-      sendPdf: calculator ? cfg.send_pdf !== false || cfg.send_summary === false : true,
+      sendSummary: cfg.send_summary !== false,
+      sendPdf: cfg.send_pdf !== false || cfg.send_summary === false,
     };
+  }
+
+  /**
+   * La aproximada sale en la misma respuesta: si sigue «en preparación» un rato después, no llegó (un reinicio a medias).
+   * Queda «con error» para que el equipo la reintente y el cliente pueda pedir otra, en vez de oír por siempre que está en
+   * revisión.
+   */
+  private async releaseStuck(conv: Conversation, open: qstore.Quote | null): Promise<qstore.Quote | null> {
+    if (!open || open.status !== 'draft' || open.source !== 'bot' || Date.now() - new Date(open.updated_at).getTime() < STUCK_DRAFT_MS) return open;
+    const told = await queryOne(
+      `SELECT 1 FROM messages WHERE conversation_id = $1 AND direction = 'out' AND meta->>'quote_id' = $2 AND status = 'ok' LIMIT 1`,
+      [conv.id, open.id],
+    );
+    // El mensaje con el total sí salió y el reinicio fue después: ya la tiene, reenviarla la duplicaría.
+    if (told) await this.delivered(conv, open, { via: 'chat' });
+    else await this.undelivered(conv, open);
+    return null;
+  }
+
+  /** La cotización no llegó al cliente: queda «con error» y el equipo recibe el aviso para reenviarla. */
+  async undelivered(conv: Conversation, quote: qstore.Quote): Promise<void> {
+    const failed = await qstore.transitionQuote(conv.account_id, quote.id, 'failed', { detail: { error: 'No se pudo entregar en el chat' } });
+    if (!failed) return;
+    await this.log(conv, 'warn', `La cotización ${quote.folio} no llegó al cliente`);
+    await this.hooks.alertTeam?.(conv.account_id, {
+      title: '⚠️ Cotización sin enviar',
+      body: `La cotización ${quote.folio} no llegó al cliente. Revisa la conversación y toca «Reintentar envío».`,
+      link: `#/conversation/${conv.id}`, kind: 'alert', conversationId: conv.id,
+    }).catch(() => undefined);
   }
 
   /**
@@ -179,7 +212,7 @@ export class Quotes {
       }
     }
     if (quote.kind === 'final' && ['pending_approval', 'draft'].includes(quote.status)) return { status: 'pending', quote, text: pendingMessage(formality) };
-    const summary = catalog.sendSummary && !!calc;
+    const summary = catalog.sendSummary && (!catalog.sendPdf || (quote.lines?.length ?? 0) <= MAX_CHAT_LINES);
     // Solo desglose en el chat: no hace falta generar el archivo.
     if (summary && !catalog.sendPdf) return { status: 'ready', quote: (await qstore.getQuote(conv.account_id, quote.id))!, summary, legend };
     try {
@@ -248,7 +281,7 @@ export class Quotes {
   }
 
   /**
-   * El mensaje del sistema con la cotización: el desglose (con calculadora y `send_summary`) o el mensaje corto con el
+   * El mensaje del sistema con la cotización: el desglose (con `send_summary`) o el mensaje corto con el
    * total; en ambos casos con el enlace si el canal no envía archivos.
    */
   message(bot: Chatbot, quote: qstore.Quote, link?: string, o: { summary?: boolean; legend?: string } = {}) {

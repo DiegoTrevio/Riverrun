@@ -100,12 +100,17 @@ try {
 
   // El agente: encender las cotizaciones desde su pestaña (guardar = aplicar).
   await page.goto(`${base}/#/bot/${h.botId}/cotizaciones`);
-  await page.getByLabel('Preparar y enviar cotizaciones en PDF').check();
+  await page.getByLabel('Enviar cotizaciones a los clientes').check();
+  // Una sola pregunta decide qué recibe el cliente; lo demás queda plegado.
+  assert.equal(await page.getByLabel('Qué recibe el cliente', { exact: true }).inputValue(), 'both');
+  await page.getByLabel('Qué recibe el cliente', { exact: true }).selectOption('chat');
+  assert.equal(await page.getByLabel('Formato del PDF', { exact: true }).isVisible(), false, 'las opciones avanzadas empiezan plegadas');
   await page.getByRole('button', { name: 'Guardar cambios' }).click();
   await page.getByText('Cambios guardados', { exact: true }).waitFor();
   const bot = (await h.authed('GET', `/api/chatbots/${h.botId}`)).json();
   assert.equal(bot.ai.quotes.enabled, true);
   assert.equal(bot.ai.quotes.allow_final, true);
+  assert.deepEqual([bot.ai.quotes.send_summary, bot.ai.quotes.send_pdf], [true, false], 'solo el desglose en el chat');
   checks.push('Cotizaciones encendidas desde la pestaña del agente');
 
   // Una final por aprobar: el equipo cambia la cantidad, aprueba y el cliente recibe el PDF.
@@ -118,6 +123,11 @@ try {
   const card = page.locator('#conversation-quotes');
   await card.getByText('Por aprobar').waitFor();
   await card.getByLabel('Cantidad de Mesero').fill('3');
+  // La columna se redibuja cada 5 segundos cuando el cursor sale de ella: lo escrito no se pierde.
+  const stale = await card.getByLabel('Cantidad de Mesero').elementHandle();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.waitForFunction((el) => !(el as Element).isConnected, stale, { timeout: 15_000 });
+  assert.equal(await card.getByLabel('Cantidad de Mesero').inputValue(), '3', 'la corrección sin guardar sobrevive al redibujo');
   await card.getByRole('button', { name: 'Aprobar y enviar' }).click();
   await page.locator('dialog').getByRole('button', { name: 'Continuar' }).click();
   await page.getByText('Cotización enviada al cliente', { exact: true }).waitFor();
