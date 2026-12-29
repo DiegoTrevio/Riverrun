@@ -164,3 +164,11 @@ test('plazos dentro de un rango, cotas y frecuencias', () => {
   allPass(['Llega en unos 40 minutos.', 'En menos de una hora lo tienes.', 'Te recomiendo ir 3 días a la semana.'], ['Tarda de 30 a 45 minutos.']);
   allFlagged(['Llega en 20 minutos.', 'Llega en menos de 10 minutos.'], ['Tarda de 30 a 45 minutos.']);
 });
+
+test('un rango de días cuenta para los días de en medio', () => {
+  const hours = ['Horario\nLunes a viernes de 9:00 a 19:00. Sábado de 10:00 a 15:00. Domingo cerrado. Urgencias las 24 horas al 55 4321 8765.'];
+  for (const reply of ['Sí, hoy martes abrimos de 9 a 7.', 'Mañana miércoles 30 de diciembre abrimos a las 9.', 'Abrimos los jueves.', 'Abrimos el sábado de 10 a 3.']) {
+    assert.deepEqual(unbackedStatements(reply, hours), [], reply);
+  }
+  assert.deepEqual(unbackedStatements('Abrimos el domingo.', hours), ['«abrir en domingo»']);
+});
