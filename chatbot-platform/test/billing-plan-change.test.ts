@@ -84,6 +84,7 @@ before(async () => {
   for (const p of [
     { key: 'basico', name: 'Básico', price: 199, limits: { channels: 1 } },
     { key: 'pro', name: 'Pro', price: 499 },
+    { key: 'pro2', name: 'Pro doble', price: 899 },
     { key: 'anual', name: 'Pro anual', price: 4990, interval: 'year' },
     { key: 'chico', name: 'Chico', price: 99, limits: { storage_mb: 1 } },
   ]) assert.equal((await h.authed('POST', '/api/plans', p)).statusCode, 200);
@@ -593,4 +594,154 @@ t('abrir el pago con otro proveedor tras cancelar no mezcla el proveedor nuevo c
   assert.equal((await a.api('POST', '/api/billing/confirm')).json().confirmed, true);
   sub = await subOf(a.accountId);
   assert.deepEqual([sub.provider, sub.provider_subscription_id, sub.status], ['mercadopago', 'pre_cambio5', 'active']);
+});
+
+/* ---------- El plan asignado a mano dura hasta que el dueño contrata de verdad (PAY-8) ---------- */
+
+const assign = async (id: string, plan: string) => {
+  const r = await h.authed('PUT', `/api/accounts/${id}`, { plan });
+  assert.equal(r.statusCode, 200, r.body);
+};
+const planSource = async (id: string) => {
+  const a = (await pool.query(`SELECT plan, plan_source FROM accounts WHERE id = $1`, [id])).rows[0];
+  return [a.plan, a.plan_source];
+};
+/** Lo que llega con cada renovación: el estado de la suscripción, sin cambios. */
+const renew = async (state: any, now?: Date) => (await import('../src/billing/service.js')).applyState(state, now);
+const stripeState = async (subId: string) => {
+  const { listPlans, providers } = await import('../src/billing/service.js');
+  return providers.stripe.subscriptionState(subId, await listPlans(true), new Date());
+};
+
+t('plan a mano: abrir un pago que falla o se abandona no lo quita, y la renovación lo conserva', async () => {
+  const a = await paidStripe('mano1@salon.mx', 'basico', 'sub_mano1');
+  await assign(a.accountId, 'pro');
+  // Ya tiene plan activo: contratar otro se rechaza.
+  assert.equal((await a.api('POST', '/api/billing/checkout', { plan: 'basico', provider: 'stripe' })).statusCode, 409);
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'manual']);
+  // Con la baja programada sí se puede abrir otro pago: primero falla el proveedor y luego se abre y se abandona.
+  await pool.query(`UPDATE subscriptions SET cancel_at_period_end = true WHERE account_id = $1`, [a.accountId]);
+  fake.stripe.fail = true;
+  try {
+    assert.equal((await a.api('POST', '/api/billing/checkout', { plan: 'basico', provider: 'stripe' })).statusCode, 502);
+  } finally {
+    fake.stripe.fail = false;
+  }
+  const open = await a.api('POST', '/api/billing/checkout', { plan: 'basico', provider: 'stripe' });
+  assert.equal(open.statusCode, 200, open.body);
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'manual']);
+  await renew(await stripeState('sub_mano1'));
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'manual'], 'la renovación no le quita sus límites');
+});
+
+t('plan a mano: un cambio de plan rechazado (no cabe, o el cobro falla) no lo quita; uno cobrado sí', async () => {
+  const a = await paidStripe('mano2@salon.mx', 'basico', 'sub_mano2');
+  await assign(a.accountId, 'chico');
+  fake.stripe.fail = true;
+  try {
+    assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 502);
+  } finally {
+    fake.stripe.fail = false;
+  }
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
+  await renew(await stripeState('sub_mano2'));
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
+  const r = await a.api('POST', '/api/billing/change', { plan: 'pro' });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'provider'], 'el dueño pagó su cambio: manda la suscripción');
+});
+
+t('plan a mano: contratar y pagar pone el plan contratado; si el superadmin lo asigna con el pago abierto, se conserva', async () => {
+  const pay = async (email: string, subId: string, late: boolean) => {
+    const a = await signup(email, 'basico', 'stripe');
+    if (!late) {
+      await assign(a.accountId, 'pro');
+      const again = await a.api('POST', '/api/billing/checkout', { plan: 'basico', provider: 'stripe' });
+      assert.equal(again.statusCode, 200, again.body);
+      assert.deepEqual(await planSource(a.accountId), ['pro', 'manual'], 'todavía no paga');
+    } else await assign(a.accountId, 'pro');
+    fake.stripe.subs[subId] = stripeSub({ id: subId, customer: `cus_${subId}`, metadata: { account_id: a.accountId, plan_key: 'basico' }, items: { data: [{ id: `si_${subId}`, price: { id: 'price_basico', product: 'riverrun_basico' } }] } });
+    Object.assign(fake.stripe.sessions[a.checkout.split('/').pop()!], { status: 'complete', subscription: subId });
+    assert.equal((await a.api('POST', '/api/billing/confirm')).json().confirmed, true);
+    return planSource(a.accountId);
+  };
+  assert.deepEqual(await pay('mano3@salon.mx', 'sub_mano3', false), ['basico', 'provider']);
+  assert.deepEqual(await pay('mano4@salon.mx', 'sub_mano4', true), ['pro', 'manual'], 'lo último que se decidió fue el plan a mano');
+});
+
+t('plan a mano: pasar de anual a mensual espera al fin del año; hasta entonces se conserva', async () => {
+  const a = await paidStripe('mano5@salon.mx', 'anual', 'sub_mano5');
+  await assign(a.accountId, 'chico');
+  const r = await a.api('POST', '/api/billing/change', { plan: 'pro' });
+  assert.equal(r.statusCode, 200, r.body);
+  const state = await stripeState('sub_mano5');
+  await renew(state);
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
+  await renew({ ...state, planKey: 'pro' });
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'provider'], 'empezó el plan que eligió');
+});
+
+t('plan a mano con Mercado Pago: cambiar la tarjeta lo conserva; cambiar de plan lo quita al autorizarse o cobrarse', async () => {
+  const a = await paidMp('mano6@salon.mx', 'pro', 'pre_mano6');
+  await assign(a.accountId, 'chico');
+  const authorize = async (id: string, plan: string, amount: number) => {
+    fake.mp.preapprovals[id] = { id, status: 'authorized', external_reference: `${a.accountId}:${plan}`, payer_id: 7, next_payment_date: periodEnd.toISOString(), auto_recurring: { transaction_amount: amount, currency_id: 'MXN' } };
+    assert.equal((await mpHook('subscription_preapproval', id)).statusCode, 200);
+  };
+  fake.mp.nextId = 'pre_mano6b';
+  const card = await a.api('POST', '/api/billing/payment-method');
+  assert.equal(card.statusCode, 200, card.body);
+  await authorize('pre_mano6b', 'pro', 578.84);
+  assert.equal((await subOf(a.accountId)).provider_subscription_id, 'pre_mano6b');
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual'], 'solo cambió la tarjeta');
+  // Subir de plan: el nuevo espera su cobro, y el plan a mano también.
+  const up = await a.api('POST', '/api/billing/change', { plan: 'pro2' });
+  assert.equal(up.statusCode, 200, up.body);
+  await authorize('pre_mano6b', 'pro2', 1042.84);
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
+  const { promotePendingPlan } = await import('../src/billing/service.js');
+  await promotePendingPlan(a.accountId, 'mercadopago', { subscriptionId: 'pre_mano6b', paidAt: new Date(Date.now() + 1000), totalCents: 104284, currency: 'MXN' } as any);
+  assert.deepEqual(await planSource(a.accountId), ['pro2', 'provider']);
+});
+
+t('plan a mano: la prueba con tarjeta que el dueño contrata también pone su plan', async () => {
+  const a = await signup('mano7@salon.mx', 'basico', 'stripe');
+  await assign(a.accountId, 'pro');
+  await pool.query(`UPDATE accounts SET status = 'paused', pause_reason = 'card' WHERE id = $1`, [a.accountId]);
+  await pool.query(`UPDATE subscriptions SET owner_plan_key = 'basico' WHERE account_id = $1`, [a.accountId]);
+  await renew({ provider: 'stripe', subscriptionId: 'sub_mano7', customerId: 'cus_mano7', status: 'active', planKey: 'basico', accountId: a.accountId,
+    periodEnd, cancelAtPeriodEnd: false, trialEnd: periodEnd, cardKey: 'huella_mano7' });
+  assert.equal((await pool.query(`SELECT status FROM accounts WHERE id = $1`, [a.accountId])).rows[0].status, 'trial');
+  assert.deepEqual(await planSource(a.accountId), ['basico', 'provider']);
+});
+
+t('plan a mano: si Stripe no respondió pero sí cambió el plan, su aviso pone el plan que el dueño pagó', async () => {
+  const a = await paidStripe('mano8@salon.mx', 'basico', 'sub_mano8');
+  await assign(a.accountId, 'chico');
+  const { providers } = await import('../src/billing/service.js');
+  const { ProviderError } = await import('../src/billing/types.js');
+  const real = providers.stripe.changePlan;
+  providers.stripe.changePlan = async () => { throw new ProviderError('Stripe no respondió a tiempo'); };
+  try {
+    assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 502);
+  } finally {
+    providers.stripe.changePlan = real;
+  }
+  const state = await stripeState('sub_mano8');
+  await renew(state);
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual'], 'sin cambio en Stripe, se conserva');
+  await renew({ ...state, planKey: 'pro' });
+  assert.deepEqual(await planSource(a.accountId), ['pro', 'provider']);
+});
+
+t('plan a mano: si el superadmin lo asigna con un cambio ya programado en Mercado Pago, el cobro no lo quita y se le avisa', async () => {
+  const a = await paidMp('mano9@salon.mx', 'pro', 'pre_mano9');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro2' })).statusCode, 200);
+  await assign(a.accountId, 'chico');
+  const before = await superNotices('Plan distinto en la suscripción');
+  const { promotePendingPlan } = await import('../src/billing/service.js');
+  await promotePendingPlan(a.accountId, 'mercadopago', { subscriptionId: 'pre_mano9', paidAt: new Date(Date.now() + 1000), totalCents: 104284, currency: 'MXN' } as any);
+  assert.equal((await subOf(a.accountId)).plan_key, 'pro2');
+  assert.deepEqual(await planSource(a.accountId), ['chico', 'manual']);
+  assert.equal(await superNotices('Plan distinto en la suscripción'), before + 1);
 });

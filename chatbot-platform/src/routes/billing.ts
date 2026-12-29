@@ -6,7 +6,7 @@ import { ownerOnly, ownerStepUp } from '../identity/ownership.js';
 import { stepUp } from '../identity/step-up.js';
 import { HttpError, requireRole, targetAccount } from '../access.js';
 import { baseFor } from '../brands.js';
-import { providers, applyState, changePlan, confirmCheckout, createCheckoutSession, enabledProviders, getPlan, getSubscription, listPlans, notePaymentAction, payable, claimEvent, finishEvent, releaseEvent, startReplacement } from '../billing/service.js';
+import { providers, applyState, changePlan, confirmCheckout, createCheckoutSession, enabledProviders, getPlan, getSubscription, listPlans, notePaymentAction, payable, claimEvent, finishEvent, releaseEvent, setOwnerPlan, startReplacement } from '../billing/service.js';
 import { assertPortalAllowed, cardCheckState, openCardCheck, trialDaysFor } from '../billing/card-check.js';
 import { alertSuperadmins, applyDispute, applyFraudWarning, recordMoney, RefundBeforePaymentError } from '../billing/ledger.js';
 import { FiscalSchema, fiscalComplete, getFiscal, personaOf, REGIMES, saveFiscal, USES, usesFor } from '../billing/fiscal.js';
@@ -356,8 +356,6 @@ export async function billingRoutes(api: FastifyInstance) {
       if (!promotionCode) throw new HttpError(400, 'Ese código no es válido para este plan');
       await releaseHit(`promo:${accountId}`);
     }
-    // El dueño contrata: desde aquí manda la suscripción, no un plan asignado a mano (PAY-8).
-    await query(`UPDATE accounts SET plan_source = 'provider' WHERE id = $1`, [accountId]);
     const sub = await getSubscription(accountId);
     if (sub && ['active', 'past_due'].includes(sub.status) && !sub.cancel_at_period_end && sub.provider_subscription_id) throw new HttpError(409, 'Ya tienes un plan activo: para cambiarlo usa «Cambiar de plan» en Mi plan.');
     // Quien pidió factura necesita sus datos completos antes del primer cobro (su CFDI sale de cada pago).
@@ -373,6 +371,8 @@ export async function billingRoutes(api: FastifyInstance) {
       const trialDays = b.trial === false ? 0 : await trialDaysFor(accountId);
       const base = await baseFor(req);
       const url = await openCardCheck({ accountId, ip: req.ip, provider, planKey: plan.key, open: () => createCheckoutSession({ accountId, email: req.user.email, plan, provider, base, startAt: paidUntil, trialDays, promotionCode }) });
+      // Un plan asignado a mano se conserva hasta que este pago se confirme (PAY-8): aquí solo se anota lo que eligió.
+      await setOwnerPlan(accountId, plan.key);
       return { url, trial: trialDays > 0 };
     } catch (e: any) {
       if (e instanceof ProviderError) throw await providerFailure(e, 'abrir el pago');

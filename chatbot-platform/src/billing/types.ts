@@ -49,6 +49,8 @@ export interface Subscription {
   pending_plan_since: Date | null;
   /** Monto pactado con el proveedor para ese plan (con IVA). */
   pending_amount_cents: number;
+  /** Plan que el dueño eligió y aún no se confirma: al confirmarse sustituye al asignado a mano (vacío = ninguno). */
+  owner_plan_key?: string;
   /** Riverrun detuvo sus cobros por una disputa abierta (no es un pago pendiente). */
   collection_paused: boolean;
   /** Redes extra que ya se cobran en el proveedor (`syncSocialExtras`). */
