@@ -188,11 +188,17 @@ export const MASKED_MONEY_RE = /(?:us\$|\$)\s?[xX#?*_]+(?:[.,\s]?[xX#?*_\d]+)*|\
 
 /** Montos de dinero mencionados ("$1,650", "350 pesos", "USD 1200", "15 mil pesos"), en forma canónica. */
 export function extractMoney(text: string): string[] {
-  return (text.match(MONEY_RE) || []).map((m) => {
+  return moneyIn(text).map((m) => m.value);
+}
+
+/** Lo mismo, con el lugar de cada monto en el texto. */
+export function moneyIn(text: string): { value: string; start: number; end: number }[] {
+  return [...text.matchAll(MONEY_RE)].map((match) => {
+    const m = match[0];
     const n = canonicalNumber((m.match(/\d[\d.,]*/) || [''])[0].replace(/[.,]$/, ''));
     const unit = /\d\s?(mil|k|mill[oó]n|millones|thousand|million|millions)(?![\p{L}\d])/iu.exec(m);
-    return unit && n ? scaled(n, unit[1]) : n;
-  }).filter(Boolean);
+    return { value: unit && n ? scaled(n, unit[1]) : n, start: match.index, end: match.index + m.length };
+  }).filter((m) => m.value);
 }
 
 const MONTHS = '(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)';
@@ -220,7 +226,7 @@ const NOT_PRICE_RE = new RegExp(
 
 /** Porcentajes ("15%", "15 por ciento"). */
 const PERCENT_RE = /(\d+(?:[.,]\d+)?)\s?(?:%|por\s?ciento|per\s?cent|percent)/giu;
-const percentsIn = (folded: string) => [...folded.matchAll(PERCENT_RE)].map((m) => canonicalNumber(m[1]));
+export const percentsIn = (folded: string) => [...folded.matchAll(PERCENT_RE)].map((m) => canonicalNumber(m[1]));
 
 /** Promociones "2x1", "3 x 2", "2 por 1", "dos por uno" (la primera cifra mayor: no son medidas como "4x4"). */
 // Al final puede ir un punto o una coma ("2x1."), pero no una cifra ("2x1.5", "3x2:30") ni un porcentaje.
@@ -383,10 +389,6 @@ function timesIn(text: string, loose = false): TimeMention[] {
   }
   return out;
 }
-
-const HALF_WORD_RE = /(?<![\p{L}])(?:la\s+mitad|half)(?![\p{L}])/u;
-const IVA_WORD_RE = /(?<![\p{L}])iva(?![\p{L}])/u;
-const DISCOUNT_WORD_RE = /(?<![\p{L}])(?:descuentos?|rebaja\p{L}*|promocion|off|discount\p{L}*)(?![\p{L}])/u;
 
 /** Corpus contra el cual se verifican los hechos de una respuesta. */
 export class FactCorpus {
@@ -556,15 +558,12 @@ export class FactCorpus {
   }
 
   /** Montos de la respuesta que salen de una cuenta que ella misma explica (ver derived-amounts.ts). */
-  private explained(foldedReply: string, amounts: string[], shown: Set<string>, customer?: FactCorpus): Set<number> {
-    const said = new Set(percentsIn(foldedReply));
-    if (HALF_WORD_RE.test(foldedReply)) said.add('50');
-    return derivedAmounts(amounts.map(Number), {
-      prices: [...shown].map(Number),
-      percents: [...said].filter((p) => this.percents.has(p)).map(Number),
-      ivaRate: IVA_WORD_RE.test(foldedReply) ? this.ivaRate() : null,
-      discount: DISCOUNT_WORD_RE.test(foldedReply),
-      quantities: spokenNumbers(foldedReply).filter((q) => q > 1 && q <= 60 && !!customer?.quantities.has(q)),
+  private explained(reply: string, customer?: FactCorpus): Set<string> {
+    return derivedAmounts(fold(reply), {
+      business: this.folded,
+      ivaRate: this.ivaRate(),
+      isPrice: (m) => this.hasMoney(m),
+      customerSaid: (q) => !!customer?.quantities.has(q),
     });
   }
 
@@ -598,8 +597,8 @@ export class FactCorpus {
       }
       const pending = money.filter((m) => !computed.has(m));
       if (pending.length) {
-        const derived = trusted.explained(fold(reply), pending, shown, customer);
-        for (const m of pending) if (derived.has(Number(m))) computed.add(m); else bad.push(m);
+        const derived = trusted.explained(reply, customer);
+        for (const m of pending) if (derived.has(m)) computed.add(m); else bad.push(m);
       }
       bad.push(...trusted.unsupportedOffers(reply));
       for (const p of percentsIn(fold(reply))) computed.add(p);

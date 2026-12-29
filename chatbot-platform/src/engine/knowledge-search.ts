@@ -25,6 +25,11 @@ const ITEM_OVERHEAD = 30;
 /** Separa los pasajes de un mismo elemento que no van seguidos. */
 export const PASSAGE_GAP = '\n[…]\n';
 
+/** Tope de palabras que se buscan: un mensaje enorme no debe detener al servidor. */
+const MAX_QUERY_WORDS = 60;
+/** De cuántas palabras desconocidas se busca el error de dedo. */
+const MAX_TYPOS = 10;
+
 const CONTEXT_WEIGHT = 0.4;
 const SYNONYM_WEIGHT = 0.6;
 const TYPO_WEIGHT = 0.7;
@@ -135,7 +140,9 @@ function splitLine(line: string): string[] {
   if (line.length <= PASSAGE_CHARS) return [line];
   const out: string[] = [];
   let current = '';
-  for (const piece of line.split(/(?<=[.!?;])\s+/).flatMap((s) => (s.length <= PASSAGE_CHARS ? [s] : s.match(new RegExp(`.{1,${PASSAGE_CHARS}}(?:\\s|$)|.{1,${PASSAGE_CHARS}}`, 'gu')) ?? [s]))) {
+  // Sin puntos (una lista de precios en un solo renglón, común en un PDF) se corta después de un precio.
+  const pieces = line.split(/(?<=[.!?;])\s+/).flatMap((s) => (s.length <= PASSAGE_CHARS ? [s] : s.split(/(?<=\$\s?\d[\d.,]{0,15})\s+/)));
+  for (const piece of pieces.flatMap((s) => (s.length <= PASSAGE_CHARS ? [s] : s.match(new RegExp(`.{1,${PASSAGE_CHARS}}(?:\\s|$)|.{1,${PASSAGE_CHARS}}`, 'gu')) ?? [s]))) {
     if (current && current.length + piece.length + 1 > PASSAGE_CHARS) { out.push(current); current = ''; }
     current = current ? `${current} ${piece.trim()}` : piece.trim();
   }
@@ -170,7 +177,7 @@ export function passages(content: string): Passage[] {
     // El primer renglón de una tabla dice qué es cada columna.
     if (clean && (isHeading(clean) || (isRow(clean) && !previousRow))) {
       heading = clean;
-      if (!size) startHeading = heading;
+      if (!lines.some((l) => l.trim())) startHeading = heading;
     }
     previousRow = isRow(clean);
     lines.push(line);
@@ -192,8 +199,8 @@ interface Candidate { item: number; order: number; text: string; heading: string
 function queryWeights(query: string | KnowledgeQuery): Map<string, number> {
   const { latest, context = '' } = typeof query === 'string' ? { latest: query } : query;
   const weights = new Map<string, number>();
-  for (const w of tokens(context)) weights.set(searchKey(w), CONTEXT_WEIGHT);
-  for (const w of tokens(latest)) weights.set(searchKey(w), 1);
+  for (const w of [...new Set(tokens(context))].slice(-MAX_QUERY_WORDS)) weights.set(searchKey(w), CONTEXT_WEIGHT);
+  for (const w of [...new Set(tokens(latest))].slice(0, MAX_QUERY_WORDS)) weights.set(searchKey(w), 1);
   return weights;
 }
 
@@ -202,11 +209,12 @@ function score(candidates: Candidate[], query: string | KnowledgeQuery): void {
   const frequency = new Map<string, number>();
   for (const c of candidates) for (const k of new Set([...c.keys, ...c.titleKeys])) frequency.set(k, (frequency.get(k) ?? 0) + 1);
   const rarity = (k: string) => Math.log(1 + candidates.length / (frequency.get(k) ?? 1));
+  let typos = 0;
   for (const [key, weight] of queryWeights(query)) {
     const forms = new Map<string, number>();
     for (const k of RELATED.get(key) ?? []) if (frequency.has(k)) forms.set(k, SYNONYM_WEIGHT * rarity(k));
     if (frequency.has(key)) forms.set(key, rarity(key));
-    else if (key.length >= 5 && !/\d/.test(key)) for (const k of frequency.keys()) if (k[0] === key[0] && oneTypo(key, k)) forms.set(k, TYPO_WEIGHT * rarity(k));
+    else if (weight === 1 && key.length >= 5 && !/\d/.test(key) && typos++ < MAX_TYPOS) for (const k of frequency.keys()) if (k[0] === key[0] && oneTypo(key, k)) forms.set(k, TYPO_WEIGHT * rarity(k));
     if (!forms.size) continue;
     for (const c of candidates) {
       let best = 0;
@@ -248,8 +256,10 @@ export function selectKnowledge(items: KnowledgeItem[], query: string | Knowledg
     if (k.always_include) return [k];
     const picked = chosen.get(i);
     if (!picked) return [];
-    if (picked.length === partsOf(i)) return [k];
-    return [{ ...k, content: assemble(picked), partial: true }];
+    const content = assemble(picked);
+    if (picked.length < partsOf(i)) return [{ ...k, content, partial: true }];
+    // Completo. Si el original trae mucho espacio en blanco que no se contó, va sin él.
+    return [k.content.length > content.length + PASSAGE_CHARS ? { ...k, content } : k];
   });
 }
 

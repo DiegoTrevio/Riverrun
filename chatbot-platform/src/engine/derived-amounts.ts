@@ -1,51 +1,91 @@
 /**
  * Montos que la respuesta calcula en una frase normal, sin escribir la operación: «con 20% de descuento la arrachera de
  * $340 te queda en $272», «el enganche es del 10%: $385,000 de $3,850,000», «una arrachera de $340 y dos cervezas de $60,
- * serían $460».
+ * en total $460».
  *
- * Solo se acepta un monto que sale exacto de precios del negocio que la misma respuesta muestra, con un porcentaje que el
- * negocio maneja y la respuesta también dice, o con las cantidades que dijo el cliente. Así el cliente puede ver de dónde
- * sale. Un precio, un porcentaje o una cantidad que nadie dio no respaldan nada.
+ * Es estrecho a propósito: un monto que no sigue una de estas formas se revisa como cualquier otro (y la IA puede escribir
+ * la operación, que revisa arithmetic.ts). Cada parte debe estar a la vista y ligada a lo suyo:
+ * - el precio base es del negocio y está en la misma oración o en la anterior;
+ * - el porcentaje es del negocio y se usa para lo mismo: un anticipo del 30% no sirve de descuento;
+ * - en una suma, cada precio va con la cantidad escrita junto a él, que el cliente dijo;
+ * - el IVA solo se agrega si el negocio dice que sus precios van más IVA.
  */
+import { moneyIn, percentsIn, spokenNumbers } from './text.js';
+
 export interface AmountSources {
-  /** Precios del negocio que aparecen en la respuesta. */
-  prices: number[];
-  /** Porcentajes que dice la respuesta y que el negocio maneja. */
-  percents: number[];
-  /** Tasa de IVA del negocio, si la respuesta habla de IVA. */
+  /** Información del negocio, en minúsculas y sin acentos. */
+  business: string;
   ivaRate: number | null;
-  /** ¿La respuesta habla de un descuento? Solo entonces un porcentaje se resta. */
-  discount: boolean;
-  /** Cantidades que dijo el cliente y que la respuesta repite («dos cervezas»). */
-  quantities: number[];
+  isPrice: (amount: string) => boolean;
+  /** ¿El cliente dijo esa cantidad? */
+  customerSaid: (quantity: number) => boolean;
 }
 
-const MAX_PRICES = 6;
-const MAX_QUANTITIES = 6;
+const word = (alternatives: string) => new RegExp(String.raw`(?<![\p{L}])(?:${alternatives})(?![\p{L}])`, 'u');
+const DISCOUNT = word(String.raw`descuentos?|rebaja\p{L}*|off|discounts?`);
+/** Una parte del precio que se paga antes. */
+const DEPOSIT = word(String.raw`anticipos?|adelantos?|enganches?|apart\p{L}+|agend\p{L}+|reserv\p{L}+|deposit\p{L}*|down\s+payments?`);
+const CLOSING_COSTS = word(String.raw`escritur\p{L}+|closing\s+costs?`);
+const HALF = word(String.raw`la\s+mitad|half`);
+const TOTAL = word(String.raw`total|serian|suman|juntos|juntas|together`);
+const IVA = word('iva');
+const IVA_ADDED = /(?:mas|\+)\s*(?:el\s+)?iva(?!\p{L})|(?:sin|no\s+incluyen?)\s+(?:el\s+)?iva(?!\p{L})|iva\s+no\s+incluido/u;
+const IVA_NOT_ADDED = /(?<!no\s)(?:incluyen?|incluido|con)\s+(?:el\s+|ya\s+)?iva(?!\p{L})|iva\s+(?:ya\s+)?incluido|exent\p{L}*|no\s+(?:se\s+)?(?:cobr|manej|aplic)\p{L}*\s+(?:el\s+)?iva(?!\p{L})/u;
+const NEGATED = word(String.raw`no|nunca|tampoco|sin|not|never|don't|doesn't`);
+
 const same = (a: number, b: number) => Math.abs(a - b) < 0.011;
+const sentencesOf = (text: string) => text.split(/[.!?](?=\s|$)|\n+/).filter((s) => s.trim());
 
-/** ¿`amount` es la suma de todos los precios mostrados, cada uno una vez o por una cantidad que dijo el cliente? */
-function isSum(amount: number, prices: number[], quantities: number[]): boolean {
-  if (prices.length < 2 || prices.length > MAX_PRICES) return false;
-  const reaches = (i: number, left: number): boolean => {
-    if (i === prices.length) return same(left, 0);
-    return left > 0 && quantities.some((q) => reaches(i + 1, left - prices[i] * q));
-  };
-  return reaches(0, amount);
+/** ¿El negocio usa ese porcentaje para lo mismo que la respuesta? */
+const usedFor = (percent: string, purpose: RegExp, business: string[]) =>
+  business.some((s) => percentsIn(s).includes(percent) && purpose.test(s) && !NEGATED.test(s));
+
+/** Suma de los precios de una oración, cada uno por la cantidad escrita antes de él. `null` = alguna no la dijo el cliente. */
+function sumOf(sentence: string, prices: { value: string; start: number; end: number }[], sources: AmountSources): number | null {
+  if (prices.length < 2) return null;
+  let total = 0;
+  for (const p of prices) {
+    const before = sentence.slice(0, p.start);
+    const from = Math.max(...moneyIn(sentence).filter((m) => m.end <= p.start).map((m) => m.end), before.lastIndexOf(':') + 1, 0);
+    const numbers = spokenNumbers(sentence.slice(from, p.start)).filter((n) => n !== 1);
+    if (numbers.length > 1 || numbers.some((n) => !sources.customerSaid(n))) return null;
+    total += Number(p.value) * (numbers[0] ?? 1);
+  }
+  return total;
 }
 
-/** Los montos de `amounts` que salen de las cuentas de arriba. */
-export function derivedAmounts(amounts: number[], sources: AmountSources): Set<number> {
-  const { percents, ivaRate, discount } = sources;
-  const prices = [...new Set(sources.prices)];
-  const quantities = [...new Set([1, ...sources.quantities])].slice(0, MAX_QUANTITIES);
-  const found = new Set<number>(amounts.filter((a) => isSum(a, prices, quantities)));
-  // El porcentaje también puede ir sobre la suma («$460 más IVA, $533.60»).
-  const bases = [...prices, ...found];
-  for (const amount of amounts) {
-    const fits = bases.some((base) => percents.some((p) => same(amount, base * p / 100) || (discount && same(amount, base * (1 - p / 100))))
-      || (ivaRate !== null && (same(amount, base * ivaRate) || same(amount, base * (1 + ivaRate)))));
-    if (fits) found.add(amount);
-  }
+/** Los montos de `reply` (en minúsculas y sin acentos) que salen de las cuentas de arriba. */
+export function derivedAmounts(reply: string, sources: AmountSources): Set<string> {
+  const business = sentencesOf(sources.business);
+  const addsIva = sources.ivaRate !== null && IVA_ADDED.test(sources.business) && !IVA_NOT_ADDED.test(sources.business);
+  const found = new Set<string>();
+  const sentences = sentencesOf(reply);
+  sentences.forEach((sentence, i) => {
+    const previous = i ? sentences[i - 1] : '';
+    const here = moneyIn(sentence);
+    const prices = here.filter((m) => sources.isPrice(m.value));
+    const nearby = prices.length ? prices : moneyIn(previous).filter((m) => sources.isPrice(m.value));
+    const totals: number[] = [];
+    if (TOTAL.test(sentence)) {
+      const sum = sumOf(sentence, prices, sources);
+      if (sum !== null) totals.push(sum);
+    }
+    const percents = percentsIn(sentence);
+    const shares = HALF.test(sentence) ? [...percents, '50'] : percents;
+    // El descuento puede venir en la oración de antes («Hay 20% de descuento. La arrachera baja de $340 a $272»).
+    const offer = percents.length ? sentence : previous;
+    const discounts = prices.length && DISCOUNT.test(offer) && !NEGATED.test(offer) && !NEGATED.test(sentence) ? percentsIn(offer) : [];
+    const purposes = [DEPOSIT, CLOSING_COSTS].filter((p) => p.test(sentence));
+    for (const { value } of here) {
+      if (sources.isPrice(value)) continue;
+      const amount = Number(value);
+      const bases = nearby.map((m) => Number(m.value));
+      const ok = totals.some((t) => same(amount, t))
+        || bases.some((b) => discounts.some((p) => same(amount, b * (1 - Number(p) / 100)) && usedFor(p, DISCOUNT, business)))
+        || bases.some((b) => shares.some((p) => same(amount, b * Number(p) / 100) && purposes.some((purpose) => usedFor(p, purpose, business))))
+        || (addsIva && IVA.test(sentence) && [...prices.map((m) => Number(m.value)), ...totals].some((b) => same(amount, b * (1 + sources.ivaRate!)) || same(amount, b * sources.ivaRate!)));
+      if (ok) found.add(value);
+    }
+  });
   return found;
 }

@@ -115,7 +115,7 @@ test('una cuenta correcta dicha en una frase normal no se frena', () => {
     ['El enganche es del 10%: para la casa de $3,850,000 serían $385,000.'],
     ['La cirugía cuesta $2,400. Para agendar dejas la mitad, $1,200.'],
     ['Serían $460 más IVA: una arrachera de $340 y dos cervezas de $60.', 'quiero una arrachera y dos cervezas'],
-    ['Arrachera de $340 y dos cervezas de $60 son $460; con IVA, $533.60.', 'quiero una arrachera y dos cervezas'],
+    ['Arrachera de $340 y dos cervezas de $60, en total $460; con IVA, $533.60.', 'quiero una arrachera y dos cervezas'],
     ['Manejamos Nupec, Hills y otras marcas.'],
     ['El salón tiene capacidad para 40 personas.'],
   ];
@@ -141,8 +141,40 @@ test('una cuenta equivocada o con datos que nadie dio se sigue frenando', () => 
     ['Serían $500: una arrachera de $340 y dos cervezas de $60.', 'una arrachera y dos cervezas'], // suma mal
     ['La cirugía cuesta $2,000 y para agendar dejas la mitad, $1,000.'], // precio inventado
     ['Tenemos marcas como Whiskas.'],
+    // Un porcentaje o un precio del negocio usado para otra cosa.
+    ['Con nuestro descuento la arrachera de $340 te queda en $238 (30% menos).'],
+    ['No manejamos descuento del 20%, pero la arrachera de $340 te la dejo en $272.'],
+    ['Hoy la arrachera de $340 tiene descuento: te queda en $170, la mitad.'],
+    ['La arrachera cuesta $340. El envío cuesta $102. Para apartar el salón es 30%.'],
+    ['La cirugía cuesta $2,400. La vacuna cuesta $1,200, la mitad.'],
+    ['Tenemos arrachera de $340 y cerveza de $60. La hamburguesa cuesta $400.'],
+    ['Dos arracheras de $340 y una cerveza de $60, en total $460.', 'quiero una arrachera y dos cervezas'],
+    ['Una arrachera de $340 y dos cervezas de $60, en total $740.', 'quiero una arrachera y dos cervezas'],
   ];
   for (const [reply, customer] of bad) assert.notDeepEqual(blocked(reply, customer), [], reply);
+});
+
+test('el IVA no se agrega si el negocio ya lo incluye, no lo cobra o no dice que falte', () => {
+  const reply = 'La arrachera cuesta $340 más IVA, o sea $394.40.';
+  for (const note of ['Todos los precios ya incluyen IVA.', 'IVA incluido.', 'No cobramos IVA.', 'Facturamos con IVA.']) {
+    const source = [`Arrachera $340. ${note}`];
+    assert.deepEqual(new FactCorpus(source).unverified(reply, new FactCorpus(source), new FactCorpus([])), ['394.4'], note);
+  }
+});
+
+test('una lista de precios en un solo renglón no separa el producto de su precio', () => {
+  const line = Array.from({ length: 90 }, (_, i) => `Rascador modelo${i} de tres niveles $${1000 + i}`).join(' ');
+  for (const p of passages(line)) assert.ok(/^Rascador/.test(p.text) && /\$\d+$/.test(p.text), p.text.slice(-60));
+});
+
+test('un mensaje enorme no detiene la búsqueda ni el resultado pasa del presupuesto', () => {
+  const words = (n: number, seed: number) => Array.from({ length: n }, (_, i) => `a${((i + 1) * seed * 7919).toString(36).replace(/\d/g, 'x')}`).join(' ');
+  const items = Array.from({ length: 10 }, (_, i) => one(words(6_000, i + 3), { id: `k${i}` }));
+  const started = Date.now();
+  selectKnowledge(items, { latest: words(1_000, 101), context: words(6_000, 103) }, 24_000);
+  assert.ok(Date.now() - started < 5_000, `tardó ${Date.now() - started} ms`);
+  const blank = one(`Corte $100${'\n'.repeat(45_000)}Fin del documento`);
+  assert.ok(size(selectKnowledge([blank], 'corte', 2_000)) <= 2_000);
 });
 
 t('de principio a fin: contesta un precio que está al fondo de un catálogo que no cabe', async () => {
