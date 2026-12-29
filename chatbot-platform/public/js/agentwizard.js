@@ -140,6 +140,9 @@ const radioCard = (name, checked, onchange, title, help, extra) => h('label', { 
   h('input', { type: 'radio', name, checked, onchange }),
   h('span', {}, h('strong', {}, title), help ? h('div', { class: 'small muted' }, help) : null, extra || null));
 
+/** Leer y crear tardan: si la persona se fue a otra sección mientras tanto, no se le regresa ni se le redibuja la pantalla. */
+const inWizard = () => location.hash.split('?')[0] === '#/agentes/nuevo';
+
 /** Solo la primera vez que se abre en esta visita: así «retomamos» no aparece al ir y volver entre pantallas. */
 let opened = false;
 
@@ -188,6 +191,7 @@ function screenBusiness(w) {
     }
     if (signature === w.learned_from && infoChars(w) >= MIN_INFO) { location.hash = '#/agentes/nuevo?paso=2'; return; }
     next.disabled = true;
+    readProblems = [];
     status.textContent = 'Leyendo tu información… puede tardar hasta un minuto.';
     try {
       const read = mode === 'file' ? await readFiles(files) : [await importFrom(importEndpoint(w), mode === 'url' ? { url: source } : { text: source })];
@@ -218,6 +222,8 @@ function screenBusiness(w) {
     status.textContent = '';
     if (infoChars(w) < MIN_INFO) return toast('Encontramos muy poca información de tu negocio. Prueba con otra fuente o escríbela tú.', true);
     w.prompt_override = null;
+    // Se fue (aunque ya haya vuelto): esta pantalla ya no está, y la nueva sigue con lo leído al presionar «Siguiente».
+    if (!next.isConnected) return toast('Ya leímos tu información. En «Crear agente», presiona «Siguiente» para seguir.');
     if (!w.company.name.trim()) return toast('Escribe el nombre de tu negocio', true);
     location.hash = '#/agentes/nuevo?paso=2';
   }
@@ -226,11 +232,11 @@ function screenBusiness(w) {
   async function readFiles(files) {
     let done = 0;
     let failed = 0;
-    readProblems = [];
+    const problems = [];
     picker.setBusy(true);
     const results = await readAll(importEndpoint(w), files.map((file) => ({ file })), (i, state, message) => {
       if (state !== 'reading') done++;
-      if (state === 'error') failed++;
+      if (state === 'error') { failed++; problems[i] = message; }
       if (files.length > 1) status.textContent = `Leyendo… ${done} de ${files.length} listos.`;
       picker.setState(files[i], state, message);
     });
@@ -239,7 +245,13 @@ function screenBusiness(w) {
     if (!failed) return read;
     status.textContent = '';
     next.disabled = false;
+    if (!read.length && !next.isConnected) { toast('No se pudo leer ningún archivo. Vuelve a «Crear agente» para elegirlos otra vez o escribir tu información.', true); return null; }
     if (!read.length) { toast('No se pudo leer. Revisa el motivo junto a cada archivo, o elige «Lo escribo yo».', true); return null; }
+    // En otra sección no se le pregunta: se sigue con lo demás y el segundo paso dice qué faltó.
+    if (!next.isConnected) {
+      readProblems = files.flatMap((f, i) => results[i] ? [] : [{ name: f.name, message: problems[i] }]);
+      return read;
+    }
     const go = await confirmAction(`${failed === 1 ? 'Un archivo no se pudo leer' : `${failed} archivos no se pudieron leer`}. ¿Seguimos con lo demás? Después puedes agregarlo.`, 'Seguir');
     return go ? read : null;
   }
@@ -247,6 +259,7 @@ function screenBusiness(w) {
   /** La página se abrió sin dar información: queda su identidad y lo que ya había aprendido; si no había nada, lo escribe. */
   function withoutInfo(notice) {
     if (infoChars(w) >= MIN_INFO) {
+      if (!next.isConnected) return toast('Tu página no trae más información. En «Crear agente», presiona «Siguiente» para seguir con lo que ya había aprendido.');
       toast('Tu página no trae más información. Seguimos con lo que ya había aprendido.');
       location.hash = '#/agentes/nuevo?paso=2';
       return;
@@ -254,6 +267,7 @@ function screenBusiness(w) {
     w.identity_waiting = true;
     w.learned_from = '';
     w.teach.mode = 'text';
+    if (!inWizard()) return toast('Tu página casi no tiene texto. Vuelve a «Crear agente» y escribe ahí la información de tu negocio.', true);
     toast(notice || (w.identity?.logo || w.identity?.colors.primary
       ? 'Ya tomamos tu logo y tus colores. Falta la información de tu negocio: escríbela aquí.'
       : 'Abrimos tu página, pero casi no tiene texto. Escribe aquí la información de tu negocio.'), true);
@@ -330,7 +344,7 @@ function screenRole(w) {
         w.prompt_override = null;
         const empty = read.find((r) => r.needs_text);
         toast(empty ? empty.notice || 'Abrimos tu página, pero no encontramos información de tu negocio.' : 'Listo: lo agregamos a lo que ya sabía', !!empty);
-        render();
+        if (inWizard()) render();
       } }),
       field('Algo más que deba saber (opcional)', area(w.knowledge, 'extra', { maxlength: 20000, placeholder: 'Formas de pago, promociones vigentes, políticas…', oninput: drawChips }))));
 
@@ -401,8 +415,12 @@ function screenRole(w) {
       discardDraft('agent-new');
       hoursAsked = { key: null, ask: null };
       state.bots = [];
-      location.hash = `#/bot/${bot.id}/empezar`;
+      const stayed = inWizard();
+      if (stayed) location.hash = `#/bot/${bot.id}/empezar`;
       if (lost) toast(`Tu agente quedó creado, pero no se guardó toda tu identidad: ${lost.message} Complétala en Ajustes, Identidad.`, true);
+      // Si está viendo la lista de agentes, se actualiza para que aparezca el nuevo.
+      if (location.hash === '#/agentes') render();
+      if (!lost && !stayed) toast('Tu agente quedó creado. Ábrelo en «Agentes» para probarlo y conectarlo.');
     } catch (e) {
       create.disabled = false;
       const limit = e.issues?.includes('limit_reached');
