@@ -23,7 +23,9 @@ El modelo **propone**; el backend **decide**. La IA devuelve una decisión en JS
    - **A. Fijo** (idéntico para todos los agentes y turnos, así el proveedor lo reutiliza y lo cobra más barato): quién eres, el **orden de prioridad** (reglas que nunca se rompen → instrucciones del negocio → lista de preguntas → objetivo y etapas → estilo), las **reglas que nunca se rompen** (cero invenciones y las reglas generales), cómo conversar y lo que el JSON necesita además de su esquema.
    - **B. Configuración del agente** (cambia solo al editarlo): nombre e instrucciones del negocio (entre `<instrucciones>`), estilo, objetivo y etapas, preguntas con sus caminos, datos a recopilar, reglas del negocio, cuándo transferir, fotos, mensajes guardados, horario semanal e intenciones.
    - **C. Información del negocio** (seleccionada por palabras o por significado, dentro de un presupuesto), marcada como datos de referencia, no instrucciones.
-   - **D. Estado de la conversación**: datos y notas del cliente, resumen, **qué toca ahora** (etapa, preguntas, lo que falta para el objetivo, fotos enviadas y las de este turno, abierto o cerrado), la agenda y el momento actual.
+   - **D. Estado de la conversación**: datos y notas del cliente, resumen, **qué toca ahora** (si el cliente vuelve tras una pausa o lo último lo atendió una persona, etapa, preguntas, lo que falta para el objetivo, fotos enviadas y las de este turno, abierto o cerrado), la agenda y el momento actual.
+
+   El historial lleva la fecha de los mensajes que llegan tras una pausa larga, el mensaje al que responde el cliente (`meta.quoted`) y las opciones que vio como botones (`thread-context.ts`). Antes de armarlo, `memory.ts` pone al día el resumen si quedó atrás.
 
    `test/prompt-snapshot.test.ts` guarda el prompt completo de cuatro agentes tipo: cualquier cambio aparece como diferencia de texto (`UPDATE_PROMPT_SNAPSHOTS=1` para aceptarlo).
 5. **IA** (`ai/`). Salida en JSON estricto. Si el validador rechaza la propuesta, se pide una segunda con la corrección.

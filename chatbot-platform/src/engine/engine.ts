@@ -20,7 +20,8 @@ import { buildContext, type BusinessInfo } from './context.js';
 import { semanticKnowledge } from './knowledge.js';
 import { aiSelectableImages, automaticImages, contextualImages, imagesForContext, imagesAfterReply, imagesBeforeReply, imagesForAssistant, type ScheduledImage } from './images.js';
 import { DECISION_JSON_SCHEMA } from './decision.js';
-import { maybeSummarize } from './memory.js';
+import { catchUpMemory, maybeSummarize } from './memory.js';
+import { quotedOf } from './thread-context.js';
 import { briefReport } from './report-format.js';
 import { summarizeConversation } from './report.js';
 import { normalize } from './text.js';
@@ -223,8 +224,9 @@ export class Engine {
   }
 
   private async processTurn(conversationId: string, transport: Transport, opts: ProcessOptions = {}): Promise<ProcessResult> {
-    const conv = await store.getConversation(conversationId);
-    if (!conv) return { status: 'nothing' };
+    const loaded = await store.getConversation(conversationId);
+    if (!loaded) return { status: 'nothing' };
+    let conv: Conversation = loaded;
     const [contact, channel] = await Promise.all([store.getContact(conv.contact_id), store.getChannel(conv.channel_id)]);
     const bot = conv.chatbot_id ? await store.getChatbot(conv.chatbot_id) : null;
     if (!contact || !channel) return { status: 'nothing' };
@@ -308,17 +310,20 @@ export class Engine {
     }
 
     // 2) Contexto controlado.
-    const [knowledge, allImages, sentImageIds, history, questionJourney, requests] = await Promise.all([
+    const memory = await catchUpMemory(this.ai, bot, conv, pending.length, (e: any) => log('error', 'ai', `Error al resumir: ${e?.message ?? e}`));
+    conv = memory.conv;
+    const [knowledge, allImages, sentImageIds, history, questionJourney, requests, customerMessages] = await Promise.all([
       store.listKnowledge(bot.id, true),
       store.listImages(bot.id, false),
       store.sentImageIds(conv.id),
       // Todo lo que aún no está en el resumen (así no hay huecos de memoria). El resumidor
-      // mantiene esto acotado a ~recent_messages + summary_batch mensajes.
-      store.unsummarizedMessages(conv.id, conv.summary_until_id, bot.ai.recent_messages + bot.ai.summary_batch + pending.length + 4),
+      // mantiene esto acotado a ~recent_messages + summary_batch mensajes; si no pudo ponerse al día, se piden más.
+      store.unsummarizedMessages(conv.id, conv.summary_until_id, memory.limit),
       // Preguntas de la lista: cuáles ya se hicieron en este recorrido y si ya se terminaron.
       store.questionJourney(conv.id),
       // Solicitudes anteriores del cliente en esta conversación (la IA sabe que vuelve por lo mismo).
       store.listRequests(conv.id),
+      store.customerMessagesInRequest(conv.id),
     ]);
     // "Máximo de fotos por respuesta" en 0: el asistente no envía fotos (ni las que elige la IA ni las automáticas).
     const images = bot.rules.max_images_per_reply > 0 ? allImages.filter((i) => i.active) : [];
@@ -432,6 +437,8 @@ export class Engine {
         // Solo lo que dijo en esta solicitud: una respuesta de una solicitud anterior (la fecha de la reserva pasada) no
         // contesta la pregunta de nuevo.
         customerDataSources: history.filter((m) => m.direction === 'in' && (!conv.flow_started_at || new Date(m.created_at) >= new Date(conv.flow_started_at))).map((m) => m.content),
+        olderCustomerSources: customerMessages.map((m) => m.content),
+        quotedSources: pending.flatMap((m) => { const q = quotedOf(m); return q?.from === 'negocio' ? [q.text] : []; }),
         allowedIntents: [...intents.map((i) => i.intent), ...(pipeline?.stages.map((st) => st.intent) ?? [])],
         agenda: agendaVal,
         hasPhone,
@@ -571,7 +578,7 @@ export class Engine {
     const dataBefore = { ...(contact.data ?? {}) };
     const nameBefore = contact.name;
     let booked = false;
-    await this.applyMemory(contact, plan, conv.id, lastPendingId, [...history, ...pending], bot, accountFields);
+    await this.applyMemory(contact, plan, conv.id, lastPendingId, [...customerMessages, ...history, ...pending], bot, accountFields);
     // Agenda: se ejecuta antes de enviar; si el horario se ocupó justo ahora, se avisa en vez de confirmar.
     if (plan.booking && this.ext.agenda) {
       await assertOwnership();
@@ -775,9 +782,9 @@ export class Engine {
     if (goalReached && !summarized) await this.summarizeFinal(conv);
 
     // 6) Memoria de largo plazo (resumen) en segundo plano.
-    const memory = maybeSummarize(this.ai, bot, conv.id, conv.account_id).catch((e) => log('error', 'ai', `Error al resumir: ${e?.message ?? e}`, e));
-    this.background.add(memory);
-    void memory.then(() => this.background.delete(memory), () => this.background.delete(memory));
+    const summarizing = maybeSummarize(this.ai, bot, conv.id, conv.account_id).catch((e) => log('error', 'ai', `Error al resumir: ${e?.message ?? e}`, e));
+    this.background.add(summarizing);
+    void summarizing.then(() => this.background.delete(summarizing), () => this.background.delete(summarizing));
 
     return {
       status: plan.action === 'handoff' ? 'handoff' : plan.action === 'no_reply' ? 'no_reply' : 'replied',

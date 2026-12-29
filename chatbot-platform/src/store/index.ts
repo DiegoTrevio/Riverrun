@@ -989,9 +989,30 @@ export async function markHandoff(contactId: string, userId: string | null, via:
   await query('UPDATE contacts SET handoff_at = now(), handoff_by = $2, handoff_via = $3 WHERE id = $1', [contactId, userId, via]);
 }
 
-export async function updateSummary(id: string, summary: string, untilId: number, expectedVersion?: number) {
-  await query(`UPDATE conversations SET summary = $2, summary_until_id = $3 WHERE id = $1
-    AND summary_until_id <= $3 AND ($4::bigint IS NULL OR data_version = $4)`, [id, summary, untilId, expectedVersion ?? null]);
+/**
+ * Guarda el resumen si nadie lo movió mientras se escribía (otro resumen o «Reiniciar conversación» cambian
+ * `summary_until_id`). No depende de `data_version`: esa cambia con cada mensaje entregado y con cada dato guardado, y en
+ * una plática activa el resumen se descartaba una y otra vez.
+ */
+export async function updateSummary(id: string, summary: string, untilId: number, expectedUntilId: number): Promise<boolean> {
+  const row = await queryOne(`UPDATE conversations SET summary = $2, summary_until_id = $3 WHERE id = $1
+    AND summary_until_id = $4 AND $3 > $4 RETURNING id`, [id, summary, untilId, expectedUntilId]);
+  return !!row;
+}
+
+/**
+ * Lo que escribió el cliente en la solicitud actual, aunque ya haya salido del historial que ve la IA: un dato que dio
+ * al principio de una plática larga sigue siendo suyo y no se le vuelve a pedir.
+ */
+export async function customerMessagesInRequest(conversationId: string, limit = 300): Promise<Message[]> {
+  const rows = await query<Message>(
+    `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE m.conversation_id = $1 AND m.direction = 'in' AND m.type <> 'reaction' AND m.id > COALESCE(c.restarted_after_id, 0)
+       AND (c.flow_started_at IS NULL OR m.created_at >= c.flow_started_at)
+     ORDER BY m.id DESC LIMIT $2`,
+    [conversationId, limit],
+  );
+  return rows.reverse();
 }
 
 export async function saveConversationReport(id: string, summary: string, untilId: number, expectedVersion: number, captures: { field: string; value: string; messageId: number }[] = [], analysis: Record<string, unknown> = {}) {

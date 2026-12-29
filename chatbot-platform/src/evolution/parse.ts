@@ -58,6 +58,20 @@ function adOf(d: any, raw: any, msg: any): AdReferral | undefined {
   return undefined;
 }
 
+/** Texto de un mensaje de WhatsApp (el citado llega completo dentro de `contextInfo.quotedMessage`). */
+function textOf(message: any): string {
+  const m = unwrap(message);
+  const text = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? m.documentMessage?.caption ?? m.documentMessage?.fileName;
+  return typeof text === 'string' ? text : '';
+}
+
+/** El mensaje al que el cliente respondió. Un anuncio o un reenvío también traen `contextInfo`, pero sin `stanzaId`. */
+function quotedOf(d: any, msg: any): InboundMessage['quoted'] {
+  const inner = Object.values(msg && typeof msg === 'object' ? msg : {}).map((v: any) => (v && typeof v === 'object' ? v.contextInfo : undefined));
+  const ci: any = [...inner, d?.contextInfo].find((x: any) => typeof x?.stanzaId === 'string' && x.stanzaId);
+  return ci ? { id: ci.stanzaId, text: textOf(ci.quotedMessage).slice(0, 1000) } : undefined;
+}
+
 function digits(s: string) {
   return (s || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 }
@@ -124,6 +138,7 @@ function parseOne(d: any, instance: string): IncomingMessage | null {
     return null; // mensajes de sistema (borrados, llaves, etc.)
   }
   const ad = key.fromMe ? undefined : adOf(d, d.message, msg);
+  const quoted = key.fromMe || type === 'reaction' ? undefined : quotedOf(d, msg);
 
   return {
     instance,
@@ -137,6 +152,7 @@ function parseOne(d: any, instance: string): IncomingMessage | null {
     timestamp: Number(d.messageTimestamp ?? Math.floor(Date.now() / 1000)),
     ...(media ? { media } : {}),
     ...(ad ? { ad } : {}),
+    ...(quoted ? { quoted } : {}),
   };
 }
 
