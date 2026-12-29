@@ -29,8 +29,8 @@ export function requestsCard(list = []) {
       Object.keys(r.data || {}).length ? h('div', { class: 'muted' }, Object.entries(r.data).map(([k, v]) => `${k}: ${v}`).join(' · ')) : null))));
 }
 
-function handoffLine(ct, by) {
-  if (!ct.handoff_at) return null;
+function handoffText(ct, by) {
+  if (!ct.handoff_at) return '';
   const who = by ? by.name || by.email : '';
   const phrase = {
     telefono: 'Atendida desde el teléfono del negocio',
@@ -38,7 +38,7 @@ function handoffLine(ct, by) {
     regla: who ? `Asignada por una regla a ${who}` : 'Pasada a una persona por una regla',
     bot: 'Pasada a una persona por el asistente',
   }[ct.handoff_via] || 'Atendida por una persona';
-  return h('p', { class: 'muted small' }, `${phrase} · ${fmtDate(ct.handoff_at)}`);
+  return `${phrase} · ${fmtDate(ct.handoff_at)}`;
 }
 
 /** Pendientes y notas del cliente: lo que falta por hacer con esa persona, o dónde se quedó la conversación. */
@@ -69,18 +69,32 @@ export function tasksCard(data, c, ct, reload, draft) {
     if (!draft.body.trim()) return toast('Escribe el pendiente o la nota', true);
     const body = { kind: draft.kind, body: draft.body.trim(), due_on: draft.kind === 'pendiente' && draft.due_on ? draft.due_on : null, conversation_id: c.id };
     adding = true;
-    try { if (await run(() => api('POST', `/api/contacts/${ct.id}/tasks`, body), 'Guardado')) { draft.body = ''; draft.due_on = ''; await reload(); } } finally { adding = false; }
+    try { if (await run(() => api('POST', `/api/contacts/${ct.id}/tasks`, body), 'Guardado')) { draft.body = ''; draft.due_on = ''; draft.open = false; await reload(); } } finally { adding = false; }
   };
   return h('div', { class: 'card' },
     h('h2', { style: 'margin-top:0' }, 'Pendientes y notas', open ? h('span', { class: 'badge orange', style: 'margin-left:6px' }, `${open} abierto${open === 1 ? '' : 's'}`) : null),
-    h('p', { class: 'small muted', style: 'margin-top:0' }, 'Lo que falta por hacer con esta persona, o dónde se quedó la conversación.'),
-    tasks.length ? h('div', { class: 'tasks' }, tasks.map(row)) : h('p', { class: 'small muted' }, 'Todavía no hay pendientes ni notas.'),
-    h('div', { class: 'task-form' },
+    tasks.length ? h('div', { class: 'tasks' }, tasks.map(row)) : h('p', { class: 'small muted', style: 'margin:0' }, 'Todavía no hay pendientes ni notas.'),
+    h('details', { class: 'side-more', open: !!draft.open || !!draft.body, ontoggle: (e) => { draft.open = e.currentTarget.open; } }, h('summary', {}, 'Agregar pendiente o nota'), h('div', { class: 'task-form' },
       field('Tipo de anotación', select(draft, 'kind', [['pendiente', 'Pendiente'], ['nota', 'Nota']])),
       field('Pendiente o nota', area(draft, 'body', { placeholder: 'Ej. Confirmar la cotización el jueves' })),
       h('div', { class: 'row' },
         h('input', { type: 'date', 'aria-label': 'Fecha límite (opcional, solo pendientes)', value: draft.due_on, oninput: (e) => (draft.due_on = e.target.value) }),
-        h('button', { class: 'small', onclick: add }, 'Agregar'))));
+        h('button', { class: 'small', onclick: add }, 'Agregar')))));
+}
+
+/** Lo que ya se sabe del cliente, para leerlo de un vistazo (se corrige en «Editar datos»). */
+function knownData(ct, keys, labelOf) {
+  const rows = [
+    ['Nombre', ct.name || ct.push_name],
+    ['Teléfono', ct.phone ? fmtPhone(ct.phone) : ''],
+    ...keys.map((k) => [labelOf(k), ct.data?.[k]]),
+    ['Notas', (ct.notes || []).join(' · ')],
+    ['Etiquetas', (ct.tags || []).join(', ')],
+  ].filter(([, v]) => v !== undefined && v !== null && String(v).trim());
+  return [
+    rows.length ? h('dl', { class: 'known-data' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', { translate: 'no' }, String(v))])) : h('p', { class: 'small muted', style: 'margin:8px 0 0' }, 'Todavía no hay datos. El asistente los guarda solo conforme el cliente los da.'),
+    ct.opted_out ? h('p', { class: 'small', style: 'margin:8px 0 0' }, h('span', { class: 'badge orange' }, 'Dado de baja')) : null,
+  ];
 }
 
 /** Foto o documento del cliente: la imagen se ve en el chat y cualquier archivo se descarga tal como llegó. */
@@ -440,6 +454,7 @@ export async function viewConversation(root, id, opts = {}) {
     const nextHeader = JSON.stringify([c.status, c.handoff_reason, c.assigned_user_id, ct.name, ct.push_name, ct.phone, ct.handoff_at, data.handoff_by_user, data.channel?.name, data.chatbot?.name, data.agent]);
     if (nextHeader !== headerSignature) {
     headerSignature = nextHeader;
+    const handoff = handoffText(ct, data.handoff_by_user);
     fill(header,
       h('div', { class: 'conv-head' },
         h('div', { class: 'conv-title' },
@@ -451,9 +466,9 @@ export async function viewConversation(root, id, opts = {}) {
           c.status !== 'bot' ? h('button', { onclick: async () => { if (!(await run(() => api('POST', `/api/conversations/${id}/release`), 'El bot vuelve a responder'))) return; load(true); } }, 'Devolver al bot') : null,
           c.status !== 'closed' ? h('button', { onclick: async () => { if (!(await run(() => api('POST', `/api/conversations/${id}/close`), 'Cerrada'))) return; load(true); } }, 'Cerrar') : null)),
       // Por qué espera a una persona: lo primero que hay que saber para responder.
-      c.status === 'human' && c.handoff_reason ? h('p', { class: 'conv-reason' }, h('strong', {}, 'Motivo: '), c.handoff_reason) : null,
+      c.status === 'human' && c.handoff_reason ? h('p', { class: 'conv-reason' }, h('strong', {}, 'Motivo: '), c.handoff_reason, handoff ? h('span', { class: 'small' }, ` · ${handoff}`) : null) : null,
       assignRow(data),
-      handoffLine(ct, data.handoff_by_user),
+      handoff && !(c.status === 'human' && c.handoff_reason) ? h('p', { class: 'muted small' }, handoff) : null,
       c.status === 'bot' && data.agent && !data.agent.on
         ? h('div', { class: 'card legend row between' },
             h('span', {}, h('span', { class: 'badge orange' }, data.agent.state === 'waiting' ? 'Asistente esperando su palabra de activación' : 'Asistente en pausa'), ' ',
@@ -567,7 +582,7 @@ export async function viewConversation(root, id, opts = {}) {
     const upcoming = auto.appointments.filter((a) => a.status === 'confirmed' && new Date(a.starts_at) > new Date());
     const JOB_LABEL = { sequence_step: 'Mensaje de flujo', no_reply: 'Seguimiento si no responde', automation_send: 'Mensaje programado', appointment_reminder: 'Recordatorio de cita', campaign_send: 'Campaña', flow_image: 'Foto pendiente del recorrido' };
     fill(autoBox,
-      h('div', { class: 'card' },
+      services.length || upcoming.length ? h('div', { class: 'card' },
         h('h2', { style: 'margin-top:0' }, 'Citas'),
         upcoming.length ? upcoming.map((a) => h('div', { class: 'small with-icon' }, icon(a.kind === 'call' ? 'phone' : 'calendar', 14), h('strong', {}, a.service_name), ` · ${fmtDate(a.starts_at)}`)) : h('p', { class: 'small muted', style: 'margin:0' }, 'Sin citas próximas'),
         services.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, 'Agendar cita o llamada'),
@@ -575,18 +590,55 @@ export async function viewConversation(root, id, opts = {}) {
           slotBox,
           personBox,
           field('Notas', text(book, 'notes')),
-          h('button', { class: 'small primary', onclick: async () => { if (await run(() => api('POST', '/api/appointments', { ...book, assigned_user_id: book.assigned_user_id || null, conversation_id: id }), 'Agendada: se envió la confirmación al cliente')) { drawAuto(); load(true); } } }, 'Agendar y avisar al cliente')) : null),
-      h('div', { class: 'card' },
+          h('button', { class: 'small primary', onclick: async () => { if (await run(() => api('POST', '/api/appointments', { ...book, assigned_user_id: book.assigned_user_id || null, conversation_id: id }), 'Agendada: se envió la confirmación al cliente')) { drawAuto(); load(true); } } }, 'Agendar y avisar al cliente')) : null) : null,
+      seqs.length || active.length || auto.jobs.length ? h('div', { class: 'card' },
         h('h2', { style: 'margin-top:0' }, 'Flujos'),
         active.length ? active.map((e) => h('div', { class: 'row between small' }, h('span', {}, `▶ ${e.sequence_name} (mensaje ${Math.min(e.current_step + 1, 30)})${e.choice ? ` · eligió "${e.choice}"` : ''}`),
           h('button', { class: 'small danger', onclick: async () => { if (!(await run(() => api('DELETE', `/api/conversations/${id}/sequences/${e.sequence_id}`), 'Detenida'))) return; drawAuto(); } }, 'Detener'))) : h('p', { class: 'small muted', style: 'margin:0' }, 'Ninguna en curso'),
         seqs.length ? h('div', { class: 'row', style: 'margin-top:8px' }, h('div', { style: 'flex:1' }, named(select(enr, 'sequence_id', seqs.filter((q) => q.active).map((q) => [q.id, q.name])), 'Flujo para iniciar')),
           h('button', { class: 'small', onclick: async () => { if (await run(() => api('POST', `/api/conversations/${id}/sequences`, enr), 'Empezó el flujo')) drawAuto(); } }, 'Iniciar')) : null,
         auto.jobs.length ? h('details', { style: 'margin-top:8px' }, h('summary', {}, `Envíos programados (${auto.jobs.length})`),
-          auto.jobs.map((j) => h('div', { class: 'small muted' }, `${fmtDate(j.run_at)} · ${JOB_LABEL[j.type] || j.type}`))) : null),
+          auto.jobs.map((j) => h('div', { class: 'small muted' }, `${fmtDate(j.run_at)} · ${JOB_LABEL[j.type] || j.type}`))) : null) : null,
     );
     if (services.length) loadSlots();
+    // Sin citas, servicios ni flujos no hay tarjeta a la que ir.
+    root.querySelectorAll('.chat-shortcuts [data-target="conversation-appointments"]').forEach((b) => { b.hidden = !autoBox.childElementCount; });
   };
+
+  /** Resumen de la conversación: el texto primero; enviarlo o descargarlo, al pedirlo. */
+  const summaryCard = (c) => h('details', { class: 'card', id: 'conversation-summary', tabindex: '-1', open: !!c.report_summary },
+        h('summary', {}, h('strong', {}, 'Resumen de la conversación'), c.report_summary ? null : h('span', { class: 'muted small' }, ' · sin generar')),
+        h('p', { class: 'small pre' }, c.report_summary || 'Se genera al cerrar, completar el objetivo o transferir la conversación. Puedes pedirlo en cualquier momento.'),
+        c.report_at ? h('p', { class: 'small muted' }, `Generado: ${fmtDate(c.report_at)}`, c.report_until_id < (data.messages.filter((m) => m.status === 'ok').at(-1)?.id || 0) || c.report_data_version !== c.data_version ? ' · Hay información nueva; actualiza el resumen.' : '') : null,
+        c.report_analysis && c.report_summary ? h('div', { class: 'row small', style: 'gap:6px;flex-wrap:wrap' },
+          c.report_analysis.intent ? h('span', { class: 'chip' }, `Busca: ${c.report_analysis.intent}`) : null,
+          h('span', { class: 'chip' }, `Ánimo: ${c.report_analysis.sentiment || 'neutral'}`),
+          h('span', { class: 'chip' }, `Interés: ${(c.report_analysis.interest || 'sin_dato').replace('_', ' ')}`),
+          ...(c.report_analysis.agreements || []).map((x) => h('span', { class: 'chip' }, `Acordado: ${x}`)),
+          ...(c.report_analysis.next_steps || []).map((x) => h('span', { class: 'chip' }, `Siguiente paso: ${x}`))) : null,
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'small', onclick: async (e) => {
+            e.target.disabled = true;
+            try { if (await run(() => api('POST', `/api/conversations/${id}/summary`), 'Resumen actualizado')) await load(true); }
+            finally { e.target.disabled = false; }
+          } }, c.report_summary ? 'Actualizar resumen' : 'Generar resumen')),
+        h('details', { class: 'side-more' }, h('summary', {}, 'Enviar o descargar'),
+          h('div', { class: 'row', style: 'gap:6px;margin:8px 0' },
+            h('a', { class: 'btn small', href: `/api/conversations/${id}/report?format=txt&transcript=1`, download: '' }, icon('download', 16), 'Descargar reporte'),
+            h('button', { class: 'small', onclick: async () => {
+              try {
+                const res = await fetch(`/api/conversations/${id}/report?format=txt`);
+                if (!res.ok) throw new Error('No se pudo obtener el reporte');
+                await navigator.clipboard.writeText(await res.text());
+                toast('Reporte copiado');
+              } catch (e) { toast(e.message || 'No se pudo copiar', true); }
+            } }, 'Copiar'),
+            h('button', { class: 'small', onclick: () => sendReportDialog(id, data) }, 'Enviar reporte'),
+            h('button', { class: 'small', onclick: () => sendToAppDialog(id) }, 'Enviar a mi app'))),
+        pipelineCard(data.pipeline),
+        requestsCard(data.requests),
+        h('details', { class: 'small' }, h('summary', {}, 'Datos guardados en esta conversación'), h('div', { class: 'pre' }, Object.entries(c.data || {}).map(([key, value]) => `${key}: ${value}`).join('\n') || 'Aún no se han recopilado datos.')),
+        c.summary ? h('details', { class: 'small' }, h('summary', {}, 'Memoria del asistente'), h('div', { class: 'pre muted' }, c.summary)) : null);
 
   const drawSide = () => {
     // Lo que se abrió o cerró en el panel queda igual al volver a dibujarlo (el sondeo lo hace cada 5 s).
@@ -597,6 +649,8 @@ export async function viewConversation(root, id, opts = {}) {
     const fieldsDef = data.chatbot?.data_fields || [];
     // «Datos de tus clientes» de la cuenta: primero, en su orden y con el control de su tipo.
     const own = data.contact_fields || [];
+    const labelOf = (k) => own.find((x) => x.key === k)?.label || fieldsDef.find((x) => x.key === k)?.label || dataLabel(k);
+    let editData;
     let savingContact = false;
     const base = clone(m);
     const contactError = h('div', { class: 'small', role: 'status' });
@@ -610,7 +664,7 @@ export async function viewConversation(root, id, opts = {}) {
       try {
         await api('PUT', `/api/contacts/${ct.id}`, payload(model, version));
         toast('Datos guardados');
-        if (snapshot === JSON.stringify(m)) { sideDirty = false; sideHint.hidden = true; await load(true); }
+        if (snapshot === JSON.stringify(m)) { sideDirty = false; sideHint.hidden = true; if (editData) editData.open = false; while (loadingChat) await new Promise((done) => { setTimeout(done, 50); }); await load(true); side.querySelector('#customer-data')?.focus({ preventScroll: true }); }
         else { sideHint.textContent = 'Se guardó el envío anterior. Tienes cambios nuevos pendientes.'; }
       } catch (error) {
         fill(contactError, h('p', { class: 'error', role: 'alert' }, error.message), error.status === 409 ? h('button', { class: 'small', onclick: reviewContact }, 'Revisar cambios del cliente') : null);
@@ -634,18 +688,23 @@ export async function viewConversation(root, id, opts = {}) {
       await saveContact(merged, current.conversation.data_version);
     };
     fill(side, sideHint,
-      h('a',{class:'btn small side-link',href:`#/contact/${ct.id}`},icon('user', 14),'Ver ficha del contacto'),
-      (refreshTasks(), tasksBox),
       h('div', { class: 'card', id: 'customer-data', tabindex: '-1' },
-        h('h2', { style: 'margin-top:0' }, 'Datos del cliente'),
+        h('div', { class: 'row between side-title' }, h('h2', { style: 'margin:0' }, 'Datos del cliente'), h('a', { class: 'small', href: `#/contact/${ct.id}` }, 'Ver ficha del contacto')),
+        knownData(ct, keys, labelOf),
+        editData = h('details', { class: 'side-more' }, h('summary', {}, 'Editar datos'),
         field('Nombre', text(m, 'name')),
-        ...keys.map((k) => { const f = own.find((x) => x.key === k); return field(f?.label || fieldsDef.find((x) => x.key === k)?.label || dataLabel(k), f ? fieldControl(f, m.data) : text(m.data, k)); }),
+        ...keys.map((k) => { const f = own.find((x) => x.key === k); return field(labelOf(k), f ? fieldControl(f, m.data) : text(m.data, k)); }),
         field('Notas (memoria)', lines(m, 'notes')),
         field('Etiquetas', h('input', { type: 'text', value: m.tags.join(', '), placeholder: 'vip, interesado', oninput: (e) => (m.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean)) }), 'Separadas por comas. Sirven para campañas y reglas.'),
         check(m, 'opted_out', 'Dado de baja (no recibe mensajes promocionales)'),
         check(m, 'consent', 'Aceptó recibir promociones'),
         ct.consent_at ? h('p', { class: 'small muted', style: 'margin:-4px 0 8px' }, `Consentimiento registrado el ${fmtDate(ct.consent_at)}${ct.consent_source ? ` (${{ keyword: 'lo escribió el cliente', panel: 'marcado por el equipo', legacy: 'cliente anterior a esta función', api: 'integración' }[ct.consent_source] || ct.consent_source})` : ''}.`) : null,
-        h('button', { class: 'small', onclick: () => saveContact() }, 'Guardar datos'), contactError),
+        h('button', { class: 'small', onclick: () => saveContact() }, 'Guardar datos'), contactError)),
+      (refreshTasks(), tasksBox),
+      flowCard(data.chatbot?.flow, c),
+      autoBox,
+      quotesCard(data.quotes, () => load(true), c.id),
+      summaryCard(c),
       isAdmin() ? h('details', { class: 'card' },
         h('summary', {}, 'Privacidad de este cliente'),
         h('p', { class: 'small muted' }, 'Para atender una solicitud de acceso o supresión de datos personales.'),
@@ -657,44 +716,11 @@ export async function viewConversation(root, id, opts = {}) {
             if (typed !== 'BORRAR' && typed !== 'DELETE') return;
             if (await run(() => api('DELETE', `/api/contacts/${ct.id}`), 'Datos eliminados')) location.hash = '#/conversations';
           } }, 'Borrar todos sus datos'))) : null,
-      flowCard(data.chatbot?.flow, c),
-      autoBox,
-      quotesCard(data.quotes, () => load(true), c.id),
-      h('details', { class: 'card', id: 'conversation-summary', tabindex: '-1', open: !!c.report_summary },
-        h('summary', {}, h('strong', {}, 'Resumen de la conversación'), c.report_summary ? null : h('span', { class: 'muted small' }, ' · sin generar')),
-        h('div', { class: 'row' },
-          h('button', { class: 'small primary', onclick: async (e) => {
-            e.target.disabled = true;
-            try { if (await run(() => api('POST', `/api/conversations/${id}/summary`), 'Resumen actualizado')) await load(true); }
-            finally { e.target.disabled = false; }
-          } }, c.report_summary ? 'Actualizar resumen' : 'Generar resumen')),
-        h('p', { class: 'small pre' }, c.report_summary || 'Se genera al cerrar, completar el objetivo o transferir la conversación. Puedes pedirlo en cualquier momento.'),
-        c.report_at ? h('p', { class: 'small muted' }, `Generado: ${fmtDate(c.report_at)}`, c.report_until_id < (data.messages.filter((m) => m.status === 'ok').at(-1)?.id || 0) || c.report_data_version !== c.data_version ? ' · Hay información nueva; actualiza el resumen.' : '') : null,
-        c.report_analysis && c.report_summary ? h('div', { class: 'row small', style: 'gap:6px;flex-wrap:wrap' },
-          c.report_analysis.intent ? h('span', { class: 'chip' }, `Busca: ${c.report_analysis.intent}`) : null,
-          h('span', { class: 'chip' }, `Ánimo: ${c.report_analysis.sentiment || 'neutral'}`),
-          h('span', { class: 'chip' }, `Interés: ${(c.report_analysis.interest || 'sin_dato').replace('_', ' ')}`),
-          ...(c.report_analysis.agreements || []).map((x) => h('span', { class: 'chip' }, `Acordado: ${x}`)),
-          ...(c.report_analysis.next_steps || []).map((x) => h('span', { class: 'chip' }, `Siguiente paso: ${x}`))) : null,
-        h('div', { class: 'row', style: 'gap:6px;margin:8px 0' },
-          h('a', { class: 'btn small', href: `/api/conversations/${id}/report?format=txt&transcript=1`, download: '' }, icon('download', 16), 'Descargar reporte'),
-          h('button', { class: 'small', onclick: async () => {
-            try {
-              const res = await fetch(`/api/conversations/${id}/report?format=txt`);
-              if (!res.ok) throw new Error('No se pudo obtener el reporte');
-              await navigator.clipboard.writeText(await res.text());
-              toast('Reporte copiado');
-            } catch (e) { toast(e.message || 'No se pudo copiar', true); }
-          } }, 'Copiar'),
-          h('button', { class: 'small primary', onclick: () => sendReportDialog(id, data) }, 'Enviar reporte'),
-          h('button', { class: 'small', onclick: () => sendToAppDialog(id) }, 'Enviar a mi app')),
-        pipelineCard(data.pipeline),
-        requestsCard(data.requests),
-        h('details', { class: 'small' }, h('summary', {}, 'Datos guardados en esta conversación'), h('div', { class: 'pre' }, Object.entries(c.data || {}).map(([key, value]) => `${key}: ${value}`).join('\n') || 'Aún no se han recopilado datos.')),
-        c.summary ? h('details', { class: 'small' }, h('summary', {}, 'Memoria del asistente'), h('div', { class: 'pre muted' }, c.summary)) : null,
-        h('button', { class: 'small danger', style: 'margin-top:10px', onclick: async () => { if (await confirmAction('¿Reiniciar esta conversación? El asistente empieza de cero con este cliente: olvida lo platicado, sus datos y notas, vuelve a la primera etapa, y la bienvenida y sus fotos salen otra vez. El historial se conserva aquí.')) { if (!(await run(() => api('POST', `/api/conversations/${id}/reset-memory`), 'Conversación reiniciada'))) return; load(true); } } }, 'Reiniciar conversación')),
-      isAdmin() ? h('div', { class: 'card' }, h('a', { href: `#/logs?conversation_id=${id}` }, 'Ver registros de esta conversación →')) : null,
-      h('button', { class: 'small', onclick: () => { chat.scrollIntoView({ block: 'start' }); chat.focus(); } }, 'Volver a los mensajes'),
+      h('details', { class: 'card' }, h('summary', {}, 'Más opciones'),
+        h('div', { class: 'stack', style: 'margin-top:12px' },
+          isAdmin() ? h('a', { href: `#/logs?conversation_id=${id}` }, 'Ver registros de esta conversación →') : null,
+          h('button', { class: 'small danger', onclick: async () => { if (await confirmAction('¿Reiniciar esta conversación? El asistente empieza de cero con este cliente: olvida lo platicado, sus datos y notas, vuelve a la primera etapa, y la bienvenida y sus fotos salen otra vez. El historial se conserva aquí.')) { if (!(await run(() => api('POST', `/api/conversations/${id}/reset-memory`), 'Conversación reiniciada'))) return; load(true); } } }, 'Reiniciar conversación'))),
+      h('button', { class: 'small side-back', onclick: () => { chat.scrollIntoView({ block: 'start' }); chat.focus(); } }, 'Volver a los mensajes'),
     );
     side.querySelectorAll('details').forEach((d) => { const open = toggled.get(d.querySelector('summary')?.textContent); if (open !== undefined) d.open = open; });
   };
@@ -704,7 +730,7 @@ export async function viewConversation(root, id, opts = {}) {
     opts.embedded ? null : h('a', { href: '#/conversations' }, '← Conversaciones'),
     header,
     workRecovery(id),
-    h('div', { class: 'row chat-shortcuts' }, h('span', { class: 'small muted' }, 'Ir a:'), [['customer-data', 'Datos del cliente'], ['conversation-summary', 'Resumen'], ['conversation-appointments', 'Citas y seguimientos']].map(([target, label]) => h('button', { class: 'small ghost', onclick: () => { const el = document.getElementById(target); if (!el) return; if (el.tagName === 'DETAILS') el.open = true; el.scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); } }, label))),
+    h('div', { class: 'row chat-shortcuts' }, h('span', { class: 'small muted' }, 'Ir a:'), [['customer-data', 'Datos del cliente'], ['conversation-summary', 'Resumen'], ['conversation-appointments', 'Citas y seguimientos']].map(([target, label]) => h('button', { class: 'small ghost', 'data-target': target, onclick: () => { const el = document.getElementById(target); if (!el) return; if (el.tagName === 'DETAILS') el.open = true; el.scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); } }, label))),
     h('div', { class: 'split' },
       h('div', { class: 'card conv-thread' }, older, chat, windowNote, h('div', { class: 'composer' }, input, h('button', { onclick: togglePhotos, title: 'Enviar una foto del catálogo' }, icon('image', 16), 'Foto'), templateButton, sendButton),
         gallery,

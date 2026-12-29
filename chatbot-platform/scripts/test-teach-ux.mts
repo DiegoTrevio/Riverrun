@@ -94,6 +94,14 @@ try {
   // Probar: enseñar sin salir de la conversación.
   h.setScript(() => ({ ...missing, missing_question: '¿Tienen alberca?' }));
   await page.goto(`${base}/#/bot/${h.botId}/probar`);
+  // El chat vacío invita a empezar con un toque; en el celular la pestaña abierta queda a la vista.
+  await page.locator('.chat-start').getByRole('button', { name: '¿Cuánto cuesta?' }).waitFor();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.reload();
+  await page.locator('.chat-start').waitFor();
+  assert.ok(await page.evaluate(() => { const a = document.querySelector('.agent-tabs .active')!.getBoundingClientRect(); return a.left >= 0 && a.right <= innerWidth; }), 'la pestaña abierta se ve en el celular');
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  checks.push('Probar: el chat vacío ofrece preguntas de un toque y la pestaña abierta se ve en el celular');
   await page.getByLabel('Mensaje de prueba').fill('y alberca?');
   await page.getByRole('button', { name: 'Enviar', exact: true }).click();
   await page.getByText('No tiene ese dato en su información.').waitFor();
@@ -137,6 +145,19 @@ try {
   await quick.click();
   await visitor.getByText('Con gusto, ¿para qué fecha?').waitFor({ timeout: 15_000 });
   assert.equal(await quick.isDisabled(), true);
+  // En el celular el chat ocupa toda la pantalla, y leer un mensaje de arriba no lo regresa al final en cada consulta.
+  const inChat = <T,>(fn: (root: ShadowRoot) => T) => visitor.evaluate(`(${fn})([...document.querySelectorAll('div')].find((d) => d.shadowRoot).shadowRoot)`) as Promise<T>;
+  assert.deepEqual(await inChat((r) => { const b = r.querySelector('.panel')!.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }), [0, 0, 390, 800]);
+  assert.equal(await visitor.getByRole('button', { name: /Chatea con nosotros/ }).isVisible(), false);
+  h.setScript(() => ({ messages: ['Con gusto. ¿A qué hora llegan?'] }));
+  await visitor.getByLabel('Mensaje', { exact: true }).fill(`${'Llegamos por la noche y queremos cenar.\n'.repeat(40)}¿Nos esperan?`);
+  await visitor.getByRole('button', { name: 'Enviar', exact: true }).click();
+  await visitor.getByText('Con gusto. ¿A qué hora llegan?').waitFor({ timeout: 15_000 });
+  await shot('chat-web-celular', visitor);
+  await inChat((r) => { r.querySelector('.list')!.scrollTop = 0; });
+  await visitor.waitForTimeout(3500);
+  assert.equal(await inChat((r) => r.querySelector('.list')!.scrollTop), 0);
+  checks.push('Chat web en el celular: pantalla completa y se puede leer hacia arriba sin que salte');
   await visitor.reload();
   await visitor.getByRole('button', { name: /Chatea con nosotros/ }).click();
   await visitor.getByText('Con gusto, ¿para qué fecha?').waitFor();

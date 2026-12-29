@@ -1,5 +1,5 @@
 {
-  "Quita nombres, direcciones o teléfonos del cliente: queda guardada en la información de tu agente.": "Remove the customer's name, address or phone number: it is saved in your agent's information.",
+ "Quita nombres, direcciones o teléfonos del cliente: queda guardada en la información de tu agente.": "Remove the customer's name, address or phone number: it is saved in your agent's information.",
  "– Por webhook: opcional (ALERT_WEBHOOK_URL)": "– By webhook: optional (ALERT_WEBHOOK_URL)",
  "— inactiva: no se enviará": "— inactive: it won't be sent",
  "— qué reglas se activan con un mensaje": "— which rules a message triggers",
@@ -8142,5 +8142,15 @@
  "Programadas": "Scheduled",
  "← Contenido": "← Content",
  "← Publicidad": "← Advertising",
- "Formato no válido o archivo dañado: usa una foto JPG, PNG o WEBP, o un video MP4 o MOV.": "Invalid format or damaged file: use a JPG, PNG or WEBP photo, or an MP4 or MOV video."
+ "Formato no válido o archivo dañado: usa una foto JPG, PNG o WEBP, o un video MP4 o MOV.": "Invalid format or damaged file: use a JPG, PNG or WEBP photo, or an MP4 or MOV video.",
+ "Ver o editar las instrucciones completas": "View or edit the full instructions",
+ "Agregar pendiente o nota": "Add a task or note",
+ "Todavía no hay datos. El asistente los guarda solo conforme el cliente los da.": "No details yet. The assistant saves them automatically as the customer shares them.",
+ "Dado de baja": "Opted out",
+ "Enviar o descargar": "Send or download",
+ "Editar datos": "Edit details",
+ "Preguntas de prueba": "Test questions",
+ "Toca una pregunta o escribe la tuya, como si fueras un cliente.": "Tap a question or type your own, as if you were a customer.",
+ "Responde igual que en WhatsApp, aunque el agente esté apagado. Aquí no se le envía nada a nadie.": "It replies just like on WhatsApp, even while the agent is off. Nothing here is sent to anyone.",
+ "Necesita que lo atienda una persona": "Needs a person to help them"
 }

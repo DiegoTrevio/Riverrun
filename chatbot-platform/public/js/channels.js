@@ -24,7 +24,7 @@ const STATE_LABEL = {
   open: ['green', 'Conectado'],
   connecting: ['orange', 'Esperando escaneo'],
   close: ['red', 'Desconectado'],
-  not_found: ['red', 'Instancia no creada'],
+  not_found: ['orange', 'Sin conectar'],
   not_configured: ['orange', 'Falta configurar'],
   error: ['red', 'Error'],
   unknown: ['', 'Sin información'],
@@ -231,12 +231,14 @@ function channelConfigFields(ch, cfg) {
         h('div', { class: 'grid' },
           field('Título', text(cfg, 'title')),
           field('Subtítulo', text(cfg, 'subtitle')),
-          field('Color', h('input', { type: 'color', value: cfg.color, oninput: (e) => (cfg.color = e.target.value) })),
-          field('Texto del botón', text(cfg, 'launcher_text')),
-          field('Modo de color', select(cfg, 'theme', [['auto', 'Automático (según el dispositivo del visitante)'], ['light', 'Claro'], ['dark', 'Oscuro']]), 'Fíjalo en claro u oscuro para que combine con tu sitio.')),
+          field('Color', h('input', { type: 'color', value: cfg.color, oninput: (e) => (cfg.color = e.target.value) }))),
         field('Mensaje de bienvenida', area(cfg, 'welcome_message')),
         field('Preguntas rápidas (opcional)', lines(cfg, 'quick_replies', { placeholder: '¿Cuánto cuesta?\n¿Qué horario tienen?\nQuiero agendar una cita' }), 'Hasta 5, una por renglón. El visitante toca una para empezar, sin escribir.'),
-        field('Dominios permitidos', lines(cfg, 'allowed_origins', { placeholder: 'hotelpalmas.mx\n*.hotelpalmas.mx' }), 'Vacío = cualquier sitio puede insertar el chat.'),
+        h('details', {}, h('summary', {}, 'Más opciones'),
+          h('div', { class: 'grid', style: 'margin-top:12px' },
+            field('Texto del botón', text(cfg, 'launcher_text')),
+            field('Modo de color', select(cfg, 'theme', [['auto', 'Automático (según el dispositivo del visitante)'], ['light', 'Claro'], ['dark', 'Oscuro']]), 'Fíjalo en claro u oscuro para que combine con tu sitio.')),
+          field('Dominios permitidos', lines(cfg, 'allowed_origins', { placeholder: 'hotelpalmas.mx\n*.hotelpalmas.mx' }), 'Vacío = cualquier sitio puede insertar el chat.')),
       ];
     default:
       return [];

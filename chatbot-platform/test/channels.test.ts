@@ -277,6 +277,20 @@ t('Chat web: sesión, mensaje, "escribiendo…" y respuesta con imagen', async (
   assert.equal(other.messages.length, 0);
 });
 
+t('Chat web nuevo: nace con preguntas de un toque en el idioma del negocio; las que el negocio elige se respetan', async () => {
+  const create = async (config: Record<string, unknown>) => {
+    const r = await h.authed('POST', '/api/channels', { account_id: h.accountId, chatbot_id: h.botId, type: 'webchat', name: 'Sitio', config });
+    assert.equal(r.statusCode, 200, r.body);
+    return r.json().config.quick_replies;
+  };
+  assert.deepEqual(await create({}), ['¿Qué precios tienen?', '¿Qué horario tienen?', 'Quiero hablar con una persona']);
+  assert.deepEqual(await create({ quick_replies: ['¿Hay lugar hoy?'] }), ['¿Hay lugar hoy?']);
+  assert.deepEqual(await create({ quick_replies: [] }), []);
+  await pool.query(`UPDATE accounts SET settings = settings || '{"language":"en"}' WHERE id = $1`, [h.accountId]);
+  try { assert.deepEqual(await create({}), ['What are your prices?', 'What are your hours?', 'I want to talk to a person']); }
+  finally { await pool.query(`UPDATE accounts SET settings = settings - 'language' WHERE id = $1`, [h.accountId]); }
+});
+
 t('Chat web: solo valen las sesiones que entregó el servidor para ese canal', async () => {
   const web = await createChannel('webchat', {});
   const elsewhere = await createChannel('webchat', {});
