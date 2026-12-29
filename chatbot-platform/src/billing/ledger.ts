@@ -30,8 +30,8 @@ export async function alertSuperadmins(accountId: string | null, title: string, 
 export async function recordMoney(name: ProviderName, result: Pick<WebhookResult, 'payment' | 'refund' | 'state'>, accountId: string | null): Promise<boolean> {
   let fresh = false;
   if (result.payment) {
-    const sub = await queryOne<Pick<Subscription, 'account_id' | 'plan_key' | 'provider_subscription_id' | 'pending_plan_key' | 'pending_plan_since' | 'pending_amount_cents'>>(
-      `SELECT account_id, plan_key, provider_subscription_id, pending_plan_key, pending_plan_since, pending_amount_cents FROM subscriptions WHERE provider = $1 AND provider_subscription_id = $2`,
+    const sub = await queryOne<Pick<Subscription, 'account_id' | 'provider' | 'plan_key' | 'provider_subscription_id' | 'pending_plan_key' | 'pending_plan_since' | 'pending_amount_cents'>>(
+      `SELECT account_id, provider, plan_key, provider_subscription_id, pending_plan_key, pending_plan_since, pending_amount_cents FROM subscriptions WHERE provider = $1 AND provider_subscription_id = $2`,
       [name, result.payment.subscriptionId]);
     const account = accountId ?? sub?.account_id ?? null;
     // La referencia del proveedor ya dice el plan programado; un cobro que todavía no lo empieza es del plan de siempre.

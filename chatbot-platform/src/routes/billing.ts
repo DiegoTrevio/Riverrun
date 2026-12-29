@@ -6,7 +6,7 @@ import { ownerOnly, ownerStepUp } from '../identity/ownership.js';
 import { stepUp } from '../identity/step-up.js';
 import { HttpError, requireRole, targetAccount } from '../access.js';
 import { baseFor } from '../brands.js';
-import { providers, applyState, changePlan, confirmCheckout, createCheckoutSession, enabledProviders, getPlan, getSubscription, listPlans, notePaymentAction, payable, claimEvent, finishEvent, releaseEvent, startReplacement } from '../billing/service.js';
+import { providers, applyState, changePlan, confirmCheckout, createCheckoutSession, enabledProviders, getPlan, getSubscription, listPlans, lockBilling, notePaymentAction, payable, claimEvent, finishEvent, releaseEvent, startReplacement } from '../billing/service.js';
 import { assertPortalAllowed, cardCheckState, openCardCheck, trialDaysFor } from '../billing/card-check.js';
 import { alertSuperadmins, applyDispute, applyFraudWarning, recordMoney, RefundBeforePaymentError } from '../billing/ledger.js';
 import { FiscalSchema, fiscalComplete, getFiscal, personaOf, REGIMES, saveFiscal, USES, usesFor } from '../billing/fiscal.js';
@@ -15,7 +15,7 @@ import { cfdiCounts, cfdiForPayments, getCfdi, invoicer, onFiscalSaved } from '.
 import { chargeCents, taxPercent } from '../billing/tax.js';
 import { ProviderError, WebhookError, type Plan, type ProviderName } from '../billing/types.js';
 import { config } from '../config.js';
-import { query, queryOne } from '../db.js';
+import { query, queryOne, withTransaction } from '../db.js';
 import { limitsReport, LimitsSchema, withPlanDefaults } from '../billing/limits.js';
 import { promotionCodeFor, setupStripeWebhook, STRIPE_WEBHOOK_EVENTS, stripeWebhookSecret } from '../billing/stripe.js';
 import { MP_WEBHOOK_TOPICS, mpWebhookSecret } from '../billing/mercadopago.js';
@@ -466,18 +466,22 @@ export async function billingRoutes(api: FastifyInstance) {
       return { ok: true, url: await viaProvider(async () => startReplacement({ accountId, email: req.user.email, plan, base: await baseFor(req), ip: req.ip })) };
     }
     if (!sub?.provider_subscription_id || !['active', 'past_due'].includes(sub.status)) throw new HttpError(400, 'No tienes un plan activo');
-    try {
-      await providers[sub.provider].setCancelAtPeriodEnd(sub, !resume);
-    } catch (e: any) {
-      throw await providerFailure(e, resume ? 'reanudar tu plan' : 'cancelar tu plan');
-    }
-    // El proveedor confirmará por aviso; mientras tanto se refleja en el panel.
-    await query(
-      `UPDATE subscriptions SET cancel_at_period_end = $2,
-         pending_plan_key = CASE WHEN $2 AND provider = 'stripe' THEN '' ELSE pending_plan_key END,
-         pending_plan_since = CASE WHEN $2 AND provider = 'stripe' THEN NULL ELSE pending_plan_since END,
-         pending_amount_cents = CASE WHEN $2 AND provider = 'stripe' THEN 0 ELSE pending_amount_cents END,
-         updated_at = now() WHERE account_id = $1`, [accountId, !resume]);
+    // Con el candado de cobro: la revisión de redes extra no vuelve a programar un cambio de plan que aquí se deshace.
+    await withTransaction(async (client) => {
+      await lockBilling(client, accountId);
+      try {
+        await providers[sub.provider].setCancelAtPeriodEnd(sub, !resume);
+      } catch (e: any) {
+        throw await providerFailure(e, resume ? 'reanudar tu plan' : 'cancelar tu plan');
+      }
+      // El proveedor confirmará por aviso; mientras tanto se refleja en el panel.
+      await client.query(
+        `UPDATE subscriptions SET cancel_at_period_end = $2,
+           pending_plan_key = CASE WHEN $2 AND provider = 'stripe' THEN '' ELSE pending_plan_key END,
+           pending_plan_since = CASE WHEN $2 AND provider = 'stripe' THEN NULL ELSE pending_plan_since END,
+           pending_amount_cents = CASE WHEN $2 AND provider = 'stripe' THEN 0 ELSE pending_amount_cents END,
+           updated_at = now() WHERE account_id = $1`, [accountId, !resume]);
+    });
     await logEvent({ level: 'info', source: 'admin', message: resume ? 'Cancelación del plan revertida' : 'Cancelación del plan solicitada', accountId });
     return { ok: true };
   });

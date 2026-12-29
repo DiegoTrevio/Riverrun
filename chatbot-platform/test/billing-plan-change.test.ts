@@ -11,6 +11,8 @@ const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && '
 let h: Awaited<ReturnType<typeof createHarness>>;
 const { outbox } = await import('../src/mailer.js');
 const store = await import('../src/store/index.js');
+const { setTeamAddon, syncAllSocialExtras, syncSocialExtras } = await import('../src/billing/social-extras.js');
+const { promotePendingPlan } = await import('../src/billing/service.js');
 
 type Api = (method: string, url: string, payload?: unknown) => ReturnType<typeof h.app.inject>;
 let ip = 0;
@@ -229,6 +231,127 @@ t('Stripe: de anual a mensual se programa para el fin del año pagado, sin reemb
   assert.equal((await h.app.inject({ method: 'POST', url: '/webhook/billing/stripe', payload: e.payload, headers: e.headers })).statusCode, 200);
   sub = await subOf(a.accountId);
   assert.deepEqual([sub.plan_key, sub.pending_plan_key, await planOf(a.accountId)], ['pro', '', 'pro']);
+});
+
+/** Cuenta con plan anual, 7 redes (2 extra) y Equipo encendido; los dos conceptos ya se cobran en Stripe. */
+async function annualWithExtras(email: string, subId: string) {
+  await pool.query(`UPDATE plans SET social_accounts_included = 5, social_account_extra_cents = 144000, team_addon_cents = 1440000 WHERE key = 'anual'`);
+  await pool.query(`UPDATE plans SET social_accounts_included = 5, social_account_extra_cents = 12000, team_addon_cents = 120000 WHERE key = 'pro'`);
+  const a = await paidStripe(email, 'anual', subId);
+  fake.stripe.subs[subId].items.data[0].price = { id: 'price_anual', product: 'riverrun_anual', recurring: { interval: 'year' } };
+  for (let i = 0; i < 7; i++) await addSocial(a.accountId, `${subId}_${i}`);
+  await pool.query(`UPDATE subscriptions SET team_addon = true WHERE account_id = $1`, [a.accountId]);
+  assert.equal(await syncSocialExtras(a.accountId), true);
+  assert.equal(fake.stripe.subs[subId].items.data.length, 3, 'plan, redes extra y Equipo');
+  return a;
+}
+const addSocial = (accountId: string, id: string) =>
+  pool.query(`INSERT INTO social_accounts (account_id, zernio_account_id, profile_id, platform, status) VALUES ($1, $2, 'prof', 'instagram', 'active')`, [accountId, id]);
+/** Los conceptos del cambio programado: el periodo en curso como [precio, cantidad]; el siguiente como [producto, monto, cantidad]. */
+function phaseItems(subId: string, phase: number): (string | number)[][] {
+  return fake.stripe.schedules[fake.stripe.subs[subId].schedule].phases[phase].items.map((i: any) => (phase ? [i.price.product, i.price.unit_amount, i.quantity] : [i.price.id, i.quantity]));
+}
+/** La suscripción pasa a los conceptos de la segunda fase (sin aviso todavía). */
+function startNextPhase(subId: string) {
+  const sub = fake.stripe.subs[subId];
+  sub.items.data = fake.stripe.schedules[sub.schedule].phases[1].items.map((i: any, n: number) => ({ id: `si_m${n}_${subId}`, ...i }));
+}
+async function stripeUpdated(subId: string) {
+  const e = (await import('./billing-fakes.js')).stripeEvent('customer.subscription.updated', fake.stripe.subs[subId]);
+  assert.equal((await h.app.inject({ method: 'POST', url: '/webhook/billing/stripe', payload: e.payload, headers: e.headers })).statusCode, 200);
+}
+/** Llega la renovación y Stripe avisa. */
+async function renewWithSchedule(subId: string) {
+  startNextPhase(subId);
+  await stripeUpdated(subId);
+}
+
+t('Stripe: al pasar de anual a mensual las redes extra y el Equipo se siguen cobrando', async () => {
+  const a = await annualWithExtras('extras@salon.mx', 'sub_extras');
+  const current = fake.stripe.subs.sub_extras.items.data.map((i: any) => [i.price.id, i.quantity ?? 1]);
+  outbox.length = 0;
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 200);
+  assert.deepEqual(phaseItems('sub_extras', 0), current, 'el año en curso conserva todos sus conceptos');
+  assert.deepEqual(phaseItems('sub_extras', 1), [['riverrun_pro', 57884, 1], ['riverrun_red_extra', 13920, 2], ['riverrun_equipo', 139200, 1]]);
+  const mail = outbox.find((m) => m.to === 'extras@salon.mx' && m.subject === 'Tu plan cambia a Pro');
+  assert.match(mail!.text, /2,249\.24/, 'el aviso dice el total que de verdad se cobrará');
+
+  await renewWithSchedule('sub_extras');
+  const sub = await subOf(a.accountId);
+  assert.deepEqual([sub.plan_key, sub.pending_plan_key, sub.social_extras, sub.team_addon_billed], ['pro', '', 2, true]);
+  assert.equal(await syncSocialExtras(a.accountId), false, 'ya se cobra lo correcto: no hay nada que ajustar');
+});
+
+t('Stripe: lo que cambia mientras espera el plan mensual corrige el cambio programado, no el año en curso', async () => {
+  const a = await annualWithExtras('extras2@salon.mx', 'sub_extras2');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 200);
+  const phase0 = phaseItems('sub_extras2', 0);
+  const posts = () => fake.stripe.requests.filter((x) => x.method === 'POST' && x.path === '/v1/subscriptions/sub_extras2').length;
+  const before = posts();
+  // El plan sube de precio después; luego conecta otra red y apaga el Equipo.
+  await pool.query(`UPDATE plans SET price_cents = 59900 WHERE key = 'pro'`);
+  await addSocial(a.accountId, 'sub_extras2_nueva');
+  await setTeamAddon(a.accountId, false);
+  assert.equal(posts(), before, 'la suscripción de hoy no cambia');
+  assert.deepEqual(phaseItems('sub_extras2', 0), phase0);
+  assert.deepEqual(phaseItems('sub_extras2', 1), [['riverrun_pro', 57884, 1], ['riverrun_red_extra', 13920, 3]], 'el plan conserva el precio aceptado aunque haya subido');
+  await pool.query(`UPDATE plans SET price_cents = 49900 WHERE key = 'pro'`);
+  // La revisión periódica también lo recoge.
+  await addSocial(a.accountId, 'sub_extras2_otra');
+  await syncAllSocialExtras();
+  assert.deepEqual(phaseItems('sub_extras2', 1)[1], ['riverrun_red_extra', 13920, 4]);
+
+  await renewWithSchedule('sub_extras2');
+  const sub = await subOf(a.accountId);
+  assert.deepEqual([sub.plan_key, sub.social_extras, sub.team_addon_billed], ['pro', 4, false]);
+});
+
+t('Stripe: deshacer el cambio programado deja el cobro aparte del plan anual como debe ser', async () => {
+  const a = await annualWithExtras('extras3@salon.mx', 'sub_extras3');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 200);
+  await setTeamAddon(a.accountId, false);
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'anual' })).statusCode, 200);
+  // El Equipo se apagó con el cambio en espera: al volver al anual tampoco se cobra en la renovación.
+  assert.equal(await syncSocialExtras(a.accountId), true);
+  assert.deepEqual(fake.stripe.subs.sub_extras3.items.data.map((i: any) => i.price.product), ['riverrun_anual', 'riverrun_red_extra']);
+  const sub = await subOf(a.accountId);
+  assert.deepEqual([sub.plan_key, sub.social_extras, sub.team_addon_billed], ['anual', 2, false]);
+});
+
+t('Stripe: pagar la factura anual atrasada no adelanta el plan mensual; el primer cobro mensual sí lo empieza', async () => {
+  const a = await annualWithExtras('extras4@salon.mx', 'sub_extras4');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 200);
+  const pay = (periodStart: Date) => promotePendingPlan(a.accountId, 'stripe', { paymentId: `in_${+periodStart}`, chargeRef: '', subscriptionId: 'sub_extras4', totalCents: 9_000_000, currency: 'MXN', paidAt: new Date(), periodStart, periodEnd: null });
+  await pay(new Date(Date.now() - 5 * DAY));
+  assert.deepEqual([(await subOf(a.accountId)).plan_key, (await subOf(a.accountId)).pending_plan_key], ['anual', 'pro']);
+  await pay(new Date(Date.now() + 5 * DAY));
+  const sub = await subOf(a.accountId);
+  assert.deepEqual([sub.plan_key, sub.pending_plan_key, sub.social_extras, sub.team_addon_billed], ['pro', '', 2, true]);
+});
+
+t('Stripe: si el plan mensual ya empezó y falta su aviso, el cobro aparte se ajusta en la suscripción, sin programar otro cambio', async () => {
+  const a = await annualWithExtras('extras5@salon.mx', 'sub_extras5');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 200);
+  const sched = fake.stripe.schedules[fake.stripe.subs.sub_extras5.schedule];
+  const programmed = sched.update;
+  startNextPhase('sub_extras5');
+  await addSocial(a.accountId, 'sub_extras5_nueva');
+  assert.equal(await syncSocialExtras(a.accountId), true);
+  assert.equal(sched.update, programmed, 'el calendario no se toca');
+  assert.equal(fake.stripe.subs.sub_extras5.items.data.find((i: any) => i.price.product === 'riverrun_red_extra').quantity, 3);
+  await stripeUpdated('sub_extras5');
+  const sub = await subOf(a.accountId);
+  assert.deepEqual([sub.plan_key, sub.pending_plan_key, sub.social_extras], ['pro', '', 3]);
+});
+
+t('Stripe: cancelar con un cambio en espera lo deshace, y la revisión no lo vuelve a programar', async () => {
+  const a = await annualWithExtras('extras6@salon.mx', 'sub_extras6');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro' })).statusCode, 200);
+  assert.equal((await a.api('POST', '/api/billing/cancel', {})).statusCode, 200);
+  await addSocial(a.accountId, 'sub_extras6_nueva');
+  await syncAllSocialExtras();
+  assert.equal(fake.stripe.subs.sub_extras6.schedule, null);
+  assert.equal(fake.stripe.subs.sub_extras6.cancel_at_period_end, true);
 });
 
 t('Stripe: si la cuenta ya no cabe cuando llega el plan programado, el cambio se aplica y avisa al dueño y al superadmin (PAY-27)', async () => {

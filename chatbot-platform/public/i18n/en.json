@@ -5787,6 +5787,7 @@
  "Tu plan quedó cancelado: vuelve a contratarlo en esta página para que siga activo.": "Your plan was canceled: subscribe again on this page to keep it active.",
  "Tu plan se cancelará el {0}; hasta entonces todo sigue funcionando.": "Your plan will be canceled on {0}; until then everything keeps working.",
  "Tu plan ya no permite más agentes": "Your plan doesn't allow more agents",
+ "Tu plan cambió mientras tanto: recarga la página y vuelve a intentarlo.": "Your plan changed in the meantime: reload the page and try again.",
  "Tu plan ya no se ofrece: elige otro para continuar.": "Your plan is no longer offered: choose another one to continue.",
  "Tu plan, próximo cobro, forma de pago y facturas.": "Your plan, next charge, payment method and invoices.",
  "Tu prueba de \"{0}\" terminó y tu agente dejó de responder. Tu configuración y tus conversaciones siguen guardadas: elige tu plan y vuelve a atender a tus clientes en minutos. {1}/#/plan": "Your trial for \"{0}\" has ended and your agent stopped replying. Your settings and conversations are still saved: choose your plan and get back to helping your customers in minutes. {1}/#/plan",

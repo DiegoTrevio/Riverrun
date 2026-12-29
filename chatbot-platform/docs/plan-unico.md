@@ -81,6 +81,9 @@ que cobra Zernio por red en su tarifa más alta, más la comisión de cobro.
   cobra completo desde el siguiente cobro, sin prorratear, y los administradores reciben un aviso con el nuevo monto.
 - Si el proveedor falla, no se da por hecho: se reintenta en la siguiente revisión.
 - Mientras un cambio de plan espera su primer cobro en Mercado Pago, las redes extra esperan también.
+- En Stripe, al pasar de un plan anual a uno mensual, las redes extra y el Equipo de agentes siguen cobrándose con el plan
+  nuevo desde su primer cobro. Si conectas o quitas redes, o apagas el Equipo, antes de que termine el año pagado, el
+  cambio programado se corrige solo.
 - Precios, registro y Mi plan muestran «5 redes sociales incluidas; cada red extra $120 MXN + IVA al mes».
 - Código: `src/billing/social-extras.ts`; precio por plan en las columnas `social_accounts_included` y
   `social_account_extra_cents` de `plans` (0 = el plan no cobra redes de más).
