@@ -150,6 +150,61 @@ async function authorizedPayments(preapprovalId: string): Promise<any[]> {
 }
 
 const MP_DAY = 86400_000;
+const FAILED = ['rejected', 'cancelled'];
+
+/**
+ * ¿Este cobro no se pagó? El estado del cobro no basta: Mercado Pago lo deja en «recycling» mientras reintenta y en
+ * «processed» tanto si se cobró como si agotó los intentos. Manda el del pago con la tarjeta.
+ */
+const chargeFailed = (pay: any): boolean =>
+  pay?.payment?.status !== 'approved' && (FAILED.includes(String(pay?.payment?.status)) || FAILED.includes(String(pay?.status)));
+
+/** El último cobro que se intentó (el siguiente, solo programado, no cuenta) no se pagó. */
+const lastChargeFailed = (pays: any[]): boolean => chargeFailed(pays.find((x) => x.payment || x.status !== 'scheduled'));
+
+/** Cuándo empezó (o empieza) a cobrar la suscripción; null si Mercado Pago no lo informa. */
+const startOf = (p: any): Date | null => validDate(p.auto_recurring?.start_date ?? p.date_created);
+
+/** Mercado Pago confirma que nunca cobró (charged_quantity = 0) y ya pasaron 3 días: antes, el primer cobro puede ir en camino. */
+function neverCharged(p: any, pays: any[], now: Date): boolean {
+  const start = startOf(p);
+  return Number(p.summarized?.charged_quantity) === 0 && !pays.some((x) => x.payment?.status === 'approved')
+    && !!start && start.getTime() < now.getTime() - 3 * MP_DAY;
+}
+
+function validDate(v: unknown): Date | null {
+  const d = v ? new Date(v as string) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+/** La fecha más un periodo de la suscripción (31 de enero + 1 mes = 28 de febrero); null si no se sabe cada cuánto cobra. */
+function plusPeriod(from: Date, ar: any): Date | null {
+  const n = Number(ar?.frequency);
+  if (!(n > 0)) return null;
+  if (ar.frequency_type === 'days') return new Date(from.getTime() + n * MP_DAY);
+  const d = new Date(from);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  if (d.getUTCDate() !== from.getUTCDate()) d.setUTCDate(0);
+  return d;
+}
+
+/**
+ * Hasta cuándo está pagada una suscripción cancelada. `next_payment_date` es la fecha del siguiente cobro, no la de lo
+ * pagado, y Mercado Pago no documenta si avanza cuando uno se rechaza: con el último cobro sin pagar, lo pagado termina
+ * un periodo después del último cobro aprobado o, si nunca se aprobó ninguno, cuando empezaron los cobros.
+ */
+export function paidUntil(p: any, pays: any[], next: Date | null, now: Date): Date | null {
+  const start = startOf(p);
+  // Al cancelar se puede anular el cobro siguiente, que nadie intentó: eso no es un pago rechazado.
+  const tried = pays.filter((x) => x.payment || x.status !== 'cancelled');
+  // El primer cobro todavía no llega (prueba, o una sustitución con el periodo anterior ya pagado): no debe nada.
+  if (!start || start > now || !(lastChargeFailed(tried) || neverCharged(p, pays, now))) return next;
+  const approved = pays.filter((x) => x.payment?.status === 'approved').map((x) => validDate(x.debit_date ?? x.date_created)).filter((d): d is Date => !!d);
+  // Mercado Pago dice que sí cobró, pero ese cobro no viene en la lista: sin saber cuándo, no se recorta.
+  if (!approved.length && Number(p.summarized?.charged_quantity) > 0) return next;
+  const end = approved.length ? plusPeriod(new Date(Math.max(...approved.map((d) => d.getTime()))), p.auto_recurring) : start;
+  return end && (!next || end < next) ? end : next;
+}
 
 /**
  * Firma de Mercado Pago: x-signature = "ts=...,v1=..."; v1 es HMAC-SHA256 de
@@ -239,19 +294,15 @@ export const mercadopago: BillingProvider = {
 
   /**
    * Además del estado que informa Mercado Pago, se revisan sus cobros: una suscripción sigue "autorizada" mientras
-   * reintenta un cobro rechazado, y una recién autorizada puede no haber cobrado nunca. Ambos casos son pago pendiente.
-   * Para no marcar a quien sí paga, "nunca cobró" exige que Mercado Pago lo confirme (charged_quantity = 0) y 3 días.
+   * reintenta un cobro rechazado, y una recién autorizada puede no haber cobrado nunca. Ambos casos son pago pendiente
+   * y, si se cancela así, el acceso termina con lo pagado (`paidUntil`).
    */
   async subscriptionState(subscriptionId, plans, now = new Date()) {
     const { p, state } = await readPreapproval(subscriptionId, plans);
-    if (state.status !== 'active') return state;
+    if (state.status !== 'active' && state.status !== 'canceled') return state;
     const pays = await authorizedPayments(subscriptionId);
-    const last = pays[0];
-    if (last && ['rejected', 'cancelled'].includes(String(last.status)) && last.payment?.status !== 'approved') state.status = 'past_due';
-    const startedAt = new Date(p.auto_recurring?.start_date ?? p.date_created ?? now);
-    const neverCharged = Number(p.summarized?.charged_quantity) === 0 && !pays.some((x) => x.payment?.status === 'approved');
-    if (neverCharged && startedAt.getTime() < now.getTime() - 3 * MP_DAY) state.status = 'past_due';
-    return state;
+    if (state.status === 'canceled') return { ...state, periodEnd: paidUntil(p, pays, state.periodEnd, now) };
+    return lastChargeFailed(pays) || neverCharged(p, pays, now) ? { ...state, status: 'past_due' } : state;
   },
 
   async recentPayments(subscriptionId, since) {
@@ -326,13 +377,14 @@ export const mercadopago: BillingProvider = {
     else if (type === 'subscription_authorized_payment') {
       const pay = await call('GET', `/authorized_payments/${encodeURIComponent(dataId)}`);
       preapprovalId = String(pay.preapproval_id ?? '');
-      rejectedPayment = ['rejected', 'cancelled'].includes(String(pay.status));
+      rejectedPayment = chargeFailed(pay);
       result.payment = paymentFromAuthorized(pay) ?? undefined;
     }
     if (!preapprovalId) return result;
-    const { state } = await readPreapproval(preapprovalId, plans);
+    const { p, state } = await readPreapproval(preapprovalId, plans);
     // Un cobro rechazado deja la suscripción "authorized" mientras reintenta: se trata como pago pendiente.
     if (rejectedPayment && state.status === 'active') state.status = 'past_due';
+    if (state.status === 'canceled') state.periodEnd = paidUntil(p, await authorizedPayments(preapprovalId), state.periodEnd, new Date());
     if (result.payment) result.payment.periodEnd = state.periodEnd;
     result.state = state;
     return result;

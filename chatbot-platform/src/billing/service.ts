@@ -722,7 +722,10 @@ export async function cancelLongUnpaid(now = new Date()): Promise<number> {
   // suscripción «cancelada» aquí que el proveedor siga cobrando.
   const rows = await query<{ account_id: string; name: string; provider: ProviderName; provider_subscription_id: string }>(
     `WITH canceled AS (
-       UPDATE subscriptions s SET status = 'canceled', cancel_at_period_end = false, updated_at = now() FROM accounts a
+       UPDATE subscriptions s SET status = 'canceled', cancel_at_period_end = false, updated_at = now(),
+         -- La siguiente fecha de cobro de Mercado Pago no es un periodo pagado: contratar otra vez no debe esperarla.
+         current_period_end = CASE WHEN s.provider = 'mercadopago' THEN LEAST(s.current_period_end, s.past_due_since) ELSE s.current_period_end END
+       FROM accounts a
        WHERE a.id = s.account_id AND s.status = 'past_due' AND s.access_ended_at IS NOT NULL AND a.status = 'paused'
          AND s.access_ended_at <= $1::timestamptz - make_interval(days => $2)
        RETURNING s.account_id, a.name, s.provider, s.provider_subscription_id

@@ -365,9 +365,10 @@ export async function billingRoutes(api: FastifyInstance) {
     if (fiscal.wants_invoice && !fiscalComplete(fiscal)) throw new HttpError(400, 'Completa tus datos de facturación antes de pagar (en «Facturación», en esta misma página), o elige «Sin factura».');
     try {
       // Volver a contratar con Mercado Pago tras cancelar: el primer cobro es al terminar lo ya pagado. Una cuenta que espera
-      // tarjeta nunca pagó (la suscripción cancelada de una tarjeta repetida no deja periodo pagado).
+      // tarjeta nunca pagó (la suscripción cancelada de una tarjeta repetida no deja periodo pagado), y con un cobro
+      // rechazado la siguiente fecha de cobro no es un periodo pagado.
       const waitingCard = !!(await queryOne(`SELECT 1 FROM accounts WHERE id = $1 AND status = 'paused' AND pause_reason = 'card'`, [accountId]));
-      const paidUntil = !waitingCard && provider === 'mercadopago' && sub && (sub.status === 'canceled' || sub.cancel_at_period_end) && sub.current_period_end && sub.current_period_end > new Date() ? sub.current_period_end : undefined;
+      const paidUntil = !waitingCard && provider === 'mercadopago' && sub && (sub.status === 'canceled' || (sub.cancel_at_period_end && sub.status !== 'past_due')) && sub.current_period_end && sub.current_period_end > new Date() ? sub.current_period_end : undefined;
       // La verificación de tarjeta (también el pago de quien ya tiene cuenta): correo verificado, topes y sesión vigente.
       const trialDays = b.trial === false ? 0 : await trialDaysFor(accountId);
       const base = await baseFor(req);
