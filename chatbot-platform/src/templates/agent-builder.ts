@@ -9,6 +9,7 @@ import { WeeklyHoursSchema, type ServiceBody } from '../automation/types.js';
 import { DataFieldSchema, FlowSchema, PersonalitySchema, RulesSchema, type DataField } from '../types.js';
 import { isSensitiveField } from '../engine/safety.js';
 import { businessTemplate, FIXED_MESSAGES } from './business.js';
+import { cleanSourceName, sourceItems } from './source-items.js';
 
 export const KNOWLEDGE_TITLES = {
   catalog: ['precios', 'Productos, servicios y precios'],
@@ -42,6 +43,14 @@ export const COLLECT = {
 export type CollectKey = keyof typeof COLLECT;
 
 const text = (n: number) => z.string().max(n).default('');
+const sectionTexts = (n: number) => z.object({ catalog: text(n), hours: text(n), location: text(n), faq: text(n), other: text(n) });
+
+/** Un archivo o página que se leyó al crear el agente: guarda sus propios temas, para poder actualizarlo o quitarlo después. */
+const WizardDocument = z.object({
+  name: z.string().max(200).transform((v) => cleanSourceName(v) ?? 'Tu información'),
+  url: z.string().max(2000).refine((v) => URL.canParse(v) && /^https?:$/.test(new URL(v).protocol), 'La fuente debe usar HTTP o HTTPS').nullable().default(null),
+  sections: sectionTexts(50_000),
+});
 
 export const WizardSchema = z.object({
   company: z.object({
@@ -78,11 +87,12 @@ export const WizardSchema = z.object({
   /** Lo que se aprendió de los documentos (revisado por la persona) y texto adicional. */
   knowledge: z
     .object({
-      sections: z.object({ catalog: text(20000), hours: text(20000), location: text(20000), faq: text(20000), other: text(20000) }).default(() => ({ catalog: '', hours: '', location: '', faq: '', other: '' })),
+      documents: z.array(WizardDocument).max(20).default([]),
+      sections: sectionTexts(20_000).default(() => ({ catalog: '', hours: '', location: '', faq: '', other: '' })),
       extra: text(20000),
       sources: z.array(z.string().max(300)).max(10).default([]),
     })
-    .default(() => ({ sections: { catalog: '', hours: '', location: '', faq: '', other: '' }, extra: '', sources: [] })),
+    .default(() => ({ sections: { catalog: '', hours: '', location: '', faq: '', other: '' }, documents: [], extra: '', sources: [] })),
   /** Si la persona editó el prompt generado, se respeta tal cual. */
   prompt_override: z.string().trim().min(40).max(12000).optional(),
   /** Identificador de este intento de creación: repetir la solicitud (reintento, doble clic) no crea otro agente. */
@@ -208,6 +218,8 @@ export function buildPrompt(w: Wizard): string {
   ].filter(Boolean).join('\n\n');
 }
 
+interface WizardKnowledge { category: string; title: string; content: string; always_include: boolean; source_name?: string; source_url?: string | null }
+
 /** Todo lo que se crea a partir de las respuestas. */
 export function buildAgent(w: Wizard) {
   const tpl = businessTemplate(w.company.business_type);
@@ -215,7 +227,7 @@ export function buildAgent(w: Wizard) {
   const formality = w.style.formality;
   const forbidden = list(w.scope.forbidden);
   const prompt = w.prompt_override ?? buildPrompt(w);
-  const knowledgeChars = Object.values(w.knowledge.sections).join('').trim().length + w.knowledge.extra.trim().length + w.company.description.trim().length;
+  const knowledgeChars = Object.values(w.knowledge.sections).join('').trim().length + w.knowledge.documents.flatMap((d) => Object.values(d.sections)).join('').trim().length + w.knowledge.extra.trim().length + w.company.description.trim().length;
   const personality = PersonalitySchema.parse({
     assistant_name: w.style.assistant_name,
     prompt,
@@ -253,8 +265,13 @@ export function buildAgent(w: Wizard) {
   const sections: Record<KnowledgeSection, string> = { ...w.knowledge.sections };
   const about = [`${w.company.name}.`, w.company.description, w.company.location ? `Ubicación: ${w.company.location}` : ''].filter(Boolean).join(' ');
   sections.other = [sections.other, w.knowledge.extra].map((s) => s.trim()).filter(Boolean).join('\n\n');
-  const knowledge = [
+  const documents = w.knowledge.documents.reduce<WizardKnowledge[]>((all, doc) => {
+    const used = all.reduce((n, item) => n + (item.always_include ? item.content.length : 0), 0);
+    return [...all, ...sourceItems(doc.sections, used).map((item) => ({ ...item, source_name: doc.name, source_url: doc.url }))];
+  }, []);
+  const knowledge: WizardKnowledge[] = [
     { category: 'general', title: 'Sobre el negocio', content: about, always_include: true },
+    ...documents,
     ...(Object.keys(KNOWLEDGE_TITLES) as KnowledgeSection[])
       .filter((k) => sections[k].trim())
       .map((k) => ({ category: KNOWLEDGE_TITLES[k][0], title: KNOWLEDGE_TITLES[k][1], content: sections[k].trim(), always_include: k !== 'faq' })),

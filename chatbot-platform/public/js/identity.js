@@ -1,6 +1,6 @@
 import { api, area, field, fill, h, run, settingsSection, text, toast } from './core.js';
 import { chatPreview, colorFields, contactFields, guidelinesField, identityFromSite, identityModel, logoControl, saveIdentity, voiceFields } from './identity-form.js';
-import { importFrom } from './importer.js';
+import { importFrom } from './teach.js';
 import { render } from './main.js';
 import { acct } from './session.js';
 

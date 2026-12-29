@@ -1,4 +1,4 @@
-/** Navegador: enseñarle al agente lo que no supo contestar y las preguntas rápidas del chat web (base sintética local). */
+/** Navegador: enseñarle al agente con archivos, lo que no supo contestar y las preguntas rápidas del chat web (base sintética local). */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import { chromium } from 'playwright';
+import { docx, p, xlsx } from '../test/office-files.js';
 import './ux-locale.mts'; // el panel en español (el navegador de pruebas viene en inglés)
 
 const url = new URL(process.env.TEST_DATABASE_URL ?? 'postgres://chatbot:chatbot@127.0.0.1:5433/chatbot_test');
@@ -128,6 +129,92 @@ try {
   assert.equal((await saved).status(), 200);
   assert.ok((await store.listKnowledge(h.botId)).some((k) => /mascotas pequeñas/.test(k.content)));
   checks.push('Lo que contestó una persona se enseña desde el chat');
+
+  // Información: varios archivos a la vez, revisados juntos antes de guardar.
+  const OFFICE = 'application/vnd.openxmlformats-officedocument';
+  const price = (n: number) => ({ v: n, s: 1 });
+  const listFile = (cafe: number) => ({ name: 'lista de precios.xlsx', mimeType: `${OFFICE}.spreadsheetml.sheet`, buffer: xlsx([{ name: 'Precios', rows: [['Producto', 'Precio', 'Costo'], ['Desayuno buffet', price(cafe), price(90)], ['Masaje relajante', price(850), price(300)], ['Traslado al aeropuerto', price(400), price(250)]] }]) });
+  const wordFile = { name: 'politicas.docx', mimeType: `${OFFICE}.wordprocessingml.document`, buffer: docx(p('Políticas del hotel') + p('Desayuno buffet: $220') + p('Entrada 3 pm, salida 12 pm. Cancelación gratis hasta 48 horas antes.')) };
+  h.setScript(() => ({ description: 'Hotel', catalog: 'Desayuno buffet: $220', hours: '', location: '', faq: '', other: 'Entrada 3 pm, salida 12 pm. Cancelación gratis hasta 48 horas antes.' }));
+  await page.goto(`${base}/#/bot/${h.botId}/conocimiento`);
+  await page.getByRole('heading', { name: 'Enséñale a tu agente' }).waitFor();
+  await page.getByRole('heading', { name: 'Le falta saber' }).waitFor();
+  const files = page.locator('.import-card input[type=file]');
+  await files.setInputFiles([listFile(180), wordFile, { name: 'roto.docx', mimeType: `${OFFICE}.wordprocessingml.document`, buffer: Buffer.from('esto no es un Word') }]);
+  await shot('archivos-elegidos');
+  await page.getByRole('button', { name: 'Leer mi información' }).click();
+  await page.getByRole('heading', { name: 'Revisa lo que aprendió' }).waitFor();
+  await page.locator('.teach-list .is-error', { hasText: 'roto.docx' }).waitFor();
+  assert.equal(await page.locator('.teach-list li').count(), 1, 'solo se queda el que falló, con su motivo');
+  await page.getByText('Hay un precio que no coincide').waitFor();
+  await page.getByText('¿Tus clientes pueden saber esto? Costo').waitFor();
+  await shot('revisar');
+  await accessible('revisar');
+  // Cambiar de sección no borra lo que se está revisando.
+  await page.goto(`${base}/#/bot/${h.botId}/probar`);
+  await page.getByLabel('Mensaje de prueba').waitFor();
+  await page.goto(`${base}/#/bot/${h.botId}/conocimiento`);
+  await page.locator('.teach-doc', { hasText: 'politicas.docx' }).waitFor();
+  await page.getByRole('button', { name: 'Quitar esas columnas' }).click();
+  await page.getByText('¿Tus clientes pueden saber esto?', { exact: false }).waitFor({ state: 'detached' });
+  const word = page.locator('.teach-doc', { hasText: 'politicas.docx' });
+  await word.locator('summary').click();
+  await word.getByLabel('Productos o servicios con precios').fill('Desayuno buffet: $180');
+  await word.getByLabel('Otra información').click();
+  await page.getByText('Hay un precio que no coincide').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Guardar y enseñar' }).click();
+  await page.getByRole('heading', { name: 'De dónde aprendió' }).waitFor();
+  const learned = async (source: string) => (await store.listKnowledge(h.botId)).filter((k) => k.source_name === source).map((k) => k.content).join('\n');
+  assert.match(await learned('lista de precios.xlsx'), /Desayuno buffet.*180/);
+  assert.doesNotMatch(await learned('lista de precios.xlsx'), /Costo/);
+  assert.match(await learned('politicas.docx'), /Cancelación gratis/);
+  await shot('fuentes');
+  await accessible('fuentes');
+  checks.push('Varios archivos (Excel y Word) se leen y revisan juntos: avisa de precios que no coinciden, de columnas privadas y del que no se pudo leer');
+
+  // Una lista nueva con el mismo nombre reemplaza solo lo suyo.
+  await files.setInputFiles([listFile(200)]);
+  await page.getByRole('button', { name: 'Leer mi información' }).click();
+  await page.getByText('Ya se lo habías enseñado: esto reemplaza lo que aprendió de ahí.').waitFor();
+  await page.getByRole('button', { name: 'Guardar y enseñar' }).click();
+  await page.getByRole('heading', { name: 'Revisa lo que aprendió' }).waitFor({ state: 'detached' });
+  await waitFor(async () => /200/.test(await learned('lista de precios.xlsx')));
+  assert.doesNotMatch(await learned('lista de precios.xlsx'), /180/);
+  assert.match(await learned('politicas.docx'), /Cancelación gratis/, 'lo del otro archivo sigue');
+  await page.getByRole('button', { name: 'Quitar politicas.docx' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Quitar', exact: true }).click();
+  await page.getByRole('button', { name: 'Quitar politicas.docx' }).waitFor({ state: 'detached' });
+  assert.equal(await learned('politicas.docx'), '');
+  assert.ok((await store.listKnowledge(h.botId)).some((k) => /mascotas pequeñas/.test(k.content)), 'lo enseñado a mano se conserva');
+  checks.push('Volver a subir un archivo reemplaza solo lo suyo y se puede quitar completo');
+
+  // «Le falta saber»: se contesta en una línea y deja de pedirse.
+  await page.getByRole('button', { name: 'Contestar: ¿Qué formas de pago aceptan?' }).click();
+  await teach('Efectivo, tarjeta y transferencia.');
+  await page.getByRole('button', { name: 'Contestar: ¿Qué formas de pago aceptan?' }).waitFor({ state: 'detached' });
+  checks.push('«Le falta saber» se contesta ahí mismo');
+
+  // Al crear un agente: varios archivos, y si uno falla se sigue con los demás.
+  await page.goto(`${base}/#/agentes/nuevo`);
+  await page.getByText('Mis archivos', { exact: true }).click();
+  await page.locator('main').getByLabel('Archivos', { exact: true }).setInputFiles([listFile(180), wordFile, { name: 'roto.docx', mimeType: `${OFFICE}.wordprocessingml.document`, buffer: Buffer.from('esto no es un Word') }]);
+  await shot('crear-archivos');
+  await page.getByRole('button', { name: 'Siguiente →' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Seguir' }).click();
+  await page.waitForURL('**/#/agentes/nuevo?paso=2');
+  await page.getByText('Hay un precio que no coincide').waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: 'Quitar esas columnas' }).click();
+  await page.getByText('Revisar o corregir lo que aprendió').click();
+  await page.locator('.teach-doc', { hasText: 'politicas.docx' }).waitFor();
+  await shot('crear-revisar');
+  await accessible('crear-revisar');
+  await page.getByRole('button', { name: 'Crear mi agente' }).click();
+  await page.waitForURL(/#\/bot\/[0-9a-f-]+\/empezar$/);
+  const created = page.url().split('/bot/')[1].split('/')[0];
+  const names = new Set((await store.listKnowledge(created)).map((k) => k.source_name).filter(Boolean));
+  assert.deepEqual([...names].sort(), ['lista de precios.xlsx', 'politicas.docx']);
+  assert.ok((await store.listKnowledge(created)).every((k) => !/Costo/.test(k.content)), 'lo privado no se guardó');
+  checks.push('Un agente nuevo aprende de varios archivos y cada uno guarda lo suyo');
 
   // Chat web: el visitante toca una pregunta rápida; al volver a abrir la página ya no estorban.
   const ch = await store.createChannel({ account_id: h.accountId, chatbot_id: h.botId, type: 'webchat', name: 'Sitio', config: { title: 'Hotel Palmas', welcome_message: '¡Hola! ¿Qué necesitas?', color: '#128c7e', quick_replies: ['¿Qué horario tienen?', 'Quiero reservar'] } });

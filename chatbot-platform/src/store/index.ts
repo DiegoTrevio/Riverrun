@@ -585,17 +585,18 @@ export async function upsertKnowledge(chatbotId: string, item: Partial<Knowledge
     const rows = await rowsOf(client,
       `UPDATE knowledge_items SET category = COALESCE($2, category), title = COALESCE($3, title), content = COALESCE($4, content),
          always_include = COALESCE($5, always_include), active = COALESCE($6, active), sort_order = COALESCE($7, sort_order),
-         source_url = CASE WHEN $9::boolean THEN $10 ELSE source_url END, updated_at = now()
+         source_url = CASE WHEN $9::boolean THEN $10 ELSE source_url END,
+         source_name = CASE WHEN $11::boolean THEN $12 ELSE source_name END, updated_at = now()
        WHERE id = $1 AND chatbot_id = $8 RETURNING *`,
-      [item.id, item.category ?? null, item.title ?? null, item.content ?? null, item.always_include ?? null, item.active ?? null, item.sort_order ?? null, chatbotId, item.source_url !== undefined, item.source_url ?? null],
+      [item.id, item.category ?? null, item.title ?? null, item.content ?? null, item.always_include ?? null, item.active ?? null, item.sort_order ?? null, chatbotId, item.source_url !== undefined, item.source_url ?? null, item.source_name !== undefined, item.source_name ?? null],
     );
     if (!rows[0]) throw new Error('Elemento no encontrado');
     return rows[0];
   }
   const rows = await rowsOf(client,
-    `INSERT INTO knowledge_items (chatbot_id, category, title, content, always_include, active, sort_order, source_url)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [chatbotId, item.category ?? 'general', item.title ?? '', item.content ?? '', item.always_include ?? false, item.active ?? true, item.sort_order ?? 0, item.source_url ?? null],
+    `INSERT INTO knowledge_items (chatbot_id, category, title, content, always_include, active, sort_order, source_url, source_name)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [chatbotId, item.category ?? 'general', item.title ?? '', item.content ?? '', item.always_include ?? false, item.active ?? true, item.sort_order ?? 0, item.source_url ?? null, item.source_name ?? null],
   );
   return rows[0];
 }

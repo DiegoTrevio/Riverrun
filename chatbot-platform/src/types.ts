@@ -290,6 +290,8 @@ export interface KnowledgeItem {
   source_url?: string | null;
   /** Solo al armar una respuesta: va una parte, porque el elemento completo no cabe. No se guarda. */
   partial?: boolean;
+  /** Archivo, página o nota de la que se aprendió; vacío si se escribió a mano. */
+  source_name?: string | null;
 }
 
 /** Reglas de envío: momentos concretos y condiciones de contexto interpretadas por la IA. */

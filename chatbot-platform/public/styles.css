@@ -1583,3 +1583,14 @@ th button.sort-btn.is-sorted { color: var(--accent-ink); }
 .campaign-path-go { margin-top: auto; padding-top: 18px; }
 .campaign-lengths { display: flex; flex-wrap: wrap; gap: 8px; }
 .campaign-lengths button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
+
+/* Enseñarle al agente con archivos */
+.drop-zone { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 20px; border: 1.5px dashed var(--control); border-radius: var(--radius-card); background: var(--surface); }
+.drop-zone.over { border-color: var(--accent); background: var(--accent-soft); }
+.teach-list { list-style: none; margin: 0; padding: 0; }
+.teach-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.teach-list .teach-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.teach-list .is-error .teach-name .small { color: var(--pill-negative-ink); }
+.teach-doc { margin: 0; padding: 12px 0; border-top: 1px solid var(--rule); }
+.teach-doc > .field:first-of-type { margin-top: 12px; }
+.teach-review { scroll-margin-top: 80px; }

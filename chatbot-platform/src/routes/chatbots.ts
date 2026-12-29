@@ -37,6 +37,7 @@ import { AiSettingsSchema, DataFieldSchema, FlowSchema, ImageSendWhenSchema, ima
 import { alignFixedMessages, BUSINESS_TYPES, chatbotFromTemplate } from '../templates/business.js';
 import { dispositionHeader, parse, readUpload, saveFile, sendRanged, type UploadFile } from './util.js';
 import { cleanSourceUrl } from '../knowledge-import.js';
+import { cleanSourceName, SOURCE_NAME_MAX } from '../knowledge-sources.js';
 
 const ChatbotBody = z.object({
   name: z.string().trim().min(1).max(120).optional(),
@@ -123,6 +124,7 @@ const KnowledgeBody = z.object({
   sort_order: z.number().int().optional(),
   // AI-11: sin usuario, contraseña, query ni fragmento (el agente puede citar la fuente a un cliente).
   source_url: z.string().max(2000).url().refine(value=>['http:','https:'].includes(new URL(value).protocol),'La fuente debe usar HTTP o HTTPS').transform(value=>cleanSourceUrl(value)).nullable().optional(),
+  source_name: z.string().max(SOURCE_NAME_MAX).transform((value) => cleanSourceName(value)).nullable().optional(),
 });
 
 const ImageMeta = z.object({
@@ -227,7 +229,7 @@ export async function chatbotRoutes(api: FastifyInstance, service: ChatService) 
         name: built.name, active: false, personality: built.personality, rules: built.rules, flow: built.flow, data_fields: built.data_fields,
         start_on_connect: w.start_on_connect, creation_ref: w.request_id ?? null,
       }, client);
-      for (const [i, k] of built.knowledge.entries()) await store.upsertKnowledge(bot.id, { ...k, active: true, sort_order: i }, client);
+      for (const [i, k] of built.knowledge.entries()) await store.upsertKnowledge(bot.id, { ...k, ...(k.source_url ? { source_url: cleanSourceUrl(k.source_url) } : {}), active: true, sort_order: i }, client);
       return { bot, repeatedId: null };
     });
     if (created.repeatedId) return { ...(await store.getChatbot(created.repeatedId))!, service_created: null, repeated: true };
@@ -398,7 +400,7 @@ export async function chatbotRoutes(api: FastifyInstance, service: ChatService) 
       }, client);
     });
     for (const k of await store.listKnowledge(src.id)) {
-      await store.upsertKnowledge(copy.id, { category: k.category, title: k.title, content: k.content, always_include: k.always_include, active: k.active, sort_order: k.sort_order });
+      await store.upsertKnowledge(copy.id, { category: k.category, title: k.title, content: k.content, always_include: k.always_include, active: k.active, sort_order: k.sort_order, source_url: k.source_url, source_name: k.source_name });
     }
     // Una foto que no se puede copiar no deja una copia a medias (con una foto rota sin aviso): se deshace todo.
     const copies: string[] = [];

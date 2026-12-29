@@ -1,17 +1,15 @@
 import { agentTestsCard, pendingChanges, versionHistory } from './agent-versions.js';
-import { semanticActivation } from './semantic-activation.js';
 import { socialNetworks, tabConnections } from './agent-connections.js';
 import { ACTIONS, triggerSummary } from './automation.js';
 import { varsHelp } from './vars-help.js';
 import { channelIcon, channelStatusCell } from './channels.js';
-import { api, area, check, clone, field, fill, fmtDate, h, lines, num, poll, run, select, state, text, toast, confirmAction, ask, named } from './core.js';
+import { api, area, check, clone, field, fill, fmtDate, h, lines, num, run, select, state, text, toast, confirmAction, ask, named } from './core.js';
 import { icon, okMark } from './icons.js';
 import { discardDraft, draftModel, draftNotice, draftVersion } from './editing.js';
-import { importCard, importPreview } from './importer.js';
+import { tabKnowledge } from './knowledge-tab.js';
 import { render } from './main.js';
 import { tabPlayground } from './playground.js';
 import { promptAssistant } from './prompt-assistant.js';
-import { unansweredCard } from './unanswered.js';
 import { quoteBuilderCard } from './quote-builder.js';
 import { accountLabel, accountName, isSuper, aiLock, aiPaused } from './session.js';
 
@@ -266,107 +264,6 @@ export function flowCard(flow, c) {
     c.goal_completed_at ? h('p', {}, h('span', { class: 'badge green' }, 'Objetivo cumplido'), ' ', h('span', { class: 'small muted' }, fmtDate(c.goal_completed_at))) : flow.goal ? h('p', { class: 'small' }, 'Objetivo: ', flow.goal) : null,
     flow.steps?.length ? h('ol', { class: 'small flow-steps' }, flow.steps.map((st, i) =>
       h('li', { class: i + 1 < (c.flow_step || 0) || (c.goal_completed_at && i + 1 <= (c.flow_step || 0)) ? 'done' : i + 1 === c.flow_step ? 'current' : '' }, st.title))) : null);
-}
-
-const CAT_LABELS = { general: 'General', servicios: 'Servicios', productos: 'Productos', precios: 'Precios', horarios: 'Horarios', ubicaciones: 'Ubicación y contacto', condiciones: 'Políticas y condiciones', preguntas_frecuentes: 'Preguntas frecuentes', promociones: 'Promociones', otro: 'Otro' };
-
-const catLabel = (c) => CAT_LABELS[c] || c.replace(/_/g, ' ');
-
-async function tabKnowledge(root, bot) {
-  const [items, search] = await Promise.all([api('GET', `/api/chatbots/${bot.id}/knowledge`), api('GET', `/api/chatbots/${bot.id}/knowledge/index`)]);
-  root.append(await unansweredCard(bot, render));
-  let index = search;
-  const indexStatus = h('p', { class: 'help', role: 'status' });
-  const updateIndex = () => { indexStatus.textContent = index.available ? `${index.indexed_items} temas preparados · ${index.pending_items ?? 0} pendientes · ${index.essential_items ?? 0} esenciales. Los cambios se preparan automáticamente.` : 'La preparación por significado no está disponible. Tu agente continúa usando la información por palabras.'; };
-  updateIndex();
-  poll(async () => { if (!index.enabled || !index.pending_items) return; index = await api('GET', `/api/chatbots/${bot.id}/knowledge/index`); updateIndex(); }, 10000, root);
-  // Cómo busca en la información: es técnico y opcional, va al final (primero, lo que el negocio llena).
-  const searchCards = h('div');
-  if (search.enabled) searchCards.append(h('div', { class: 'card' },
-    h('strong', {}, search.available ? 'Búsqueda por significado' : 'Búsqueda por palabras'),
-    indexStatus,
-    h('a', { class: 'small', href: `#/logs?chatbot_id=${bot.id}` }, 'Ver detalles y errores de preparación'),
-    search.available ? h('button', { class: 'small', onclick: async () => { if (await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge/index`, {}), 'Conocimiento actualizado')) render(); } }, 'Preparar todo ahora') : null));
-  searchCards.append(await semanticActivation(bot));
-  const cats = state.meta.knowledge_categories;
-  const catOptions = cats.map((c) => [c, catLabel(c)]);
-  const newItem = draftModel(`${bot.id}:knowledge-new`, { category: 'general', title: '', content: '', always_include: false });
-  const total = items.filter((i) => i.active).reduce((a, i) => a + i.title.length + i.content.length, 0);
-
-  const itemView = (it) => {
-    let m = draftModel(`${bot.id}:knowledge:${it.id}`, it);
-    let editing = false;
-    const box = h('div', { class: 'list-item', 'data-search': `${it.title} ${it.content}`.toLocaleLowerCase('es') });
-    const draw = () => {
-      fill(box, );
-      if (!editing) {
-        box.append(
-          h('div', { class: 'row between' },
-            h('div', {},
-              h('span', { class: 'badge' }, catLabel(it.category)), ' ',
-              h('strong', {}, it.title), ' ',
-              !it.active ? h('span', { class: 'badge orange' }, 'inactivo') : null, ' ',
-              it.always_include ? h('span', { class: 'badge green' }, 'siempre incluido') : null),
-            h('div', { class: 'row' },
-              h('button', { class: 'small', onclick: () => { editing = true; draw(); } }, 'Editar'),
-              h('button', { class: 'small danger', onclick: async () => { if (await confirmAction('¿Eliminar?')) { if (!(await run(() => api('DELETE', `/api/knowledge/${it.id}`), 'Eliminado'))) return; render(); } } }, 'Eliminar'))),
-          h('details', { style: 'margin-top:8px' }, h('summary', {}, it.content.slice(0, 150) + (it.content.length > 150 ? '… · Ver contenido' : ' · Ver contenido')), h('div', { class: 'pre muted' }, it.content)),
-        );
-      } else {
-        box.append(
-          draftNotice([`${bot.id}:knowledge:${it.id}`], render),
-          h('div', { class: 'grid' }, field('Categoría', select(m, 'category', catOptions)), field('Título', text(m, 'title'))),
-          field('Contenido', area(m, 'content', { big: true })),
-          check(m, 'active', 'Activo'),
-          check(m, 'always_include', 'Esencial: tenerlo siempre presente'),
-          h('div', { class: 'row' },
-            h('button', { class: 'primary', onclick: async () => { const version = draftVersion(`${bot.id}:knowledge:${it.id}`); if (await run(() => api('PUT', `/api/knowledge/${it.id}`, m), 'Guardado')) { discardDraft(`${bot.id}:knowledge:${it.id}`, version); render(); } } }, 'Guardar'),
-            h('button', { onclick: () => { discardDraft(`${bot.id}:knowledge:${it.id}`); m = draftModel(`${bot.id}:knowledge:${it.id}`, it); editing = false; draw(); } }, 'Cancelar')),
-        );
-      }
-    };
-    draw();
-    return box;
-  };
-
-  const preview = h('div');
-  const sources = [...new Set(items.map((i) => i.source_url).filter(Boolean))];
-  root.append(
-    importCard({
-      endpoint: `/api/chatbots/${bot.id}/knowledge/import`,
-      url: sources[0] || '',
-      title: items.length ? 'Actualizar desde mi página o archivo' : 'Llena todo por mí',
-      button: 'Leer mi información',
-      onResult: (data) => importPreview(preview, bot, data),
-    }),
-    ...(sources.length ? [h('p', { class: 'small muted', style: 'margin:-8px 0 16px' }, 'Información importada de ',
-      sources.map((u) => [h('strong', {}, u), ' ', aiLock(h('button', { class: 'small', onclick: async () => {
-        // Se vuelve a leer la página y se revisa antes de guardar (puede traer texto que no se ve en ella).
-        const r = await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge/import`, { url: u }));
-        if (r?.sections) { importPreview(preview, bot, { ...r, source_url: u }); preview.scrollIntoView({ block: 'start' }); }
-      } }, 'Volver a sincronizar'))]))] : []),
-    preview,
-    field('Buscar información cargada', h('input', { type: 'search', placeholder: 'Tema o contenido…', oninput: (e) => { const value = e.target.value.trim().toLocaleLowerCase('es'); root.querySelectorAll('[data-search]').forEach((item) => { item.hidden = !item.dataset.search.includes(value); }); } })),
-    h('div', { class: 'card' },
-      h('p', { style: 'margin-top:0' },
-        'Agrega la información que necesita para responder: productos, precios, horarios y preguntas frecuentes.'),
-      h('p', { class: 'small muted', style: 'margin-bottom:0' }, 'Escribe datos concretos, uno por renglón: "Limpieza dental: $600". ',
-        total > bot.ai.knowledge_char_budget * 0.7
-          ? `Tienes mucha información (${total.toLocaleString()} caracteres): en cada respuesta se usa la más relacionada con la pregunta. Marca como "esencial" lo que siempre deba tener presente.`
-          : `${items.length} ${items.length === 1 ? 'tema' : 'temas'} cargados.`),
-    ),
-    h('div', { class: 'card' },
-      h('h2', { style: 'margin-top:0' }, 'Agregar información'),
-      field('Tema', text(newItem, 'title', { placeholder: 'Ej.: Menú y precios' })),
-      field('Contenido', area(newItem, 'content', { big: true, placeholder: 'Habitación sencilla: $1,200 MXN por noche...\nHabitación doble: $1,650 MXN por noche...' })),
-      h('details', {}, h('summary', {}, 'Más opciones'), field('Categoría', select(newItem, 'category', catOptions)), check(newItem, 'always_include', 'Tenerlo siempre presente')),
-      h('button', { class: 'primary', onclick: async () => { const version = draftVersion(`${bot.id}:knowledge-new`); if (await run(() => api('POST', `/api/chatbots/${bot.id}/knowledge`, newItem), 'Agregado')) { discardDraft(`${bot.id}:knowledge-new`, version); render(); } } }, 'Agregar'),
-    ),
-    ...cats.filter((c) => items.some((i) => i.category === c)).map((c) =>
-      h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, catLabel(c)), items.filter((i) => i.category === c).map(itemView))),
-    ...(items.some((i) => !cats.includes(i.category)) ? [h('div', { class: 'card' }, h('h2', {}, 'Otras'), items.filter((i) => !cats.includes(i.category)).map(itemView))] : []),
-    searchCards,
-  );
 }
 
 /** Valores de "¿Cuándo se envía?" de una foto (las viejas quedan en "La IA decide"). */
