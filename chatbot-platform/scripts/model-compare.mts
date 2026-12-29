@@ -62,7 +62,7 @@ const AGENDA_VAL: AgendaValidation = { slots: { 'svc-visita': ['2026-10-08T10:00
 const item = (id: string, code: string, name: string, unit: string) =>
   ({ id, code, name, unit, price_mode: 'exact', price_min: code === 'SALON' ? 1500000 : 25000, price_max: null, iva_mode: 'plus', description: '', active: true, sort: 0 });
 const QUOTE_ITEMS = [item('i-salon', 'SALON', 'Renta de salón', 'evento'), item('i-pers', 'BANQUETE', 'Banquete', 'persona')];
-const QUOTES = { settings: { currency: 'MXN', iva_rate: 0.16 }, requiredFields: [], allowFinal: true, templateId: null, requestId: null, open: null, lastSent: null, calculator: null, sendSummary: true, items: QUOTE_ITEMS };
+const QUOTES = { settings: { currency: 'MXN', iva_rate: 0.16 }, requiredFields: [], allowFinal: true, templateId: null, requestId: null, open: null, lastSent: null, calculator: null, sendSummary: true, sendPdf: true, items: QUOTE_ITEMS };
 const QUOTE_VAL = { items: Object.fromEntries(QUOTE_ITEMS.map((i) => [i.code, { id: i.id, name: i.name, exact: true }])), requiredFields: [], open: false, allowFinal: true } as unknown as QuoteValidation;
 
 // ---------- Revisiones ----------

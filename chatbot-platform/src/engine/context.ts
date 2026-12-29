@@ -4,6 +4,7 @@ import type { ChannelType, Chatbot, Contact, Conversation, DataField, ImageAsset
 import type { AgendaContext } from '../automation/agenda.js';
 import type { PipelineContext } from '../automation/pipelines.js';
 import type { QuoteCatalog } from '../quotes/agent.js';
+import { previousQuote } from '../quotes/previous.js';
 import type { ReceivableContext } from '../receivables/index.js';
 import { formatDate as formatDay, formatTotals, formatUnitPrice } from '../quotes/format.js';
 import { imageSendWhen } from '../types.js';
@@ -590,7 +591,7 @@ export function quoteSection(q: QuoteCatalog, contact?: Contact): string {
   if (q.calculator) return calculatorSection(q, contact);
   const cur = q.settings.currency;
   const s: string[] = ['\n## Cotizaciones (archivo PDF)'];
-  s.push('Puedes preparar una cotización formal con estos conceptos. El sistema calcula importes, IVA y totales, llena el formato del negocio y envía el PDF con un mensaje que dice el total y si es APROXIMADA o FINAL.');
+  s.push(`Puedes preparar una cotización formal con estos conceptos. El sistema calcula importes, IVA y totales, llena el formato del negocio y ${q.sendPdf ? 'envía el PDF' : 'envía el desglose en el chat'} con un mensaje que dice el total y si es APROXIMADA o FINAL.`);
   s.push('Conceptos (clave | nombre | precio | unidad):');
   for (const i of q.items) {
     s.push(`- \`${i.code}\` | ${i.name} | ${formatUnitPrice(i, cur)}${i.price_mode === 'tbd' ? '' : ` (${IVA_NOTE[i.iva_mode]})`} | por ${i.unit}${i.description ? ` | ${i.description}` : ''}`);
@@ -605,7 +606,10 @@ export function quoteSection(q: QuoteCatalog, contact?: Contact): string {
   }
   if (q.lastSent) {
     const t = formatTotals({ ...q.lastSent, lines: q.lastSent.lines ?? [], can_be_final: false }, q.lastSent.currency).total;
-    s.push(`Ya se le envió la cotización ${q.lastSent.folio} (${q.lastSent.kind === 'final' ? 'FINAL' : 'APROXIMADA'}, total ${t}, vigente hasta el ${formatDay(q.lastSent.valid_until)}). Si pide cambios (otra cantidad, otro concepto), prepara una nueva.`);
+    s.push(`Ya se le envió la cotización ${q.lastSent.folio} (${q.lastSent.kind === 'final' ? 'FINAL' : 'APROXIMADA'}, total ${t}, vigente hasta el ${formatDay(q.lastSent.valid_until)}). Si pregunta cuánto era, repite ese total tal cual.`);
+    const kept = previousQuote(q);
+    const content = kept ? Object.entries(kept.quantities).map(([code, qty]) => `${qty} × \`${code}\``).join(', ') : '';
+    s.push(`${content ? `Llevaba: ${content}. ` : ''}Si pide un cambio (otra cantidad, agregar o quitar algo), prepara una nueva COMPLETA: lo que cambia y también lo que se queda igual. Si la pide otra vez, prepárala igual.`);
     const accept = acceptLine(q);
     if (accept) s.push(accept);
   }
@@ -613,8 +617,9 @@ export function quoteSection(q: QuoteCatalog, contact?: Contact): string {
     [
       'Reglas de cotización:',
       '- Prepara la cotización (quote.action = "prepare") cuando el cliente pida cotización, presupuesto o un precio total y ya sepas qué conceptos y cantidades quiere. Si falta algo (qué necesita, cuántos, un dato de la lista), pregúntalo primero.',
-      '- items: la clave exacta de cada concepto, la cantidad y en qty_quote las palabras exactas del cliente donde dice la cantidad (vacío si es 1).',
-      '- No escribas totales, sumas, IVA ni rangos de la cotización: el sistema los envía con el PDF. En tu mensaje solo di que le compartes la cotización; puedes mencionar precios unitarios de la lista.',
+      '- items: la clave exacta de cada concepto, la cantidad y en qty_quote las palabras exactas del cliente donde dice la cantidad (vacío si es 1). Si cambió de cantidad, usa la última que dijo.',
+      '- Nunca digas que le envías o compartes la cotización sin usar quote.action = "prepare" en esa misma respuesta: sin eso no se envía nada.',
+      '- No escribas totales, sumas, IVA ni rangos de la cotización: el sistema los envía con la cotización. En tu mensaje solo di que le compartes la cotización; puedes mencionar precios unitarios de la lista.',
       '- Si algún concepto es «desde», un rango o «por confirmar», la cotización es APROXIMADA: dilo así y que el precio final se confirma después. Nunca la llames final.',
       q.allowFinal
         ? '- wants_final = true solo si el cliente pide una cotización final o formal y todos sus conceptos tienen precio exacto. La final la revisa el equipo antes de enviarla: dile que la están revisando y se la envían en cuanto esté aprobada (no prometas tiempos).'
@@ -654,7 +659,10 @@ function calculatorSection(q: QuoteCatalog, contact?: Contact): string {
     s.push(`Cotización ${q.open.folio} EN REVISIÓN por el equipo: no prepares otra; si pregunta, dile que el equipo la está revisando.`);
   }
   if (q.lastSent) {
-    s.push(`Ya se le envió la cotización ${q.lastSent.folio}. Si cambia un dato (otra medida, otra opción), vuelve a calcular con los datos nuevos.`);
+    const t = formatTotals({ ...q.lastSent, lines: q.lastSent.lines ?? [], can_be_final: false }, q.lastSent.currency).total;
+    s.push(`Ya se le envió la cotización ${q.lastSent.folio} (total ${t}, vigente hasta el ${formatDay(q.lastSent.valid_until)}). Si pregunta cuánto era, puedes repetir ese total tal cual.`);
+    const used = Object.entries(previousQuote(q)?.inputs ?? {}).map(([k, v]) => `\`${k}\` = ${v}`).join(', ');
+    s.push(`${used ? `Se calculó con: ${used}. ` : ''}Si cambia un dato (otra medida, otra opción) o la pide otra vez, usa "calculate" con todos los datos: el que cambia y los que se quedan igual.`);
     const accept = acceptLine(q);
     if (accept) s.push(accept);
   }
@@ -662,8 +670,9 @@ function calculatorSection(q: QuoteCatalog, contact?: Contact): string {
     [
       'Reglas de cotización:',
       '- Cuando el cliente pida cotización, precio o presupuesto, pide los datos que falten de la lista, UNO A LA VEZ y en ese orden. No preguntes por los opcionales; úsalos solo si el cliente los menciona.',
-      '- Con todos los datos obligatorios, usa quote.action = "calculate" y en quote.inputs pon cada dato que dio el cliente: key exacta, value (el número como lo dijo, el valor exacto de la opción o "sí"/"no") y quote (sus palabras exactas). Puede ser en el mismo turno en que da el último dato.',
-      '- NUNCA escribas precios, importes, sumas, IVA ni totales, ni montos tapados como «$XX,XXX» o «[precio]»: el sistema envía la cotización. En tu mensaje solo di, en una frase, que le compartes su cotización.',
+      '- Con todos los datos obligatorios, usa quote.action = "calculate" y en quote.inputs pon cada dato que dio el cliente: key exacta, value (el número como lo dijo, el valor exacto de la opción o "sí"/"no") y quote (sus palabras exactas). Puede ser en el mismo turno en que da el último dato. Si cambió un dato, usa lo último que dijo.',
+      '- Nunca digas que le envías o compartes la cotización sin usar "calculate" en esa misma respuesta: sin eso no se envía nada.',
+      '- NUNCA escribas precios, importes, sumas, IVA ni totales nuevos, ni montos tapados como «$XX,XXX» o «[precio]»: el sistema envía la cotización. En tu mensaje solo di, en una frase, que le compartes su cotización.',
       '- Si lo que ya dijo el cliente cae en uno de los casos que atiende un asesor (p. ej. más metros que el límite), no pidas más datos: usa "calculate" con los datos que tengas y el sistema lo pasa con el asesor.',
       '- Si el cliente da un valor que corresponde claramente a una opción (p. ej. «2m» para «2.00 m», «la clásica» para «MetroMalla Clásica»), usa esa opción sin volver a preguntar. Si no está entre las opciones, dile cuáles hay y pregúntale de nuevo.',
       '- La cotización sale APROXIMADA: no la llames final.',

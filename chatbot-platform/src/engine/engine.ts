@@ -29,6 +29,7 @@ import { recordUnanswered, unansweredFrom } from './unanswered.js';
 import { FIXED_MESSAGES } from '../templates/business.js';
 import { CAPTION_MAX, libraryFile, sendsAnyFile, type OutgoingButton, type OutgoingFile, type OutgoingTemplate, type Transport } from './transport.js';
 import { emptyPlan, validateDecision, type AgendaValidation, type ExecutionPlan, type QuoteValidation, type ValidationInput } from './validator.js';
+import { previousQuote } from '../quotes/previous.js';
 import { quoteEvent, type QuoteCatalog, type Quotes } from '../quotes/agent.js';
 import type { Quote } from '../store/quotes.js';
 import type { ReceivableContext } from '../receivables/index.js';
@@ -50,7 +51,7 @@ export interface EngineExtensions {
     cancel(appointmentId: string, reason: string, by: 'bot'): Promise<unknown>;
   };
   /** Cotizaciones en PDF con la lista de precios de la cuenta. */
-  quotes?: Pick<Quotes, 'contextFor' | 'prepare' | 'message' | 'link' | 'delivered' | 'customerAccepted'>;
+  quotes?: Pick<Quotes, 'contextFor' | 'prepare' | 'message' | 'link' | 'delivered' | 'undelivered' | 'customerAccepted'>;
   /** Lo que el cliente debe al negocio (cobros pendientes) y cómo pagar. */
   receivables?(conv: Conversation): Promise<ReceivableContext | null>;
   /** Avisos del equipo para este chat (lo que aprobó el dueño y las piezas agotadas del anuncio por el que llegó). */
@@ -339,12 +340,13 @@ export class Engine {
       this.ext.teamNotices ? this.ext.teamNotices(conv).catch((e) => { log('error', 'engine', `No se pudieron cargar los avisos del equipo: ${e?.message ?? e}`); return [] as string[]; }) : Promise.resolve([] as string[]),
     ]);
     const quoteVal: QuoteValidation | null = quoteCatalog ? {
-      items: Object.fromEntries(quoteCatalog.items.map((i) => [i.code.toUpperCase(), { id: i.id, name: i.name, exact: i.price_mode === 'exact' }])),
+      items: Object.fromEntries(quoteCatalog.items.map((i) => [i.code.toUpperCase(), { id: i.id, name: i.name, exact: i.price_mode === 'exact', unit: i.unit }])),
       requiredFields: quoteCatalog.requiredFields.map((f) => ({ key: f.key, label: f.label })),
       open: !!quoteCatalog.open,
       allowFinal: quoteCatalog.allowFinal,
       calculator: quoteCatalog.calculator?.definition ?? null,
       acceptable: quoteCatalog.lastSent?.status === 'sent' && !quoteCatalog.lastSent.customer_accepted_at ? { id: quoteCatalog.lastSent.id, folio: quoteCatalog.lastSent.folio } : null,
+      previous: previousQuote(quoteCatalog),
     } : null;
     const agendaVal: AgendaValidation | null = agendaCtx
       ? {
@@ -703,15 +705,24 @@ export class Engine {
       else if (plan.images.length) plan = { ...plan, action: plan.action === 'reply_with_image' ? 'reply' : plan.action, images: [] };
 
     }
+    const recordQuote = async () => {
+      if (!quoteOut?.quote || !quoteOut.delivered || !this.ext.quotes) return;
+      const sentQuote = await this.ext.quotes.delivered(conv, quoteOut.quote, { via: quoteOut.delivered }).catch((e) => { log('error', 'engine', `No se pudo registrar el envío de la cotización: ${e?.message ?? e}`); return null; });
+      if (sentQuote) this.ext.onEvent?.({ type: 'quote_sent', conversationId: conv.id, quote: quoteEvent(sentQuote), text: customerText });
+    };
     if (plan.action === 'handoff') {
       await this.executeHandoff(bot, conv, contact, transport, plan.messages, plan.handoffReason || 'Necesita que lo atienda una persona');
     } else if (plan.action !== 'no_reply') {
-      const failed = await this.sendPlan(bot, conv, transport, plan, meta, [...selectedRules, ...savedRules], sendable, quoteOut);
+      const failed = await this.sendPlan(bot, conv, transport, plan, meta, [...selectedRules, ...savedRules], sendable, quoteOut)
+        // Un envío incierto interrumpe la respuesta, pero la cotización que ya llegó queda como enviada.
+        .catch(async (e) => { await recordQuote(); throw e; });
       for (const x of failed) owed.push({ image: x.image, reason: x.reason, delaySeconds: 45, repeat: sentImageIds.includes(x.image.id) });
     }
     if (quoteOut?.quote && quoteOut.delivered && this.ext.quotes) {
-      const sentQuote = await this.ext.quotes.delivered(conv, quoteOut.quote, { via: quoteOut.delivered }).catch((e) => { log('error', 'engine', `No se pudo registrar el envío de la cotización: ${e?.message ?? e}`); return null; });
-      if (sentQuote) this.ext.onEvent?.({ type: 'quote_sent', conversationId: conv.id, quote: quoteEvent(sentQuote), text: customerText });
+      await recordQuote();
+    } else if (quoteOut?.quote && this.ext.quotes) {
+      // Se preparó pero no llegó (la plataforma la rechazó o una persona tomó el chat): no puede quedar «en revisión» para siempre.
+      await this.ext.quotes.undelivered(conv, quoteOut.quote).catch((e) => log('error', 'engine', `No se pudo marcar la cotización sin entregar: ${e?.message ?? e}`));
     }
     if (quoteOut?.pending) this.ext.onEvent?.({ type: 'quote_pending_approval', conversationId: conv.id, quote: quoteEvent(quoteOut.pending), text: customerText });
     // El cliente dijo que acepta la cotización que ya tenía: el equipo recibe el aviso para confirmarla y armar el cobro.
@@ -873,8 +884,8 @@ export class Engine {
       if (!(await stillBot())) return [];
       const quoteMeta = { ...meta, quote_message: true, ...(quote.quote ? { quote_id: quote.quote.id, quote_kind: quote.quote.kind } : {}) };
       const told = await this.sendOut(bot, conv, transport, { sender: 'bot', text: quote.text, delay: typingDelay(quote.text, typing), meta: quoteMeta });
-      if (told && quote.quote && quote.link) quote.delivered = 'link';
-      if (told && quote.quote && quote.chatOnly) quote.delivered = 'chat';
+      // El mensaje ya lleva el folio y el total: aunque después falle el PDF o una persona tome el chat, el cliente la tiene.
+      if (told && quote.quote) quote.delivered = quote.link ? 'link' : 'chat';
       if (told && quote.file && (await stillBot())) {
         const sentFile = await this.sendOut(bot, conv, transport, { sender: 'bot', text: '', file: quote.file, delay: typing ? 1200 : 0, meta: quoteMeta });
         if (sentFile) quote.delivered = 'file';
@@ -882,7 +893,8 @@ export class Engine {
           // La plataforma rechazó el archivo: el cliente recibe el enlace al PDF.
           const link = this.ext.quotes.link(quote.quote);
           const again = await this.sendOut(bot, conv, transport, { sender: 'bot', text: ({ en: `You can see the quote here: ${link}`, usted: `Puede ver la cotización aquí: ${link}`, tu: `Puedes ver la cotización aquí: ${link}` })[voiceOf(bot.personality)], delay: 0, meta: quoteMeta });
-          if (again) quote.delivered = 'link';
+          // Ni el archivo ni su enlace: el equipo debe enviársela.
+          quote.delivered = again ? 'link' : undefined;
         }
       }
     }

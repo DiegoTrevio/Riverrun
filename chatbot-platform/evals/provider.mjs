@@ -24,7 +24,7 @@ export default class RiverrunProvider {
     // Cotizaciones (vars.quotes = 'on'): lista de precios sintética; los montos los calcula el sistema, nunca la IA.
     const item = (id, code, name, unit, price_mode, price_min, price_max = null) => ({ id, code, name, unit, price_mode, price_min, price_max, iva_mode: 'plus', description: '', active: true, sort: 0 });
     const quotes = vars.quotes === 'on' ? {
-      settings: { currency: 'MXN', iva_rate: 0.16 }, requiredFields: [], allowFinal: true, templateId: null, requestId: null, open: null, lastSent: null,
+      settings: { currency: 'MXN', iva_rate: 0.16 }, requiredFields: [], allowFinal: true, templateId: null, requestId: null, open: null, lastSent: null, sendSummary: true, sendPdf: true,
       items: [item('i-salon', 'SALON', 'Renta de salón', 'evento', 'exact', 1500000), item('i-deco', 'DECO', 'Decoración', 'servicio', 'range', 300000, 500000), item('i-pers', 'PERSONA', 'Banquete', 'persona', 'exact', 25000)],
     } : null;
     const quoteVal = quotes ? { items: Object.fromEntries(quotes.items.map((i) => [i.code, { id: i.id, name: i.name, exact: i.price_mode === 'exact' }])), requiredFields: [], open: false, allowFinal: true } : null;

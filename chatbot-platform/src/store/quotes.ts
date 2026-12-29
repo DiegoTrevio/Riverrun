@@ -109,6 +109,8 @@ export interface Quote {
   /** El cliente dijo en el chat que la acepta (falta que el equipo la marque aceptada). */
   customer_accepted_at?: Date | null;
   customer_accepted_text?: string;
+  /** Datos con los que la calculó la calculadora (`null` con la lista simple). */
+  calculator_inputs?: Record<string, unknown> | null;
   rejected_reason: string;
   created_at: Date;
   updated_at: Date;
@@ -562,13 +564,13 @@ export async function openQuoteForConversation(accountId: string, conversationId
   return r ? quoteRow(r) : null;
 }
 
-/** Última cotización enviada en una conversación. */
+/** Última cotización enviada en una conversación, con sus renglones. */
 export async function lastSentQuote(accountId: string, conversationId: string): Promise<Quote | null> {
   const r = await queryOne(
     `SELECT * FROM quotes WHERE account_id = $1 AND conversation_id = $2 AND status IN ('sent', 'expired') ORDER BY sent_at DESC NULLS LAST LIMIT 1`,
     [accountId, conversationId],
   );
-  return r ? quoteRow(r) : null;
+  return r ? { ...quoteRow(r), lines: await linesOf(pooled, r.id) } : null;
 }
 
 /** Cotización abierta de una solicitud (en preparación, por aprobar o aprobada sin enviar). */
