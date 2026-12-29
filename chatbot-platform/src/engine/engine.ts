@@ -16,7 +16,7 @@ import { asksQuestion, contactNameKey } from './questions.js';
 import { agentActive, agentStatus, offAfterReply, PAUSE_LOOP, PAUSE_TURN_CAP, pausedByEngine } from './activation.js';
 import { automaticField, customerLabel, customerProvided } from './customer-data.js';
 import { CLAIM_JUDGE_PROMPT, CLAIM_JUDGE_SCHEMA } from './claims.js';
-import { buildContext, type BusinessInfo } from './context.js';
+import { buildContext, semanticQuery, type BusinessInfo } from './context.js';
 import { semanticKnowledge } from './knowledge.js';
 import { aiSelectableImages, automaticImages, contextualImages, imagesForContext, imagesAfterReply, imagesBeforeReply, imagesForAssistant, type ScheduledImage } from './images.js';
 import { DECISION_JSON_SCHEMA } from './decision.js';
@@ -322,7 +322,7 @@ export class Engine {
     ]);
     // "Máximo de fotos por respuesta" en 0: el asistente no envía fotos (ni las que elige la IA ni las automáticas).
     const images = bot.rules.max_images_per_reply > 0 ? allImages.filter((i) => i.active) : [];
-    const semantic = await semanticKnowledge(bot, knowledge, [...history.slice(-4).filter((m) => m.direction === 'in').map((m) => m.content), customerText].join('\n'), this.ai);
+    const semantic = await semanticKnowledge(bot, knowledge, semanticQuery(pending, history, customerText), this.ai);
     // Automatización y agenda (si están conectadas).
     const [intents, agendaCtx, business, pipeline, quoteCatalog, receivables, teamNotices] = await Promise.all([
       this.ext.intents ? this.ext.intents(conv.account_id, bot.id).catch((e) => { log('error', 'engine', `No se pudieron cargar las intenciones de las reglas: ${e?.message ?? e}`); return []; }) : Promise.resolve([]),

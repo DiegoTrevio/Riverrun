@@ -10,7 +10,7 @@ import type { AiProvider } from '../ai/provider.js';
 import { config } from '../config.js';
 import { queryOne } from '../db.js';
 import { unsupportedClaims } from '../engine/claims.js';
-import { selectKnowledge } from '../engine/context.js';
+import { selectKnowledge } from '../engine/knowledge-search.js';
 import { claimText, factText } from '../engine/knowledge-facts.js';
 import { semanticKnowledge } from '../engine/knowledge.js';
 import { FactCorpus } from '../engine/text.js';

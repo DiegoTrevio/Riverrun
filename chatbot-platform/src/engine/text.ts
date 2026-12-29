@@ -1,5 +1,6 @@
 /** Utilidades de texto: normalización, extracción de datos verificables, formato WhatsApp. */
 import { fixArithmetic } from './arithmetic.js';
+import { derivedAmounts } from './derived-amounts.js';
 
 export function normalize(s: string): string {
   return (s || '')
@@ -383,6 +384,10 @@ function timesIn(text: string, loose = false): TimeMention[] {
   return out;
 }
 
+const HALF_WORD_RE = /(?<![\p{L}])(?:la\s+mitad|half)(?![\p{L}])/u;
+const IVA_WORD_RE = /(?<![\p{L}])iva(?![\p{L}])/u;
+const DISCOUNT_WORD_RE = /(?<![\p{L}])(?:descuentos?|rebaja\p{L}*|promocion|off|discount\p{L}*)(?![\p{L}])/u;
+
 /** Corpus contra el cual se verifican los hechos de una respuesta. */
 export class FactCorpus {
   private text: string;
@@ -550,6 +555,19 @@ export class FactCorpus {
     return bad;
   }
 
+  /** Montos de la respuesta que salen de una cuenta que ella misma explica (ver derived-amounts.ts). */
+  private explained(foldedReply: string, amounts: string[], shown: Set<string>, customer?: FactCorpus): Set<number> {
+    const said = new Set(percentsIn(foldedReply));
+    if (HALF_WORD_RE.test(foldedReply)) said.add('50');
+    return derivedAmounts(amounts.map(Number), {
+      prices: [...shown].map(Number),
+      percents: [...said].filter((p) => this.percents.has(p)).map(Number),
+      ivaRate: IVA_WORD_RE.test(foldedReply) ? this.ivaRate() : null,
+      discount: DISCOUNT_WORD_RE.test(foldedReply),
+      quantities: spokenNumbers(foldedReply).filter((q) => q > 1 && q <= 60 && !!customer?.quantities.has(q)),
+    });
+  }
+
   /**
    * Devuelve los hechos de `reply` que no aparecen en el corpus.
    * Si se pasa `trusted` (las fuentes del negocio), además: los montos de dinero, las ofertas, las horas y los enlaces
@@ -577,7 +595,11 @@ export class FactCorpus {
         // Cotización: un precio del negocio que aparece en la misma respuesta × una cantidad que dijo el cliente. Ni la
         // cantidad sale de la propia respuesta ("$3,300 por noche (2 adultos)") ni el precio unitario se queda sin decir.
         if (trusted.isProductOf(m, (k) => !!customer?.quantities.has(k), shown)) computed.add(m);
-        else bad.push(m);
+      }
+      const pending = money.filter((m) => !computed.has(m));
+      if (pending.length) {
+        const derived = trusted.explained(fold(reply), pending, shown, customer);
+        for (const m of pending) if (derived.has(Number(m))) computed.add(m); else bad.push(m);
       }
       bad.push(...trusted.unsupportedOffers(reply));
       for (const p of percentsIn(fold(reply))) computed.add(p);

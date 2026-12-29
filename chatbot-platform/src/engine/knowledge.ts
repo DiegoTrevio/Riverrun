@@ -7,8 +7,7 @@ import { validEmbedding, type AiProvider } from '../ai/provider.js';
 import { logEvent } from '../logs.js';
 import * as store from '../store/index.js';
 import type { Chatbot, KnowledgeItem } from '../types.js';
-import { selectKnowledge } from './context.js';
-import { keywords } from './text.js';
+import { PASSAGE_GAP, queryText, selectKnowledge, type KnowledgeQuery } from './knowledge-search.js';
 
 export const knowledgeHash = (k: KnowledgeItem) => createHash('sha256').update(`${k.category}\n${k.title}\n${k.content}`).digest('hex');
 const hashSql = "encode(digest(k.category || E'\\n' || k.title || E'\\n' || k.content, 'sha256'), 'hex')";
@@ -167,8 +166,25 @@ export async function indexKnowledge(bot: Chatbot, ai: AiProvider, limit = Infin
   try { return await work; } finally { indexing.delete(key); }
 }
 
+/** Parte del espacio para lo encontrado por significado; el resto es para lo encontrado por palabras. */
+const SEMANTIC_SHARE = 0.6;
+
+/** Junta lo encontrado de las dos formas, sin repetir un documento ni un pasaje. */
+function mergeExcerpts(bySemantic: KnowledgeItem[], byWords: KnowledgeItem[]): KnowledgeItem[] {
+  const words = new Map(byWords.map((k) => [k.id, k]));
+  const both = bySemantic.map((k) => {
+    const other = words.get(k.id);
+    if (!other) return k;
+    if (!other.partial) return other;
+    const missing = other.content.split(PASSAGE_GAP).filter((part) => !k.content.includes(part));
+    return missing.length ? { ...k, content: [k.content, ...missing].join(PASSAGE_GAP) } : k;
+  });
+  const found = new Set(both.map((k) => k.id));
+  return [...both, ...byWords.filter((k) => !found.has(k.id))];
+}
+
 /** Null means the caller should use the existing lexical selector. No provider failure blocks a reply. */
-export async function semanticKnowledge(bot: Chatbot, items: KnowledgeItem[], text: string, ai: AiProvider, options:{preview?:boolean}={}): Promise<KnowledgeItem[] | null> {
+export async function semanticKnowledge(bot: Chatbot, items: KnowledgeItem[], search: string | KnowledgeQuery, ai: AiProvider, options:{preview?:boolean}={}): Promise<KnowledgeItem[] | null> {
   const policy=await semanticPolicy(bot.account_id);
   if (!(options.preview ? policy.preparing : policy.enabled) || !items.some((k) => !k.always_include)) return null;
   const started = Date.now();
@@ -177,7 +193,7 @@ export async function semanticKnowledge(bot: Chatbot, items: KnowledgeItem[], te
   if (!ai.embed) { await record('fallback', 'unsupported_provider'); return null; }
   try {
     if (!await vectorAvailable()) { await record('fallback', 'schema_unavailable'); return null; }
-    const [vector] = await cachedEmbed(ai,bot,[text.slice(-6000)||'Información del negocio'],'query');
+    const [vector] = await cachedEmbed(ai,bot,[queryText(search).slice(-6000)||'Información del negocio'],'query');
     const rows = await query<KnowledgeItem & { excerpt: string; similarity:number }>(`SELECT k.*, c.content AS excerpt,1-(c.embedding <=> $4::vector) AS similarity FROM knowledge_chunks c
       JOIN knowledge_items k ON k.id=c.item_id JOIN chatbots b ON b.id=k.chatbot_id
       WHERE k.chatbot_id=$1 AND b.account_id=$2 AND k.active AND NOT k.always_include AND c.model=$3
@@ -186,29 +202,26 @@ export async function semanticKnowledge(bot: Chatbot, items: KnowledgeItem[], te
     const freshItems=await store.listKnowledge(bot.id,true);
     const current=await semanticPolicy(bot.account_id);
     if(!(options.preview ? current.preparing : current.enabled)) return null;
-    const chosen = freshItems.filter((k) => k.always_include);
-    let used = chosen.reduce((n, k) => n + k.title.length + k.content.length + 30, 0);
-    const terms=new Set(keywords(text));
-    const lexical=freshItems.filter(k=>!k.always_include).map(k=>({id:k.id,score:keywords(k.title).filter(t=>terms.has(t)).length*3+new Set(keywords(k.content).filter(t=>terms.has(t))).size})).filter(k=>k.score>0).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id)).map(k=>k.id);
-    const rank=new Map<string,number>();rows.forEach((r,i)=>{if(!rank.has(r.id))rank.set(r.id,i);});
-    rows.sort((a,b)=>{
-      const score=(r:typeof a)=>1/(60+(rank.get(r.id)??40))+(lexical.includes(r.id)?1/(60+lexical.indexOf(r.id)):0);
-      return score(b)-score(a);
-    });
+    const budget = bot.ai.knowledge_char_budget;
+    const essential = freshItems.filter((k) => k.always_include);
+    const free = Math.max(0, budget - essential.reduce((n, k) => n + k.title.length + k.content.length + 30, 0));
     const selected = new Map<string, KnowledgeItem>();
+    let used = 0;
     for (const row of rows) {
       const current=freshItems.find(k=>k.id===row.id);
       if(!current || knowledgeHash(current)!==knowledgeHash(row)) continue;
       const old = selected.get(row.id);
       const size = row.excerpt.length + (old ? 2 : row.title.length + 30);
-      if (used + size > bot.ai.knowledge_char_budget) continue;
-      selected.set(row.id, { ...current, content: old ? `${old.content}\n\n${row.excerpt}` : row.excerpt });
+      if (used + size > free * SEMANTIC_SHARE) continue;
+      const content = old ? `${old.content}\n\n${row.excerpt}` : row.excerpt;
+      selected.set(row.id, { ...current, content, partial: content !== current.content });
       used += size;
     }
-    // Partial indexing must not hide documents waiting for an embedding or always-include facts.
-    const rest = selectKnowledge(freshItems.filter((k) => !k.always_include && !selected.has(k.id)), text, Math.max(0, bot.ai.knowledge_char_budget - used));
+    // Lo demás se busca por palabras en todo: encuentra claves, marcas y cifras que el significado confunde, y los
+    // documentos que todavía no se preparan.
+    const byWords = selectKnowledge(freshItems.filter((k) => !k.always_include), search, free - used);
     await record(selected.size ? 'selected' : 'fallback', selected.size ? 'available' : 'context_budget');
-    return [...chosen, ...selected.values(), ...rest];
+    return [...essential, ...mergeExcerpts([...selected.values()], byWords)];
   } catch {
     await record('fallback', 'provider_or_query_failed');
     console.warn('[knowledge] Búsqueda semántica no disponible; se utiliza búsqueda por palabras.');
