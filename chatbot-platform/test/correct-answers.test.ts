@@ -184,6 +184,50 @@ test('el IVA no se agrega si el negocio ya lo incluye, no lo cobra o no dice que
   }
 });
 
+test('un descuento o un anticipo solo vale para lo que el negocio dice y con su condición', () => {
+  const check = (business: string, reply: string) => new FactCorpus([business]).unverified(reply, new FactCorpus([business]), new FactCorpus([]));
+  const spa = 'Masaje $600\nFacial $500\n10% de descuento en faciales.';
+  const salon = 'Corte de dama $200. Corte de caballero $150. Tinte $800. Para agendar tintes pedimos anticipo del 50%. 10% de descuento en corte de dama.';
+  const bad: [string, string][] = [
+    [spa, 'El masaje de $600 con 10% de descuento te queda en $540.'],
+    [spa, 'Con 10% de descuento en faciales, el masaje de $600 te queda en $540.'],
+    [spa, 'El facial tiene 10% de descuento. El masaje de $600 con ese 10% de descuento te queda en $540.'],
+    ['Arrachera $340\nCerveza $60\n20% de descuento en cervezas.', 'La arrachera de $340 con 20% de descuento te queda en $272.'],
+    [salon, 'Para apartar tu corte de dama de $200 el anticipo es de $100 (50%).'],
+    [salon, 'El corte de caballero de $150 con 10% de descuento te queda en $135.'],
+    ['Arrachera $340\n20% de descuento solo los martes pagando en efectivo.', 'La arrachera de $340 con 20% de descuento te queda en $272.'],
+    ['Arrachera $340\n20% de descuento solo los martes pagando en efectivo.', 'Los martes la arrachera de $340 con 20% de descuento te queda en $272.'],
+  ];
+  bad.push(
+    ['Masaje $600, Facial $500, 10% de descuento en faciales', 'El masaje de $600 con 10% de descuento te queda en $540.'],
+    ['Arrachera $340\nCostillas $300\n10% de descuento en costillas.', 'La arrachera de $340 con 10% de descuento te queda en $306.'],
+    ['Corte $200\nConsulta $500\n20% de descuento en consultas.', 'El corte de $200 con 20% de descuento te queda en $160.'],
+    ['Masaje $600\nPan $40\n10% de descuento en pan.', 'El masaje de $600 con 10% de descuento te queda en $540.'],
+    ['$600 masaje\n$500 facial\n10% de descuento en faciales.', 'El masaje de $600 con 10% de descuento te queda en $540.'],
+    [salon, 'El corte de $150 con 10% de descuento te queda en $135.'],
+    ['Corte de dama $200\nCorte de caballero $200\n10% de descuento en corte de dama.', 'El corte de caballero de $200 con 10% de descuento te queda en $180.'],
+    ['Arrachera $340\n20% de descuento de lunes a viernes.', 'El sábado la arrachera de $340 con 20% de descuento te queda en $272.'],
+  );
+  for (const [business, reply] of bad) assert.notDeepEqual(check(business, reply), [], reply);
+  const ok: [string, string][] = [
+    ['Tenemos masaje $600\nFacial $500\nTenemos 10% de descuento en todo.', 'El facial de $500 con 10% de descuento te queda en $450.'],
+    ['Servicio a domicilio $50\nFacial $500\n10% de descuento en todos los servicios.', 'El facial de $500 con 10% de descuento te queda en $450.'],
+    ['Cita de valoración $200\nTinte $800\nPara agendar tu cita pedimos 50% de anticipo.', 'Para agendar el tinte de $800 el anticipo es de $400 (50%).'],
+    ['Arrachera $340\n20% de descuento de lunes a viernes.', 'El miércoles la arrachera de $340 con 20% de descuento te queda en $272.'],
+    ['Arrachera $340\n20% de descuento de lunes a viernes.', 'Entre semana la arrachera de $340 con 20% de descuento te queda en $272.'],
+    ['Corte $200\n10% de descuento a clientes nuevos.', 'Por ser tu primera visita, el corte de $200 con 10% de descuento te queda en $180.'],
+    [salon, 'El corte de $200 con 10% de descuento te queda en $180.'],
+    [spa, 'El facial de $500 con 10% de descuento te queda en $450.'],
+    [spa, 'Tenemos 10% de descuento en faciales: de $500 te queda en $450.'],
+    ['Masaje $600\nFacial $500\n10% de descuento en faciales y masajes.', 'El masaje de $600 con 10% de descuento te queda en $540.'],
+    ['Masaje $600\nFacial $500\n10% de descuento en todo.', 'El masaje de $600 con 10% de descuento te queda en $540.'],
+    [salon, 'El corte de dama de $200 con 10% de descuento te queda en $180.'],
+    [salon, 'El tinte cuesta $800. Para agendar pedimos el 50% de anticipo: $400 de $800.'],
+    ['Arrachera $340\n20% de descuento solo los martes pagando en efectivo.', 'Los martes, pagando en efectivo, la arrachera de $340 con 20% de descuento te queda en $272.'],
+  ];
+  for (const [business, reply] of ok) assert.deepEqual(check(business, reply), [], reply);
+});
+
 test('una lista de precios en un solo renglón no separa el producto de su precio', () => {
   const line = Array.from({ length: 90 }, (_, i) => `Rascador modelo${i} de tres niveles $${1000 + i}`).join(' ');
   for (const p of passages(line)) assert.ok(/^Rascador/.test(p.text) && /\$\d+$/.test(p.text), p.text.slice(-60));

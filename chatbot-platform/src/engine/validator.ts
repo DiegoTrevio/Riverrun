@@ -1030,7 +1030,7 @@ export function validateDecision(input: ValidationInput): ValidationResult {
         // Con cantidad 1 no se pide la cita, así que «80 personas» cotizado como 1 persona pasaría: el cliente la dijo.
         const counted = it.qty === 1 && !kept && !customerSaidQuantity(1, it.qty_quote, sources) ? countedByUnit(item.unit ?? '', sources) : null;
         if (counted !== null) {
-          problems.push(`Para «${item.name}» el cliente dijo ${counted} (se cobra por ${item.unit}), no 1: usa esa cantidad, con sus palabras exactas en qty_quote.`);
+          problems.push(`Para «${item.name}» el cliente dijo ${counted} (se cobra por ${item.unit}), no 1: usa esa cantidad, con sus palabras exactas en qty_quote. Si para esto sí pidió 1, copia en qty_quote cómo lo dijo.`);
           continue;
         }
         const newer = input.final ? null : newerQuantity(it.qty, `${it.qty_quote} ${item.unit ?? ''}`, sources);
