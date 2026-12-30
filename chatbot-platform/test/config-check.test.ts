@@ -181,6 +181,11 @@ test('contradicciones y valores que se interpretan distinto de lo que parecen', 
   assert.ok(ids(installed({ EVOLUTION_IMAGE: 'atendai/evolution-api:v1.8.2' })).includes('evolution.image_incompatible'));
   assert.ok(ids(installed({ EVOLUTION_IMAGE: 'evoapicloud/evolution-api:2.4.0-rc2' })).includes('evolution.image_incompatible'), '2.4 exige licencia');
   assert.ok(ids(installed({ OPENROUTER_FALLBACK_MODELS: 'a/b,c/d,e/f' })).includes('ai.fallbacks'));
+  const gpt6 = (fallback: string) => ids(installed({ OPENROUTER_MODEL: 'openai/gpt-6-luna', OPENROUTER_FALLBACK_MODELS: fallback })).includes('ai.fallback_skipped');
+  assert.ok(gpt6('openai/gpt-4.1-mini'), 'OpenRouter saltaría ese respaldo');
+  assert.ok(!gpt6('deepseek/deepseek-v4-flash-0731'));
+  assert.ok(!gpt6(''));
+  assert.ok(ids(installed({ OPENROUTER_MODEL: '', OPENROUTER_FALLBACK_MODELS: 'openai/gpt-4.1-mini' })).includes('ai.fallback_skipped'), 'sin modelo escrito se usa GPT-6 Luna');
 });
 
 test('desarrollo, pruebas y producción se separan: la seguridad solo bloquea en producción', () => {

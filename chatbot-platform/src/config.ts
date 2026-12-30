@@ -134,8 +134,8 @@ export const config = {
   openai: {
     apiKey: env('OPENROUTER_API_KEY', env('OPENAI_API_KEY', '')),
     baseUrl: aiBaseUrl,
-    /** Modelo del asistente. Con OpenRouter, DeepSeek V4 Flash 0731: unas 8 veces más barato que gpt-4.1-mini (docs/escalar-y-modelos.md). */
-    defaultModel: env('OPENROUTER_MODEL', env('OPENAI_MODEL', useOpenRouter ? 'deepseek/deepseek-v4-flash-0731' : 'gpt-4.1-mini')),
+    /** Modelo del asistente. Con OpenRouter, GPT-6 Luna: unas 4 veces más barato que gpt-4.1-mini (docs/escalar-y-modelos.md). */
+    defaultModel: env('OPENROUTER_MODEL', env('OPENAI_MODEL', useOpenRouter ? 'openai/gpt-6-luna' : 'gpt-4.1-mini')),
     /** Modelos de respaldo (separados por coma): si el principal falla o está saturado, OpenRouter prueba estos en orden. */
     // "none" desactiva el modelo de respaldo.
     fallbackModels: env('OPENROUTER_FALLBACK_MODELS', '').split(',').map((m) => m.trim()).filter((m) => m && m !== 'none'),

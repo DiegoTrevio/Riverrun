@@ -81,10 +81,11 @@ test('el reporte de consumo contiene solamente cifras y límites', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('la evaluación en vivo acepta el modelo por omisión del asistente (DeepSeek V4 Flash 0731)', async () => {
+test('la evaluación en vivo acepta el modelo por omisión del asistente (GPT-6 Luna) y el de respaldo', async () => {
   const b = new LiveBudget();
   const r = await b.request('completion', 'deepseek/deepseek-v4-flash-0731', [], async () => reply(0.0005));
   assert.equal(r.cost_usd, 0.0005); assert.equal(b.calls, 1);
+  assert.equal((await b.request('completion', 'openai/gpt-6-luna', [], async () => reply(0.0005))).cost_usd, 0.0005);
   // Otro modelo de DeepSeek sin política revisada sigue fuera.
   await assert.rejects(new LiveBudget().request('completion', 'deepseek/deepseek-r1', [], async () => { throw new Error('No debe ejecutarse'); }));
 });

@@ -921,7 +921,7 @@ function aiSection(a) {
         field('Modelo de IA (OpenRouter)', text(a, 'model', { placeholder: state.meta.default_model }), `Vacío = ${state.meta.default_model}`),
         field('Modelos de respaldo (opcional)', lines(a, 'fallback_models', { placeholder: 'Uno por renglón (máx. 2)' }), 'Si el modelo principal falla o está saturado, se usa el siguiente. Vacío = los que configuró el administrador del servidor.'),
         field('Temperatura', num(a, 'temperature', { step: 0.1, min: 0, max: 2, nullable: true }), 'Menor = más consistente. Se ignora en modelos de razonamiento.'),
-        field('Esfuerzo de razonamiento', select(a, 'reasoning_effort', [['', 'Por defecto'], ['minimal', 'Mínimo'], ['low', 'Bajo'], ['medium', 'Medio'], ['high', 'Alto']]), 'Solo modelos gpt-5 / o-series.')),
+        field('Esfuerzo de razonamiento', select(a, 'reasoning_effort', [['', 'Por defecto'], ['minimal', 'Mínimo'], ['low', 'Bajo'], ['medium', 'Medio'], ['high', 'Alto']]), 'Solo modelos gpt-5, gpt-6 y o-series. Con más esfuerzo tarda y cuesta más.')),
     ),
     h('div', { class: 'card' },
       h('h2', { style: 'margin-top:0' }, 'Memoria y contexto'),

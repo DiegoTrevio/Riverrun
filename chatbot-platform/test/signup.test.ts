@@ -314,8 +314,8 @@ t('contraseña olvidada: enlace de un solo uso que vence; la nueva contraseña c
 t('gasto de IA: costo por llamada, por cuenta y solo de la propia cuenta', async () => {
   const runs = (await pool.query(`SELECT * FROM ai_runs WHERE account_id = $1 AND kind = 'decision'`, [L.account])).rows;
   assert.ok(runs.length >= 1);
-  // Modelo por omisión (deepseek/deepseek-v4-flash-0731): 100 tokens de entrada × $0.14/M + 20 de salida × $0.28/M =
-  // 0.0000196, guardado a millonésimos.
+  // Modelo por omisión (openai/gpt-6-luna): 100 tokens de entrada × $0.10/M + 20 de salida × $0.50/M =
+  // 0.00002, guardado a millonésimos.
   assert.equal(Number(runs[0].cost_usd), 0.00002);
 
   // Transcripción: por minuto de audio.

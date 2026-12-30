@@ -36,7 +36,7 @@ test('el plan no limita los mensajes y aun con 100,000 al mes cuesta menos de la
   assert.ok(us.ai_usd_per_month > 0, 'lo que frena al asistente es el tope de IA');
   const cost = single.monthCostUsd(us.social_accounts_included, us.ai_usd_per_month, 100_000);
   // Las 5 redes incluidas a 6 USD (tarifa más alta de Zernio; las extra se cobran aparte), 100,000 mensajes a 0.0001 USD
-  // y el tope de IA (20 USD: con DeepSeek alcanzan unas 25,000 respuestas).
+  // y el tope de IA (20 USD: con GPT-6 Luna alcanzan unas 15,000 respuestas).
   assert.equal(cost, 5 * 6 + 100_000 * 0.0001 + 20);
   assert.ok(cost < us.price / 2, `cuesta ${cost} USD de ${us.price}`);
   // En pesos, con el dólar a 20.

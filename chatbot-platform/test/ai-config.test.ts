@@ -9,9 +9,9 @@ function settings(overrides: Record<string, string> = {}) {
   return JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `const { config } = await import('./src/config.ts'); console.log(JSON.stringify({ baseUrl: config.openai.baseUrl, model: config.openai.defaultModel, summaryModel: config.openai.summaryModel, audioModel: config.openai.transcriptionModel, usesExpectedKey: config.openai.apiKey === 'TEST-KEY' }));`], { env: taskEnv, encoding: 'utf8' }));
 }
 
-// El asistente contesta con DeepSeek V4 Flash 0731 (unas 8 veces más barato); los resúmenes y el juez del modo estricto siguen en gpt-4.1-mini.
-test('configuración por defecto usa OpenRouter con DeepSeek y acepta la variable anterior de clave', () => {
-  assert.deepEqual(settings({ OPENAI_API_KEY: 'TEST-KEY' }), { baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4-flash-0731', summaryModel: 'openai/gpt-4.1-mini', audioModel: 'google/gemini-3.5-flash-lite', usesExpectedKey: true });
+// El asistente contesta con GPT-6 Luna (unas 4 veces más barato que gpt-4.1-mini); los resúmenes y el juez del modo estricto siguen en gpt-4.1-mini.
+test('configuración por defecto usa OpenRouter con GPT-6 Luna y acepta la variable anterior de clave', () => {
+  assert.deepEqual(settings({ OPENAI_API_KEY: 'TEST-KEY' }), { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-6-luna', summaryModel: 'openai/gpt-4.1-mini', audioModel: 'google/gemini-3.5-flash-lite', usesExpectedKey: true });
 });
 
 test('variables OpenRouter tienen prioridad y se puede elegir OpenAI explícitamente', () => {
