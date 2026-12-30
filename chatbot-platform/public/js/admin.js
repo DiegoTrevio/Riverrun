@@ -216,7 +216,7 @@ export async function viewUsers(root) {
 export async function viewAccounts(root) {
   const [accounts, brake, team] = await Promise.all([api('GET', '/api/accounts'), api('GET', '/api/billing/card-check-brake').catch(() => ({ on: false })), api('GET', '/api/system/team').catch(() => null)]);
   state.accounts = accounts;
-  const n = { name: '', withOwner: true, owner: { name: '', email: '' } };
+  const n = { name: '', business_type: 'otro', withOwner: true, owner: { name: '', email: '' } };
   const ownerBox = h('div', {},
     h('div', { class: 'grid' },
       field('Nombre del dueño', text(n.owner, 'name')),
@@ -237,10 +237,11 @@ export async function viewAccounts(root) {
       h('p', { class: 'muted', style: 'margin-top:0' }, 'Cada perfil es una subcuenta con sus propios usuarios, asistentes, canales, conversaciones y agenda. El maestro puede abrirlos todos.'),
       h('h2', {}, 'Nuevo perfil'),
       field('Nombre del cliente', text(n, 'name', { placeholder: 'Hotel Las Palmas' })),
+      field('Tipo de negocio', select(n, 'business_type', (state.meta.business_types || []).map((b) => [b.key, b.label])), 'Su agente empieza con las preguntas y reglas de su giro.'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => { n.withOwner = e.target.checked; ownerBox.hidden = !n.withOwner; } }), 'Invitar a su dueño'),
       ownerBox,
       h('button', { class: 'primary', onclick: async () => {
-        const body = { name: n.name, ...(n.withOwner ? { owner: n.owner } : {}) };
+        const body = { name: n.name, business_type: n.business_type, ...(n.withOwner ? { owner: n.owner } : {}) };
         const created = await run(() => api('POST', '/api/accounts', body));
         if (!created) return;
         const { invitation, ...acc } = created;

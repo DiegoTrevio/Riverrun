@@ -52,7 +52,7 @@ const importEndpoint = (w) => `/api/onboarding/import${isSuper() && w.account_id
 
 /** Lo que se crea con el asistente. Lo que no se toca queda con lo que corresponde al tipo de negocio. */
 function model() {
-  const type = state.me.account?.business_type || 'otro';
+  const type = (state.me.account || state.accounts.find((a) => a.id === state.accountId))?.business_type || 'otro';
   const d = typeDefaults(type);
   const w = draftModel('agent-new', {
     account_id: '',
@@ -123,6 +123,15 @@ function applyTypeDefaults(w, type) {
   const name = w.style.assistant_name;
   w.scope = { ...copy(d.scope), role };
   w.style = { ...copy(d.style), assistant_name: name };
+}
+
+/** La cuenta maestra lo asigna a otro perfil: nombre y giro son los de ese negocio, no los del perfil anterior. */
+function useAccount(w, id) {
+  const account = state.accounts.find((a) => a.id === id);
+  if (!account) return;
+  w.company.name = account.name;
+  w.company.business_type = account.business_type || 'otro';
+  applyTypeDefaults(w, w.company.business_type);
 }
 
 /** Aviso temprano si el plan ya no permite más agentes (en lugar de fallar al final). */
@@ -276,7 +285,7 @@ function screenBusiness(w) {
 
   const types = (state.meta.business_types || []).map((b) => [b.key, b.label]);
   const form = h('div', { class: 'card stack wizard-step' },
-    accountPicker(w),
+    accountPicker(w, (id) => { useAccount(w, id); render(); }),
     h('fieldset', { class: 'field' },
       h('legend', {}, '¿De dónde aprende tu agente?'),
       h('p', { class: 'small muted', style: 'margin:0 0 8px' }, 'Solo responderá con lo que le enseñes; si algo no está, dirá que lo confirma con tu equipo.'),
