@@ -480,6 +480,8 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     const b = parse(
       z.object({
         name: z.string().trim().min(1).max(120),
+        /** Su giro: con él, «Crear agente» ya le propone preguntas y reglas de su tipo de negocio. */
+        business_type: z.string().refine((k) => BUSINESS_TYPES.some((t) => t.key === k), 'tipo de negocio desconocido').optional(),
         // Su dueño: le llega una invitación de administrador y, al aceptarla, queda como dueño.
         owner: z.object({ name: z.string().trim().max(120).default(''), email: z.string().trim().toLowerCase().email('correo inválido').max(200) }).optional(),
         admin: z.unknown().optional(),
@@ -489,7 +491,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     if (b.admin !== undefined) throw new HttpError(400, INVITE_ONLY);
     // Antes de crear la cuenta: un correo que no se puede invitar no deja una cuenta a medias.
     if (b.owner) await assertInvitable(b.owner.email);
-    const account = await store.createAccount(b.name, {});
+    const account = await store.createAccount(b.name, { businessType: b.business_type });
     await logEvent({ level: 'info', source: 'admin', message: `Cuenta creada: ${account.name}`, accountId: account.id });
     if (!b.owner) return store.publicAccount(account);
     // Si el correo no salió (servidor sin dominio o sin SMTP), va el enlace para que la cuenta maestra lo mande.

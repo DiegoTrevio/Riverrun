@@ -293,6 +293,32 @@ try {
   await nico.page.getByRole('heading', { name: 'Únete a Taller Ñandú' }).waitFor();
   checks.push('La cuenta maestra le da acceso al dueño de un perfil sin correo configurado: enlace para copiar o mandar por WhatsApp, y los perfiles con el mismo nombre se distinguen');
 
+  // Un cliente nuevo de reclutamiento: el giro que se elige al crear su perfil ya viene puesto en «Crear agente».
+  await go(sa.page, 'accounts', 'Perfiles de negocio');
+  await sa.page.getByLabel('Nombre del cliente').fill('Talento Ñu');
+  await sa.page.getByLabel('Tipo de negocio').selectOption({ label: 'Reclutamiento y contratación de personal' });
+  await sa.page.getByLabel('Nombre del dueño').fill('Tere');
+  await sa.page.getByLabel('Correo').fill('tere@cuenta-ux.mx');
+  await accessible(sa.page, 'Nuevo perfil');
+  if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/nuevo-perfil.png` });
+  await sa.page.getByRole('button', { name: 'Crear perfil' }).click();
+  assert.match(await box.getByLabel('Enlace de acceso').inputValue(), /#\/invitacion\//);
+  await box.getByRole('button', { name: 'Listo' }).click();
+  await sa.page.getByText('Invitación pendiente: tere@cuenta-ux.mx').waitFor();
+  await sa.page.goto(`${base}/#/agentes/nuevo`);
+  assert.equal(await sa.page.getByLabel('Tipo de negocio').inputValue(), 'reclutamiento');
+  if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/crear-agente.png` });
+  // Asignarlo a otro perfil trae el nombre y el giro de ese negocio; al regresar, los suyos.
+  const assigned = sa.page.getByLabel('Perfil asignado');
+  const own = await assigned.inputValue();
+  await assigned.selectOption({ index: await assigned.locator('option').evaluateAll((all) => all.findIndex((o) => o.textContent!.includes('Taller Ñandú'))) });
+  await sa.page.waitForFunction(() => (document.querySelector('[name=business_type]') as HTMLSelectElement)?.value === 'otro');
+  assert.equal(await sa.page.getByLabel('Nombre de tu negocio').inputValue(), 'Taller Ñandú');
+  await assigned.selectOption(own);
+  await sa.page.waitForFunction(() => (document.querySelector('[name=business_type]') as HTMLSelectElement)?.value === 'reclutamiento');
+  assert.equal(await sa.page.getByLabel('Nombre de tu negocio').inputValue(), 'Talento Ñu');
+  checks.push('Un perfil nuevo guarda su tipo de negocio y «Crear agente» lo propone, también al asignarlo a otro perfil');
+
   assert.deepEqual(errors, []);
   assert.deepEqual(cspViolations, [], 'La CSP bloqueó algo del panel');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');
