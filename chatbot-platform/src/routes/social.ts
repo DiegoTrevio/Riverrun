@@ -9,7 +9,7 @@ import { clientFor, networkOf, ZernioError, zernioEnabled } from '../channels/ze
 import { checkZernioHealth, zernioHealthSummary } from '../social/health.js';
 import {
   connectAuthUrl, connectSession, createConnectSession, disconnectAllTenant, disconnectSocialAccount, finishConnect, listSocialAccounts, orphanProfiles,
-  redeliverWebhook, setSocialAgent, syncTenant, webhookLogs, zernioHandlesDm, zernioTenants, type FinishCode,
+  redeliverWebhook, setLinkOnboarding, setSocialAgent, syncTenant, webhookLogs, zernioHandlesDm, zernioTenants, type FinishCode,
 } from '../channels/zernio-accounts.js';
 import { ZernioBusyError, zernioBudgetStatus } from '../channels/zernio-budget.js';
 import { accountProfile } from '../channels/zernio-connect.js';
@@ -116,7 +116,7 @@ export async function socialRoutes(api: FastifyInstance) {
     }
     const newWhatsapp = network.id === 'whatsapp' && !b.reconnect;
     if (newWhatsapp && b.accept_meta_billing !== true) throw new HttpError(400, WHATSAPP_BILLING_REQUIRED);
-    const { token } = await viaZernio(() => createConnectSession(accountId, network.id, { kind: 'panel', chatbotId: b.chatbot_id ?? null, userId: req.user.id, reconnect: b.reconnect, onboarding: b.onboarding }));
+    const { token } = await viaZernio(() => createConnectSession(accountId, network.id, { kind: 'panel', chatbotId: b.chatbot_id ?? null, userId: req.user.id, reconnect: b.reconnect, onboarding: b.onboarding, noAgent: newWhatsapp && b.chatbot_id === null }));
     // Se registra cuando de verdad empieza la conexión (no si el plan o Zernio la frenaron antes).
     if (newWhatsapp) await recordWhatsappBillingAcceptance(accountId, req.user.id, 'panel', { ip: req.ip, userAgent: req.headers['user-agent'] });
     const session = (await connectSession(token))!;
@@ -223,8 +223,9 @@ export async function socialRoutes(api: FastifyInstance) {
   /** Enlace para que el cliente conecte su red sin entrar al panel (7 días; deja de servir en cuanto la conecta). */
   api.post('/api/system/zernio/tenants/:id/connect-link', superadmin, async (req: any) => {
     const acc = await tenant(req);
-    const b = parse(z.object({ platform: z.string().max(40) }), req.body ?? {});
-    const s = await createConnectSession(acc.id, b.platform, { kind: 'link', userId: req.user.id });
+    const b = parse(z.object({ platform: z.string().max(40), /** Quién contestará los mensajes (sin agente, solo se guardan). */ chatbot_id: z.string().uuid().nullable().optional() }), req.body ?? {});
+    await checkBot(req.user, acc.id, b.chatbot_id);
+    const s = await createConnectSession(acc.id, b.platform, { kind: 'link', chatbotId: b.chatbot_id ?? null, userId: req.user.id, noAgent: b.chatbot_id === null });
     await logEvent({ level: 'info', source: 'admin', message: `Zernio: enlace para conectar ${networkOf(b.platform)?.label} creado por ${req.user.email}`, accountId: acc.id });
     return { url: `${config.publicBaseUrl}/conectar-red/${s.token}`, expires_at: s.expires_at };
   });
@@ -261,6 +262,8 @@ const LINK_RESULT: Record<Exclude<FinishCode, 'ok'>, [string, string]> = {
   not_yours: ['No se conectó', 'Esa cuenta no se pudo confirmar para tu negocio. Vuelve a abrir el enlace e inicia sesión con la cuenta correcta.'],
   in_use: ['Esa cuenta ya está conectada', 'Esa cuenta ya está conectada en otro lugar. Avísale a quien te mandó el enlace.'],
   cancelled: ['No se terminó la autorización', 'Puedes volver a abrir el enlace para intentarlo de nuevo.'],
+  wa_app: ['WhatsApp no terminó de registrar tu número', 'Deja abierta la app WhatsApp Business en tu celular, vuelve a abrir el enlace y escanea el código otra vez.'],
+  wa_rejected: ['Meta no aceptó el número', 'Revisa en tu celular que uses la app WhatsApp Business actualizada (no el WhatsApp normal), apaga el agente de IA de Meta si lo tienes activo y desconecta el número de otras plataformas. Luego vuelve a abrir el enlace. Si sigue igual, avísale a quien te lo mandó.'],
   expired: ['El enlace venció', 'Pide un enlace nuevo a quien te lo mandó.'],
   limit: ['Tu plan no permite más redes', 'Avísale a quien te mandó el enlace para ampliar tu plan.'],
   error: ['No se pudo completar la conexión', 'Vuelve a abrir el enlace en unos minutos; si sigue fallando, avísale a quien te lo mandó.'],
@@ -318,15 +321,15 @@ export async function socialPublicRoutes(app: FastifyInstance) {
         return page(reply, 502, ...LINK_RESULT.error);
       }
     };
-    const notice = (req: any, reply: FastifyReply, code: number, missing = false) =>
+    const notice = (req: any, reply: FastifyReply, code: number, opts: { missing?: boolean; onboarding?: 'api' | 'business_app' } = {}) =>
       reply.code(code).header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8')
-        .send(whatsappBillingNotice(visitorLang(req), { missing }));
+        .send(whatsappBillingNotice(visitorLang(req), opts));
 
     scope.get('/conectar-red/:token', async (req: any, reply) => {
       const { session, token, sent } = await openLink(req, reply);
       if (!session) return sent;
       // Reconectar un número ya aceptado no vuelve a pedir el aviso (igual que en el panel).
-      if (session.platform === 'whatsapp' && !session.reconnect_account_id) return notice(req, reply, 200);
+      if (session.platform === 'whatsapp' && !session.reconnect_account_id) return notice(req, reply, 200, { onboarding: session.options?.onboarding });
       return toZernio(reply, session, token!);
     });
 
@@ -334,9 +337,11 @@ export async function socialPublicRoutes(app: FastifyInstance) {
       const { session, token, sent } = await openLink(req, reply);
       if (!session) return sent;
       if (session.platform !== 'whatsapp' || session.reconnect_account_id) return toZernio(reply, session, token!);
-      if (req.body?.accept !== '1') return notice(req, reply, 400, true);
+      const onboarding = (['api', 'business_app'] as const).find((v) => v === req.body?.onboarding) ?? session.options?.onboarding;
+      if (req.body?.accept !== '1') return notice(req, reply, 400, { missing: true, onboarding });
+      const chosen = onboarding ? await setLinkOnboarding(session, onboarding) : session;
       await recordWhatsappBillingAcceptance(session.account_id, null, 'link', { ip: req.ip, userAgent: req.headers['user-agent'] });
-      return toZernio(reply, session, token!, visitorLang(req));
+      return toZernio(reply, chosen, token!, visitorLang(req));
     });
   });
 }

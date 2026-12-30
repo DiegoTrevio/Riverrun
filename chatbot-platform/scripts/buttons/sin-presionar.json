@@ -773,6 +773,7 @@
     "work-recovery.js|button||click|0",
     "zernio-admin.js|button|Reenviar|click|0",
     "zernio-admin.js|select||change|0",
+    "zernio-admin.js|select||change|1",
     "zernio-admin.js|button|Crear enlace|click|0",
     "zernio-admin.js|button|Copiar|click|0",
     "zernio-admin.js|button|Crear perfil|click|0",
