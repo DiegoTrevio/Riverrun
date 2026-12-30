@@ -107,6 +107,8 @@ interface Topic {
   says: RegExp;
   /** Dónde lo dice el negocio. */
   about: RegExp;
+  /** Otra forma en que el negocio respalda que la respuesta lo niegue, si en ninguna otra parte dice `unless`. */
+  denied?: { by: RegExp; unless: RegExp };
   /** Ya lo revisa otra parte (FactCorpus): no se avisa dos veces. */
   unless?: RegExp;
 }
@@ -156,6 +158,11 @@ const TOPICS: Topic[] = [
   {
     says: /\binclu\w+[^.]{0,20}\b(?:iva|impuestos)\b|\b(?:iva|impuestos)\b(?: \w+)? inclu\w+|\btax(?:es)? included\b/,
     about: /\binclu\w+[^.]{0,30}\b(?:iva|impuestos|tax(?:es)?)\b|\b(?:iva|impuestos|tax(?:es)?)\b[^.]{0,20}\binclu\w+/,
+    // «Precios más IVA»: es verdad que no lo incluyen.
+    denied: {
+      by: /(?<!\bno\b.*)(?:\b(?:mas|sin|plus)|\+)\s*(?:el |los )?(?:iva|impuestos|tax(?:es)?)\b(?! (?:adicional|extra))/,
+      unless: /\b(?:con|inclu\w+|exent\w+|with)\s+(?:el |ya )?(?:iva|impuestos|tax(?:es)?)\b|\b(?:iva|impuestos|tax(?:es)?)\b(?: ya)? inclu\w+|\bya (?:va|van|viene|vienen|esta|estan) inclu\w+/,
+    },
   },
   {
     says: /\b(?:envi\w+|entreg\w+|ship\w*|deliver\w*)\b[^.]*\b(?:tod[oa] (?:el|la) (?:pais|republica)|todo mexico|nacional(?:es)?|internacional(?:es)?|nationwide|worldwide|internationally)\b/,
@@ -177,6 +184,11 @@ const TOPICS: Topic[] = [
 
 const LIMITED = /\b(?:solo|solamente|unicamente|hasta|maximo|menos de|pequen[oa]s?|chic[oa]s?|only|small|up to|under)\b/;
 
+/** «Precios más IVA» respalda que no lo incluyen; una pregunta contestada con «no» o un «ya va incluido» en otra parte, no. */
+const deniedBy = (t: Topic, business: Clause[]) => !!t.denied
+  && business.some((b) => b.polarity === 'yes' && t.denied!.by.test(b.text))
+  && !business.some((b) => b.polarity !== 'no' && t.denied!.unless.test(b.text));
+
 function unbackedTopics(reply: Clause[], business: Clause[]): string[] {
   const bad: string[] = [];
   for (const c of reply) {
@@ -184,7 +196,7 @@ function unbackedTopics(reply: Clause[], business: Clause[]): string[] {
       if (!t.says.test(c.text) || t.unless?.test(c.text)) continue;
       // «Se aceptan mascotas pequeñas» también respalda que las grandes no.
       const backs = (b: Clause) => b.polarity === 'both' || b.polarity === c.polarity || (c.polarity === 'no' && LIMITED.test(b.text));
-      if (!business.some((b) => backs(b) && t.about.test(b.text))) bad.push(c.text);
+      if (!business.some((b) => backs(b) && t.about.test(b.text)) && !(c.polarity === 'no' && deniedBy(t, business))) bad.push(c.text);
     }
   }
   return bad;

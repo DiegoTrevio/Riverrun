@@ -69,6 +69,15 @@ test('políticas de pago, factura, cancelación, garantía e impuestos', () => {
     ['Emitimos factura. Garantía de 6 meses. Precios con IVA incluido. Cancelaciones con 24 horas de anticipación. Envíos a todo México.']);
 });
 
+test('IVA: decir que no está incluido es verdad si el negocio cobra más IVA, y decir que sí lo está sigue siendo inventado', () => {
+  for (const note of ['Precios más IVA.', 'Precios + IVA.', 'Precios sin IVA.', 'Los precios no incluyen IVA.', 'IVA no incluido.', 'Todo es más el IVA.']) {
+    allPass(['Nuestros precios no incluyen IVA.', 'Ese precio no incluye IVA.'], [`Arrachera $340. ${note}`]);
+    allFlagged(['Nuestros precios incluyen IVA.'], [`Arrachera $340. ${note}`]);
+  }
+  allPass(["Our prices don't include tax."], ['Prices plus tax.']);
+  for (const note of ['Precios con IVA incluido.', 'Facturamos con IVA.', 'Arrachera deliciosa.', '¿Los precios son más IVA?\nNo, ya van con IVA incluido.', '¿Manejan precios sin IVA?\nNo, todos lo incluyen.', 'Precios con IVA incluido, sin impuestos adicionales.', 'Ya no cobramos más IVA, va incluido.', 'Precios con IVA. Envío sin IVA.', 'El envío no paga más impuestos. Precios con IVA incluido.']) allFlagged(['Nuestros precios no incluyen IVA.'], [note]);
+});
+
 test('plazos: el número y su unidad deben venir del negocio o del cliente', () => {
   allFlagged(['Te llega en 5 días.', 'El envío tarda dos días.', 'La garantía es de 3 meses.', 'Tenemos más de 20 años de experiencia.', 'Te contestan en 10 minutos.', 'It ships in 3 days.']);
   allPass(['Llega en 3 a 5 días hábiles.', 'Tarda unos 5 días.', 'Dura hora y media.', 'Dura 90 minutos.', 'La garantía es por un año.'], ['Entrega de 3 a 5 días hábiles. La sesión dura 1 hora y media. Garantía de 12 meses.']);

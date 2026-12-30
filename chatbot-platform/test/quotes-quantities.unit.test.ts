@@ -69,6 +69,7 @@ const validate = (items: { item_code: string; qty: number; qty_quote: string }[]
 test('validador: «80 personas» no se cotiza como 1, ni en el último intento', () => {
   const items = [{ item_code: 'PERSONA', qty: 1, qty_quote: '' }, { item_code: 'SALON', qty: 1, qty_quote: '' }];
   assert.match(validate(items, ['Salón y banquete para 80 personas']).retryable.join(' '), /dijo 80 \(se cobra por persona\), no 1/);
+  assert.match(validate(items, ['Salón y banquete para 80 personas']).retryable.join(' '), /Si para esto sí pidió 1, copia en qty_quote/);
   assert.equal(validate(items, ['Salón y banquete para 80 personas'], true).plan.quote, null);
   assert.ok(validate([items[1]], ['Salón para 80 personas']).plan.quote, 'un salón para 80 personas sí es 1 evento');
 });

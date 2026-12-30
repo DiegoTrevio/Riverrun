@@ -258,7 +258,8 @@ export async function changePlan(o: { accountId: string; email: string; planKey:
   if (!upgrade) await assertFitsPlan(o.accountId, plan);
   if (sub.provider === 'mercadopago' && from && from.billing_interval !== plan.billing_interval) {
     const url = await startReplacement({ accountId: o.accountId, email: o.email, plan, base: o.base, ip: o.ip });
-    await setOwnerPlan(o.accountId, plan.key);
+    // Abrir la página no deshace el cambio que ya pidió y sigue programado: si la abandona, ese es el que se va a cobrar.
+    if (!pending || sub.owner_plan_key !== pending) await setOwnerPlan(o.accountId, plan.key);
     return { url };
   }
   const acc0 = await queryOne<{ name: string }>(`SELECT name FROM accounts WHERE id = $1`, [o.accountId]);
@@ -532,6 +533,8 @@ async function applyStateLocked(state: SubscriptionState & { accountId: string }
        pending_plan_key = CASE WHEN $10 <> '' THEN $10 WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.pending_plan_key ELSE '' END,
        pending_plan_since = CASE WHEN $10 <> '' THEN $11::timestamptz WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.pending_plan_since END,
        pending_amount_cents = CASE WHEN $10 <> '' THEN $12::int WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.pending_amount_cents ELSE 0 END,
+       -- Lo eligió el dueño (y no lo cambió después el superadministrador): vale para lo que la sustitución dejó programado.
+       owner_plan_key = CASE WHEN $10 <> '' AND subscriptions.owner_plan_key <> '' THEN $10 ELSE subscriptions.owner_plan_key END,
        collection_paused = CASE WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.collection_paused ELSE false END,
        -- Una suscripción nueva en el proveedor no trae redes extra: la revisión las vuelve a sumar (syncAllSocialExtras).
        social_extras = CASE WHEN subscriptions.provider_subscription_id = $4 THEN subscriptions.social_extras ELSE 0 END,

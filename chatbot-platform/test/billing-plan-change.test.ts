@@ -869,6 +869,55 @@ t('plan a mano: si el superadmin lo asigna con un cambio ya programado en Mercad
   assert.equal(await superNotices('Plan distinto en la suscripción'), before + 1);
 });
 
+t('plan a mano con Mercado Pago: abrir y abandonar otro plan no hace que se cobre la subida sin darla', async () => {
+  const { promotePendingPlan } = await import('../src/billing/service.js');
+  const charge = (id: string, subId: string, cents: number, wait = 1000) => promotePendingPlan(id, 'mercadopago', { subscriptionId: subId, paidAt: new Date(Date.now() + wait), totalCents: cents, currency: 'MXN' } as any);
+  const open = async (email: string, preId: string) => {
+    const a = await paidMp(email, 'pro', preId);
+    await assign(a.accountId, 'chico');
+    assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro2' })).statusCode, 200);
+    fake.mp.nextId = `${preId}b`;
+    const page = await a.api('POST', '/api/billing/change', { plan: 'anual' });
+    assert.equal(page.statusCode, 200, page.body);
+    assert.ok(page.json().url, 'abre la página de pago');
+    return a;
+  };
+  // Se abandona: llega el cobro de lo que sí había pedido.
+  const a = await open('mano20@salon.mx', 'pre_mano20');
+  await charge(a.accountId, 'pre_mano20', 104284);
+  assert.deepEqual(await planSource(a.accountId), ['pro2', 'provider']);
+  // Se termina: vale el último que eligió, desde que se autoriza.
+  const b = await open('mano21@salon.mx', 'pre_mano21');
+  fake.mp.preapprovals.pre_mano21b = { id: 'pre_mano21b', status: 'authorized', external_reference: `${b.accountId}:anual`, payer_id: 7, next_payment_date: periodEnd.toISOString() };
+  assert.equal((await mpHook('subscription_preapproval', 'pre_mano21b')).statusCode, 200);
+  assert.deepEqual(await planSource(b.accountId), ['anual', 'provider']);
+  // Si el superadministrador asigna otro plan después, se conserva el suyo.
+  const c = await open('mano22@salon.mx', 'pre_mano22');
+  await assign(c.accountId, 'chico');
+  await assign(c.accountId, 'basico');
+  await charge(c.accountId, 'pre_mano22', 104284);
+  assert.deepEqual(await planSource(c.accountId), ['basico', 'manual']);
+});
+
+t('plan a mano con Mercado Pago: terminar la página de un plan más caro, con otro cambio programado, lo da al cobrarse', async () => {
+  const { promotePendingPlan } = await import('../src/billing/service.js');
+  const a = await paidMp('mano23@salon.mx', 'pro', 'pre_mano23');
+  await assign(a.accountId, 'chico');
+  assert.equal((await a.api('POST', '/api/billing/change', { plan: 'pro2' })).statusCode, 200);
+  await pool.query(`UPDATE plans SET price_cents = 1500000 WHERE key = 'anual'`);
+  try {
+    fake.mp.nextId = 'pre_mano23b';
+    assert.equal((await a.api('POST', '/api/billing/change', { plan: 'anual' })).statusCode, 200);
+    fake.mp.preapprovals.pre_mano23b = { id: 'pre_mano23b', status: 'authorized', external_reference: `${a.accountId}:anual`, payer_id: 7, next_payment_date: periodEnd.toISOString() };
+    assert.equal((await mpHook('subscription_preapproval', 'pre_mano23b')).statusCode, 200);
+    assert.equal((await subOf(a.accountId)).pending_plan_key, 'anual');
+    await promotePendingPlan(a.accountId, 'mercadopago', { subscriptionId: 'pre_mano23b', paidAt: new Date(Date.now() + 1000), totalCents: 1740000, currency: 'MXN' } as any);
+    assert.deepEqual(await planSource(a.accountId), ['anual', 'provider']);
+  } finally {
+    await pool.query(`UPDATE plans SET price_cents = 499000 WHERE key = 'anual'`);
+  }
+});
+
 t('plan a mano: dos clics para pasar de anual a mensual programan un solo cambio y no olvidan que lo eligió el dueño', async () => {
   const a = await paidStripe('mano10@salon.mx', 'anual', 'sub_mano10');
   await assign(a.accountId, 'chico');
