@@ -88,6 +88,10 @@ negocio quiere **seguir usando la app WhatsApp Business en su teléfono**:
 - *Sí* (`onboarding=business_app`, coexistencia): contesta desde el teléfono y el agente también responde en el panel.
 - *No* (`onboarding=api`): el número queda solo en la API oficial (un número nuevo o que ya está en otra plataforma).
 
+El enlace para el cliente hace la misma pregunta. En los dos casos se elige **qué agente contesta** (con un solo agente, queda
+elegido; sin agente, los mensajes solo se guardan). Si el número no se conecta, la pantalla dice qué revisar y el motivo de
+Meta queda en los registros.
+
 La autorización es la página de Zernio en español (`signup=hosted`, Embedded Signup de Meta) con la marca del negocio.
 **Cobro de los mensajes (lo paga el negocio a Meta).** Meta cobra las plantillas y, pasadas las 1,000 respuestas
 gratis al mes por número, también las respuestas, directo a la cuenta de WhatsApp Business del negocio, con la tarjeta que
@@ -334,7 +338,7 @@ envían campañas ni avisos por esas redes. Telegram, X, Bluesky y Reddit no la 
 - **Página Zernio (Sistema → Zernio → "Negocios, enlaces y webhook"):** cada negocio con su perfil, sus redes (con su
   estado) y los mensajes que envió este mes por Zernio, más el costo estimado y las llamadas disponibles ahora.
 - **Crear el perfil de un negocio** antes de que conecte nada: botón *Crear perfil*.
-- **Mandarle un enlace al cliente:** *Enlace de conexión* → elige la red → *Crear enlace* y cópialo. El cliente lo abre
+- **Mandarle un enlace al cliente:** *Enlace de conexión* → elige la red y qué agente contesta → *Crear enlace* y cópialo. El cliente lo abre
   sin iniciar sesión, ve tu marca (nombre, color y logo de su marca blanca) y autoriza su red. Sirve 7 días y deja de
   servir al conectar. Telegram y Bluesky no se conectan con enlace (necesitan su conexión de mensajes).
 - **Conectar una red tú mismo:** en el panel de Zernio, dentro del perfil del negocio (`externalId` = id del negocio).

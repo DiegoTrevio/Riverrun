@@ -33,6 +33,8 @@ export const zernioHandlesDm = (platform: string) => !!dmNetworkOf(platform) && 
 export interface ConnectOptions {
   profile_id?: string;
   onboarding?: 'api' | 'business_app';
+  /** Se eligió «Nadie: solo se guardan»: al reutilizar una conexión, el agente que tenía deja de contestar. */
+  no_agent?: boolean;
 }
 
 export interface ConnectSession {
@@ -55,7 +57,7 @@ export interface ConnectSession {
 export async function createConnectSession(
   accountId: string,
   platform: string,
-  opts: { kind: 'panel' | 'link'; chatbotId?: string | null; userId?: string | null; reconnect?: string; onboarding?: 'api' | 'business_app' },
+  opts: { kind: 'panel' | 'link'; chatbotId?: string | null; userId?: string | null; reconnect?: string; onboarding?: 'api' | 'business_app'; noAgent?: boolean },
 ): Promise<{ token: string; expires_at: string }> {
   const network = networkOf(platform);
   if (!network) throw new HttpError(400, 'Elige una red válida');
@@ -74,6 +76,7 @@ export async function createConnectSession(
     if (platform === 'whatsapp') options.profile_id = await whatsappProfileFor(accountId);
   }
   if (platform === 'whatsapp' && opts.onboarding) options.onboarding = opts.onboarding;
+  if (opts.noAgent) options.no_agent = true;
   await query(`DELETE FROM zernio_connect_sessions WHERE expires_at < now() - interval '1 day'`);
   const token = crypto.randomBytes(24).toString('base64url');
   const ttl = opts.kind === 'link' ? LINK_TTL_DAYS * 86400_000 : PANEL_TTL_MS;
@@ -145,7 +148,26 @@ export async function whatsappProfileFor(accountId: string): Promise<string> {
   });
 }
 
-export type FinishCode = 'ok' | 'not_yours' | 'in_use' | 'cancelled' | 'expired' | 'limit' | 'error' | 'invalid';
+/** El cliente eligió en el enlace si sigue usando la app WhatsApp Business del teléfono (se guarda antes de autorizar). */
+export async function setLinkOnboarding(session: ConnectSession, onboarding: 'api' | 'business_app'): Promise<ConnectSession> {
+  const options = { ...session.options, onboarding };
+  await query(`UPDATE zernio_connect_sessions SET options = $2 WHERE id = $1`, [session.id, JSON.stringify(options)]);
+  return { ...session, options };
+}
+
+export type FinishCode = 'ok' | 'not_yours' | 'in_use' | 'cancelled' | 'expired' | 'limit' | 'error' | 'invalid' | 'wa_app' | 'wa_rejected';
+
+/**
+ * Motivos con los que Zernio regresa sin conectar WhatsApp. Lo que no está aquí (cerró la ventana, tardó más de lo que
+ * dura la página de Zernio) se puede intentar de nuevo tal cual: "no se terminó".
+ */
+const RETURN_ERRORS: ReadonlyMap<string, FinishCode> = new Map([
+  ['whatsapp_coexistence_not_registered', 'wa_app'],
+  ['whatsapp_error', 'wa_rejected'],
+  ['whatsapp_number_already_connected', 'in_use'],
+  ['whatsapp_number_pinned_to_profile', 'in_use'],
+  ['payment_required', 'error'],
+]);
 
 /**
  * Zernio regresó del permiso. El estado del panel sirve una vez (salga bien o no); el enlace del cliente sirve hasta que
@@ -160,11 +182,11 @@ export async function finishConnect(token: string, q: Record<string, string | un
   }
   if (!session.fresh) return { code: 'expired', session };
   if (q.error || !q.accountId) {
-    await logEvent({ level: 'warn', source: 'channel', message: `Zernio: la conexión de ${networkOf(session.platform)?.label ?? session.platform} no se completó${q.error ? ` (${String(q.error).slice(0, 80)})` : ''}`, accountId: session.account_id });
-    return { code: q.error ? 'cancelled' : 'error', session };
+    await logEvent({ level: 'warn', source: 'channel', message: `Zernio: la conexión de ${networkOf(session.platform)?.label ?? session.platform} no se completó${q.error ? ` (${[q.error, q.error_message].filter(Boolean).map((v) => String(v).slice(0, 200)).join(': ')})` : ''}`, accountId: session.account_id });
+    return { code: q.error ? RETURN_ERRORS.get(String(q.error)) ?? 'cancelled' : 'error', session };
   }
   try {
-    await adoptAccount(session.account_id, session.platform, String(q.accountId), { chatbotId: session.chatbot_id, via: session.kind, profileId: session.options?.profile_id });
+    await adoptAccount(session.account_id, session.platform, String(q.accountId), { chatbotId: session.chatbot_id, via: session.kind, profileId: session.options?.profile_id, noAgent: session.options?.no_agent });
   } catch (e: any) {
     if (e instanceof ZernioOwnershipError) return { code: e.code, session };
     if (e instanceof HttpError && e.issues?.includes('limit_reached')) return { code: 'limit', session };
@@ -179,7 +201,7 @@ export async function finishConnect(token: string, q: Record<string, string | un
  * Guarda una cuenta conectada como del negocio (si Zernio confirma que está en su perfil y es de esa red) y, si la red
  * tiene mensajes directos, la deja en una conexión para que el agente conteste.
  */
-export async function adoptAccount(accountId: string, platform: string, zernioAccountId: string, opts: { chatbotId?: string | null; via: 'panel' | 'link' | 'sync'; profileId?: string }) {
+export async function adoptAccount(accountId: string, platform: string, zernioAccountId: string, opts: { chatbotId?: string | null; via: 'panel' | 'link' | 'sync'; profileId?: string; noAgent?: boolean }) {
   const profileId = opts.profileId && (await tenantProfile(accountId, opts.profileId)) ? opts.profileId : await accountProfile(accountId);
   const info = await accountInfo(clientFor(), profileId, zernioAccountId);
   if (!info || (info.platform && info.platform !== platform)) {
@@ -191,13 +213,13 @@ export async function adoptAccount(accountId: string, platform: string, zernioAc
     `INSERT INTO social_accounts (account_id, zernio_account_id, profile_id, platform, username, display_name, picture, status, chatbot_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8)
      ON CONFLICT (zernio_account_id) DO UPDATE SET profile_id = $3, platform = $4, username = $5, display_name = $6, picture = $7, status = 'active',
-       chatbot_id = COALESCE($8, social_accounts.chatbot_id), updated_at = now(), ${FRESH_CONNECTION}
+       chatbot_id = CASE WHEN $9 THEN NULL ELSE COALESCE($8, social_accounts.chatbot_id) END, updated_at = now(), ${FRESH_CONNECTION}
      WHERE social_accounts.account_id = $1 RETURNING id, channel_id, chatbot_id`,
-    [accountId, zernioAccountId, profileId, platform, info.username, info.displayName, info.picture, opts.chatbotId ?? null]);
+    [accountId, zernioAccountId, profileId, platform, info.username, info.displayName, info.picture, opts.chatbotId ?? null, !!opts.noAgent]);
   if (!row) throw new ZernioOwnershipError('in_use', 'Esta cuenta ya está conectada en otro negocio.');
   await trimSocialOverLimit(accountId, zernioAccountId);
   const label = networkOf(platform)?.label ?? platform;
-  if (zernioHandlesDm(platform)) await linkChannel(accountId, row, { platform, zid: zernioAccountId, profileId, info, chatbotId: opts.chatbotId ?? row.chatbot_id });
+  if (zernioHandlesDm(platform)) await linkChannel(accountId, row, { platform, zid: zernioAccountId, profileId, info, chatbotId: opts.chatbotId ?? row.chatbot_id, noAgent: opts.noAgent });
   await ensurePlatformWebhook(clientFor()).catch((e) =>
     logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo registrar el webhook de la plataforma: ${e?.message ?? e}`, accountId }));
   // Comentarios y reseñas de los últimos días: se traen en segundo plano (no retrasan la conexión).
@@ -218,7 +240,7 @@ export async function adoptAccount(accountId: string, platform: string, zernioAc
 async function linkChannel(
   accountId: string,
   row: { id: string; channel_id: string | null },
-  a: { platform: string; zid: string; profileId: string; info: { username: string; displayName: string; picture: string }; chatbotId: string | null },
+  a: { platform: string; zid: string; profileId: string; info: { username: string; displayName: string; picture: string }; chatbotId: string | null; noAgent?: boolean },
 ): Promise<Channel | null> {
   const values = { platform: a.platform, profile_id: a.profileId, account_id: a.zid, username: a.info.username, display_name: a.info.displayName, picture: a.info.picture, connect_state: '', telegram_code: '' };
   let ch = row.channel_id ? await store.getChannel(row.channel_id) : null;
@@ -231,7 +253,7 @@ async function linkChannel(
   }
   try {
     if (ch) {
-      ch = (await store.updateChannel(ch.id, { config: mergeChannelConfig('zernio', ch.config, values), ...(a.chatbotId ? { chatbot_id: a.chatbotId } : {}) }))!;
+      ch = (await store.updateChannel(ch.id, { config: mergeChannelConfig('zernio', ch.config, values), ...(a.noAgent ? { chatbot_id: null } : a.chatbotId ? { chatbot_id: a.chatbotId } : {}) }))!;
     } else {
       try {
         await assertWithinLimit(accountId, 'channels');

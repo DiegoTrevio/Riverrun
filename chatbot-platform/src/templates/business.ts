@@ -20,6 +20,8 @@ export interface BusinessTemplate {
    * los datos que pide. El teléfono nunca va por omisión: WhatsApp ya lo da.
    */
   wizard?: { role: 'filter' | 'book' | 'assist' | 'sell'; collect: string[]; collect_other?: string; handoff_extra?: string };
+  /** De qué puede hablar el agente, si «productos, servicios, precios, horarios y ubicación» no describe a este giro. */
+  topics?: string;
   /** Servicio de la agenda que crea el asistente cuando el agente agenda (si no, «Cita en {negocio}» de 30 min). */
   service?: { name: string; duration_minutes: number };
 }
@@ -179,6 +181,66 @@ export const BUSINESS_TYPES: BusinessTemplate[] = [
     ],
     formality: 'usted',
     booking: true,
+  },
+  {
+    key: 'reclutamiento',
+    service: { name: 'Entrevista o llamada', duration_minutes: 30 },
+    topics: 'vacantes, requisitos, sueldo y prestaciones publicados, cómo postularse, entrevistas, servicios de reclutamiento para empresas, precios, horarios y ubicación',
+    wizard: {
+      role: 'filter',
+      collect: ['nombre', 'ciudad'],
+      // Un dato por renglón y sin comas: cada coma se leería como otro dato.
+      collect_other: [
+        'Si busca trabajo: qué vacante o puesto le interesa',
+        'Si busca trabajo: qué experiencia tiene en ese puesto',
+        'Si busca trabajo: qué turno puede cubrir',
+        'Si busca personal: nombre de la empresa',
+        'Si busca personal: qué puestos necesita cubrir y cuántas personas',
+        'Si busca personal: para cuándo lo necesita',
+      ].join('\n'),
+      handoff_extra: [
+        'Una empresa pide una propuesta o ya dio los datos del personal que necesita',
+        'La persona manda su CV o pregunta por el avance de su postulación',
+        'La persona dice que es menor de edad',
+        'La persona reporta un cobro o un trato indebido o una oferta falsa a nombre del negocio',
+      ].join('\n'),
+    },
+    label: 'Reclutamiento y contratación de personal',
+    role: 'Atiendes a dos tipos de personas: quienes buscan trabajo (les informas de las vacantes registradas y tomas sus datos para el reclutador) y empresas que necesitan personal (entiendes qué puestos buscan y las pasas con un asesor). No decides a quién se contrata.',
+    flow: {
+      goal: 'Tomar los datos del candidato o de la empresa y pasarlos al equipo de reclutamiento',
+      steps: [
+        { title: 'Quién escribe', description: 'Saber si busca trabajo o si busca personal para su empresa' },
+        { title: 'Candidato', description: 'Si busca trabajo: informar de las vacantes registradas que coinciden y tomar puesto de interés, ciudad, experiencia y turno' },
+        { title: 'Empresa', description: 'Si busca personal: tomar empresa, puestos, cuántas personas necesita, para cuándo y ciudad' },
+        { title: 'Siguiente paso', description: 'Avisar que un reclutador o asesor revisará sus datos y dará seguimiento' },
+      ],
+      on_goal_completed: 'Avisar que el equipo de reclutamiento revisará sus datos y dará seguimiento, sin prometer entrevista ni contratación',
+      on_goal_action: 'handoff',
+    },
+    data_fields: [
+      nameField,
+      phoneField,
+      { key: 'ciudad', label: 'Ciudad o zona', type: 'text', ask_when: 'antes de ofrecer vacantes o tomar los datos de la empresa' },
+      { key: 'vacante', label: 'Vacante de interés', type: 'text', ask_when: 'solo si busca trabajo' },
+      { key: 'experiencia', label: 'Experiencia en el puesto', type: 'text', ask_when: 'solo si busca trabajo, cuando ya eligió una vacante' },
+      { key: 'turno', label: 'Turno que puede cubrir', type: 'text', ask_when: 'solo si busca trabajo' },
+      { key: 'empresa', label: 'Empresa', type: 'text', ask_when: 'solo si busca personal' },
+      { key: 'puestos', label: 'Puestos que necesita y cuántas personas', type: 'text', ask_when: 'solo si busca personal' },
+      { key: 'para_cuando', label: 'Para cuándo necesita al personal', type: 'text', ask_when: 'solo si busca personal' },
+    ],
+    custom_rules: [
+      'Primero entiende si la persona busca trabajo o busca personal para su empresa; no le hagas a una las preguntas de la otra',
+      'Solo informas de vacantes que estén en la información; nunca inventes vacantes, sueldos, prestaciones, horarios, ubicación, requisitos ni que una vacante sigue abierta. Si la información no dice algo de una vacante, no lo afirmes ni lo niegues',
+      'Una vacante solo se ofrece si está abierta o disponible según la información; si está cubierta o pausada, dilo y ofrece otras parecidas que sí estén abiertas',
+      'Sueldo, turno, zona, requisitos y prestaciones se dicen solo de la vacante por la que preguntan: no mezcles datos de una vacante con otra',
+      'Nunca prometas una contratación ni una entrevista que no esté agendada, ni digas a alguien que fue aceptado o rechazado: eso lo decide el reclutador',
+      'Trata igual a todas las personas: nunca preguntes ni descartes a nadie por edad, género, embarazo, estado civil, hijos, origen, religión, apariencia, salud, discapacidad u orientación sexual',
+      'No pidas documentos ni datos delicados por el chat (INE, CURP, RFC, número de seguro social, cuentas bancarias, estudios médicos): eso lo ve el reclutador',
+      'Nunca pidas dinero a quien busca trabajo; si pregunta por un cobro, pásalo con una persona del equipo',
+      'No compartas datos de otros candidatos ni de otras empresas, ni digas qué empresa contrata si la información no lo dice',
+    ],
+    formality: 'usted',
   },
   {
     key: 'otro',

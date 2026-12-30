@@ -45,7 +45,10 @@ El backend decide lo que viene elegido (`wizardDefaults` en `src/templates/agent
 | Tienda | Tomar pedidos | nombre, dirección de envío | tú |
 | Servicios | Agendar citas | nombre, correo, interés | usted |
 | Belleza | Agendar citas | nombre, interés | tú |
+| Reclutamiento | Solo tomar datos | nombre, ciudad; al candidato, vacante, experiencia y turno; a la empresa, su nombre, los puestos y para cuándo | usted |
 | Otro | Resolver dudas | nombre | tú |
+
+**Reclutamiento** atiende a quien busca trabajo y a la empresa que busca personal. Solo ofrece vacantes registradas que sigan abiertas, sin mezclar los datos de una con otra; no promete entrevistas ni contrataciones, no pregunta ni descarta por edad, género, embarazo u otros motivos de discriminación, y no pide documentos (INE, CURP, número de seguro social) ni dinero. Si se elige «Agendar citas», crea el servicio «Entrevista o llamada» de 30 minutos.
 
 Nunca se pide el teléfono: WhatsApp ya lo da. Con trato de usted el tono es profesional; con tú, cercano. `/api/chatbots/draft` y `/wizard` completan con estos valores lo que no se mande; lo que sí se manda siempre gana.
 

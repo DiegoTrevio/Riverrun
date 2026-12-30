@@ -238,7 +238,7 @@ export function buildAgent(w: Wizard) {
   });
   const rules = RulesSchema.parse({
     unknown_info_behavior: w.scope.unknown === 'handoff' ? 'handoff' : 'say_unknown',
-    allowed_topics: `${w.company.name}: sus productos, servicios, ${w.scope.prices === 'no' ? '' : 'precios, '}horarios y ubicación`,
+    allowed_topics: `${w.company.name}: ${tpl.topics ? (w.scope.prices === 'no' ? tpl.topics.replace('precios, ', '') : tpl.topics) : `sus productos, servicios, ${w.scope.prices === 'no' ? '' : 'precios, '}horarios y ubicación`}`,
     forbidden_topics: forbidden,
     custom_rules: [
       'Contesta solo lo que el cliente preguntó; no des información de más',

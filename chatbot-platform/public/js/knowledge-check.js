@@ -4,7 +4,7 @@ const MONEY = /(?:\$|\b(?:mxn|usd)\b)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?
 const NUMBER = /^(?:\$|mxn|usd)?\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:mxn|usd|pesos))?$/i;
 /** Solos no dicen de qué es el precio. */
 const VAGUE = new Set(['precio', 'precios', 'costo', 'total', 'desde', 'chico', 'mediano', 'grande', 'chica', 'mediana', 'individual', 'sencillo', 'doble', 'envio', 'promocion', 'oferta', 'subtotal', 'anticipo']);
-const PRIVATE = /^(?:costos?|margen(?:es)?|utilidad(?:es)?|ganancias?|proveedor(?:es)?|precio de compra|cost|margin|profit|supplier)\b/i;
+const PRIVATE = /^(?:costos?|margen(?:es)?|utilidad(?:es)?|ganancias?|proveedor(?:es)?|precio de compra|comisi[oó]n|honorarios?|candidat[oa]s?|curp|nss|rfc|reclutador(?:es|as?)?|(?:notas?|comentarios?|observaciones) intern[oa]s?|cost|margin|profit|supplier)\b/i;
 const GENERIC_PRICE = /preci|price|tarifa/i;
 
 const normal = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -57,7 +57,7 @@ export function priceConflicts(sources) {
   return [...seen.values()].filter((list) => list.length > 1).map((list) => ({ label: list[0].label, values: list.map((x) => ({ source: x.source, price: x.shown })) }));
 }
 
-/** Columnas que suelen ser solo del negocio (costo, margen, proveedor) y que el agente podría decirle a un cliente. */
+/** Columnas que suelen ser solo del negocio (costo, margen, proveedor) o de una persona (candidato, CURP) y que el agente podría decirle a un cliente. */
 export function privateColumns(text) {
   const heads = new Set();
   for (const line of String(text || '').split('\n')) for (const cell of cellsOf(line) || []) if (PRIVATE.test(cell.head)) heads.add(cell.head);

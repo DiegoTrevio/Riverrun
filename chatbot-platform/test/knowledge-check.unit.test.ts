@@ -88,3 +88,9 @@ test('las partes de un mismo archivo no se contradicen entre sí', () => {
   assert.deepEqual(priceConflicts(knownTexts([item('Café: $30'), item('Café: $45')])), []);
   assert.equal(priceConflicts(knownTexts([item('Café: $30'), item('Café: $45', 'otro.pdf')])).length, 1);
 });
+
+test('avisa de columnas con datos de candidatos o de lo que cobra la agencia', () => {
+  const row = 'Puesto: Soldador · Zona: Apodaca · Sueldo: $3,900 semanales · Comisión: 15% · Candidato: Ana Ruiz · CURP: XXXX000000 · Notas internas: urge · Estatus: Abierta';
+  assert.deepEqual(privateColumns(row), ['Comisión', 'Candidato', 'CURP', 'Notas internas']);
+  assert.equal(withoutColumns(row, privateColumns(row)), 'Puesto: Soldador · Zona: Apodaca · Sueldo: $3,900 semanales · Estatus: Abierta');
+});
