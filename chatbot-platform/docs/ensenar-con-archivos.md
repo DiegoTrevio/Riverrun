@@ -24,7 +24,18 @@ Hasta 8 MB por archivo. De Word, Excel y PowerPoint se leen hasta 500,000 caract
 ## Avisos antes de guardar
 
 - **Precios que no coinciden**: la misma cosa con dos precios en fuentes distintas (o contra lo que el agente ya sabía). Compara nombres sin fijarse en mayúsculas, acentos ni signos. No detecta nombres escritos de otra forma («Café» y «Café de olla»).
-- **¿Tus clientes pueden saber esto?**: columnas llamadas costo, margen, utilidad, ganancia o proveedor. Se quitan con un clic.
+- **¿Tus clientes pueden saber esto?**: columnas llamadas costo, margen, utilidad, ganancia o proveedor, y también comisión, honorarios, candidato, CURP, NSS, RFC, reclutador o notas internas. Se quitan con un clic.
+
+## Listas de vacantes (contratación de personal)
+
+- Un Excel o CSV con una columna **Puesto** o **Vacante** (y al menos tres columnas) se copia renglón por renglón, sin IA, aunque el sueldo diga «$2,400 semanales» o «A tratar».
+- Columnas que conviene llevar: Puesto, Zona, Sueldo, Turno, Requisitos, Prestaciones, Plazas y **Estatus**.
+- El agente solo dice que una vacante sigue disponible si su estatus es Abierta, Activa, Vigente o Disponible, si dice cuántas plazas hay, o si está bajo el título «Vacantes disponibles». Cubierta, Pausada o Cerrada: dice que ya no lo está. Sin estatus: avisa que lo confirma con el equipo.
+- Antes de enviar se revisa que el sueldo, las prestaciones y los requisitos sean de la vacante de la que se habla, y que no se le diga a nadie que quedó contratado o rechazado si una persona del equipo no lo dijo (`src/engine/list-rows.ts`, `src/engine/hiring.ts`).
+
+## Cómo escribir lo que no se permite
+
+«Prohibido», «sin», «libre de» y «no se permite:» con una lista debajo se entienden como un no. «Solo efectivo» basta para que el agente conteste que no se acepta tarjeta; si es la regla de una sola cosa («propinas solo en efectivo»), no se aplica a lo demás.
 
 ## Cómo se guarda
 
