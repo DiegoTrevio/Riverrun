@@ -8435,5 +8435,21 @@
  "Espera a que termine de leer y agrega los demás": "Wait until it finishes reading, then add the rest",
  "Se leen hasta {0} a la vez: los enlaces que faltan siguen en el cuadro.": "Up to {0} are read at a time: the remaining links are still in the box.",
  "Aquí caben {0}; agrégalo cuando termines de crear tu agente.": "Only {0} fit here; add it once you finish creating your agent.",
- "Esto no se agregó": "This wasn't added"
+ "Esto no se agregó": "This wasn't added",
+ "WhatsApp no terminó de registrar tu número. Deja abierta la app WhatsApp Business en tu celular, vuelve a pulsar \"Conectar\" y escanea el código otra vez.": "WhatsApp didn't finish registering your number. Keep the WhatsApp Business app open on your phone, press \"Connect\" again and scan the code once more.",
+ "Meta no aceptó el número. Revisa que uses la app WhatsApp Business actualizada (no el WhatsApp normal), apaga el agente de IA de Meta si lo tienes activo y desconecta el número de otras plataformas. Luego vuelve a intentarlo.": "Meta didn't accept the number. Check that you use an up-to-date WhatsApp Business app (not regular WhatsApp), turn off Meta's AI agent if it's on, and disconnect the number from other platforms. Then try again.",
+ "Si usas la app WhatsApp Business: actualízala y, si tienes activo el agente de IA de Meta, apágalo antes.": "If you use the WhatsApp Business app: update it and, if Meta's AI agent is on, turn it off first.",
+ "Puedes cambiarlo después en esta pantalla.": "You can change it later on this screen.",
+ "Su agente empieza con las preguntas y reglas de su giro.": "Their agent starts with the questions and rules for their type of business.",
+ "Reclutamiento y contratación de personal": "Recruiting and staffing",
+ "Quién escribe": "Who is writing",
+ "Saber si busca trabajo o si busca personal para su empresa": "Find out if they are looking for a job or for staff for their company",
+ "Si busca trabajo: informar de las vacantes registradas que coinciden y tomar puesto de interés, ciudad, experiencia y turno": "If they want a job: share the listed openings that match and get the position, city, experience and shift",
+ "Si busca personal: tomar empresa, puestos, cuántas personas necesita, para cuándo y ciudad": "If they need staff: get the company, positions, how many people, by when and city",
+ "Avisar que un reclutador o asesor revisará sus datos y dará seguimiento": "Let them know a recruiter or advisor will review their details and follow up",
+ "Vacante de interés": "Opening of interest",
+ "Experiencia en el puesto": "Experience in the position",
+ "Puestos que necesita y cuántas personas": "Positions needed and how many people",
+ "Turno que puede cubrir": "Shift they can work",
+ "Para cuándo necesita al personal": "When they need the staff"
 }

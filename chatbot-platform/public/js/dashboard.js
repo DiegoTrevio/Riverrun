@@ -5,10 +5,10 @@ import { icon } from './icons.js';
 import { accountLabel, accountName, acct, isAdmin, isSuper, withAcct } from './session.js';
 
 /** Selector de cuenta al crear algo (solo superadmin; los demás usan la suya). */
-export function accountPicker(obj) {
+export function accountPicker(obj, onpick) {
   if (!isSuper()) return null;
   if (!obj.account_id) obj.account_id = state.accountId || state.accounts[0]?.id || '';
-  return field('Perfil asignado', select(obj, 'account_id', state.accounts.map((a) => [a.id, accountLabel(a)])));
+  return field('Perfil asignado', select(obj, 'account_id', state.accounts.map((a) => [a.id, accountLabel(a)]), onpick));
 }
 
 /* ------------------------------ Dashboard ------------------------------ */

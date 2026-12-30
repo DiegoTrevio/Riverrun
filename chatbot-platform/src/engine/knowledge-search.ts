@@ -83,6 +83,15 @@ kg kilo kilos kilogramos
 litro litros lt
 metro metros mt mts
 personas gente invitados people guests capacidad caben capacity
+sueldo sueldos salario salarios pagan gana ganan ganar ganaria salary wage wages
+sueldo sueldos salario salarios cuanto
+turno turnos horario jornada shift shifts
+postular postularme postularse postulacion aplicar aplico solicitud curriculum cv apply application resume
+entrevista entrevistas interview interviews
+requisitos requisito piden escolaridad perfil experiencia requirements experience
+documentos documentacion papeles papeleria ine curp nss
+prestaciones beneficios seguro imss infonavit aguinaldo vales benefits insurance
+contrato contratan contrata contratacion planta contract
 habitacion habitaciones cuarto cuartos recamara recamaras room rooms bedroom bedrooms
 `.trim().split('\n').map((x) => x.split(' '));
 

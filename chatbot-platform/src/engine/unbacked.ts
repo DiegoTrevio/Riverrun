@@ -10,6 +10,8 @@
  * condiciones y «lo confirmo con el equipo» no afirman nada.
  */
 import { claimedThings, isGenericWord, sourceKey } from './claims.js';
+import { saysHired, unbackedWaiver, unknownVacancy, VACANCY_WORD } from './hiring.js';
+import { listsIn, notForThatRow, swappedAmounts, type Lists } from './list-rows.js';
 import { normalize } from './text.js';
 
 export interface UnbackedOptions {
@@ -26,7 +28,12 @@ export interface UnbackedOptions {
 }
 
 /** Una frase con su sentido: `yes`, `no`, o `both` cuando no se puede saber. */
-interface Clause { text: string; polarity: 'yes' | 'no' | 'both' }
+interface Clause {
+  text: string;
+  polarity: 'yes' | 'no' | 'both';
+  /** El negocio niega todo lo que nombra: un renglón bajo «Prohibido:» o lo que sigue en «no manejamos nómina, maquila ni…». */
+  allDenied?: boolean;
+}
 
 const SENTENCE = /(?<=[.!?])\s+|\n+/;
 const CLAUSE = /[;()]|:(?!\d)|,(?!\d)|\.(?=\s|$)|[!¡]|\s(?:pero|aunque|sino|but|although)\s/;
@@ -38,6 +45,14 @@ const POSITIVE_START = /^[^a-z0-9]*(?:si(?=\s*(?:[,.;:!]|$))|claro|por supuesto|
 /** Un «no» que no niega el tema: «no hay problema», «no cobramos por traer mascota», «no es necesario». */
 const NEUTRAL_NO = /\b(?:no hay|sin|no es|no tienes?)\s+(?:ningun |ninguna )?(?:problemas?|inconvenientes?|pena)\b|\bno (?:te|se) preocup\w+|\bno importa\b|\b(?:no (?:hay|tiene|tienen|lleva|genera)|sin)\s+(?:ningun |ninguna )?(?:cargos?|costos?|comisi[a-z]+|recargos?)(?: (?:extra|adicional(?:es)?))?|\bno (?:se )?(?:cobr\w+|es necesari\w+|necesitas?|hace falta)\b|\bno (?:problem|worries|extra (?:charge|cost|fee))\b/g;
 const denies = (text: string) => NEGATIVE.test(text.replace(NEUTRAL_NO, ' '));
+/** «Prohibido mascotas», «está prohibido fumar»: niegan sin decir «no». */
+const PROHIBITED = /\b(?:prohib\w+|forbidden|prohibited|banned)\b/;
+const deniesOrForbids = (text: string) => denies(text) || PROHIBITED.test(text);
+/** Lo que va justo antes de la palabra negada: «sin mascotas», «sin servicio de comedor», «libre de humo». */
+const WITHOUT = /\b(?:sin|libres? de) (?:(?:servicio|area|opcion|uso|acceso|derecho|entrada|venta) (?:de|a) )?$/;
+/** Hasta dónde se mira hacia atrás: un renglón enorme sin puntos no debe detener al servidor. */
+const LOOK_BACK = 60;
+const isWithout = (text: string, at: number) => WITHOUT.test(text.slice(Math.max(0, at - LOOK_BACK), at));
 
 const strip = (s: string) => s.replace(/[*_~`]+/g, '').replace(/[’‘]/g, "'");
 /** «Sí» afirma y «si» condiciona: sin los acentos serían iguales, así que el primero se quita antes. */
@@ -59,7 +74,7 @@ function replyClauses(reply: string): Clause[] {
     const said = normalize(withoutYes(s.replace(/¿[^?]*\?/g, '. ')));
     // «Te devolvemos el dinero si cancelas» afirma; lo que va detrás del «si» es la condición, no lo afirmado.
     return said.split(CLAUSE).map((x) => x.replace(CONDITION, '').trim()).filter(Boolean)
-      .map((text): Clause => ({ text, polarity: denies(text) ? 'no' : 'yes' }));
+      .map((text): Clause => ({ text, polarity: deniesOrForbids(text) ? 'no' : 'yes' }));
   }).filter((c) => !HEDGE.test(c.text));
 }
 
@@ -73,6 +88,16 @@ const withoutInstructions = (text: string) => text
   .replace(/\b(?:preguntal?es?|pregunta|ask) (?:si|whether|if|por)\b.*$/, ' ')
   .replace(/\b(?:no|nunca|jamas|never|don't) (?:promet\w+|menciones|digas|inventes|confirmes|promise|mention|say)\b.*$/, ' ');
 
+/** Verbos con los que el negocio dice qué no hace o no tiene. «No cobramos» o «no necesitas» niegan el cobro o el requisito, no la cosa. */
+const NOT_DONE = String.raw`(?:no|tampoco) (?:se )?(?:(?:permit|acept|inclu|ofrec|manej|contrat|vend|hac|realiz|recib|atend)\w+|tenemos|contamos con|cuenta con|trabajamos con|damos)`;
+/** «No manejamos nómina, maquila ni outsourcing»: niega las tres, no solo la primera. */
+const ITEM = String.raw`(?:(?!\b(?:pero|solo|si|y|e|sin|salvo|excepto)\b)[^;,.()])+`;
+const NEGATED_LIST = new RegExp(String.raw`\b${NOT_DONE} (${ITEM}(?:,${ITEM})*\sni\s${ITEM})`);
+/** «Envíos en la zona centro»: se niega el envío, no la zona. */
+const ITEM_DETAIL = /\s(?:en|para|por|con|desde|hasta|a|al)\s.*$/;
+/** «Prohibido:», «No se permite:»: niega cada viñeta de abajo. */
+const DENIED_HEADING = new RegExp(String.raw`^[^a-z0-9]*(?:prohib\w+(?: \w+){0,3}|${NOT_DONE}(?: \w+){0,2})\s*:$`);
+
 /**
  * Lo que dice el negocio, frase por frase. En una pregunta frecuente («¿Aceptan perros?» → «No, por el momento») el
  * sentido lo da la respuesta. Una pregunta sin respuesta (las que el agente le hace al cliente) no respalda nada.
@@ -80,8 +105,13 @@ const withoutInstructions = (text: string) => text
 export function businessClauses(sources: string[]): Clause[] {
   const out: Clause[] = [];
   for (const source of sources) {
-    const lines = strip(source).split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+    const raw = source.split(/(?<=[.!?])\s+|\n+/).map((s) => ({ bullet: /^\s*(?:[-*•·✗❌]|\d+[.)])\s*\S/.test(s), line: strip(s).trim() })).filter((x) => x.line);
+    const lines = raw.map((x) => x.line);
+    let deniedList = false;
     lines.forEach((line, i) => {
+      deniedList = deniedList && raw[i].bullet;
+      if (/:$/.test(line)) deniedList = DENIED_HEADING.test(normalize(line));
+      else if (deniedList) { out.push({ text: normalize(line), polarity: 'no', allDenied: true }); return; }
       if (/[?¿]/.test(line)) {
         const next = lines[i + 1];
         if (!next || /[?¿]/.test(next)) return;
@@ -91,10 +121,13 @@ export function businessClauses(sources: string[]): Clause[] {
         return;
       }
       // La frase completa sirve para buscar el tema; el sentido se ve en su parte («Tarjeta sí, efectivo no»).
-      for (const part of withoutInstructions(normalize(line)).split(/[;,()]|\s(?:pero|aunque|sino|but)\s/)) {
+      const said = withoutInstructions(normalize(line));
+      const list = NEGATED_LIST.exec(said);
+      for (const part of (list ? said.replace(list[0], ' ') : said).split(/[;,()]|\s(?:pero|aunque|sino|but)\s/)) {
         const text = part.trim();
-        if (text) out.push({ text, polarity: denies(text) ? 'no' : 'yes' });
+        if (text) out.push({ text, polarity: deniesOrForbids(text) ? 'no' : 'yes' });
       }
+      if (list) for (const text of list[1].split(/,|\sni\s/).map((x) => ` ${x.trim()} `.replace(ITEM_DETAIL, '').trim()).filter(Boolean)) out.push({ text, polarity: 'no', allDenied: true });
     });
   }
   return out;
@@ -109,14 +142,28 @@ interface Topic {
   about: RegExp;
   /** Otra forma en que el negocio respalda que la respuesta lo niegue, si en ninguna otra parte dice `unless`. */
   denied?: { by: RegExp; unless: RegExp };
+  /** Forma de pago: «solo efectivo» respalda que no se aceptan las demás. */
+  pay?: boolean;
   /** Ya lo revisa otra parte (FactCorpus): no se avisa dos veces. */
   unless?: RegExp;
 }
 
 const PAY = String.raw`\b(?:pag\w+|acept\w+|recib\w+|cobr\w+|manej\w+|pay\w*|accept\w*|take)\b[^.]*`;
-const payment = (method: string, about = method): Topic => ({ says: new RegExp(`${PAY}(?:${method})`), about: new RegExp(about) });
+const payment = (method: string, about = method): Topic => ({ says: new RegExp(`${PAY}(?:${method})`), about: new RegExp(about), pay: true });
+const GIVES = String.raw`\b(?:pag(?:an?|amos)|dan|da|damos|recib\w+|hay|tendras|tienes?|tienen|tenemos|ofrec\w+|inclu\w+|cuentan? con|gan\w+|pay|offer|get)\b[^.]*`;
+/** Lo que se le promete a quien entra a trabajar. */
+const benefit = (what: string): Topic => ({ says: new RegExp(`${GIVES}(?:${what})`), about: new RegExp(what) });
 
+const REMOTE = String.raw`\b(?:home ?office|teletrabajo|remote work)\b|\b(?:trabaj\w+|puestos?|vacantes?|modalidad|esquema|jornada|empleos?)\b[^.]{0,30}\b(?:remot[oa]s?|hibrid[oa]s?|a distancia|desde (?:tu |su |la )?casa)\b`;
 const TOPICS: Topic[] = [
+  { says: new RegExp(REMOTE), about: new RegExp(REMOTE), denied: { by: /\bpresencial(?:es)?\b/, unless: new RegExp(REMOTE) } },
+  { says: /\bentrevistas?\b[^.]*\b(?:en linea|virtual(?:es)?|online|por (?:videollamada|zoom|meet|telefono))\b/, about: /\b(?:en linea|virtual(?:es)?|online|videollamadas?|zoom|meet|telefonic[oa]s?|por telefono)\b/, denied: { by: /\bentrevistas?\b[^.]*\bpresencial(?:es)?\b/, unless: /\bentrevistas?\b[^.]*\b(?:en linea|virtual|videollamada)/ } },
+  { says: /\b(?:cobr\w+|pag\w+|deposit\w+|cubr\w+|cuesta)\b[^.]*\b(?:cuotas?|inscripcion|tramites?)\b/, about: /\b(?:cuotas?|inscripci[a-z]+|tramites?)\b/ },
+  benefit(String.raw`\bseguros? (?:de (?:vida|gastos)|medicos?)\b`),
+  benefit(String.raw`\bbonos?\b`),
+  benefit(String.raw`\bhoras? extras?\b`),
+  benefit(String.raw`\bcomisiones\b`),
+  benefit(String.raw`\b(?:fondo|caja) de ahorro\b`),
   {
     says: /\b(?:acept|permit|admit|bienvenid|allow|welcome|friendly|(?:traer|venir|entrar|bring|come)\b)[^.]*\b(?:mascotas?|perr[oa]s?|perrit[oa]s?|gat[oa]s?|pets?|dogs?|cats?)\b|\b(?:mascotas?|perr[oa]s?|gat[oa]s?|pets?|dogs?|cats?)\b[^.]*\b(?:acept|permit|admit|bienvenid|allow|welcome|entrar|friendly)/,
     about: /\b(?:mascotas?|perr[oa]s?|perrit[oa]s?|gat[oa]s?|animal(?:es)?|pets?|dogs?|cats?)\b|pet.?friendly/,
@@ -189,14 +236,41 @@ const deniedBy = (t: Topic, business: Clause[]) => !!t.denied
   && business.some((b) => b.polarity === 'yes' && t.denied!.by.test(b.text))
   && !business.some((b) => b.polarity !== 'no' && t.denied!.unless.test(b.text));
 
+/** «No se puede usar la alberca sin gorra», «no se aceptan mascotas, salvo en terraza»: con la condición, sí se puede. */
+const CONDITIONAL = /\b(?:sin(?! excepci)|salvo|excepto|a menos|unless|without|except)\b/;
+
+/** El sentido con que el negocio nombra el tema: en «broca sin garantía», la frase afirma y la garantía se niega. */
+function aboutTopic(t: Topic, b: Clause): Clause['polarity'] | null {
+  // En «garantía: sin garantía» el nombre de la columna no afirma nada.
+  const all = [...b.text.matchAll(new RegExp(t.about, 'g'))];
+  const values = all.filter((m) => !/^\s*:/.test(b.text.slice(m.index + m[0].length)));
+  const found = values.length ? values : all;
+  if (!found.length) return null;
+  if (b.polarity === 'yes' && found.every((m) => isWithout(b.text, m.index))) return 'no';
+  if (b.polarity === 'no' && CONDITIONAL.test(b.text.slice(found[0].index + found[0][0].length))) return 'both';
+  return b.polarity;
+}
+
+const EXCLUSIVE = String.raw`(?:solo|solamente|unicamente|exclusivamente|nada mas|only)`;
+const PAYMENT_WORDS = String.raw`(?:se|aceptamos|acepta|aceptan|recibimos|recibe|manejamos|cobramos|formas?|metodos?|de|pagos?|en|con|por|y|o|e|el|la|los|efectivo|cash|tarjetas?|credito|debito|transferencias?|bancarias?|electronicas?|spei|depositos?|oxxo|paypal|cheques?|mercado|pago|accept|we|payments?|and|or|cards?)`;
+/** La oración completa es «solo efectivo»: «propinas solo en efectivo» o «los martes solo efectivo» no dicen cómo se paga lo demás. */
+const ONLY_PAYMENT = new RegExp(String.raw`^\W*(?:${PAYMENT_WORDS}\W+)*${EXCLUSIVE}(?:\W+${PAYMENT_WORDS})+\W*$`);
+/** «Solo efectivo» y nada sobre tarjeta en otra parte: es verdad que no aceptan tarjeta. */
+const onlyOtherPayment = (t: Topic, business: Clause[]) => !!t.pay
+  && business.some((b) => b.polarity === 'yes' && ONLY_PAYMENT.test(b.text) && TOPICS.some((o) => o.pay && o !== t && o.about.test(b.text)))
+  && !business.some((b) => b.polarity !== 'no' && t.about.test(b.text));
+
 function unbackedTopics(reply: Clause[], business: Clause[]): string[] {
   const bad: string[] = [];
   for (const c of reply) {
     for (const t of TOPICS) {
       if (!t.says.test(c.text) || t.unless?.test(c.text)) continue;
       // «Se aceptan mascotas pequeñas» también respalda que las grandes no.
-      const backs = (b: Clause) => b.polarity === 'both' || b.polarity === c.polarity || (c.polarity === 'no' && LIMITED.test(b.text));
-      if (!business.some((b) => backs(b) && t.about.test(b.text)) && !(c.polarity === 'no' && deniedBy(t, business))) bad.push(c.text);
+      const backs = (b: Clause) => {
+        const said = aboutTopic(t, b);
+        return !!said && (said === 'both' || said === c.polarity || (c.polarity === 'no' && LIMITED.test(b.text) && !(t.pay && ONLY_PAYMENT.test(b.text))));
+      };
+      if (!business.some(backs) && !(c.polarity === 'no' && (deniedBy(t, business) || onlyOtherPayment(t, business)))) bad.push(c.text);
     }
   }
   return bad;
@@ -205,31 +279,50 @@ function unbackedTopics(reply: Clause[], business: Clause[]): string[] {
 /* ------------------------------ Existencia y disponibilidad ------------------------------ */
 
 const IN_STOCK = /\b(?:hay|tenemos|contamos con|queda|quedan|nos quedan|cuento con)\b(?: \w+){0,3} (?:disponibilidad|existencias?|stock|cupos?|lugares|lugar|espacios?)\b|\b(?:esta|estan|sigue|siguen|tenemos|hay|queda|quedan)\b(?: \w+){0,5} disponibles?\b(?! (?:en (?!existencia|stock)|por|desde|las 24|todo))|\ben (?:existencia|stock)\b|\b(?:nos |solo |todavia |aun )?quedan (?:\w+ )?(?:\d+|pocos|pocas|ultim[oa]s|algun[oa]s)\b|\b(?:is|are|have) (?:\w+ ){0,3}(?:available|availability|openings|in stock)\b|\bonly \d+ left\b/;
-const SOLD_OUT = /\b(?:agotad[oa]s?|vendid[oa]s?|sold out|out of stock)\b/;
+const JOB = String.raw`(?:vacantes?|puestos?|plazas?)`;
+const SOLD_OUT = new RegExp(String.raw`\b(?:agotad[oa]s?|vendid[oa]s?|sold out|out of stock)\b|\bvacantes?\b[^.]*\b(?:cubiert|cerrad|pausad|ocupad|suspendid)[oa]s?\b|\bpuestos?\b[^.]*\bcubiert[oa]s?\b|\b(?:vacantes?|puestos?)\b[^.]*\bya se (?:cubrio|cubrieron|ocupo)\b`);
+/** «La vacante sigue abierta»: lo mismo que decir que hay existencia. */
+const OPEN_JOB = new RegExp(String.raw`\b(?:esta|estan|sigue|siguen|continuan?)\b(?: \w+){0,2} (?:abiert|activ|vigent)[aeo]s?\b[^.]*\b${JOB}\b|\b${JOB}\b[^.]*\b(?:esta|estan|sigue|siguen|continuan?)\b(?: \w+){0,2} (?:abiert|activ|vigent)[aeo]s?\b`);
+/** Una lista con estatus: «Estatus: Abierta», «| Cubierta |», «Vacantes: 3». */
+const STATUS = String.raw`(?:\b(?:estatus|estado|status|situacion)\s*:?\s*|\|\s*)`;
+const ROW_OPEN = new RegExp(String.raw`${STATUS}(?:abiert[oa]|activ[oa]|vigente|disponible|open)\b|\b(?:vacantes|plazas|lugares)\s*:\s*[1-9]|\b${JOB} (?:\w+ )?(?:abiert|activ|vigent)[aeo]s?\b`);
+const ROW_CLOSED = new RegExp(String.raw`${STATUS}(?:cubiert[oa]|cerrad[oa]|pausad[oa]|suspendid[oa]|cancelad[oa]|inactiv[oa]|ocupad[oa]|closed|filled)\b|\b(?:vacantes|plazas|lugares)\s*:\s*0\b`);
+/** «Vacantes disponibles» como título vale para los renglones de abajo. */
+const OPEN_LIST = new RegExp(String.raw`^\W*${JOB} (?:\w+ )?(?:disponibles?|abiert[oa]s?|activ[oa]s?|vigentes?|actuales)\W*$`);
+const LIST_ROW = /\s·\s|\|.*\|/;
 /** «Los planes disponibles son…» presenta opciones; no dice que haya existencia. */
 const OFFERED = /\b(?:opci[a-z]+|planes|plan|paquetes?|horarios?|modelos?|servicios?|metodos?|formas?|tallas?|colores|medidas?|presentaciones|options?|plans?|packages?|services?|sizes?|colors?)(?: \w+)? (?:disponibles?|available)\b/;
-const STOCK_WORDS = /^(?:disponib\w*|existencia\w*|stock|agotad\w*|vendid\w*|cupos?|lugar\w*|espacios?|hay|esta|estan|sigue\w*|quedan?|tenemos|contamos|todavia|ahora|momento|fecha|hoy|manana|available|have|sold|left|only|still|para|solo|pero|claro|esos?|esas?|este|estas?|estos?|nuestr\w*|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|semana|seman\w*|that|this|there|with|que|una|uno|los|las|del|con|por|tus|sus|mas|muy|aun|ese|esa|son|ya|the|and|you|for|its|yes|are|not|nos|les|quiero|busco|tienes?|tienen|favor|gracias|hola|puedo|cuanto|cuesta|precio)$/;
+const STOCK_WORDS = /^(?:vacantes?|puestos?|plazas?|empleos?|abiert\w*|activ[oa]s?|vigentes?|cubiert\w*|cerrad\w*|pausad\w*|estatus|status|disponib\w*|existencia\w*|stock|agotad\w*|vendid\w*|cupos?|lugar\w*|espacios?|hay|esta|estan|sigue\w*|quedan?|tenemos|contamos|todavia|ahora|momento|fecha|hoy|manana|available|have|sold|left|only|still|para|solo|pero|claro|esos?|esas?|este|estas?|estos?|nuestr\w*|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|semana|seman\w*|that|this|there|with|que|una|uno|los|las|del|con|por|tus|sus|mas|muy|aun|ese|esa|son|ya|the|and|you|for|its|yes|are|not|nos|les|quiero|busco|tienes?|tienen|favor|gracias|hola|puedo|cuanto|cuesta|precio)$/;
 const subject = (text: string) => text.split(/[^a-z0-9ñ-]+/).filter((w) => (w.length > 2 || /^\d{2,}$/.test(w)) && !STOCK_WORDS.test(w)).map(sourceKey);
 
 function unbackedStock(reply: Clause[], sources: string[], agenda: boolean, asked: string): string[] {
   // Aquí cuenta la oración entera, con su título: «Zapato Luna / Tallas disponibles: 23, 24».
   const facts = sources.flatMap((s) => {
     const lines = strip(s).split(/(?<=[.!?])\s+|\n+/).map((x) => normalize(x)).filter(Boolean);
-    return lines.map((text, i) => ({ text, about: new Set([...subject(i ? lines[0] : ''), ...subject(text)]) }));
+    let openList = false;
+    return lines.map((text, i) => {
+      const row = LIST_ROW.test(text);
+      if (!row) openList = OPEN_LIST.test(text);
+      return { text, row, open: openList && row, about: new Set([...subject(i ? lines[0] : ''), ...subject(text)]) };
+    });
   });
-  const free = facts.filter((f) => /\bdisponib\w*|\bexistencias?\b|\bstock\b|\bentrega inmediata\b|\bquedan\b|\bavailable\b/.test(f.text) && !NEGATIVE.test(f.text) && !HEDGE.test(f.text.replace(CONDITION, '')) && !SOLD_OUT.test(f.text));
-  const gone = facts.filter((f) => SOLD_OUT.test(f.text) || (NEGATIVE.test(f.text) && /\bdisponib\w*|\bexistencias?\b|\bstock\b|\bavailable\b/.test(f.text)));
+  const isGone = (f: { text: string }) => ROW_CLOSED.test(f.text) || SOLD_OUT.test(f.text) || (NEGATIVE.test(f.text) && /\bdisponib\w*|\bexistencias?\b|\bstock\b|\bavailable\b/.test(f.text));
+  const free = facts.filter((f) => (f.open || ROW_OPEN.test(f.text) || /\bdisponib\w*|\bexistencias?\b|\bstock\b|\bentrega inmediata\b|\bquedan\b|\bavailable\b/.test(f.text)) && !isGone(f) && (f.row || !NEGATIVE.test(f.text)) && !HEDGE.test(f.text.replace(CONDITION, '')));
+  const gone = facts.filter(isGone);
+  const lists = listsIn(sources.map(strip));
   // «No hay zapato rojo»: solo vale para eso mismo.
   const missing = facts.filter((f) => /\bno (?:hay|tenemos)\b/.test(f.text));
   return reply.filter((c) => {
     const soldOut = SOLD_OUT.test(c.text);
-    if (!soldOut && (!IN_STOCK.test(c.text) || OFFERED.test(c.text))) return false;
+    if (!soldOut && ((!IN_STOCK.test(c.text) && !OPEN_JOB.test(c.text)) || OFFERED.test(c.text))) return false;
     if (agenda) return false;
     // «Sí, está disponible»: de qué habla lo dice la pregunta del cliente.
     const own = subject(c.text);
     const about = own.length ? own : subject(asked).filter((w) => facts.some((f) => f.about.has(w)));
     const none = soldOut !== (c.polarity === 'no');
-    const same = (f: { about: Set<string> }) => about.some((w) => f.about.has(w));
+    // «Auxiliar de almacén» no es «auxiliar administrativo»: si se nombra un renglón de la lista, solo vale ese.
+    const named = lists.named(own.length ? c.text : asked);
+    const same = (f: { text: string; row?: boolean; about: Set<string> }) => about.some((w) => f.about.has(w)) && (!f.row || !named.length || named.some((r) => r.text.includes(f.text)));
     return !(none ? gone : free).some((f) => same(f) || (!about.length && (none || !gone.length))) && !(none && missing.some(same));
   }).map((c) => c.text);
 }
@@ -289,6 +382,8 @@ function durationsIn(text: string, strict: boolean): Duration[] {
   const cue = OPENS.test(plain) || /\bhorarios?\b/.test(plain) || daysIn(plain).length > 0;
   const t = (strict && cue ? plain.replace(CLOCK_RANGE, ' ') : plain).replace(CLOCK, ' ');
   const out: Duration[] = [];
+  // Turno «12x12» o «24x48»: horas que se trabajan y que se descansan.
+  if (!strict && /\b(?:turnos?|jornadas?|rol(?:es)?|guardias?|descans\w+|shifts?)\b/.test(plain)) for (const m of plain.matchAll(/\b(8|12|24|48)\s?x\s?(8|12|16|24|36|48|72)\b/g)) for (const n of [m[1], m[2]]) out.push({ minutes: Number(n) * 60, count: Number(n), label: m[0] });
   for (const m of t.matchAll(DURATION)) {
     if (strict && NOT_A_TERM.test(t.slice(m.index + m[0].length))) continue;
     const under = /\b(?:menos de|maximo|a mas tardar en|less than|under)\s+(?:unos |unas )?$/.test(t.slice(0, m.index));
@@ -328,7 +423,7 @@ const DAYS: [RegExp, string][] = [
 const DAY = '(?:lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?)';
 const EVERY_DAY = /\b(?:todos los dias|diario|diariamente|toda la semana|7 dias|siete dias|24\/7|every day|daily|7 days|all week)\b/;
 const WEEKEND = /\b(?:fin(?:es)? de semana|weekends?)\b/;
-const OPENS = /\b(?:abr(?:e|en|imos|iremos)|abiert[oa]s?|atend(?:emos|eremos)|laboramos|damos servicio|estamos abiertos|open)\b/;
+const OPENS = /\b(?:abr(?:e|en|imos|iremos)|abiert[oa]s?|atend(?:emos|eremos)|laboramos|damos servicio|estamos abiertos|(?:hacemos|hay|son las) entrevistas|entrevistamos|open)\b/;
 const CLOSED = /\b(?:cerrad[oa]s?|cerramos|cierra|closed)\b/;
 const dayIndex = (w: string) => DAYS.findIndex(([re]) => re.test(w));
 
@@ -388,20 +483,86 @@ const DENIES = /\b(?:no|tampoco|nunca|don't|do not|doesn't|does not)\s+(?:\w+ )?
 /** «No hay problema», «no tenemos ese dato»: no niegan algo que el negocio ofrezca. */
 const NOT_A_THING = /^(?:de que|nada|ningun problema|(?:\w+ )?(?:problemas?|inconvenientes?|prisa|dudas?|pendiente|compromiso|limite|minimo|costo|cargo|manera|forma|acceso|detalles?|datos?|informacion|confirmad\w*|registrad\w*|registro|certeza|precios?|worries|problem|information|info|details?|access|that))\b/;
 const DENIED_END = /\s(?:en|para|por|desde|hasta|que|cuando|si|porque|como|y|o|ni|al|ese|esa|esos|esas|for|on|at|in|because|or|and|this|that)\s.*$/;
+/** «No se agenda sin anticipo» pide el anticipo. */
+const DOUBLE_NEGATIVE = /\b(?:no|nunca|ni)\b.*\bsin(?: \w+)?$/;
 /** La misma cosa negada en la información: «no contamos con gimnasio», «gimnasio: no», «sin gimnasio». */
 const deniedNear = (text: string, k: string) => {
   const ws = text.split(/[^a-z0-9ñ'-]+/).filter(Boolean);
-  return ws.some((w, i) => sourceKey(w) === k && (
-    /\b(?:sin|(?:no|tampoco|don't|not)(?: \w+)? (?:tenemos|contamos|cuenta|ofrec\w+|manej\w+|acept\w+|permit\w+|vend\w+|hac\w+|hay|inclu\w+|damos|se|have|offer|accept|allow\w*|include))\b(?: \w+){0,3}$/.test(ws.slice(Math.max(0, i - 7), i).join(' '))
+  return ws.some((w, i) => sourceKey(w) === k && !DOUBLE_NEGATIVE.test(ws.slice(Math.max(0, i - 12), i).join(' ')) && (
+    /\bprohib\w+(?: \w+){0,4}$|\blibres? de$/.test(ws.slice(Math.max(0, i - 6), i).join(' '))
+    || /\b(?:sin|(?:no|tampoco|don't|not)(?: \w+)? (?:tenemos|contamos|cuenta|ofrec\w+|manej\w+|acept\w+|permit\w+|vend\w+|contrat\w+|recib\w+|pag\w+|hac\w+|hay|inclu\w+|damos|se|have|offer|accept|allow\w*|include))\b(?: \w+){0,3}$/.test(ws.slice(Math.max(0, i - 7), i).join(' '))
     || /^(?:no|not)\b/.test(ws.slice(i + 1, i + 3).join(' '))));
 };
+
+/** ¿El negocio nombra esta palabra para negarla? */
+const deniesWord = (b: Clause, k: string): boolean => {
+  if (b.allDenied) return true;
+  if (b.polarity === 'no') return /[?¿]/.test(b.text) || deniedNear(b.text, k);
+  const ws = b.text.split(/[^a-z0-9ñ'-]+/).filter(Boolean);
+  return b.polarity === 'yes' && ws.every((w, i) => sourceKey(w) !== k || WITHOUT.test(`${ws.slice(Math.max(0, i - 4), i).join(' ')} `));
+};
+
+/** «Puedes usar el celular», «contratamos menores», «se hace prueba de…»: permiten o hacen algo sin decir «tenemos». */
+const PERMITS = /\b(?:puedes?|pueden|podras?|podran|se puede|se permiten?|permitimos|(?:esta|estan) permitid[oa]s?|aceptamos|se aceptan?|contratamos|recibimos|manejamos|hacemos|se hacen?|realizamos|pagamos|you can|we allow|we hire|we accept)\s+(.+)$/;
+const OBJECT_END = /\s(?:en|para|por|desde|hasta|si|cuando|sin|con|porque|como|durante|in|at|on|with|without|if)\s.*$/;
+/** «Usar el celular», «traerlo»: el verbo de lo que se permite, no la cosa. */
+const INFINITIVE = /^(?:\w{2,}(?:ar|er|ir)(?:l[oa]s?|te|se|nos)?|use|bring|wear|have)$/;
+/** Miden la cosa («menores de edad»), no la nombran. */
+const NOT_THE_THING = /^(?:edad|anos?|meses|dias|horas|age|years?|old)$/;
+const permitted = (clause: string): string[] => {
+  const object = PERMITS.exec(clause)?.[1];
+  if (!object) return [];
+  const words = ` ${object} `.replace(OBJECT_END, '').split(/[^a-z0-9ñ-]+/).filter(Boolean);
+  if (words.length > 1 && INFINITIVE.test(words[0])) words.shift();
+  return words.filter((w) => w.length > 2 && !/\d/.test(w) && !isGenericWord(w) && !NOT_THE_THING.test(w));
+};
+
+function contradictedPermissions(reply: Clause[], business: Clause[]): string[] {
+  return reply.filter((c) => {
+    if (c.polarity !== 'yes') return false;
+    const keys = [...new Set(permitted(c.text).map(sourceKey))];
+    const seen = keys.map((k) => ({ k, said: business.filter((b) => b.text.split(/[^a-z0-9ñ-]+/).some((w) => sourceKey(w) === k)) })).filter((x) => x.said.length);
+    if (!seen.length) return false;
+    const onlyDenied = seen.filter((x) => x.said.every((b) => deniesWord(b, x.k) && (b.polarity === 'yes' || !CONDITIONAL.test(b.text))));
+    if (onlyDenied.length === seen.length) return true;
+    // «Hacemos prueba de embarazo» con «no hacemos prueba de embarazo», aunque sí haya otra prueba y otra nota nombre el
+    // embarazo: cuenta lo que se dice de la cosa completa.
+    const whole = business.filter((b) => seen.every((x) => x.said.includes(b)));
+    return whole.length > 0
+      && whole.every((b) => seen.some((x) => deniesWord(b, x.k)) && (b.polarity === 'yes' || !CONDITIONAL.test(b.text)))
+      && whole.some((b) => {
+        const own = b.text.split(/[^a-z0-9ñ-]+/).filter((w) => w.length > 2 && !isGenericWord(w) && !NOT_THE_THING.test(w) && !/(?:amos|emos|imos)$/.test(w)).map(sourceKey);
+        // «Minisplit sin instalación» es una variante, no un «no hacemos instalación de minisplit».
+        return b.polarity === 'no' && own.every((k) => keys.includes(k));
+      });
+  }).map((c) => c.text);
+}
+
+/** Lo que la lista del negocio no respalda: el dato de otro renglón, un «ya quedaste», un requisito que sí se pide. */
+function unbackedRows(reply: string, clauses: Clause[], business: Clause[], lists: Lists, known: Set<string>): string[] {
+  const denied = (sentence: string, k: string) => businessClauses([sentence]).filter((b) => b.text.split(/[^a-z0-9ñ-]+/).some((w) => sourceKey(w) === k)).every((b) => deniesWord(b, k));
+  const faqNo = business.filter((b) => b.polarity === 'no' && /[?¿]/.test(b.text)).map((b) => b.text);
+  const hired = (polarity: Clause['polarity']) => business.some((b) => b.polarity === polarity && saysHired(b.text));
+  return [
+    ...swappedAmounts(reply, lists),
+    ...clauses.filter((c) => {
+      const things = c.polarity === 'yes' && lists.rows.length ? [...claimedThings(c.text).flatMap((x) => x.things), permitted(c.text)] : [];
+      return (things.length > 0 && notForThatRow(c.text, things, lists, denied))
+        || (saysHired(c.text) && !hired(c.polarity))
+        || unknownVacancy(c.text, known)
+        || unbackedWaiver(c.text, c.polarity === 'no', lists, faqNo);
+    }).map((c) => c.text),
+  ];
+}
 
 function contradictedThings(reply: string, business: Clause[]): string[] {
   const bad: string[] = [];
   for (const { things } of claimedThings(reply)) for (const ws of things) {
-    const keys = ws.filter((w) => !isGenericWord(w)).map(sourceKey);
+    // «Vacantes de medio tiempo»: lo que se afirma es lo que va después de «vacantes».
+    const named = ws.filter((w) => !isGenericWord(w) && !(ws.length > 1 && VACANCY_WORD.test(w)));
+    const keys = named.map(sourceKey);
     // Cada palabra que el negocio menciona la menciona para negarla.
-    const seen = keys.map((k) => business.filter((b) => b.text.split(/[^a-z0-9ñ-]+/).some((w) => sourceKey(w) === k)).map((b) => b.polarity === 'no' && (/[?¿]/.test(b.text) || deniedNear(b.text, k)))).filter((x) => x.length);
+    const seen = keys.map((k) => business.filter((b) => b.text.split(/[^a-z0-9ñ-]+/).some((w) => sourceKey(w) === k)).map((b) => deniesWord(b, k))).filter((x) => x.length);
     if (seen.length && seen.every((x) => x.every(Boolean))) bad.push(ws.join(' '));
   }
   return bad;
@@ -413,7 +574,8 @@ function unbackedDenials(reply: Clause[], known: Set<string>): string[] {
   if (closedList) return [];
   return reply.flatMap((c) => {
     const thing = DENIES.exec(c.text)?.[1];
-    if (!thing || NOT_A_THING.test(thing)) return [];
+    // De un tema (pagos, trabajo desde casa) ya se revisó si el negocio respalda la negativa.
+    if (!thing || NOT_A_THING.test(thing) || TOPICS.some((t) => t.says.test(c.text) && !t.unless?.test(c.text))) return [];
     const ws = ` ${thing} `.replace(DENIED_END, '').split(/[^a-z0-9ñ-]+/).filter((w) => w.length > 2 && !isGenericWord(w));
     return ws.length && !ws.some((w) => known.has(sourceKey(w))) ? [c.text] : [];
   });
@@ -433,6 +595,8 @@ export function unbackedStatements(reply: string, sources: string[], o: Unbacked
     ...unbackedOpenDays(clauses, sources),
     ...unbackedPlaces(clauses, known),
     ...contradictedThings(reply, business),
+    ...contradictedPermissions(clauses, business),
+    ...unbackedRows(strip(reply), clauses, business, listsIn(sources.map(strip)), known),
     ...unbackedDenials(clauses, known),
   ];
   return [...new Set(found.map((x) => `«${x.slice(0, 80)}»`))];
