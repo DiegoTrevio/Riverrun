@@ -9,6 +9,7 @@ import { unsupportedClaims } from '../src/engine/claims.js';
 import { FactCorpus } from '../src/engine/text.js';
 import { selectKnowledge } from '../src/engine/knowledge-search.js';
 import { sourceItems } from '../src/templates/source-items.js';
+import { businessTemplate } from '../src/templates/business.js';
 import type { KnowledgeItem } from '../src/types.js';
 import { AGENCY, FALSE_REPLIES, TRUE_REPLIES } from './hiring-fixtures.js';
 
@@ -22,6 +23,17 @@ const stop = (list: string[], sources = AGENCY, extra: object = {}) => { for (co
 
 for (const reply of TRUE_REPLIES) test(`sale: ${reply.replace(/\n/g, ' / ')}`, () => pass([reply]));
 for (const reply of FALSE_REPLIES) test(`no sale: ${reply.replace(/\n/g, ' / ')}`, () => stop([reply]));
+
+test('las reglas del giro de reclutamiento no respaldan lo falso ni frenan lo verdadero', () => {
+  // Las reglas nombran «embarazo», «documentos» o «dinero» sin decir que el negocio los pida.
+  const sources = [...AGENCY, ...businessTemplate('reclutamiento').custom_rules];
+  pass(TRUE_REPLIES, sources);
+  stop(FALSE_REPLIES, sources);
+  pass(['La vacante de operador de montacargas ya está cubierta, pero tenemos abierta la de ayudante general en Apodaca.', 'No puedo confirmarle si fue aceptado; eso lo decide el reclutador.', 'Por favor no envíe INE ni CURP por este chat; el reclutador se los pedirá.'], sources);
+  // Si otra parte de la información sí dice que se hace, no es una contradicción.
+  pass(['Hacemos prueba de embarazo.'], ['No hacemos prueba de embarazo en consultorio.', 'Hacemos prueba de embarazo en laboratorio.']);
+  pass(['Hacemos prueba de manejo.'], ['No hacemos prueba de embarazo.', 'Hacemos prueba de manejo.', 'No descartes a nadie por embarazo.']);
+});
 
 test('«prohibido», «sin» y «libre de» niegan, también en una lista bajo su título', () => {
   const pets = ['Prohibido mascotas.', 'Sin mascotas.', 'Prohibida la entrada con mascotas.', 'Espacio libre de mascotas.', 'Prohibido:\n- Mascotas\n- Fumar', 'No se permite:\n• Mascotas\n• Alimentos'];

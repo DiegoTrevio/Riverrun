@@ -525,11 +525,15 @@ function contradictedPermissions(reply: Clause[], business: Clause[]): string[] 
     if (!seen.length) return false;
     const onlyDenied = seen.filter((x) => x.said.every((b) => deniesWord(b, x.k) && (b.polarity === 'yes' || !CONDITIONAL.test(b.text))));
     if (onlyDenied.length === seen.length) return true;
-    // «Hacemos prueba de embarazo» con «no hacemos prueba de embarazo», aunque sí haya otra prueba.
-    return onlyDenied.some((x) => x.said.some((b) => {
-      const own = b.text.split(/[^a-z0-9ñ-]+/).filter((w) => w.length > 2 && !isGenericWord(w) && !NOT_THE_THING.test(w) && !/(?:amos|emos|imos)$/.test(w)).map(sourceKey);
-      return seen.every((s) => own.includes(s.k)) && own.every((k) => keys.includes(k));
-    }));
+    // «Hacemos prueba de embarazo» con «no hacemos prueba de embarazo», aunque sí haya otra prueba y otra nota nombre el
+    // embarazo: cuenta lo que se dice de la cosa completa.
+    const whole = business.filter((b) => seen.every((x) => x.said.includes(b)));
+    return whole.length > 0
+      && whole.every((b) => seen.some((x) => deniesWord(b, x.k)) && (b.polarity === 'yes' || !CONDITIONAL.test(b.text)))
+      && whole.some((b) => {
+        const own = b.text.split(/[^a-z0-9ñ-]+/).filter((w) => w.length > 2 && !isGenericWord(w) && !NOT_THE_THING.test(w) && !/(?:amos|emos|imos)$/.test(w)).map(sourceKey);
+        return own.every((k) => keys.includes(k));
+      });
   }).map((c) => c.text);
 }
 
