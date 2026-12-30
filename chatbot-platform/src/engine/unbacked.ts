@@ -532,7 +532,8 @@ function contradictedPermissions(reply: Clause[], business: Clause[]): string[] 
       && whole.every((b) => seen.some((x) => deniesWord(b, x.k)) && (b.polarity === 'yes' || !CONDITIONAL.test(b.text)))
       && whole.some((b) => {
         const own = b.text.split(/[^a-z0-9ñ-]+/).filter((w) => w.length > 2 && !isGenericWord(w) && !NOT_THE_THING.test(w) && !/(?:amos|emos|imos)$/.test(w)).map(sourceKey);
-        return own.every((k) => keys.includes(k));
+        // «Minisplit sin instalación» es una variante, no un «no hacemos instalación de minisplit».
+        return b.polarity === 'no' && own.every((k) => keys.includes(k));
       });
   }).map((c) => c.text);
 }

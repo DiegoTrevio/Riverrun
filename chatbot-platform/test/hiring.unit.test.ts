@@ -32,6 +32,10 @@ test('las reglas del giro de reclutamiento no respaldan lo falso ni frenan lo ve
   pass(['La vacante de operador de montacargas ya está cubierta, pero tenemos abierta la de ayudante general en Apodaca.', 'No puedo confirmarle si fue aceptado; eso lo decide el reclutador.', 'Por favor no envíe INE ni CURP por este chat; el reclutador se los pedirá.'], sources);
   // Si otra parte de la información sí dice que se hace, no es una contradicción.
   pass(['Hacemos prueba de embarazo.'], ['No hacemos prueba de embarazo en consultorio.', 'Hacemos prueba de embarazo en laboratorio.']);
+  // Una variante «X sin Y» no dice que el negocio no haga «X y Y».
+  pass(['Hacemos instalación de minisplit.'], ['Instalación: $900.', 'Venta de minisplit.', 'Minisplit sin instalación: $7,000.']);
+  pass(['Manejamos paquetes de fotos y video.'], ['Paquete de fotos: $2,000.', 'Video: $3,000.', 'Paquete de fotos sin video: $1,800.']);
+  pass(['Manejamos hamburguesas y queso.'], ['Hamburguesa sencilla: $70.', 'Queso extra: $10.', 'Hamburguesa sin queso: $65.']);
   pass(['Hacemos prueba de manejo.'], ['No hacemos prueba de embarazo.', 'Hacemos prueba de manejo.', 'No descartes a nadie por embarazo.']);
 });
 
