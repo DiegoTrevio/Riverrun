@@ -129,6 +129,28 @@ function isReasoningModel(model: string) {
   return /^(gpt-5|o\d)/i.test(model.split('/').pop()!);
 }
 
+/**
+ * GPT-6 (Luna y sus hermanos) razona en nivel medio si no se le dice nada: tarda más y ese texto oculto se cobra y cuenta
+ * contra `max_tokens`. Sin un esfuerzo elegido, o con herramientas, se le pide no razonar. Tampoco anuncia `temperature`
+ * en OpenRouter: mandarla con `require_parameters` lo saltaría sin avisar y contestaría el modelo de respaldo.
+ */
+function isGpt6(model: string) {
+  return /^gpt-6/i.test(model.split('/').pop()!);
+}
+
+/** Esfuerzo que se manda: el elegido; en GPT-6, `none` si no hay (y `low` por `minimal`, que no acepta). Vacío = no se manda. */
+function effortFor(req: Pick<CompletionRequest, 'model' | 'reasoning_effort' | 'tools'>): string {
+  const chosen = req.tools?.length ? '' : req.reasoning_effort ?? '';
+  if (!isGpt6(req.model)) return chosen;
+  return chosen === 'minimal' ? 'low' : chosen || 'none';
+}
+
+/** Tope de salida cuando quien llama no pone uno: un modelo que razona necesita espacio para ese texto oculto. */
+export function defaultMaxTokens(req: Pick<CompletionRequest, 'model' | 'reasoning_effort' | 'tools'>): number {
+  const thinks = isReasoningModel(req.model) || (isGpt6(req.model) && effortFor(req) !== 'none');
+  return thinks ? 6000 : 1200;
+}
+
 export class OpenAiProvider implements AiProvider {
   constructor(
     private apiKey = config.openai.apiKey,
@@ -160,14 +182,15 @@ export class OpenAiProvider implements AiProvider {
     const body: Record<string, unknown> = {
       model: this.model(req.model),
       messages: req.messages.map(wireMessage),
-      [this.provider === 'openrouter' ? 'max_tokens' : 'max_completion_tokens']: req.max_tokens ?? (reasoning ? 6000 : 1200),
+      [this.provider === 'openrouter' ? 'max_tokens' : 'max_completion_tokens']: req.max_tokens ?? defaultMaxTokens(req),
     };
     const primary = this.model(req.model);
-    if (!reasoning && req.temperature !== null && req.temperature !== undefined && !withoutTemperature.has(primary)) body.temperature = req.temperature;
+    if (!reasoning && !isGpt6(req.model) && req.temperature !== null && req.temperature !== undefined && !withoutTemperature.has(primary)) body.temperature = req.temperature;
     // Con herramientas no se pide razonamiento: algunos proveedores exigen reenviarlo junto con cada llamada.
-    if (req.reasoning_effort && !tools) {
-      if (this.provider === 'openrouter') body.reasoning = { effort: req.reasoning_effort };
-      else if (reasoning) body.reasoning_effort = req.reasoning_effort;
+    const effort = effortFor(req);
+    if (effort) {
+      if (this.provider === 'openrouter') body.reasoning = { effort };
+      else if (reasoning || isGpt6(req.model)) body.reasoning_effort = effort;
     }
     if (tools) {
       body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));

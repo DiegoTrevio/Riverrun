@@ -5,7 +5,7 @@
  * (gpt-4.1-mini, a ciegas y en orden al azar) dice cuál respuesta suena más profesional.
  *
  *   npm run eval:models                          (sin IA: revisa el arnés con respuestas de guion)
- *   npm run eval:models:live                     (OpenRouter real: DeepSeek V4 Flash contra gpt-4.1-mini)
+ *   npm run eval:models:live                     (OpenRouter real: GPT-6 Luna contra DeepSeek V4 Flash)
  *   npm run eval:models:live -- --only molesto,en-cotizar --sin-juez
  *
  * Datos sintéticos, sin base de datos. Cada modelo y el juez tienen su propio tope (RIVERRUN_EVAL_MAX_USD, por omisión
@@ -22,7 +22,7 @@ import { DECISION_JSON_SCHEMA } from '../src/engine/decision.js';
 import type { AgendaContext } from '../src/automation/agenda.js';
 import type { CompletionRequest, CompletionResult } from '../src/ai/provider.js';
 
-export const DEFAULT_MODELS = ['deepseek/deepseek-v4-flash-0731', 'openai/gpt-4.1-mini'];
+export const DEFAULT_MODELS = ['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash-0731'];
 export const JUDGE_MODEL = 'openai/gpt-4.1-mini';
 const NOW = new Date('2026-10-06T16:00:00Z');
 

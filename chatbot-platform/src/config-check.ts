@@ -573,6 +573,15 @@ export function validateConfig(env: Env = process.env, now = new Date()): Config
     'Hay más de 2 modelos de respaldo: OpenRouter solo acepta el principal y 2 de respaldo.',
     'Deja como máximo 2 en OPENROUTER_FALLBACK_MODELS.',
   );
+  // A GPT-6 se le manda `reasoning`; los gpt-4 no lo aceptan y OpenRouter los salta (`require_parameters`).
+  if (openrouter && /(^|\/)gpt-6/i.test(get('OPENROUTER_MODEL') || get('OPENAI_MODEL') || 'openai/gpt-6-luna') && fallbacks.length && fallbacks.every((m) => /(^|\/)gpt-4/i.test(m))) add(
+    'warning',
+    'ai',
+    'ai.fallback_skipped',
+    ['OPENROUTER_FALLBACK_MODELS'],
+    'El modelo de respaldo no puede cubrir a GPT-6: si GPT-6 falla, el asistente no contesta.',
+    'Pon deepseek/deepseek-v4-flash-0731 en OPENROUTER_FALLBACK_MODELS.',
+  );
   services.push({ id: 'ai', label: 'IA', area: 'ai', state: aiKey ? 'configured' : 'incomplete', detail: aiKey ? (openrouter ? 'OpenRouter' : `Proveedor compatible (${host(aiBase) || 'dirección inválida'})`) : 'Falta la clave' });
 
   /* ------------------------------ Búsqueda semántica ------------------------------ */

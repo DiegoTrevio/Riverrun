@@ -53,8 +53,8 @@ hasta la 10.ª, 3 USD hasta la 100.ª y 1 USD después) y por cada mensaje envia
 
 Los mensajes no tienen límite. Lo que protege el costo es el **tope de IA de 20 USD al mes**: al llegar, el asistente
 deja de contestar solo hasta el mes siguiente (el negocio puede seguir contestando a mano). Los mensajes de Zernio son
-baratos: 100,000 enviados cuestan 10 USD. Con el modelo por omisión (DeepSeek V4 Flash 0731, unos 0.0007 USD por
-respuesta), 20 USD alcanzan unas 25,000 respuestas del asistente al mes; con gpt-4.1-mini, 50 USD daban unas 10,000. Un mes muy pesado, con todo al tope y la tarifa más alta de Zernio:
+baratos: 100,000 enviados cuestan 10 USD. Con el modelo por omisión (GPT-6 Luna, unos 0.0013 USD por
+respuesta), 20 USD alcanzan unas 15,000 respuestas del asistente al mes; con gpt-4.1-mini, 50 USD daban unas 10,000. Un mes muy pesado, con todo al tope y la tarifa más alta de Zernio:
 
 | Concepto | USD al mes |
 |---|---|

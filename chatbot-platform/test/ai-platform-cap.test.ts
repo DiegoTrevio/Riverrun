@@ -107,13 +107,13 @@ t('los modelos por omisión tienen precio (también gemini-3.5-flash-lite, para 
   }
 });
 
-t('el modelo del asistente por omisión (DeepSeek V4 Flash 0731) tiene precio, también con variantes de OpenRouter', async () => {
+t('el modelo del asistente por omisión (GPT-6 Luna) tiene precio, también con variantes de OpenRouter', async () => {
   const { platformPrice } = await import('../src/ai/budget.js');
-  assert.equal(config.openai.defaultModel, 'deepseek/deepseek-v4-flash-0731');
-  for (const id of ['deepseek/deepseek-v4-flash-0731', 'deepseek/deepseek-v4-flash-0731:nitro']) {
+  assert.equal(config.openai.defaultModel, 'openai/gpt-6-luna');
+  for (const id of ['openai/gpt-6-luna', 'openai/gpt-6-luna:nitro']) {
     const q = await platformPrice(id);
     assert.ok(q, `${id} sin precio: con el tope de IA sus llamadas se bloquearían`);
-    assert.deepEqual([q.input_per_mtok, q.cached_per_mtok, q.output_per_mtok], [0.14, 0.028, 0.28]);
+    assert.deepEqual([q.input_per_mtok, q.cached_per_mtok, q.output_per_mtok], [0.1, 0.01, 0.5]);
   }
 });
 

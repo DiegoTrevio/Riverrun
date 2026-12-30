@@ -56,6 +56,35 @@ test('OpenRouter: usa reasoning unificado y no envía temperature a modelos Open
   });
 });
 
+test('GPT-6 Luna: sin temperature y sin razonar por omisión, para que no conteste el respaldo ni se agote la salida', async () => {
+  await withApi(async (url, seen) => {
+    const router = new OpenAiProvider('TEST', url, 1000, 'openrouter');
+    const base = { model: 'openai/gpt-6-luna', fallback_models: ['deepseek/deepseek-v4-flash-0731'], messages: [], temperature: 0.4 };
+    await router.complete({ ...base, reasoning_effort: '', json_schema: { name: 'decision', schema: { type: 'object' } } });
+    assert.deepEqual(seen[0].body.models, ['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash-0731']);
+    assert.equal(seen[0].body.temperature, undefined, 'con temperature OpenRouter saltaría a Luna');
+    assert.deepEqual(seen[0].body.reasoning, { effort: 'none' });
+    assert.equal(seen[0].body.max_tokens, 1200);
+    // Si el negocio elige un esfuerzo, se respeta y hay espacio para el razonamiento.
+    await router.complete({ ...base, reasoning_effort: 'low' });
+    assert.deepEqual(seen[1].body.reasoning, { effort: 'low' });
+    assert.equal(seen[1].body.max_tokens, 6000);
+    await router.complete({ ...base, reasoning_effort: 'minimal' });
+    assert.deepEqual(seen[2].body.reasoning, { effort: 'low' }, 'GPT-6 no acepta minimal');
+    // Con herramientas GPT-6 solo funciona sin razonar.
+    await router.complete({ ...base, reasoning_effort: 'high', tools: [{ name: 'ping', description: 'Ping', parameters: { type: 'object', properties: {} } }] });
+    assert.deepEqual(seen[3].body.reasoning, { effort: 'none' });
+    // Directo con OpenAI, con el nombre de parámetro de OpenAI.
+    await new OpenAiProvider('TEST', url, 1000, 'openai').complete({ model: 'gpt-6-luna', messages: [], temperature: 0.4 });
+    assert.equal(seen[4].body.reasoning_effort, 'none');
+    assert.equal(seen[4].body.temperature, undefined);
+    // DeepSeek y los demás siguen igual.
+    await router.complete({ ...base, model: 'deepseek/deepseek-v4-flash-0731', fallback_models: 'none' });
+    assert.equal(seen[5].body.temperature, 0.4);
+    assert.equal(seen[5].body.reasoning, undefined);
+  });
+});
+
 test('OpenRouter: transcribe OGG por chat completions usando input_audio, sin endpoint OpenAI', async () => {
   const old = config.openai.transcriptionModel;
   config.openai.transcriptionModel = 'google/gemini-3.5-flash-lite';

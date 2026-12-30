@@ -22,7 +22,7 @@ export const ZERNIO_USD_PER_MESSAGE = 0.0001;
 // Sin límite de mensajes ni de redes (decisión de Diego): el tope de IA frena al asistente y las redes de más se cobran.
 const LIMITS: Limits = { channels: 10, users: 10, chatbots: 5, storage_mb: 5120 };
 const SOCIAL_ACCOUNTS_INCLUDED = 5;
-// Con DeepSeek V4 Flash 0731 (unos 0.0007 USD por respuesta), 20 USD alcanzan unas 25,000 respuestas al mes.
+// Con GPT-6 Luna (unos 0.0013 USD por respuesta), 20 USD alcanzan unas 15,000 respuestas al mes.
 const AI_USD_PER_MONTH = 20;
 // Equipo de agentes (complemento). PRECIOS PROVISIONALES: el dueño decide el precio final; cambiarlos aquí y volver a
 // correr `./riverrun plan-unico`. 1,200 MXN + IVA (1,392 con IVA) o 69 USD al mes, con 15 USD más de IA al mes: aun con el
