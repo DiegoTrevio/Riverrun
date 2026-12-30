@@ -14,6 +14,8 @@ const RETURN = {
   not_yours: 'Esa cuenta no pertenece a este negocio. Vuelve a pulsar "Conectar" e inicia sesión con la cuenta correcta.',
   in_use: 'Esa cuenta ya está conectada en otro negocio o conexión.',
   cancelled: 'No se terminó la autorización. Puedes intentarlo de nuevo cuando quieras.',
+  wa_app: 'WhatsApp no terminó de registrar tu número. Deja abierta la app WhatsApp Business en tu celular, vuelve a pulsar "Conectar" y escanea el código otra vez.',
+  wa_rejected: 'Meta no aceptó el número. Revisa que uses la app WhatsApp Business actualizada (no el WhatsApp normal), apaga el agente de IA de Meta si lo tienes activo y desconecta el número de otras plataformas. Luego vuelve a intentarlo.',
   expired: 'El enlace para conectar venció. Vuelve a pulsar "Conectar".',
   limit: 'Tu plan no permite más redes sociales conectadas. Cámbialo en Ajustes → Mi plan y pagos.',
   error: 'No se pudo completar la conexión. Inténtalo de nuevo; si sigue fallando, avísanos.',
@@ -56,10 +58,11 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
 
   /**
    * WhatsApp oficial, guiado: qué se necesita, el aviso del cobro de Meta y si el número sigue en la app WhatsApp
-   * Business del teléfono (coexistencia). Devuelve la opción elegida, o null si se canceló.
+   * Business del teléfono (coexistencia) y qué agente contesta. Devuelve lo elegido, o null si se canceló.
    */
   const whatsappSteps = async () => {
-    const choice = { onboarding: 'business_app' };
+    // Con un solo agente, contesta ese (se ve y se puede cambiar): sin agente, los mensajes solo se guardan.
+    const choice = { onboarding: 'business_app', chatbot_id: bots.length === 1 ? bots[0].id : '' };
     const option = (value, title, help) => h('label', { class: 'check', style: 'align-items:flex-start;margin:8px 0' },
       h('input', { type: 'radio', name: 'wa-onboarding', value, checked: choice.onboarding === value, onchange: () => (choice.onboarding = value) }),
       h('span', {}, h('strong', {}, title), h('br'), h('span', { class: 'small muted' }, help)));
@@ -70,20 +73,24 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
         h('li', {}, 'El celular con el número, para recibir el código de verificación.'),
         h('li', {}, 'Acceso de administrador a la cuenta de Meta Business de tu negocio (o se crea una en el proceso).'),
         h('li', {}, 'Una tarjeta para pagarle a Meta los mensajes (se pone en tu cuenta de Meta).'),
-        h('li', {}, 'Si tu número tiene PIN de verificación en dos pasos, tenlo listo: te lo pediremos después.')),
+        h('li', {}, 'Si tu número tiene PIN de verificación en dos pasos, tenlo listo: te lo pediremos después.'),
+        h('li', {}, 'Si usas la app WhatsApp Business: actualízala y, si tienes activo el agente de IA de Meta, apágalo antes.')),
       billingNotice(accept),
       h('fieldset', { class: 'field' }, h('legend', {}, '¿Quieres seguir usando la app WhatsApp Business en tu teléfono?'),
         option('business_app', 'Sí, sigo usándola', 'Contestas desde el teléfono y tu agente también responde aquí (los mensajes se ven en los dos lados).'),
-        option('api', 'No, solo desde aquí', 'El número queda solo en la API oficial; úsalo si ya está en otra plataforma o es un número nuevo.'))), 'Continuar',
+        option('api', 'No, solo desde aquí', 'El número queda solo en la API oficial; úsalo si ya está en otra plataforma o es un número nuevo.')),
+      field('Contesta sus mensajes', select(choice, 'chatbot_id', [['', 'Nadie: solo se guardan'], ...bots.map((b) => [b.id, b.name])]), 'Puedes cambiarlo después en esta pantalla.')), 'Continuar',
       () => accept.reportValidity());
-    return ok && accept.checked ? choice.onboarding : null;
+    return ok && accept.checked ? choice : null;
   };
 
   const connect = async (platform, chatbotId = '', reconnect = '') => {
     let onboarding;
     if (platform === 'whatsapp' && !reconnect) {
-      onboarding = await whatsappSteps();
-      if (!onboarding) return;
+      const choice = await whatsappSteps();
+      if (!choice) return;
+      onboarding = choice.onboarding;
+      chatbotId = choice.chatbot_id;
     }
     const r = await run(() => api('POST', withAcct('/api/social-accounts/connect'), { platform, chatbot_id: chatbotId || null, ...(reconnect ? { reconnect } : {}), ...(onboarding ? { onboarding, accept_meta_billing: true } : {}) }));
     if (!r) return;

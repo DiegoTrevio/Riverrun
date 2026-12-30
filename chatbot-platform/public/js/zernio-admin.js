@@ -50,17 +50,33 @@ export async function viewZernioAdmin(root) {
   const linkBox = (t) => {
     const out = h('div');
     const linkable = networks.filter((n) => n.flow === 'oauth');
-    const choice = { platform: linkable[0]?.id || 'instagram' };
-    return h('details', {}, h('summary', { class: 'small' }, 'Enlace de conexión'),
+    const choice = { platform: linkable[0]?.id || 'instagram', chatbot_id: null };
+    // Quién contesta: se cargan los agentes del negocio al abrir. Con uno solo, queda elegido (se ve y se puede cambiar).
+    const agents = h('select', { onchange: (e) => (choice.chatbot_id = e.target.value || null) }, h('option', { value: '' }, 'Nadie: solo se guardan'));
+    const agentField = field('Contesta sus mensajes', agents);
+    // Sin saber qué agentes hay no se crea el enlace: el cliente se conectaría y nadie le contestaría.
+    const create = h('button', { class: 'small', disabled: true, onclick: async () => {
+      const r = await run(() => api('POST', `/api/system/zernio/tenants/${t.account_id}/connect-link`, choice));
+      if (!r) return;
+      const input = h('input', { value: r.url, readonly: true, 'aria-label': 'Enlace para el cliente', style: 'width:100%' });
+      fill(out, h('p', { class: 'small muted' }, `Válido hasta ${fmtDate(r.expires_at)}, de un solo uso. Mándaselo al cliente: inicia sesión en ${label(choice.platform)} y su cuenta queda en su perfil.`), input,
+        h('button', { class: 'small', onclick: async () => { try { await navigator.clipboard.writeText(r.url); toast('Copiado'); } catch { input.select(); } } }, 'Copiar'));
+    } }, 'Crear enlace');
+    let loaded = false;
+    const loadAgents = async (e) => {
+      if (!e.target.open || loaded) return;
+      loaded = true;
+      const bots = await run(() => api('GET', `/api/chatbots?account_id=${t.account_id}`));
+      if (!bots) { loaded = false; return; }
+      if (bots.length === 1) choice.chatbot_id = bots[0].id;
+      agents.append(...bots.map((b) => h('option', { value: b.id, selected: b.id === choice.chatbot_id }, b.name)));
+      create.disabled = false;
+    };
+    return h('details', { ontoggle: loadAgents }, h('summary', { class: 'small' }, 'Enlace de conexión'),
       h('div', { class: 'row', style: 'align-items:flex-end;margin-top:6px' },
         field('Red', h('select', { onchange: (e) => (choice.platform = e.target.value) }, linkable.map((n) => h('option', { value: n.id }, n.label)))),
-        h('button', { class: 'small', onclick: async () => {
-          const r = await run(() => api('POST', `/api/system/zernio/tenants/${t.account_id}/connect-link`, choice));
-          if (!r) return;
-          const input = h('input', { value: r.url, readonly: true, 'aria-label': 'Enlace para el cliente', style: 'width:100%' });
-          fill(out, h('p', { class: 'small muted' }, `Válido hasta ${fmtDate(r.expires_at)}, de un solo uso. Mándaselo al cliente: inicia sesión en ${label(choice.platform)} y su cuenta queda en su perfil.`), input,
-            h('button', { class: 'small', onclick: async () => { try { await navigator.clipboard.writeText(r.url); toast('Copiado'); } catch { input.select(); } } }, 'Copiar'));
-        } }, 'Crear enlace')), out);
+        agentField,
+        create), out);
   };
 
   const row = (t) => h('tr', {},
