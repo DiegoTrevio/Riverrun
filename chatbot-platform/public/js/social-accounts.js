@@ -1,6 +1,7 @@
 import { api, ask, confirmAction, dialog, field, h, run, select, state, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
+import { connectMetaPublish, metaPublishCard } from './meta-publish.js';
 import { isSuper, withAcct } from './session.js';
 
 /**
@@ -30,6 +31,8 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
     root.append(h('h1', {}, 'Redes sociales'), h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que configure Zernio.'));
     return;
   }
+  // Al volver de Facebook la dirección dice de qué negocio es: la tarjeta lo elige antes de traer sus redes.
+  const directCard = await metaPublishCard(params);
   const [data, bots] = await Promise.all([api('GET', withAcct('/api/social-accounts')), api('GET', withAcct('/api/chatbots'))]);
   if (!root.isConnected) return;
   const code = params.get('zernio');
@@ -100,7 +103,8 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
   };
 
   const accountCard = (a) => {
-    const n = byId[a.platform] || { label: a.platform };
+    const direct = a.via === 'meta';
+    const n = direct ? { label: a.platform === 'facebook' ? 'Facebook' : 'Instagram' } : byId[a.platform] || { label: a.platform };
     const [color, label] = STATUS[a.status] || ['', a.status];
     const avatar = /^https:\/\//.test(a.picture || '')
       ? h('img', { src: a.picture, alt: '', width: 44, height: 44, style: 'border-radius:50%;object-fit:cover', referrerpolicy: 'no-referrer' })
@@ -115,12 +119,12 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
       h('div', { class: 'social-account-head' }, avatar,
         h('div', { class: 'social-account-name' },
           h('div', { class: 'social-account-title' }, h('strong', {}, a.display_name || a.username || n.label), h('span', { class: `badge ${color}` }, label)),
-          h('div', { class: 'small muted' }, n.label, a.username ? ` · @${a.username}` : ''),
+          h('div', { class: 'small muted' }, n.label, a.username ? ` · @${a.username}` : '', direct ? ' · Publica directo, sin Zernio' : ''),
           a.status === 'active' && a.health?.problem ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', a.health.problem) : null,
           a.meta_payment_issue ? h('div', { class: 'small stats-warn', role: 'alert' }, icon('alert', 14), ' ', 'Meta no está enviando mensajes de este número porque falta una tarjeta válida.', ' ',
             h('a', { href: billing.payment_url, target: '_blank', rel: 'noopener noreferrer' }, 'Poner tu tarjeta en Meta')) : null),
         h('div', { class: 'social-account-actions' },
-          a.status !== 'active' || a.health?.reconnect ? h('button', { class: 'small primary', onclick: () => connect(a.platform, a.chatbot_id, a.id) }, 'Reconectar') : null,
+          a.status !== 'active' || a.health?.reconnect ? h('button', { class: 'small primary', onclick: () => (direct ? connectMetaPublish() : connect(a.platform, a.chatbot_id, a.id)) }, 'Reconectar') : null,
           a.platform === 'whatsapp' ? h('a', { class: 'btn small', href: `#/redes/whatsapp/${a.id}` }, 'Plantillas') : null,
           a.platform === 'whatsapp' ? h('button', { class: 'small', title: 'Si tu número tiene verificación en dos pasos y no salen los mensajes', onclick: async () => {
             const pin = await ask('PIN de verificación en dos pasos de tu número (6 dígitos)', '', { title: 'PIN de WhatsApp', accept: 'Registrar' });
@@ -128,7 +132,7 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
             await run(() => api('POST', withAcct(`/api/social-accounts/${a.id}/whatsapp-pin`), { pin: pin.trim() }), 'Número registrado con tu PIN');
           } }, 'PIN') : null,
           h('button', { class: 'small danger', onclick: async () => {
-            if (!(await confirmAction(`¿Desconectar ${n.label}${a.username ? ` (@${a.username})` : ''}? Dejarás de recibir sus mensajes y comentarios aquí.`))) return;
+            if (!(await confirmAction(`¿Desconectar ${n.label}${a.username ? ` (@${a.username})` : ''}? ${direct ? 'Lo que tengas programado para esta cuenta ya no saldrá.' : 'Dejarás de recibir sus mensajes y comentarios aquí.'}`))) return;
             if (await run(() => api('POST', withAcct(`/api/social-accounts/${a.id}/disconnect`)), 'Desconectada')) render();
           } }, 'Desconectar'))),
       a.dm || n.comments || n.reviews ? h('div', { class: 'social-account-body' },
@@ -158,6 +162,8 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
     h('h1', {}, 'Redes sociales'),
     h('p', { class: 'muted' }, 'Conecta las redes de tu negocio. En las que tienen mensajes directos, tu agente puede contestar.'),
     notice,
+    // Al volver de Facebook, lo que falta por hacer va primero.
+    params.has('directo') || params.has('directo_error') ? directCard : null,
     h('div', { class: 'card' },
       h('h2', { style: 'margin-top:0' }, 'Tus redes conectadas'),
       data.accounts.length ? h('ul', { class: 'social-accounts' }, data.accounts.map(accountCard)) : h('p', { class: 'muted' }, 'Todavía no conectas ninguna red. Elige una abajo: se conecta en un minuto, sin copiar llaves.'),
@@ -171,6 +177,7 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
       h('div', { class: 'social-catalog' }, networks.map((n) => h('button', { class: 'social-network', onclick: () => connect(n.id) },
         h('span', { class: 'net-icon' }, networkIcon(n.id, 22)),
         h('span', { class: 'social-network-text' }, h('strong', {}, n.label), h('span', { class: 'small muted' }, can(n, data.meta_direct))))))),
+    params.has('directo') || params.has('directo_error') ? null : directCard,
     isSuper() ? h('p', { class: 'small muted' }, 'Como superadmin también puedes administrar los perfiles de todos los negocios en Sistema → Zernio.') : null,
   );
   if (code) history.replaceState(null, '', '#/redes');

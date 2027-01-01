@@ -83,7 +83,7 @@ export async function checkZernioHealth(o: { force?: boolean; client?: ZernioCli
   }
   const list = listOf(r, 'accounts');
   const byId = new Map(list.map((x: any) => [String(x?.accountId ?? x?.id ?? x?._id ?? ''), x]));
-  const rows = await query<Row>(`SELECT * FROM social_accounts WHERE status IN ('active', 'needs_reconnect')`);
+  const rows = await query<Row>(`SELECT * FROM social_accounts WHERE via = 'zernio' AND status IN ('active', 'needs_reconnect')`);
   const plan: { row: Row; snap: HealthSnap; invalid: number; broken: boolean }[] = [];
   for (const row of rows) {
     const raw = byId.get(row.zernio_account_id);
@@ -201,10 +201,10 @@ export async function checkPlatformWebhook(client: ZernioClient) {
 export async function zernioHealthSummary() {
   const counts = await query<{ level: string; n: number }>(
     `SELECT CASE WHEN status <> 'active' THEN 'error' ELSE coalesce(health->>'level', 'ok') END AS level, count(*)::int AS n
-       FROM social_accounts WHERE status IN ('active', 'needs_reconnect') GROUP BY 1`);
+       FROM social_accounts WHERE via = 'zernio' AND status IN ('active', 'needs_reconnect') GROUP BY 1`);
   const broken = await query<{ business: string; platform: string; username: string; since: string | null }>(
     `SELECT a.name AS business, s.platform, s.username, s.down_since AS since FROM social_accounts s JOIN accounts a ON a.id = s.account_id
-      WHERE s.status = 'needs_reconnect' ORDER BY s.down_since NULLS LAST LIMIT 100`);
+      WHERE s.via = 'zernio' AND s.status = 'needs_reconnect' ORDER BY s.down_since NULLS LAST LIMIT 100`);
   const hook = (await queryOne<{ value: any }>(`SELECT value FROM system_state WHERE key = 'zernio_webhook_health'`))?.value ?? null;
   const analytics = (await queryOne<{ value: any }>(`SELECT value FROM system_state WHERE key = 'zernio_analytics'`))?.value ?? null;
   return {

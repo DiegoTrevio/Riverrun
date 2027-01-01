@@ -55,6 +55,7 @@ import { deleteAccountFully } from '../accounts/delete.js';
 import { deletionDate } from '../accounts/retention.js';
 import { parse } from './util.js';
 import { metaConnectEnabled } from '../channels/meta-connect.js';
+import { metaPublishEnabled } from '../social/meta-publish-connect.js';
 import { verifyZernioKey, workspaceChange, zernioSystemStatus } from '../channels/zernio-connect.js';
 import { removePlatformSecret, savePlatformSecret } from '../platform-secrets.js';
 import { motorConfigured } from '../creative/motor-client.js';
@@ -231,6 +232,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     creative_enabled: motorConfigured(),
     receivables_enabled: config.receivables.enabled,
     meta_connect_enabled: metaConnectEnabled(),
+    meta_publish_enabled: metaPublishEnabled(),
     // Redes para una conexión de mensajes; y lo que permite cada red de Zernio (comentarios, posts, estadísticas…).
     social_networks: NETWORKS.filter((n) => n.dm).map(({ id, label, flow }) => ({ id, label, flow })),
     social_capabilities: NETWORKS.map(({ id, label, flow, dm, comments, reviews, posts, analytics, privateReply, interactive, window24h }) => ({ id, label, flow, dm, comments, reviews, posts, analytics, privateReply, interactive, window24h })),

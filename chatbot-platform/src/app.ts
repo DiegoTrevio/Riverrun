@@ -56,6 +56,7 @@ import { pricingRoutes } from './routes/pricing.js';
 import { accountSelfServiceRoutes, selfServicePages } from './routes/self-service.js';
 import { socialPublicRoutes, socialRoutes } from './routes/social.js';
 import { adsPublicRoutes, adsRoutes } from './routes/ads.js';
+import { metaPublishPublicRoutes, metaPublishRoutes } from './routes/meta-publish.js';
 import { activityRoutes } from './routes/activity.js';
 import { panoramaRoutes } from './routes/panorama.js';
 import { bookingPublicRoutes, bookingRoutes } from './routes/booking.js';
@@ -200,6 +201,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
   await publicRoutes(app, service);
   await socialPublicRoutes(app);
   await adsPublicRoutes(app);
+  await metaPublishPublicRoutes(app);
   await bookingPublicRoutes(app, service);
   await calendarRoutes(app);
   await billingWebhooks(app);
@@ -232,6 +234,7 @@ export async function buildApp(opts: { ai: AiProvider; transportFactory?: Transp
     await channelRoutes(api);
     await socialRoutes(api);
     await adsRoutes(api);
+    await metaPublishRoutes(api);
     await activityRoutes(api);
     await panoramaRoutes(api);
     await bookingRoutes(api);

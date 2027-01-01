@@ -26,6 +26,7 @@ const SIMPLE: { table: string; key: string; column: string }[] = [
   { table: 'staff_calendars', key: 'user_id', column: 'refresh_token' },
   { table: 'platform_secrets', key: 'key', column: 'value' },
   { table: 'meta_mcp_connections', key: 'account_id', column: 'access_token_enc' },
+  { table: 'meta_publish_connections', key: 'social_account_id', column: 'access_token_enc' },
 ];
 
 /**

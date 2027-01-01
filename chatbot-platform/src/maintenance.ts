@@ -10,6 +10,7 @@ import { pruneSecurityEvents } from './security-log.js';
 import { applyRetention } from './privacy.js';
 import { pruneAiRunDetail, pruneAutomationData } from './automation/store.js';
 import { pruneMedia } from './social/media.js';
+import { prunePublishSessions } from './social/meta-publish-connect.js';
 import { sweepStale } from './copilot/store.js';
 
 export async function runMaintenance(): Promise<'ran' | 'locked'> {
@@ -21,6 +22,7 @@ export async function runMaintenance(): Promise<'ran' | 'locked'> {
       ['Limpieza de trabajos y avisos', () => pruneAutomationData(config.logRetentionDays)],
       ['Limpieza del detalle de la IA', () => pruneAiRunDetail(config.aiRunDetailDays)],
       ['Limpieza de fotos y videos de publicaciones', () => pruneMedia()],
+      ['Limpieza de conexiones con Facebook sin terminar', () => prunePublishSessions()],
       ['Copiloto: turnos interrumpidos y propuestas vencidas', () => sweepStale()],
     ];
     for (const [label, run] of steps) {

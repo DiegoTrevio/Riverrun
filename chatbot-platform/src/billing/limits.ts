@@ -106,7 +106,7 @@ export async function usageOf(accountId: string, q?: Q): Promise<Usage> {
     `SELECT (SELECT count(*)::int FROM channels WHERE account_id = $1 AND type <> 'playground') AS channels,
             (SELECT count(*)::int FROM users WHERE account_id = $1 AND active) AS users,
             (SELECT count(*)::int FROM chatbots WHERE account_id = $1) AS chatbots,
-            (SELECT count(*)::int FROM social_accounts WHERE account_id = $1 AND status <> 'disconnected') AS social_accounts,
+            (SELECT count(*)::int FROM social_accounts WHERE account_id = $1 AND via = 'zernio' AND status <> 'disconnected') AS social_accounts,
             -- Lo que sube la cuenta (IN-19): archivos de automatizaciones, la biblioteca de cada agente y los formatos de Word.
             ((SELECT coalesce(sum(size_bytes), 0) FROM attachments WHERE account_id = $1)
               + (SELECT coalesce(sum(i.size_bytes), 0) FROM images i JOIN chatbots b ON b.id = i.chatbot_id WHERE b.account_id = $1)

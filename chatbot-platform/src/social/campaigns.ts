@@ -141,7 +141,7 @@ function checkDraft(p: CampaignPublication): { missing: string[]; warnings: stri
   if (off.length) return { missing: [`Vuelve a conectar en Redes sociales: ${off.map((t) => `${networkName(t.platform)}${t.username ? ` (@${t.username})` : ''}`).join(', ')}`], warnings: [] };
   const { errors, warnings } = validatePublication(
     { text: p.text, media: p.media, targets: p.targets.map((t) => ({ social_account_id: t.social_account_id!, text: t.text, options: t.options })) },
-    p.targets.map((t) => ({ id: t.social_account_id!, platform: t.platform, username: t.username, display_name: '', zernio_account_id: '' })));
+    p.targets.map((t) => ({ id: t.social_account_id!, platform: t.platform, username: t.username, display_name: '', zernio_account_id: '', via: p.via })));
   return {
     missing: [
       ...errors,

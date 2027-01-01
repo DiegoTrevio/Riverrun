@@ -406,14 +406,18 @@ export const publicar = defineTool({
     return {
       title: draft ? 'Guardé un borrador de publicación' : a.modo === 'ahora' ? 'Mandé la publicación a las redes' : `Programé la publicación para el ${a.fecha} a las ${a.hora}`,
       links: [links.publications()],
-      ...(draft ? { undo: { label: 'Deshacer', custom: { tool: 'publicar', params: { id: p.id } } } } : {}),
+      ...(draft ? { undo: { label: 'Deshacer', custom: { tool: 'publicar', params: { id: p.id, also: p.also ?? [] } } } } : {}),
       data: { publicacion_id: p.id, estado: p.status },
     };
   },
-  async undo(p: { id: string }, ctx) {
-    const pub = await ctx.call.get<any>(path`/api/social-publications/${p.id}`);
-    if (pub?.status && pub.status !== 'borrador') throw new ToolError('conflicto', 'Esa publicación ya no es un borrador; no la borré.');
-    await ctx.call.send('DELETE', path`/api/social-publications/${p.id}`);
+  async undo(p: { id: string; also?: string[] }, ctx) {
+    // Con redes directas y de Zernio se guardaron dos borradores: se borran los dos o ninguno.
+    const ids = [p.id, ...(p.also ?? [])];
+    for (const id of ids) {
+      const pub = await ctx.call.get<any>(path`/api/social-publications/${id}`);
+      if (pub?.status && pub.status !== 'borrador') throw new ToolError('conflicto', 'Esa publicación ya no es un borrador; no la borré.');
+    }
+    for (const id of ids) await ctx.call.send('DELETE', path`/api/social-publications/${id}`);
   },
 });
 

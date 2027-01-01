@@ -480,7 +480,7 @@ export async function syncDue(limit = 20) {
   const rows = await query<{ id: string; prev: string | null }>(
     `WITH due AS (
        SELECT id, engagement_synced_at AS prev FROM social_accounts
-        WHERE status = 'active' AND platform = ANY($1::text[]) AND (engagement_synced_at IS NULL OR engagement_synced_at < now() - interval '24 hours')
+        WHERE via = 'zernio' AND status = 'active' AND platform = ANY($1::text[]) AND (engagement_synced_at IS NULL OR engagement_synced_at < now() - interval '24 hours')
         ORDER BY engagement_synced_at NULLS FIRST LIMIT $2 FOR UPDATE SKIP LOCKED)
      UPDATE social_accounts s SET engagement_synced_at = now() FROM due WHERE s.id = due.id RETURNING s.id, due.prev`, [platforms, limit]);
   for (const r of rows) {

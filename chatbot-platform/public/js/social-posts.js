@@ -338,7 +338,7 @@ async function compose(root, id, params) {
 
   const accountsBox = h('div', { class: 'stack' }, data.accounts.map((a) => h('label', { class: 'check' },
     h('input', { type: 'checkbox', checked: m.selected.has(a.id), onchange: (e) => { if (e.target.checked) m.selected.add(a.id); else m.selected.delete(a.id); drawCounters(); drawExtras(); } }),
-    ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`)));
+    ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`, a.via === 'meta' ? ' · directo' : '')));
 
   const whenBox = h('div', { class: 'stack' });
   const save = h('button', { class: 'primary' });

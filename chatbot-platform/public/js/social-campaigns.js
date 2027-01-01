@@ -107,7 +107,7 @@ async function newCampaign(root) {
     summary,
     field('Se publica en', h('div', { class: 'stack' }, data.accounts.map((a) => h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: selected.has(a.id), onchange: (e) => { if (e.target.checked) selected.add(a.id); else selected.delete(a.id); } }),
-      ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`)))),
+      ' ', networkIcon(a.platform, 16), ` ${networkLabel(a.platform)}${a.username ? ` · @${a.username}` : a.display_name ? ` · ${a.display_name}` : ''}`, a.via === 'meta' ? ' · directo' : '')))),
     h('details', {},
       h('summary', {}, 'Cambiar fechas, hora, cantidad, indicaciones o nombre'),
       h('div', { class: 'stack', style: 'margin-top:12px' },

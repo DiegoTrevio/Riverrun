@@ -69,7 +69,7 @@ export type AdConnectResult = { kind: 'oauth'; authUrl: string } | { kind: 'conn
 /** La red de publicaciones del negocio que comparte la autorización con la de anuncios (si la tiene conectada). */
 async function parentAccount(accountId: string, platform: string): Promise<string> {
   const row = await queryOne<{ zernio_account_id: string }>(
-    `SELECT zernio_account_id FROM social_accounts WHERE account_id = $1 AND platform = $2 AND status = 'active' ORDER BY connected_at LIMIT 1`, [accountId, platform]);
+    `SELECT zernio_account_id FROM social_accounts WHERE account_id = $1 AND via = 'zernio' AND platform = $2 AND status = 'active' ORDER BY connected_at LIMIT 1`, [accountId, platform]);
   return row?.zernio_account_id ?? '';
 }
 

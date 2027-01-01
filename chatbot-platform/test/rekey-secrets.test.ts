@@ -108,6 +108,9 @@ t('rotar llaves también pasa el token de Meta Ads MCP a la llave nueva', async 
     `INSERT INTO meta_mcp_connections (account_id, access_token_enc) VALUES ($1, $2)
      ON CONFLICT (account_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc`,
     [h.accountId, encryptSecret('token-de-meta-0123456789')]);
+  // Y el token de una página conectada para publicar directo.
+  const page = (await pool.query(`INSERT INTO social_accounts (account_id, via, zernio_account_id, platform) VALUES ($1, 'meta', 'meta:facebook:rekey', 'facebook') RETURNING id`, [h.accountId])).rows[0].id;
+  await pool.query(`INSERT INTO meta_publish_connections (social_account_id, page_id, external_id, access_token_enc) VALUES ($1, 'P', 'P', $2)`, [page, encryptSecret('token-de-pagina')]);
   // La prueba anterior dejó todo con KEY_A: se leen KEY_A y la llave de siempre (con la que se cifró el token).
   const r = await withKeys(KEY_A, [config.dataKey], async () => rekeySecrets(KEY_B));
   assert.equal(r.unreadable, 0);
@@ -115,6 +118,9 @@ t('rotar llaves también pasa el token de Meta Ads MCP a la llave nueva', async 
   assert.ok(enc.startsWith(`v2.${keyId(KEY_B)}.`), 'quedó con la llave nueva');
   await withKeys(KEY_B, [], async () => assert.equal(decryptSecret(enc), 'token-de-meta-0123456789'));
   await pool.query(`DELETE FROM meta_mcp_connections WHERE account_id = $1`, [h.accountId]);
+  const pageEnc = (await pool.query(`SELECT access_token_enc AS v FROM meta_publish_connections WHERE social_account_id = $1`, [page])).rows[0].v;
+  await withKeys(KEY_B, [], async () => assert.equal(decryptSecret(pageEnc), 'token-de-pagina'));
+  await pool.query(`DELETE FROM social_accounts WHERE id = $1`, [page]);
   // Las pruebas que siguen esperan todo con KEY_A.
   assert.equal((await withKeys(KEY_B, [], async () => rekeySecrets(KEY_A))).unreadable, 0);
 });

@@ -43,12 +43,12 @@ interface DueRow { id: string; account_id: string; zernio_account_id: string; pl
 /** Aparta las cuentas que tocan (una vez al día cada una; todas repartidas en el día) y trae sus estadísticas. */
 export async function syncStatsDue(limit?: number) {
   if (!zernioEnabled() || !(await analyticsAvailable())) return 0;
-  const total = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM social_accounts WHERE status = 'active' AND platform = ANY($1::text[])`, [ANALYTICS]))!.n;
+  const total = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM social_accounts WHERE via = 'zernio' AND status = 'active' AND platform = ANY($1::text[])`, [ANALYTICS]))!.n;
   const take = limit ?? Math.max(10, Math.ceil(total / 20));
   const rows = await query<DueRow>(
     `WITH due AS (
        SELECT s.id, s.stats_synced_at AS prev FROM social_accounts s JOIN accounts a ON a.id = s.account_id
-        WHERE s.status = 'active' AND a.active AND s.platform = ANY($1::text[]) AND coalesce(s.health->>'can_fetch_analytics', 'true') <> 'false'
+        WHERE s.via = 'zernio' AND s.status = 'active' AND a.active AND s.platform = ANY($1::text[]) AND coalesce(s.health->>'can_fetch_analytics', 'true') <> 'false'
           AND (s.stats_synced_at IS NULL OR s.stats_synced_at < now() - interval '23 hours')
         ORDER BY s.stats_synced_at NULLS FIRST LIMIT $2 FOR UPDATE OF s SKIP LOCKED)
      UPDATE social_accounts s SET stats_synced_at = now() FROM due WHERE s.id = due.id
@@ -170,7 +170,7 @@ export async function upsertDays(socialAccountId: string, accountId: string, day
 export async function socialStats(accountId: string, days: number) {
   const accounts = await query<{ id: string; platform: string; username: string; display_name: string; picture: string; status: string; health: any; token_expires_at: string | null; stats_synced_at: string | null; stats_error: string }>(
     `SELECT id, platform, username, display_name, picture, status, health, token_expires_at, stats_synced_at, stats_error FROM social_accounts
-      WHERE account_id = $1 AND status IN ('active', 'needs_reconnect') ORDER BY connected_at, id`, [accountId]);
+      WHERE account_id = $1 AND via = 'zernio' AND status IN ('active', 'needs_reconnect') ORDER BY connected_at, id`, [accountId]);
   const rows = await query<{ social_account_id: string; day: string; followers: number | null; impressions: string | null; reach: string | null; engagement: string | null; posts: number | null }>(
     `SELECT social_account_id, to_char(day, 'YYYY-MM-DD') AS day, followers, impressions, reach, engagement, posts FROM social_account_stats
       WHERE account_id = $1 AND day > (now() AT TIME ZONE 'UTC')::date - $2::int ORDER BY day`, [accountId, days]);

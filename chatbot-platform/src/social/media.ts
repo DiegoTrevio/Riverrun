@@ -5,6 +5,7 @@ import { HttpError } from '../access.js';
 import { ATTACHMENT_MAX_BYTES, attachmentAbsolutePath, identifyAttachment } from '../attachments.js';
 import { clientForAccount } from '../channels/zernio.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
+import { config } from '../config.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { hmac, safeEqual } from '../secret.js';
@@ -130,6 +131,44 @@ async function renew(accountId: string, r: FileRow): Promise<string> {
 /** Zernio borra los archivos de una publicación cancelada: si otra los usa (un duplicado), se vuelven a subir. */
 export async function mediaGone(accountId: string, media: PostMedia[]) {
   await query(`UPDATE social_media_files SET uploaded_at = NULL WHERE account_id = $1 AND url = ANY($2::text[])`, [accountId, media.map((m) => m.url)]);
+}
+
+/** Lo que tarda Meta en descargar un archivo, con margen para los reintentos. */
+const LINK_TTL_S = 6 * 3600;
+const linkSig = (id: string, exp: string, format: string) => hmac(`social-media-link:${id}:${exp}:${format}`);
+
+/**
+ * Direcciones públicas, firmadas y que vencen, de la copia propia de cada archivo: Meta los descarga de ahí al publicar
+ * directo. Facebook no acepta WEBP e Instagram solo acepta JPG (`onlyJpeg`): esas fotos se entregan convertidas.
+ */
+export async function publicMedia(accountId: string, media: PostMedia[], o: { onlyJpeg: boolean }): Promise<PostMedia[]> {
+  if (!media.length) return [];
+  const rows = await query<{ id: string; url: string; mime: string }>(
+    `SELECT id, url, mime FROM social_media_files WHERE account_id = $1 AND url = ANY($2::text[]) AND file_path <> ''`, [accountId, media.map((m) => m.url)]);
+  const exp = String(Math.floor(Date.now() / 1000) + LINK_TTL_S);
+  return media.map((m) => {
+    const f = rows.find((r) => r.url === m.url);
+    // Lo subido antes de que hubiera copia se manda con su dirección de siempre.
+    if (!f) return { url: m.url, type: m.type };
+    const convert = f.mime === 'image/webp' || (o.onlyJpeg && f.mime.startsWith('image/') && f.mime !== 'image/jpeg');
+    const format = convert ? 'jpg' : '';
+    return { url: `${config.publicBaseUrl}/social-media/${f.id}?e=${exp}${format ? `&f=${format}` : ''}&s=${linkSig(f.id, exp, format)}`, type: m.type };
+  });
+}
+
+/** El archivo de un enlace firmado vigente, o null. */
+export async function mediaByLink(id: string, exp: string, format: string, sig: string): Promise<{ path: string; mime: string } | null> {
+  if (!/^\d+$/.test(exp) || Number(exp) < Date.now() / 1000 || !safeEqual(sig, linkSig(id, exp, format))) return null;
+  const r = await queryOne<{ file_path: string; mime: string }>(`SELECT file_path, mime FROM social_media_files WHERE id = $1 AND file_path <> ''`, [id]);
+  return r ? { path: attachmentAbsolutePath(r.file_path), mime: r.mime } : null;
+}
+
+/** Más que una foto de 50 megapixeles no se abre (un archivo chico puede pedir muchísima memoria). */
+const MAX_PIXELS = 50_000_000;
+/** La foto en JPG, derecha y con fondo blanco donde era transparente. */
+export async function jpegCopy(file: string): Promise<Buffer> {
+  const { default: sharp } = await import('sharp');
+  return sharp(file, { limitInputPixels: MAX_PIXELS }).rotate().flatten({ background: '#ffffff' }).jpeg({ quality: 92 }).toBuffer();
 }
 
 /** La copia propia de un archivo, para verlo en el panel cuando la dirección de la red ya venció. */

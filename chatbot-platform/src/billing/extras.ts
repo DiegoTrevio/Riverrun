@@ -22,7 +22,7 @@ export const chargeWithExtras = (plan: ExtrasPlan, extras: number, team = false)
 export const offersTeam = (plan: Pick<Plan, 'team_addon_cents'> | null | undefined): boolean => Number(plan?.team_addon_cents ?? 0) > 0;
 
 /** Redes que cuentan: todas las que no se han desconectado (también las que piden reconectar: Zernio las sigue cobrando). */
-export const connectedSql = `(SELECT count(*)::int FROM social_accounts s WHERE s.account_id = x.account_id AND s.status <> 'disconnected')`;
+export const connectedSql = `(SELECT count(*)::int FROM social_accounts s WHERE s.account_id = x.account_id AND s.via = 'zernio' AND s.status <> 'disconnected')`;
 
 type Rows = (sql: string, params: unknown[]) => Promise<{ n: number }[]>;
 
