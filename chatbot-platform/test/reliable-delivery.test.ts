@@ -170,9 +170,10 @@ t('la red pide esperar (429): la respuesta se reintenta y llega una sola vez', a
   zer.rateLimited = 2; // el envío y su repetición inmediata
   await zernioMessage('rel_429', { text: 'hola' });
   await waitFor(async () => {
+    // Solo cuenta la respuesta de esta conversación: una de otra prueba terminaría la espera antes de tiempo.
     // Cada 429 frena la llave de Zernio varios segundos; la prueba la repone para no esperarlos.
     await pool.query(`UPDATE rate_buckets SET tokens = capacity, updated_at = now() WHERE key = 'zernio'`);
-    return (await pool.query(`SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.channel_id = $1 AND m.direction = 'out' AND m.status = 'ok'`, [zernio.id])).rowCount === 1;
+    return (await pool.query(`SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN contacts p ON p.id = c.contact_id WHERE c.channel_id = $1 AND p.external_id = 'rel_429' AND m.direction = 'out' AND m.status = 'ok'`, [zernio.id])).rowCount === 1;
   }, 15000);
   await h.idle();
   assert.equal(zer.rateLimited, 0);
