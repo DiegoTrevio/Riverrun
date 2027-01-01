@@ -43,6 +43,8 @@ function fillParams(url: string): string | null {
     [/^\/api\/campaigns\/:id/, 'campaign'],
     [/^\/api\/channels\/:id/, 'channel'],
     [/^\/api\/meta\/sessions\/:id/, 'meta_session'],
+    // Solo el superadministrador: la cuenta A recibe 403 con cualquier id.
+    [/^\/api\/meta-publish\/sessions\/:id/, 'meta_session'],
     [/^\/api\/chatbots\/:id/, 'bot'],
     [/^\/api\/contacts\/:id/, 'contact'],
     [/^\/api\/conversations\/:cid/, 'conv'],

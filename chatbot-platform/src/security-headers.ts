@@ -21,7 +21,7 @@ const EMBEDDABLE = [/^\/reservar\//, /^\/ayuda(\.html)?(\/|$)/, /^\/help\.html$/
 const SERVER_PAGES = [
   /^\/precios$/, /^\/estado$/, /^\/privacidad(\/simplificado)?$/, /^\/proteccion-de-datos$/, /^\/privacy$/, /^\/data-protection$/, /^\/contacto$/, /^\/borrar-cuenta$/, /^\/baja-recordatorios$/,
   /^\/reservar\/[^/]+$/, /^\/ayuda(\.html)?$/, /^\/help\.html$/, /^\/api-docs\.html$/, /^\/api\/v1\/docs$/, /^\/webchat-demo\.html$/,
-  /^\/wa\/[^/]+$/, /^\/conectar-red\/[^/]+$/, /^\/zernio\/(return|callback)\//, /^\/meta\/callback$/, /^\/oauth\//, /^\/pago\//,
+  /^\/wa\/[^/]+$/, /^\/conectar-red\/[^/]+$/, /^\/zernio\/(return|callback)\//, /^\/meta\/(publish\/)?callback$/, /^\/oauth\//, /^\/pago\//,
 ];
 
 /** La ruta como la sirve el servidor: decodificada, sin la consulta y sin diagonales repetidas. null si no se puede leer. */

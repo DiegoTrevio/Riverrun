@@ -78,10 +78,14 @@ export const lengthPlan = (key, start) => {
 /** La duración que corresponde a lo que está puesto (vacío si la persona lo cambió a mano). */
 export const lengthOf = (c) => (Number.isNaN(Date.parse(c.starts_on)) ? '' : LENGTHS.find((l) => addDays(c.starts_on, l.days - 1) === c.ends_on && l.posts === Number(c.posts))?.key ?? '');
 
-/** Redes elegidas de entrada: todas, menos las que solo aceptan video (YouTube), que piden uno por publicación. */
+/**
+ * Redes elegidas de entrada: todas, menos las que solo aceptan video (YouTube), que piden uno por publicación, y las de
+ * Zernio que también están conectadas directo (puede ser la misma página, y saldría dos veces).
+ */
 export function defaultNetworks(accounts, rules = {}) {
   if (accounts.length === 1) return [accounts[0].id];
-  return accounts.filter((a) => rules[a.platform]?.mediaRequired !== 'video').map((a) => a.id);
+  const direct = new Set(accounts.filter((a) => a.via === 'meta').map((a) => a.platform));
+  return accounts.filter((a) => rules[a.platform]?.mediaRequired !== 'video' && (a.via === 'meta' || !direct.has(a.platform))).map((a) => a.id);
 }
 
 /* ------------------------------ Anuncio a WhatsApp ------------------------------ */

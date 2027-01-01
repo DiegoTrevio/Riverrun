@@ -1,3 +1,4 @@
+import { reviveDirectPublications, runDirectPublication } from './social/direct-posts.js';
 import { lookupVars } from './automation/template-vars.js';
 import { syncStaffEvent } from './integrations/staff-calendars.js';
 import { syncAppointment as syncOutlookAppointment } from './integrations/outlook.js';
@@ -189,6 +190,7 @@ export class ChatService {
       ads_sync: (p) => syncAdConnection(String(p.connection_id ?? '')),
       social_digest: (p) => runDigest(p),
       social_post_check: (p) => checkPublication(p),
+      social_direct_post: (p) => runDirectPublication(p),
       social_autoreply: (p) => runAutoReply(p, (accountId, kind, id) => suggestReply(this.ai, accountId, kind, id)).catch((e) => {
         // Sin presupuesto de IA no se reintenta: lo contesta una persona.
         if (e instanceof AiBudgetBlocked) return;
@@ -476,6 +478,7 @@ export class ChatService {
       if (laps % 2 === 0) {
         this.autoResumeIdle().catch(() => undefined);
         holdPausedPublications().catch((e) => logEvent({ level: 'error', source: 'system', message: `Publicaciones de cuentas en pausa: ${e?.message ?? e}` }));
+        reviveDirectPublications().catch((e) => logEvent({ level: 'error', source: 'system', message: `Publicaciones directas sin terminar: ${e?.message ?? e}` }));
       }
       if (laps++ % 10 === 0) this.remindHumanWaiting().catch(() => undefined);
       this.sweepPending()

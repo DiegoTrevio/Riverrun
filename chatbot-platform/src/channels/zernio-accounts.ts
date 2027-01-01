@@ -66,7 +66,7 @@ export async function createConnectSession(
   let reconnect = '';
   const options: ConnectOptions = {};
   if (opts.reconnect) {
-    const row = await queryOne<{ zernio_account_id: string; platform: string; profile_id: string }>(`SELECT zernio_account_id, platform, profile_id FROM social_accounts WHERE id = $1 AND account_id = $2`, [opts.reconnect, accountId]);
+    const row = await queryOne<{ zernio_account_id: string; platform: string; profile_id: string }>(`SELECT zernio_account_id, platform, profile_id FROM social_accounts WHERE id = $1 AND account_id = $2 AND via = 'zernio'`, [opts.reconnect, accountId]);
     if (!row || row.platform !== platform) throw new HttpError(404, 'Esa red no está en este negocio');
     reconnect = row.zernio_account_id;
     // Se reconecta en el perfil donde ya está (WhatsApp puede estar en un perfil adicional del negocio).
@@ -288,16 +288,16 @@ async function linkChannel(
 /** Redes del negocio para "Redes sociales" (sin identificadores de Zernio). */
 export async function listSocialAccounts(accountId: string) {
   const rows = await query<any>(
-    `SELECT s.id, s.platform, s.username, s.display_name, s.picture, s.status, s.channel_id, COALESCE(c.chatbot_id, s.chatbot_id) AS chatbot_id, s.comment_settings, s.connected_at,
+    `SELECT s.id, s.via, s.platform, s.username, s.display_name, s.picture, s.status, s.channel_id, COALESCE(c.chatbot_id, s.chatbot_id) AS chatbot_id, s.comment_settings, s.connected_at,
             s.health, s.token_expires_at,
             -- Meta rechazó mensajes de este número por falta de pago en los últimos 3 días.
             coalesce(s.meta_payment_issue_at > now() - interval '3 days', false) AS meta_payment_issue
        FROM social_accounts s LEFT JOIN channels c ON c.id = s.channel_id WHERE s.account_id = $1 ORDER BY s.connected_at, s.id`, [accountId]);
-  return rows.map(({ health, token_expires_at, ...r }) => ({ ...r, dm: zernioHandlesDm(r.platform), health: publicHealth({ platform: r.platform, status: r.status, health, token_expires_at }) }));
+  return rows.map(({ health, token_expires_at, ...r }) => ({ ...r, dm: r.via === 'zernio' && zernioHandlesDm(r.platform), health: publicHealth({ platform: r.platform, status: r.status, health, token_expires_at }) }));
 }
 
 const socialRow = async (accountId: string, id: string) => {
-  const row = await queryOne<{ id: string; zernio_account_id: string; profile_id: string; platform: string; username: string; display_name: string; picture: string; channel_id: string | null; chatbot_id: string | null }>(
+  const row = await queryOne<{ id: string; via: 'zernio' | 'meta'; zernio_account_id: string; profile_id: string; platform: string; username: string; display_name: string; picture: string; channel_id: string | null; chatbot_id: string | null }>(
     `SELECT * FROM social_accounts WHERE id = $1 AND account_id = $2`, [id, accountId]);
   if (!row) throw new HttpError(404, 'Red no encontrada');
   return row;
@@ -306,7 +306,7 @@ const socialRow = async (accountId: string, id: string) => {
 /** Quién contesta los mensajes de la red: crea o actualiza su conexión de mensajes. */
 export async function setSocialAgent(accountId: string, id: string, chatbotId: string | null) {
   const row = await socialRow(accountId, id);
-  if (!zernioHandlesDm(row.platform)) throw new HttpError(400, 'Los mensajes de esta red no se contestan desde aquí');
+  if (row.via !== 'zernio' || !zernioHandlesDm(row.platform)) throw new HttpError(400, 'Los mensajes de esta red no se contestan desde aquí');
   if (row.channel_id) {
     const ch = await store.updateChannel(row.channel_id, { chatbot_id: chatbotId });
     await query(`UPDATE social_accounts SET chatbot_id = $2, updated_at = now() WHERE id = $1`, [row.id, chatbotId]);
@@ -318,12 +318,19 @@ export async function setSocialAgent(accountId: string, id: string, chatbotId: s
   if (!ch) throw new HttpError(403, 'Tu plan no permite más conexiones de mensajes', ['limit_reached']);
 }
 
+/** Una red directa no está en Zernio: se quita con su token, sin llamar a nadie. */
+async function forgetDirectAccount(accountId: string, row: { id: string; platform: string; username: string }) {
+  await query(`DELETE FROM social_accounts WHERE id = $1 AND account_id = $2 AND via = 'meta'`, [row.id, accountId]);
+  await logEvent({ level: 'warn', source: 'admin', message: `${networkOf(row.platform)?.label ?? row.platform}${row.username ? ` (@${row.username})` : ''}: se quitó la conexión directa para publicar`, accountId });
+}
+
 /**
  * Desconecta la red en Zernio. Primero se quita allá: si Zernio falla, no se toca nada (no se dice "desconectada" de una
  * cuenta que sigue activa y cobrándose). Su conexión de mensajes se conserva, con su historial, para cuando vuelva.
  */
 export async function disconnectSocialAccount(accountId: string, id: string) {
   const row = await socialRow(accountId, id);
+  if (row.via === 'meta') return forgetDirectAccount(accountId, row);
   await disconnectAccount(clientFor(), row.zernio_account_id).catch((e) => {
     if (e instanceof ZernioError && e.status === 404) return;
     throw new HttpError(502, new ZernioDisconnectError(e).message);
@@ -341,7 +348,7 @@ export async function zernioTenants() {
   const rows = await query<any>(
     `SELECT a.id AS account_id, a.name, a.active, a.status, a.zernio_profile_id AS profile_id,
             COALESCE((SELECT json_agg(json_build_object('id', s.id, 'platform', s.platform, 'username', s.username, 'status', s.status) ORDER BY s.connected_at)
-                        FROM social_accounts s WHERE s.account_id = a.id), '[]'::json) AS accounts
+                        FROM social_accounts s WHERE s.account_id = a.id AND s.via = 'zernio'), '[]'::json) AS accounts
        FROM accounts a ORDER BY lower(a.name), a.id LIMIT 2000`);
   const out = await query<{ account_id: string; n: number }>(
     `SELECT ch.account_id, count(*)::int AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN channels ch ON ch.id = c.channel_id
@@ -411,7 +418,7 @@ export async function syncTenant(accountId: string): Promise<{ accounts: number 
 
 /** Desconecta en Zernio todas las redes del negocio (p. ej. si dejó de pagar). Su perfil se conserva. */
 export async function disconnectAllTenant(accountId: string): Promise<number> {
-  const rows = await query<{ id: string }>(`SELECT id FROM social_accounts WHERE account_id = $1`, [accountId]);
+  const rows = await query<{ id: string }>(`SELECT id FROM social_accounts WHERE account_id = $1 AND via = 'zernio'`, [accountId]);
   for (const r of rows) await disconnectSocialAccount(accountId, r.id);
   return rows.length;
 }

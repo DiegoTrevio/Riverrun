@@ -63,6 +63,15 @@ export const config = {
   publicBaseUrl: env('PUBLIC_BASE_URL', env('WEBHOOK_BASE_URL', 'http://localhost:3000')).replace(/\/$/, ''),
   telegramApiUrl: env('TELEGRAM_API_URL', 'https://api.telegram.org').replace(/\/$/, ''),
   metaGraphUrl: env('META_GRAPH_URL', 'https://graph.facebook.com').replace(/\/$/, ''),
+  /**
+   * App de Meta para publicar directo en Facebook e Instagram, sin Zernio. Va aparte de META_APP_ID a propósito: aquella
+   * apaga los mensajes de Facebook e Instagram por Zernio en toda la instalación; esta no toca los mensajes de nadie.
+   */
+  metaPublish: {
+    appId: env('META_PUBLISH_APP_ID', ''),
+    appSecret: env('META_PUBLISH_APP_SECRET', ''),
+    graphVersion: env('META_PUBLISH_GRAPH_VERSION', 'v25.0'),
+  },
   /** App de Meta de la plataforma: cada negocio conecta Facebook e Instagram con un botón. */
   meta: {
     appId: env('META_APP_ID', ''),

@@ -69,6 +69,8 @@ test('las redes vienen elegidas, menos las que solo aceptan video; con una sola,
   const rules = { youtube: { mediaRequired: 'video' }, instagram: { mediaRequired: 'any' } };
   assert.deepEqual(defaultNetworks([{ id: 'i', platform: 'instagram' }, { id: 'y', platform: 'youtube' }], rules), ['i']);
   assert.deepEqual(defaultNetworks([{ id: 'y', platform: 'youtube' }], rules), ['y']);
+  // La misma página por Zernio y directo no se elige dos veces.
+  assert.deepEqual(defaultNetworks([{ id: 'z', platform: 'facebook', via: 'zernio' }, { id: 'd', platform: 'facebook', via: 'meta' }, { id: 'l', platform: 'linkedin', via: 'zernio' }], rules), ['d', 'l']);
 });
 
 test('un anuncio empieza con un presupuesto chico en su moneda, bajo el tope, y el país de esa moneda', () => {

@@ -298,6 +298,9 @@ services:
       BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-36}
       # Vacío = el valor por defecto de la app (ver .env.example).
       # Conectar con Facebook (Messenger e Instagram)
+      META_PUBLISH_APP_ID: ${META_PUBLISH_APP_ID:-}
+      META_PUBLISH_APP_SECRET: ${META_PUBLISH_APP_SECRET:-}
+      META_PUBLISH_GRAPH_VERSION: ${META_PUBLISH_GRAPH_VERSION:-}
       META_APP_ID: ${META_APP_ID:-}
       META_APP_SECRET: ${META_APP_SECRET:-}
       META_CONFIG_ID: ${META_CONFIG_ID:-}

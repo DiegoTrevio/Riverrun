@@ -119,6 +119,11 @@ export const metaFake = {
     { id: 'PAGE2', name: 'Spa Palmas', access_token: 'page_tok_2', picture: { data: { url: '' } } },
   ] as any[],
   revoked: new Set<string>(),
+  /** Publicar directo: lo publicado, los contenedores de Instagram y respuestas preparadas por ruta (`drop`: se publica pero la respuesta se pierde). */
+  published: [] as { id: string; path: string; params: Record<string, string> }[],
+  containers: new Map<string, { params: Record<string, string>; status: string }>(),
+  containerStatus: 'FINISHED',
+  next: [] as { path: string; drop?: boolean; status?: number; error?: Record<string, unknown> }[],
 };
 const extServer = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
@@ -452,8 +457,28 @@ const extServer = http.createServer((req, res) => {
       if (['sendMessage', 'sendPhoto', 'sendDocument', 'sendVideo', 'sendAudio'].includes(method)) return json(200, { ok: true, result: { message_id: ++ext.n } });
       return json(200, { ok: true, result: true });
     }
+    // Publicar directo (app aparte, Graph v25.0).
+    const direct = /^\/v25\.0\/([^/]+)(?:\/(feed|photos|videos|media|media_publish))?$/.exec(path);
+    if (direct && (direct[2] ? req.method === 'POST' : metaFake.containers.has(direct[1]) || direct[1].startsWith('post_'))) {
+      const params = Object.fromEntries(req.method === 'POST' ? new URLSearchParams(raw) : url.searchParams);
+      if (metaFake.revoked.has(params.access_token)) return json(400, { error: { message: 'Error validating access token', code: 190 } });
+      const i = metaFake.next.findIndex((x) => path.endsWith(x.path));
+      const planned = i >= 0 ? metaFake.next.splice(i, 1)[0] : null;
+      if (planned?.error) return json(planned.status ?? 400, { error: planned.error });
+      const reply = (data: unknown) => (planned?.drop ? res.destroy() : json(200, data));
+      if (!direct[2]) return reply(metaFake.containers.has(direct[1]) ? { id: direct[1], status_code: metaFake.containers.get(direct[1])!.status } : { id: direct[1], permalink: `https://www.instagram.com/p/${direct[1]}/` });
+      if (direct[2] === 'media') {
+        const id = `cont_${++ext.n}`;
+        metaFake.containers.set(id, { params, status: metaFake.containerStatus });
+        return reply({ id });
+      }
+      const id = `post_${++ext.n}`;
+      if (params.published !== 'false') metaFake.published.push({ id, path: path.replace('/v25.0', ''), params });
+      if (direct[2] === 'media_publish') metaFake.containers.get(params.creation_id)!.status = 'PUBLISHED';
+      return reply(direct[2] === 'photos' && params.published !== 'false' ? { id: `foto_${id}`, post_id: id } : { id });
+    }
     if (path.endsWith('/oauth/access_token')) {
-      if (url.searchParams.get('client_secret') !== 'meta-app-secret-pruebas') return json(400, { error: { message: 'Invalid client_secret', code: 1 } });
+      if (!['meta-app-secret-pruebas', 'meta-publish-secret-pruebas'].includes(url.searchParams.get('client_secret') ?? '')) return json(400, { error: { message: 'Invalid client_secret', code: 1 } });
       if (url.searchParams.get('fb_exchange_token')) return json(200, { access_token: `long_${url.searchParams.get('fb_exchange_token')}`, token_type: 'bearer' });
       return url.searchParams.get('code') === 'bad' ? json(400, { error: { message: 'Invalid verification code', code: 100 } }) : json(200, { access_token: 'short_user_tok' });
     }
@@ -478,6 +503,8 @@ process.env.TELEGRAM_API_URL = extUrl;
 process.env.META_GRAPH_URL = extUrl;
 process.env.META_APP_ID = 'meta-app-pruebas';
 process.env.META_APP_SECRET = 'meta-app-secret-pruebas';
+process.env.META_PUBLISH_APP_ID = 'meta-publish-pruebas';
+process.env.META_PUBLISH_APP_SECRET = 'meta-publish-secret-pruebas';
 process.env.META_VERIFY_TOKEN = 'verificacion-meta-pruebas';
 process.env.ZERNIO_API_URL = `${extUrl}/api/v1`;
 process.env.ZERNIO_API_KEY = zer.key;

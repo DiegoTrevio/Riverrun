@@ -4,6 +4,8 @@
 de Zernio** (la del administrador de la instalación) y separa a cada negocio con **un perfil de Zernio por negocio**. Es
 la arquitectura que Zernio recomienda para plataformas con muchos clientes.
 
+> ¿Publicar en el Facebook e Instagram de tu propia empresa sin Zernio? Ver [publicar-directo-meta.md](publicar-directo-meta.md).
+
 ## Cómo se separan los negocios
 
 | Pieza | Dónde | Regla |

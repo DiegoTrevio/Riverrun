@@ -37,7 +37,7 @@ export async function zernioCapacity(): Promise<number> {
   const env = Number(process.env.ZERNIO_RATE_PER_MIN);
   if (Number.isFinite(env) && env > 0) return env;
   if (cached.capacity && Date.now() - cached.at < 300_000) return cached.capacity;
-  const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM social_accounts WHERE status <> 'disconnected'`))?.n ?? 0;
+  const n = (await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM social_accounts WHERE via = 'zernio' AND status <> 'disconnected'`))?.n ?? 0;
   const limit = n <= 2 ? 60 : n <= 2000 ? 600 : 1200;
   cached = { capacity: Math.floor(limit * 0.9), at: Date.now() };
   return cached.capacity;

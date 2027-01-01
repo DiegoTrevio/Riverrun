@@ -99,7 +99,7 @@ export async function workspaceChange(newKey: string, apply: boolean): Promise<{
     if (changed) {
       const rows = await query<{ id: string; zernio_profile_id: string }>(`SELECT id, zernio_profile_id FROM accounts WHERE zernio_profile_id <> ''`);
       for (const r of rows) await forgetProfile(r.id, r.zernio_profile_id, 'zernio_workspace_changed');
-      await query(`UPDATE social_accounts SET status = 'stale', updated_at = now()`);
+      await query(`UPDATE social_accounts SET status = 'stale', updated_at = now() WHERE via = 'zernio'`);
     }
     if (workspace) await query(`INSERT INTO system_state (key, value, updated_at) VALUES ('zernio_workspace', $1, now()) ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()`, [{ id: workspace }]);
   }
@@ -123,7 +123,7 @@ export async function zernioCleanup(p: { accounts?: string[]; profiles?: string[
 /** Lo que hay en Zernio de un negocio (antes de borrarlo). */
 export async function zernioFootprint(accountId: string): Promise<{ accounts: string[]; profiles: string[]; posts: string[] }> {
   const accounts = await query<{ id: string }>(
-    `SELECT zernio_account_id AS id FROM social_accounts WHERE account_id = $1
+    `SELECT zernio_account_id AS id FROM social_accounts WHERE account_id = $1 AND via = 'zernio'
      UNION SELECT config->>'account_id' FROM channels WHERE account_id = $1 AND type = 'zernio' AND coalesce(config->>'account_id', '') <> ''
      -- Los anuncios conectados también se quitan (Zernio cobra cada conexión y cada anuncio activo).
      UNION SELECT zernio_account_id FROM ad_connections WHERE account_id = $1`, [accountId]);
@@ -228,7 +228,7 @@ export async function trimSocialOverLimit(accountId: string, zernioAccountId: st
   const max = (await effectiveLimits(accountId)).limits.social_accounts;
   if (!max) return;
   const rank = (await queryOne<{ n: number }>(
-    `SELECT n FROM (SELECT zernio_account_id, row_number() OVER (ORDER BY connected_at, id)::int AS n FROM social_accounts WHERE account_id = $1 AND status <> 'disconnected') x WHERE zernio_account_id = $2`,
+    `SELECT n FROM (SELECT zernio_account_id, row_number() OVER (ORDER BY connected_at, id)::int AS n FROM social_accounts WHERE account_id = $1 AND via = 'zernio' AND status <> 'disconnected') x WHERE zernio_account_id = $2`,
     [accountId, zernioAccountId]))?.n;
   if (!rank || rank <= max) return;
   await query(`UPDATE social_accounts SET status = 'disconnected', channel_id = NULL, updated_at = now() WHERE account_id = $1 AND zernio_account_id = $2`, [accountId, zernioAccountId]);
