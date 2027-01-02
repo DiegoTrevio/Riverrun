@@ -95,22 +95,34 @@ export async function salesNotMarked(accountId: string): Promise<Issue[]> {
   return rows.map((r) => ({ kind: 'sale_not_marked', id: r.id, name: '', unit: r.unit, at: new Date(r.at).toISOString(), link: '#/cotizaciones/precios' }));
 }
 
-/** Hay un agente encendido con un WhatsApp conectado: contesta a quien escribe (también desde un anuncio). */
-export async function answersWhatsapp(accountId: string): Promise<boolean> {
+/** Dónde se contesta un chat que abre un anuncio: el canal propio (`type`) o el de la red social conectada (`platform`). */
+const CHAT_PLACES = {
+  whatsapp: { type: 'whatsapp', platform: 'whatsapp' }, messenger: { type: 'messenger', platform: 'facebook' }, instagram: { type: 'instagram', platform: 'instagram' },
+} as const;
+export type ChatPlace = keyof typeof CHAT_PLACES;
+
+/** Hay un agente encendido contestando ahí: responde a quien escribe (también desde un anuncio). */
+export async function answersOn(accountId: string, place: ChatPlace): Promise<boolean> {
+  const { type, platform } = CHAT_PLACES[place];
   const r = await queryOne<{ live: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM channels c JOIN chatbots b ON b.id = c.chatbot_id AND b.account_id = c.account_id
                      WHERE c.account_id = $1 AND c.active AND b.active
-                       AND ((c.type = 'whatsapp' AND c.connection_state = 'open')
-                         OR (c.type = 'zernio' AND c.config->>'platform' = 'whatsapp' AND coalesce(c.config->>'account_id', '') <> '' AND c.connection_state IS DISTINCT FROM 'close'))) AS live`,
-    [accountId]);
+                       AND ((c.type = $2 AND (c.connection_state = 'open' OR (c.type <> 'whatsapp' AND c.connection_state IS DISTINCT FROM 'close')))
+                         OR (c.type = 'zernio' AND c.config->>'platform' = $3 AND coalesce(c.config->>'account_id', '') <> '' AND c.connection_state IS DISTINCT FROM 'close'))) AS live`,
+    [accountId, type, platform]);
   return !!r?.live;
 }
+export const answersWhatsapp = (accountId: string) => answersOn(accountId, 'whatsapp');
 
-/** Anuncios a WhatsApp gastando sin ningún agente encendido con un WhatsApp conectado: los chats llegan y nadie contesta. */
+/** Anuncios gastando para abrir un chat que ningún agente encendido contesta (los que llevan a una página web no cuentan). */
 export async function adsWithoutAnswer(accountId: string): Promise<Issue[]> {
-  const r = await queryOne<{ ads: number }>(`SELECT count(*)::int AS ads FROM ad_whatsapp_drafts WHERE account_id = $1 AND status = 'launched'`, [accountId]);
-  if (!r?.ads || await answersWhatsapp(accountId)) return [];
-  return [{ kind: 'ads_no_answer', id: '', name: '', unit: '', count: r.ads, link: '#/agentes' }];
+  const rows = await query<{ destination: ChatPlace; ads: number }>(
+    `SELECT destination, count(*)::int AS ads FROM ad_whatsapp_drafts
+      WHERE account_id = $1 AND status = 'launched' AND destination <> 'web' AND (ends_on IS NULL OR ends_on >= current_date - 1) GROUP BY destination`, [accountId]);
+  let ads = 0;
+  for (const r of rows) if (!(await answersOn(accountId, r.destination))) ads += r.ads;
+  if (!ads) return [];
+  return [{ kind: 'ads_no_answer', id: '', name: '', unit: '', count: ads, link: '#/agentes' }];
 }
 
 /** Todo lo que no cuadra, lo que cuesta dinero primero. */

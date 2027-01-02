@@ -304,7 +304,7 @@ try {
   await pool.query(`INSERT INTO ad_accounts (connection_id, account_id, platform_id, name, currency) VALUES ($1, $2, 'act_1', 'Palmas MX', 'MXN')`, [panoConn, h.accountId]);
   await page.reload();
   await page.getByRole('link', { name: 'Crear anuncio' }).click();
-  await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).waitFor();
+  await page.getByRole('heading', { name: 'Nuevo anuncio' }).waitFor();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
   await page.locator('.ad-studio input[type=file]').setInputFiles({ name: 'suite.png', mimeType: 'image/png', buffer: png });
   await page.getByText('Pieza subida').waitFor();
@@ -332,6 +332,40 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Campañas sin desbordamiento a 390 px');
   if (shots) await page.screenshot({ path: path.join(shots, 'campanas-celular.png'), fullPage: true });
   checks.push('Campañas: qué falta, crear un anuncio a WhatsApp con foto, revisarlo con Meta en un solo paso y celular');
+
+  // Anuncio a una página web: pide la página, cambia la vista previa, lleva fecha final y categoría especial.
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  await page.goto(`${base}/#/anuncios?tab=whatsapp&nuevo=1`);
+  await page.getByRole('heading', { name: 'Nuevo anuncio' }).waitFor();
+  assert.equal(await page.getByLabel('Página que se abre').isVisible(), false, 'a WhatsApp no se pide página');
+  await page.getByLabel('¿Qué pasa cuando alguien toca el anuncio?').selectOption('web');
+  await page.getByLabel('Título', { exact: true }).fill('Vacante de recepción');
+  await page.getByLabel('Texto del anuncio').fill('Conoce la vacante y postúlate en línea.');
+  await page.getByRole('button', { name: 'Guardar y revisar' }).click();
+  await page.getByText('Escribe la dirección de la página que se abre', { exact: false }).waitFor();
+  await page.getByLabel('Página que se abre').fill('hotelpalmas.mx/vacantes');
+  await page.getByLabel('Texto del botón').selectOption('APPLY_NOW');
+  await page.locator('.wa-preview-card', { hasText: 'hotelpalmas.mx' }).getByText('Postularme').waitFor();
+  await page.getByLabel('Último día (opcional)').fill('2031-01-31');
+  await page.getByText(/en total\. Lo pausas cuando quieras/).waitFor();
+  await page.getByLabel('¿Anuncias empleo, vivienda o crédito?').selectOption('EMPLOYMENT');
+  await page.getByText('Cambiar edades, mensaje inicial o nombre').click();
+  await page.getByText('Meta no deja elegir edades', { exact: false }).waitFor();
+  assert.equal(await page.locator('.ad-studio input[name=age_min]').isDisabled(), true);
+  assert.equal(await page.getByLabel('Texto que el cliente ya trae escrito').isVisible(), false, 'una página web no abre un chat');
+  await axeClean(page, 'anuncio a página web');
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-web.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 900 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Anuncio a página web sin desbordamiento a 390 px');
+  await page.getByRole('button', { name: 'Guardar y revisar' }).click();
+  await page.getByText('Meta lo aceptó', { exact: false }).first().waitFor();
+  const webAd = (await pool.query(`SELECT destination, link_url, cta, special_category, ends_on::text AS ends_on, age_min, age_max, status FROM ad_whatsapp_drafts WHERE headline = 'Vacante de recepción'`)).rows;
+  assert.deepEqual(webAd, [{ destination: 'web', link_url: 'https://hotelpalmas.mx/vacantes', cta: 'APPLY_NOW', special_category: 'EMPLOYMENT', ends_on: '2031-01-31', age_min: 18, age_max: 65, status: 'checked' }]);
+  const webRow = page.locator('.social-account', { hasText: 'Vacante de recepción' });
+  await webRow.getByText('Último día: 31 de enero de 2031').waitFor();
+  await webRow.getByText('https://hotelpalmas.mx/vacantes').waitFor();
+  if (shots) await page.screenshot({ path: path.join(shots, 'anuncio-web-celular.png'), fullPage: true });
+  checks.push('Anuncio a una página web: pide la página, botón, último día y categoría especial, y Meta lo revisa');
 
   // La próxima publicación se lee en la hora del negocio aunque la computadora esté en otra zona horaria.
   await pool.query(`UPDATE accounts SET settings = settings || '{"timezone":"America/Tijuana"}' WHERE id = $1`, [h.accountId]);
@@ -363,7 +397,7 @@ try {
   await page.getByLabel('Título', { exact: true }).fill('Título a medias');
   await page.getByLabel('Texto del anuncio').fill('Texto que no se debe perder.');
   await syncFinishes();
-  assert.equal(await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).count(), 1, 'el formulario sigue abierto al terminar la actualización');
+  assert.equal(await page.getByRole('heading', { name: 'Nuevo anuncio' }).count(), 1, 'el formulario sigue abierto al terminar la actualización');
   assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), 'Título a medias');
   assert.equal(await page.getByLabel('Texto del anuncio').inputValue(), 'Texto que no se debe perder.');
   // Al cerrar el formulario sí se traen las cifras nuevas.
@@ -374,14 +408,14 @@ try {
   // Desde «Usar en anuncio» el formulario abre con la pieza; al cancelarlo, la actualización no lo vuelve a abrir.
   await setSyncing(true);
   await page.goto(`${base}/#/anuncios?tab=whatsapp&asset=${piece}`);
-  await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).waitFor();
+  await page.getByRole('heading', { name: 'Nuevo anuncio' }).waitFor();
   await syncFinishes();
   const refreshedPiece = adsPoll();
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await refreshedPiece;
   await page.waitForTimeout(1500);
   await page.getByRole('button', { name: 'Armar anuncio' }).waitFor();
-  assert.equal(await page.getByRole('heading', { name: 'Nuevo anuncio a WhatsApp' }).count(), 0, 'el formulario cancelado no se vuelve a abrir');
+  assert.equal(await page.getByRole('heading', { name: 'Nuevo anuncio' }).count(), 0, 'el formulario cancelado no se vuelve a abrir');
   // Lo mismo con las metas del revisor a medio escribir; al cambiar de pestaña se actualiza.
   await setSyncing(true);
   await page.reload();

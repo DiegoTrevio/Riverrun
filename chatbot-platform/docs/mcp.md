@@ -70,7 +70,7 @@ Son herramientas del Copiloto (`src/copilot/tools/negocio.ts` y `src/copilot/too
 - `preparar_anuncio_whatsapp` es reversible (con una foto o un video del motor): arma el borrador y le pide a Meta que lo revise sin publicar ni gastar;
   «Deshacer» lo borra. `pausar_anuncio_whatsapp` se aprueba. **Publicar un anuncio no es herramienta**: gasta cada día de
   la tarjeta del negocio, así que solo se hace en *Anuncios*, escribiendo el presupuesto y con el código de dos pasos
-  (ver [anuncios.md](anuncios.md#anuncio-a-whatsapp)).
+  (ver [anuncios.md](anuncios.md#crear-anuncios-whatsapp-messenger-instagram-o-página-web)).
 - **Meta Ads MCP oficial** (`meta_mcp_catalogo`, `meta_mcp_consultar`, `meta_mcp_subir_pieza`, `meta_mcp_ejecutar`): conectan el negocio directo con `https://mcp.facebook.com/ads` (ver [anuncios.md](anuncios.md#meta-ads-mcp-oficial-directo-con-meta-sin-zernio)). `meta_mcp_catalogo` y `meta_mcp_consultar` son de solo lectura; `meta_mcp_subir_pieza` sube piezas de Riverrun a Meta para obtener `image_hash`/`video_id`; `meta_mcp_ejecutar` crea campañas, conjuntos, creativos o anuncios en **`PAUSED`** y exige confirmación humana (más código de dos pasos para activar gasto o borrar).
 
 ## Autonomía: qué puede cambiar

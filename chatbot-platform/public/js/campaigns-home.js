@@ -1,5 +1,5 @@
 import { api, fill, fmtDate, h, LOCALE, run, state } from './core.js';
-import { adSteps, postSteps, progress } from './campaign-steps.js';
+import { adSteps, destinationOf, postSteps, progress } from './campaign-steps.js';
 import { icon } from './icons.js';
 import { render } from './main.js';
 import { isSuper, withAcct } from './session.js';
@@ -63,7 +63,7 @@ function recentList(campaigns, ads, timezone) {
       badge: c.failed ? ['red', 'Con error'] : c.scheduled ? ['green', 'En marcha'] : c.drafts ? ['orange', 'Por revisar'] : ['', 'Terminada'],
     })),
     ...ads.map((a) => ({
-      at: a.created_at, ico: 'whatsapp', name: a.name, href: '#/anuncios?tab=whatsapp', detail: a.daily_budget == null ? 'Anuncio a WhatsApp' : `Anuncio a WhatsApp · ${money(a.daily_budget, a.currency)} al día`, badge: AD[a.status] || ['', a.status],
+      at: a.created_at, ico: destinationOf(a).icon, name: a.name, href: '#/anuncios?tab=whatsapp', detail: a.daily_budget == null ? 'Anuncio pagado' : `Anuncio pagado · ${money(a.daily_budget, a.currency)} al día`, badge: AD[a.status] || ['', a.status],
     })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, RECENT);
   if (!items.length) return h('p', { class: 'muted' }, 'Aquí verás tus campañas y anuncios en cuanto armes el primero.');
@@ -89,8 +89,8 @@ export async function viewCampaignsHome(root) {
         start: { href: '#/publicaciones/campana/nueva', label: 'Crear campaña' },
       }),
       pathCard({
-        id: 'camp-ads', ico: 'whatsapp', title: 'Anuncio pagado a WhatsApp', steps: adSteps(setup, who),
-        about: 'Un anuncio en Facebook e Instagram que abre tu WhatsApp. Tú pones el presupuesto y Meta lo cobra a tu tarjeta.',
+        id: 'camp-ads', ico: 'target', title: 'Anuncio pagado', steps: adSteps(setup, who),
+        about: 'Un anuncio en Facebook e Instagram que abre tu WhatsApp, Messenger o Instagram, o lleva a tu página web. Tú pones el presupuesto y Meta lo cobra a tu tarjeta.',
         start: { href: '#/anuncios?tab=whatsapp&nuevo=1', label: 'Crear anuncio' },
       })),
     h('section', { 'aria-labelledby': 'camp-recent', style: 'margin-top:var(--gap)' },

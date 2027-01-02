@@ -133,7 +133,7 @@ export async function checkWinner(accountId: string, d: Record<string, unknown>)
     const m = r.metrics;
     return { nombre: r.name, spend: m.spend, chats: m.chats, sales: m.sales, days: m.days, currency: m.currency, fresh: m.connection_active && m.has_campaign && m.sync_age_hours !== null && m.sync_age_hours <= STALE_HOURS };
   });
-  if (stats.some((s) => !s)) return 'Alguno de esos anuncios no se ha publicado: no hay cifras para declarar ganadora.';
+  if (stats.some((s) => !s)) return 'Alguno de esos anuncios no se ha publicado o lleva a una página web: no hay chats con que declarar ganadora.';
   const test = await queryOne<{ dias: string | null; chats: string | null }>(
     `SELECT payload->>'dias_minimos' AS dias, payload->>'chats_minimos' AS chats FROM team_tasks
       WHERE account_id = $1 AND from_agent = 'probador' AND kind = 'variantes' AND lower(trim(payload->>'prueba')) = lower(trim($2)) ORDER BY created_at DESC LIMIT 1`,
