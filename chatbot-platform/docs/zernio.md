@@ -196,8 +196,9 @@ administradores), con lista por día y calendario del mes.
   Cada archivo queda firmado para el negocio: una publicación no puede usar archivos de otro ni direcciones
   inventadas.
 - **Publicar ya o programar** a una hora del horario del negocio (al menos 2 minutos adelante; 20 con YouTube, que sube
-  el video antes). TikTok llega a la bandeja de la cuenta (Creator Inbox) y se termina en la app. Zernio acepta 25
-  publicaciones por hora en cada cuenta; el panel lo avisa antes.
+  el video antes). TikTok llega a la bandeja de la cuenta (Creator Inbox) y se termina en la app. Salen hasta 25
+  publicaciones por hora en cada cuenta: cuenta la hora en que salen, no en la que se programan (un mes de contenido se
+  puede programar de una vez); si una hora ya está llena el panel avisa que podría salir un poco después.
 - **Un solo envío:** el formulario lleva un id (enviarlo dos veces devuelve la misma publicación), la publicación se
   aparta mientras se habla con Zernio y cada envío lleva `Idempotency-Key`. Si Zernio no contesta, queda *Enviando…* y
   la revisión la busca en Zernio por `externalId` (pudo crearla aunque contestara con error). Si está, se toma como
@@ -206,6 +207,10 @@ administradores), con lista por día y calendario del mes.
   la publicación y se exige que el perfil del evento sea del negocio) y, si no avisa, una revisión le pregunta. Un
   evento más viejo no cambia lo guardado; una red publicada solo pasa a fallida si Zernio lo dice después. Si falla
   alguna red, el equipo recibe un aviso (una vez) y se puede **reintentar**.
+- **Lo programado sale o se dice:** tres minutos después de su hora se le pregunta a Zernio si salió. Si Zernio la canceló
+  (pasa al desconectarse la cuenta) o ya no la tiene, vuelve a borrador con su fecha y el motivo, y se avisa al equipo. Si
+  un día después sigue sin confirmarse (dos con TikTok), queda como *No salió*, con el aviso de revisar la red antes de
+  repetirla. Si la revisión se pierde, un barrido la vuelve a anotar (`revivePublicationChecks`).
 - **Cambiar o cancelar** lo programado (hasta 2 minutos antes): primero se cambia en Zernio (`PUT` con todo, o con
   "publicar ya", o como borrador) y solo si Zernio lo acepta se guarda aquí; si falla, queda como estaba. No se borra
   para volver a crearla: Zernio borraría también sus archivos. Cancelar sí la quita de Zernio (y sus archivos: al

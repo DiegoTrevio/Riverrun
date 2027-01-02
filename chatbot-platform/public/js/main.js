@@ -119,6 +119,7 @@ export async function render() {
     else if (parts[0] === 'conversations') await view('conversations', 'viewInbox', content, params, null);
     else if (parts[0] === 'conversation') await view('conversations', 'viewInbox', content, params, parts[1]);
     else if (parts[0] === 'users') await view('admin', 'viewUsers', content);
+    else if (parts[0] === 'clientes' && isSuper()) await view('clients', parts[1] === 'nuevo' ? 'viewNewClient' : 'viewClients', content);
     else if (parts[0] === 'accounts') await view('admin', 'viewAccounts', content);
     else if (parts[0] === 'logs') await view('logs', 'viewLogs', content, params);
     else if (parts[0] === 'password') await view('admin', 'viewPassword', content);

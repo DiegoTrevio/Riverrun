@@ -96,7 +96,7 @@ try {
   const extra = {
     admin: [`bot/${bot}/avisos`, `bot/${bot}/cotizaciones`, 'cotizaciones', 'cotizaciones/precios', 'cotizaciones/formatos', 'cotizaciones/historial', 'cotizaciones/ajustes', 'agenda/citas', `contact/${f.conv.contact_id}`, 'empezar'],
     agent: ['contacts', `contact/${f.conv.contact_id}`, 'comentarios'],
-    superadmin: ['negocio', 'cobros', 'consumo', 'logs', 'notifications'],
+    superadmin: ['clientes', 'clientes/nuevo', 'negocio', 'cobros', 'consumo', 'logs', 'notifications'],
   };
   // Sin sesión: entrar, registrarse, recuperar la contraseña, las páginas del servidor y la página para reservar.
   const booking = (await h.authed('POST', '/api/booking-links', { account_id: h.accountId, name: 'Agenda con nosotros' })).json();
