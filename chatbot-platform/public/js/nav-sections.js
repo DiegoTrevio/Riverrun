@@ -7,6 +7,7 @@ import { setupMenu } from './module-setup.js';
 
 /** Entradas del menú: [clave, ruta, ícono, nombre]. */
 const ENTRY = {
+  clientes: ['clientes', '#/clientes', 'briefcase', 'Clientes'],
   agentes: ['agentes', '#/agentes', 'bot', 'Agentes'],
   conversations: ['conversations', '#/conversations', 'chat', 'Conversaciones'],
   contacts: ['contacts', '#/contacts', 'contacts', 'Contactos'],
@@ -36,6 +37,8 @@ export function navSections(meta, { admin, superadmin }) {
   const zernio = !!meta?.zernio_enabled;
   const show = (key, visible) => (visible ? ENTRY[key] : null);
   const sections = [
+    // La cuenta maestra: todos sus clientes en una pantalla, antes de lo de cada perfil.
+    ['Cuenta maestra', [show('clientes', superadmin)]],
     ['Conversaciones y ventas', [
       show('agentes', admin),
       show('conversations', true),
