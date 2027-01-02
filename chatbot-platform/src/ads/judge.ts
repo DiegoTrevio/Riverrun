@@ -212,6 +212,8 @@ export interface AdResult {
   draft_id: string;
   name: string;
   status: string;
+  /** Ya pasó su fecha final: no hay nada que decidir. */
+  ended: boolean;
   currency: string;
   /** null: Meta no da un presupuesto diario para la campaña. */
   daily_budget: number | null;
@@ -229,12 +231,14 @@ const FROM_DRAFT = `r.account_id = d.account_id AND ((d.platform_ad_id <> '' AND
 const REJECTED = /rejected|disapproved/i;
 
 /**
- * Cifras de cada anuncio a WhatsApp publicado o pausado: gasto e impresiones de Meta, chats que trajo y ventas de esos
+ * Cifras de cada anuncio que abre un chat, publicado o pausado: gasto e impresiones de Meta, chats que trajo y ventas de esos
  * chats (los 100 más recientes, o los de `only`). Chats y ventas cuentan desde que se publicó y dentro de la misma ventana de días que el gasto de Meta.
  */
 export async function adResults(accountId: string, only: string[] | null = null): Promise<AdResult[]> {
   const rows = await query<any>(
     `SELECT d.id, d.name, d.status, d.daily_budget, d.currency, d.launched_at, d.platform_ad_id,
+            -- Terminó en su fecha final (un día de margen por la hora de la cuenta publicitaria).
+            coalesce(d.ends_on < current_date - 1, false) AS ended,
             k.status AS conn_status, k.alerts,
             EXTRACT(EPOCH FROM (now() - k.synced_at)) / 3600 AS sync_age_hours,
             EXTRACT(EPOCH FROM (now() - d.launched_at)) / 86400 AS days,
@@ -242,7 +246,8 @@ export async function adResults(accountId: string, only: string[] | null = null)
        FROM ad_whatsapp_drafts d
        JOIN ad_connections k ON k.id = d.connection_id AND k.account_id = d.account_id
        LEFT JOIN ad_campaigns c ON c.connection_id = d.connection_id AND c.account_id = d.account_id AND c.platform_id = d.platform_campaign_id AND d.platform_campaign_id <> ''
-      WHERE d.account_id = $1 AND d.status IN ('launched', 'paused') AND ($2::text[] IS NULL OR d.id::text = ANY($2))
+      -- Los que llevan a una página web no traen chats: medirlos por costo por chat los mandaría a pausar.
+      WHERE d.account_id = $1 AND d.status IN ('launched', 'paused') AND d.destination <> 'web' AND ($2::text[] IS NULL OR d.id::text = ANY($2))
       ORDER BY d.launched_at DESC NULLS LAST, d.id
       LIMIT 100`, [accountId, only]);
   if (!rows.length) return [];
@@ -280,7 +285,7 @@ export async function adResults(accountId: string, only: string[] | null = null)
     const s = salesBy.get(r.id);
     const currency = String(r.currency || r.campaign_currency || '');
     return {
-      draft_id: r.id, name: r.name, status: r.status, currency, daily_budget: Number(r.daily_budget) || null, launched_at: r.launched_at,
+      draft_id: r.id, name: r.name, status: r.status, ended: r.ended, currency, daily_budget: Number(r.daily_budget) || null, launched_at: r.launched_at,
       metrics: {
         connection_active: r.conn_status === 'active',
         sync_age_hours: r.sync_age_hours == null ? null : Number(r.sync_age_hours),
@@ -326,7 +331,7 @@ export async function judgeOverview(accountId: string) {
   return {
     settings,
     rules: { tolerance: TOLERANCE, scale_at: SCALE_AT, scale_min_chats: SCALE_MIN_CHATS, scale_step: SCALE_STEP, stale_hours: STALE_HOURS },
-    results: results.map((r) => publicResult(r, settings)),
+    results: results.filter((r) => !r.ended).map((r) => publicResult(r, settings)),
     judgments: history.map((j) => ({ ...j, id: String(j.id) })),
   };
 }
@@ -351,7 +356,7 @@ export async function runJudge(accountId: string): Promise<JudgeRun> {
       min_days: settings.min_days, min_impressions: settings.min_impressions, auto_pause: settings.auto_pause,
     };
     for (const r of await adResults(accountId)) {
-      if (r.status !== 'launched') continue;
+      if (r.status !== 'launched' || r.ended) continue;
       out.judged++;
       const j = judge(r.metrics, settings);
       const last = await queryOne<{ verdict: string; rule: string; old: boolean }>(

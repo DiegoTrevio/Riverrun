@@ -1,15 +1,15 @@
-import { ago, api, area, ask, confirmAction, field, fill, fmtDate, h, LOCALE, num, poll, run, state, text, toast } from './core.js';
+import { ago, api, area, ask, confirmAction, field, fill, fmtDate, h, LOCALE, num, poll, run, select, state, text, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
 import { copilotAvailable, isSuper, withAcct } from './session.js';
 import { adsSetupNotice } from './module-setup.js';
 import { needAccount } from './admin.js';
-import { adDefaults, COUNTRY_CHOICES, countryChoice, monthlySpend } from './campaign-steps.js';
+import { AD_DESTINATIONS, adButton, adDefaults, COUNTRY_CHOICES, countryChoice, daysUntil, destinationOf, monthlySpend, SPECIAL_CATEGORIES, WEB_BUTTONS, webLink } from './campaign-steps.js';
 
 const askCopilot = (prompt) => import('./copilot.js').then((m) => m.openCopilotWithPrompt(prompt)).catch(() => false);
 
 /**
- * Anuncios: panel visual de campañas, Meta Ads MCP, anuncios a WhatsApp con vista previa en vivo,
+ * Anuncios: panel visual de campañas, Meta Ads MCP, anuncios pagados con vista previa en vivo,
  * revisor de campañas y ventas a Meta. Cada red conserva su moneda sin mezclarlas.
  */
 
@@ -197,7 +197,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
   }
   if (wa) {
     tabs.push({
-      id: 'whatsapp', label: 'Anuncio a WhatsApp', ico: 'whatsapp',
+      id: 'whatsapp', label: 'Crear anuncios', ico: 'megaphone',
       pill: wa.drafts?.length ? count(wa.drafts.length) : null, pillTone: '',
     });
   }
@@ -262,7 +262,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
   // Desde «Campañas»: el formulario ya abierto.
   const openNew = params.get('nuevo') === '1';
 
-  // Botón rápido en encabezado si hay Meta WhatsApp listo para armar anuncio.
+  // Botón rápido en encabezado si hay una cuenta publicitaria lista para armar un anuncio.
   if (wa?.ad_accounts?.length) {
     headActions.append(h('button', {
       class: 'primary',
@@ -270,7 +270,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
         openTab('whatsapp');
         panelHost.querySelector('[data-wa-new]')?.click();
       },
-    }, icon('plus', 16), 'Nuevo anuncio a WhatsApp'));
+    }, icon('plus', 16), 'Nuevo anuncio'));
   }
 
   if (tabs.length > 1) {
@@ -615,7 +615,12 @@ function campaignsBox(campaigns, total) {
     h('p', { class: 'small muted', style: 'margin-bottom:0' }, 'Cifras de cada red tal como las reporta. Cada red mide los resultados a su manera: compárala consigo misma.'));
 }
 
-/* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
+/* ---------------- Anuncios pagados (a WhatsApp, Messenger, Instagram o una página web) ---------------- */
+
+/** «31 de enero de 2027» para una fecha sin hora (AAAA-MM-DD). */
+const fullDay = (day) => new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
+/** La fecha de hoy en este equipo. */
+const todayHere = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 const DRAFT = {
   draft: ['', 'Borrador'], checked: ['green', 'Revisado'], launching: ['orange', 'Lanzando…'], unconfirmed: ['orange', 'Sin confirmar'], launched: ['green', 'Publicado'],
@@ -634,7 +639,7 @@ function whatsappBox(w, preselectAsset = '') {
   };
   const drawList = () => fill(list, w.drafts.length
     ? h('ul', { class: 'social-accounts' }, w.drafts.map((d) => draftRow(d, w, reload, (draft) => fill(formBox, draftForm(w, draft, reload)))))
-    : h('p', { class: 'muted' }, 'Todavía no armas anuncios a WhatsApp.'));
+    : h('p', { class: 'muted' }, 'Todavía no armas ningún anuncio.'));
   drawList();
   const canBuild = w.ad_accounts.length > 0;
   if (canBuild && preselectAsset) {
@@ -643,8 +648,8 @@ function whatsappBox(w, preselectAsset = '') {
   section.append(
     h('div', { class: 'row between', style: 'margin-bottom:6px' },
       h('div', {},
-        h('h2', { id: 'ads-wa-title', class: 'with-icon', style: 'margin:0' }, networkIcon('whatsapp', 20), 'Anuncio a WhatsApp'),
-        h('p', { class: 'small muted', style: 'margin:4px 0 0' }, 'Anuncios en Facebook e Instagram con botón «Enviar mensaje» directo a tu WhatsApp.')),
+        h('h2', { id: 'ads-wa-title', class: 'with-icon', style: 'margin:0' }, icon('megaphone', 20), 'Crear anuncios'),
+        h('p', { class: 'small muted', style: 'margin:4px 0 0' }, 'Anuncios pagados en Facebook e Instagram que abren tu WhatsApp, Messenger o Instagram, o llevan a tu página web.')),
       canBuild ? h('button', { class: 'primary', 'data-wa-new': '1', onclick: () => fill(formBox, draftForm(w, null, reload)) }, icon('plus', 16), 'Armar anuncio') : null),
     h('div', { class: 'flow-stepper' },
       h('div', { class: 'flow-step' }, h('span', { class: 'flow-step-num' }, '1'), h('div', {}, h('strong', {}, 'Arma tu anuncio'), h('span', {}, 'Sube foto o video y mira cómo se verá en vivo.'))),
@@ -669,7 +674,7 @@ function fullAd(d, w) {
       : !asset ? h('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'La foto o el video de este anuncio ya no está: elige otro en «Editar».')
         : asset.kind === 'video' ? h('video', { class: 'review-media', src, controls: true, preload: 'metadata' })
           : h('img', { class: 'review-media', src, alt: 'Foto del anuncio', loading: 'lazy' }),
-    part('Título:', d.headline), part('Texto:', d.body), part('Bienvenida en WhatsApp:', d.welcome_text), d.welcome_text ? part('Lo que el cliente ya trae escrito:', d.prefill_text)
+    part('Título:', d.headline), part('Texto:', d.body), part('Al tocarlo:', destinationOf(d).label), part('Página que se abre:', d.link_url), part('Botón:', adButton(d)), part('Mensaje de bienvenida:', d.welcome_text), d.welcome_text ? part('Lo que el cliente ya trae escrito:', d.prefill_text)
       : d.prefill_text ? h('p', { class: 'small stats-warn', style: 'margin:6px 0 0' }, 'El texto que el cliente ya trae escrito no saldrá: Meta lo pide junto con un mensaje de bienvenida.') : null);
 }
 
@@ -705,11 +710,14 @@ function draftRow(d, w, reload, edit) {
   };
   const editable = EDITABLE.has(d.status);
   const audience = `${(d.countries || []).join(', ')} · ${d.age_min}–${d.age_max} años`;
+  // Un día de margen: el anuncio termina en la hora de la cuenta publicitaria, y mientras gaste se debe poder pausar.
+  const ended = ['launched', 'paused'].includes(d.status) && !!d.ends_on && daysUntil(todayHere(), d.ends_on) > 2;
   return h('li', { class: 'social-account' },
     h('div', { class: 'social-account-head' },
-      h('span', { class: 'net-icon' }, networkIcon('whatsapp', 26)),
+      h('span', { class: 'net-icon' }, icon(destinationOf(d).icon, 26)),
       h('div', { class: 'social-account-name' },
-        h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${color}` }, label)),
+        h('div', { class: 'social-account-title' }, h('strong', {}, d.name), h('span', { class: `badge ${ended ? '' : color}` }, ended ? 'Terminado' : label)),
+        h('div', { class: 'small muted' }, destinationOf(d).label, d.ends_on ? [' · ', `Último día: ${fullDay(d.ends_on)}`] : null),
         h('div', { class: 'small muted' }, d.daily_budget == null ? `Meta no indica el presupuesto diario · ${audience}` : `${money(d.daily_budget, d.currency)} al día · ${audience}`),
         h('div', { class: 'small muted' }, d.headline ? `${d.headline} · ` : '', d.body.length > 90 ? `${d.body.slice(0, 90)}…` : d.body),
         editable || d.status === 'unconfirmed' ? fullAd(d, w) : null,
@@ -723,20 +731,24 @@ function draftRow(d, w, reload, edit) {
         d.can_retry && w.launch_enabled ? h('button', { class: 'small primary', onclick: retry }, 'Volver a intentar') : null,
         d.status === 'unconfirmed' ? h('button', { class: 'small', onclick: wasPublished }, 'Sí se publicó') : null,
         d.status === 'unconfirmed' ? h('button', { class: 'small', onclick: notPublished }, 'No se publicó') : null,
-        d.status === 'launched' && d.platform_campaign_id ? h('button', { class: 'small', onclick: pause }, 'Pausar') : null,
-        d.status === 'paused' && w.launch_enabled ? h('button', { class: 'small', onclick: () => act('resume', 'Reanudado') }, 'Reanudar') : null,
+        d.status === 'launched' && !ended && d.platform_campaign_id ? h('button', { class: 'small', onclick: pause }, 'Pausar') : null,
+        d.status === 'paused' && !ended && w.launch_enabled ? h('button', { class: 'small', onclick: () => act('resume', 'Reanudado') }, 'Reanudar') : null,
         editable ? h('button', { class: 'small', onclick: () => edit(d) }, 'Editar') : null,
         editable ? h('button', { class: 'small', onclick: remove }, 'Borrar') : null)));
 }
 
-/** Estudio de creación de anuncio a WhatsApp con vista previa visual en tiempo real y galería de miniaturas. */
+/** Estudio de creación de anuncios con vista previa visual en tiempo real y galería de miniaturas. */
 function draftForm(w, draft, reload, preselectAsset = '') {
   const first = w.ad_accounts[0];
   const initialAsset = draft ? (draft.asset_id || '') : (preselectAsset && w.assets.some((a) => a.id === preselectAsset) ? preselectAsset : (w.assets[0]?.id || ''));
   const d = draft ? { ...draft, countries: (draft.countries || []).join(',') } : {
     account: `${first.connection_id}|${first.platform_id}`, asset_id: initialAsset, name: '', headline: '', body: '',
     ...adDefaults(first.currency, w.max_daily_budget), age_min: 18, age_max: 65, welcome_text: '', prefill_text: '',
+    destination: 'whatsapp', link_url: '', cta: '', special_category: '', ends_on: '',
   };
+  d.destination = d.destination || 'whatsapp';
+  d.cta = d.cta || WEB_BUTTONS[0][0];
+  d.ends_on = d.ends_on || '';
   if (draft) {
     d.account = `${draft.connection_id}|${draft.ad_account_id}`;
     // El nombre que salió del título lo sigue si el título cambia.
@@ -786,12 +798,12 @@ function draftForm(w, draft, reload, preselectAsset = '') {
         mediaBox,
         h('div', { class: 'wa-preview-cta' },
           h('div', { class: 'wa-preview-cta-text' },
-            h('small', {}, 'WhatsApp'),
+            h('small', {}, d.destination === 'web' ? (webLink(d.link_url) ? new URL(webLink(d.link_url)).hostname : 'tu-pagina.com') : destinationOf(d).short),
             h('strong', {}, d.headline?.trim() || 'Tu título aquí')),
-          h('span', { class: 'wa-preview-btn' }, networkIcon('whatsapp', 14), 'Enviar mensaje')),
+          h('span', { class: 'wa-preview-btn' }, icon(destinationOf(d).icon, 14), adButton(d))),
         h('div', { class: 'wa-preview-meta' },
           h('span', {}, `${money(Number(d.daily_budget) || 0, cur)} / día`),
-          h('span', {}, `${(d.countries || 'MX').toUpperCase()} · ${d.age_min}–${d.age_max} años`))));
+          h('span', {}, `${(d.countries || 'MX').toUpperCase()} · ${d.special_category ? 18 : d.age_min}–${d.special_category ? 65 : d.age_max} años`))));
   };
 
   const accountPick = h('select', { onchange: (e) => { d.account = e.target.value; drawPreview(); } },
@@ -904,6 +916,8 @@ function draftForm(w, draft, reload, preselectAsset = '') {
   const save = async (check) => {
     const missing = (el, message) => { el.focus(); toast(message, true); };
     if (check && !d.asset_id) return toast('Elige o sube una foto o un video', true);
+    if (d.destination === 'web' && !webLink(d.link_url)) return missing(linkInput, 'Escribe la dirección de la página que se abre, por ejemplo https://tunegocio.com');
+    if (d.ends_on && d.ends_on < todayHere()) return missing(endInput, 'El último día ya pasó: elige otro o déjalo vacío');
     if (!d.headline.trim()) return missing(headlineInput, 'Escribe el título del anuncio');
     if (!d.account) return missing(accountPick, 'Elige la cuenta publicitaria que paga el anuncio');
     if (!String(d.countries || '').trim()) return missing(otherCountries.querySelector('input'), 'Elige el país donde se muestra');
@@ -912,6 +926,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
       connection_id, ad_account_id, asset_id: d.asset_id || null, name: d.name.trim() || d.headline, headline: d.headline, body: d.body, daily_budget: d.daily_budget,
       countries: String(d.countries || '').split(/[\s,]+/).filter(Boolean).map((c) => c.toUpperCase()),
       age_min: d.age_min, age_max: d.age_max, welcome_text: d.welcome_text, prefill_text: d.prefill_text,
+      destination: d.destination, link_url: d.destination === 'web' ? webLink(d.link_url) : '', cta: d.destination === 'web' ? d.cta : '', special_category: d.special_category, ends_on: d.ends_on || null,
     };
     for (const b of actions) b.disabled = true;
     try {
@@ -920,7 +935,7 @@ function draftForm(w, draft, reload, preselectAsset = '') {
       // Si la revisión falla, volver a intentarlo cambia este borrador en vez de crear otro.
       savedId = r.id;
       if (check) {
-        status.textContent = 'Meta está revisando tu anuncio…';
+        status.textContent = w.assets.find((a) => a.id === d.asset_id)?.kind === 'video' ? 'Meta está recibiendo y revisando tu video; puede tardar un minuto…' : 'Meta está revisando tu anuncio…';
         const checked = await run(() => api('POST', withAcct(`/api/ads/whatsapp/${r.id}/check`)));
         // El borrador ya quedó guardado: se ve en la lista aunque Meta no haya contestado.
         if (!checked) { await reload({ keepForm: true }); return; }
@@ -947,34 +962,66 @@ function draftForm(w, draft, reload, preselectAsset = '') {
   } }, COUNTRY_CHOICES.map(([v, l]) => h('option', { value: v, selected: v === country }, l)));
 
   const monthly = h('p', { class: 'small muted', style: 'margin:-6px 0 14px' });
-  const drawMonthly = () => { monthly.hidden = !(Number(d.daily_budget) > 0); monthly.textContent = `Si lo dejas encendido, son unos ${money(monthlySpend(d.daily_budget), selectedAccount()?.currency || 'MXN')} al mes. Lo pausas cuando quieras.`; };
+  const drawMonthly = () => {
+    const cur = selectedAccount()?.currency || 'MXN';
+    const days = d.ends_on ? daysUntil(d.ends_on, todayHere()) : 0;
+    monthly.hidden = !(Number(d.daily_budget) > 0);
+    monthly.textContent = days ? `Si lo publicas hoy, son unos ${money(Number(d.daily_budget) * days, cur)} en total. Lo pausas cuando quieras.`
+      : `Si lo dejas encendido, son unos ${money(monthlySpend(d.daily_budget), cur)} al mes. Lo pausas cuando quieras.`;
+  };
   const budgetInput = liveInput(num(d, 'daily_budget', { min: 1, step: 1 }));
   budgetInput.addEventListener('input', drawMonthly);
   accountPick.addEventListener('change', drawMonthly);
   drawMonthly();
 
+  const endInput = text(d, 'ends_on', { type: 'date', min: todayHere() });
+  endInput.addEventListener('input', drawMonthly);
+
+  // Lo que cambia según a dónde lleva: la página y su botón, o el mensaje con que empieza el chat.
+  const linkInput = liveInput(text(d, 'link_url', { type: 'url', inputmode: 'url', maxlength: 500, placeholder: 'https://tunegocio.com/promo' }));
+  const webFields = h('div', {},
+    field('Página que se abre', linkInput, 'La dirección completa. Revisa que abra bien en un celular.'),
+    field('Texto del botón', select(d, 'cta', WEB_BUTTONS, () => drawPreview())));
+  const chatFields = h('div', {},
+    field('Mensaje de bienvenida (opcional)', area(d, 'welcome_text', { maxlength: 300 }), 'Lo que el cliente ve al abrir el chat.'),
+    field('Texto que el cliente ya trae escrito', text(d, 'prefill_text', { maxlength: 160 }), 'Por ejemplo «Hola, quiero informes».'));
+  const ageInputs = [liveInput(num(d, 'age_min', { min: 13, max: 65, 'aria-label': 'Edad mínima' })), liveInput(num(d, 'age_max', { min: 13, max: 65, 'aria-label': 'Edad máxima' }))];
+  const ageNote = h('p', { class: 'small muted', style: 'margin:-6px 0 14px' }, 'Meta no deja elegir edades en anuncios de empleo, vivienda o crédito: se muestra de 18 a 65 años.');
+  const drawByChoice = () => {
+    webFields.hidden = d.destination !== 'web';
+    chatFields.hidden = d.destination === 'web';
+    headlineInput.placeholder = destinationOf(d).headline;
+    for (const i of ageInputs) i.disabled = !!d.special_category;
+    ageNote.hidden = !d.special_category;
+    drawPreview();
+  };
+
   const status = h('p', { class: 'small muted', role: 'status' });
   const actions = [h('button', { class: 'primary', onclick: () => save(true) }, 'Guardar y revisar'), h('button', { onclick: () => save(false) }, 'Guardar borrador')];
 
   if (!draft) useCopy();
-  drawPreview();
+  drawByChoice();
   const studio = h('div', { class: 'ad-studio' },
     h('div', { class: 'ad-studio-form' },
-      h('h3', { style: 'margin-top:0' }, draft ? 'Editar anuncio' : 'Nuevo anuncio a WhatsApp'),
+      h('h3', { style: 'margin-top:0' }, draft ? 'Editar anuncio' : 'Nuevo anuncio'),
+      field('¿Qué pasa cuando alguien toca el anuncio?', select(d, 'destination', Object.entries(AD_DESTINATIONS).map(([k, x]) => [k, x.label]), drawByChoice)),
+      webFields,
       field('Foto o video', assetBox, 'Elige una miniatura de Contenido/Publicidad o arrastra una foto (JPG, PNG, WEBP) o video MP4 de hasta 100 MB.'),
       field('Título', headlineInput),
       field('Texto del anuncio', bodyInput),
       field('Presupuesto diario', budgetInput, `Tope por anuncio: ${count(w.max_daily_budget)}.`),
       monthly,
+      field('Último día (opcional)', endInput, 'El anuncio se apaga solo al terminar ese día. Vacío: sigue hasta que lo pauses.'),
       field('País donde se muestra', countryPick),
       otherCountries,
+      field('¿Anuncias empleo, vivienda o crédito?', select(d, 'special_category', SPECIAL_CATEGORIES, drawByChoice), 'Meta obliga a decirlo; si no, puede rechazar el anuncio o bloquear tu cuenta.'),
       w.ad_accounts.length > 1 || accountGone ? field('Cuenta publicitaria de Meta', accountPick) : null,
       h('details', { style: 'margin-bottom:14px' },
         h('summary', { class: 'small', style: 'font-weight:600;color:var(--accent-ink)' }, 'Cambiar edades, mensaje inicial o nombre'),
         h('div', { style: 'margin-top:10px' },
-          field('Edades', h('div', { class: 'ad-studio-grid2' }, liveInput(num(d, 'age_min', { min: 13, max: 65, 'aria-label': 'Edad mínima' })), liveInput(num(d, 'age_max', { min: 13, max: 65, 'aria-label': 'Edad máxima' })))),
-          field('Mensaje de bienvenida (opcional)', area(d, 'welcome_text', { maxlength: 300 }), 'Lo que el cliente ve al abrir WhatsApp.'),
-          field('Texto que el cliente ya trae escrito', text(d, 'prefill_text', { maxlength: 160 }), 'Por ejemplo «Hola, quiero informes».'),
+          field('Edades', h('div', { class: 'ad-studio-grid2' }, ...ageInputs)),
+          ageNote,
+          chatFields,
           field('Nombre interno', text(d, 'name', { maxlength: 120, placeholder: 'Promo verano' }), 'Solo lo ves tú. Si lo dejas vacío, se usa el título.'))),
       h('p', { class: 'small muted' }, 'Meta lo revisa sin cobrarte. Después tú decides si se publica.'),
       h('div', { class: 'row', style: 'gap:8px' }, ...actions, h('button', { onclick: () => studio.remove() }, 'Cancelar')),
@@ -1038,9 +1085,9 @@ function judgeBox(initial) {
 }
 
 function judgeResults(results, targetChat) {
-  if (!results.length) return h('p', { class: 'muted' }, 'Todavía no hay anuncios a WhatsApp publicados que revisar.');
+  if (!results.length) return h('p', { class: 'muted' }, 'Todavía no hay anuncios publicados que abran un chat. Los que llevan a una página web se ven en el resumen, por sus clics.');
   return h('div', { class: 'table-scroll' }, h('table', {},
-    h('caption', { class: 'sr-only' }, 'Revisión de cada anuncio a WhatsApp'),
+    h('caption', { class: 'sr-only' }, 'Revisión de cada anuncio que abre un chat'),
     h('thead', {}, h('tr', {}, ['Anuncio', 'Gasto', 'Chats', 'Costo por chat', 'Ventas', 'Veredicto', '¿Por qué?']
       .map((t, i) => h('th', { scope: 'col', class: i > 0 && i < 5 ? 'num' : '' }, t)))),
     h('tbody', {}, results.map((r) => {

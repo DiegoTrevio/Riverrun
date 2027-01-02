@@ -1,3 +1,5 @@
+import { getSettings } from '../automation/store.js';
+import { localParts } from '../automation/time.js';
 import { assertFaithful, fidelityHold } from '../creative/fidelity.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -11,16 +13,18 @@ import { clientForAccount, ZernioError } from '../channels/zernio.js';
 import { identifyPhoto, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
+import { answersOn } from '../panorama/issues.js';
 import { adUnitBlocker } from '../panorama/units.js';
 import { MEDIA_MAX_AGE_MS, uploadMedia } from '../social/media.js';
 import { checkBrandText } from '../team/brand-check.js';
 import { queueAdSync } from './ads.js';
 import { hideProvider } from '../connection-name.js';
+import { destinationProblem, destinationRequest, endProblem, normalizeDestination, type AdDestination, type AdDestinationInput } from './destinations.js';
 import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js';
 
 /**
- * Anuncios que abren WhatsApp (Click-to-WhatsApp de Meta) por Zernio Ads: `POST /v1/ads/messaging` con el preset
- * `click_to_whatsapp`. El negocio arma un borrador con una foto o un video (del motor creativo o subido a mano), «Revisar»
+ * Anuncios pagados de Facebook e Instagram por Zernio Ads: los que abren WhatsApp, Messenger o Instagram
+ * (`POST /v1/ads/messaging`) y los que llevan a una página web (`POST /v1/ads/create`); ver destinations.ts. El negocio arma un borrador con una foto o un video (del motor creativo o subido a mano), «Revisar»
  * lo manda a Meta en modo de solo revisión (`validateOnly`: no crea nada ni gasta) y «Lanzar» lo crea de verdad. Lanzar
  * gasta dinero del negocio, así que exige, en este orden: la instalación con `ADS_LAUNCH_ENABLED=true`, un administrador
  * con su código reciente (la ruta), la versión revisada sin cambios, el presupuesto escrito de nuevo y no más que
@@ -32,14 +36,22 @@ import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js'
 export const AD_DRAFT_STATUSES = ['draft', 'checked', 'launching', 'unconfirmed', 'launched', 'paused', 'failed'] as const;
 /** Mientras se lanza, nadie más lo toca; si pasó este tiempo sin respuesta queda «sin confirmar». */
 const LAUNCH_STUCK_MS = 5 * 60_000;
-/** Zernio reconoce la llave 24 horas desde su primer uso; después, la misma petición crearía otro anuncio. */
-const RETRY_SAFE_MS = 23 * 3600_000;
+/**
+ * Repetir con la misma llave recupera el anuncio ya creado, pero si la primera petición se cortó a medias, Zernio la vuelve
+ * a correr cuando empezó hace más de 15 minutos: podría crear (y cobrar) un segundo anuncio. Hasta aquí es seguro.
+ */
+const RETRY_SAFE_MS = 14 * 60_000;
+/** Cuánto se espera en «Revisar» a que Meta termine de procesar un video recién subido, y cada cuánto se pregunta. */
+const videoWait = { totalMs: 40_000, everyMs: 4_000 };
+/** Solo para las pruebas. */
+export const setVideoWait = (v: Partial<typeof videoWait>) => Object.assign(videoWait, v);
 const DOUBT_RETRY = 'No sabemos si el anuncio se publicó: se cortó la comunicación y puede estar activo y gastando. Búscalo en el Administrador de anuncios de Meta y dinos si salió, o usa «Volver a intentar».';
 const DOUBT_LOOK = 'No sabemos si el anuncio se publicó: puede estar activo y gastando. Búscalo en el Administrador de anuncios de Meta y dinos aquí si salió.';
 const UNCONFIRMED = 'No sabemos si este anuncio se publicó. Primero confirma si salió: así no pagas dos.';
+const CHAT_NAME = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram' };
 const EDITABLE = ['draft', 'checked', 'failed'];
 
-export interface AdDraftInput {
+export interface AdDraftInput extends AdDestinationInput {
   connection_id: string;
   ad_account_id: string;
   asset_id: string | null;
@@ -48,10 +60,6 @@ export interface AdDraftInput {
   body: string;
   daily_budget: number;
   countries: string[];
-  age_min: number;
-  age_max: number;
-  welcome_text: string;
-  prefill_text: string;
 }
 
 export interface AdDraftRow {
@@ -59,12 +67,15 @@ export interface AdDraftRow {
   body: string; /** null: campaña traída de Meta sin presupuesto diario. */ daily_budget: string | null; currency: string; countries: string[]; age_min: number; age_max: number; welcome_text: string;
   prefill_text: string; status: string; version: number; checked_version: number | null; problems: string[]; warnings: string[]; error: string;
   media_url: string; media_asset_id: string | null; media_uploaded_at: string | null; platform_campaign_id: string; platform_ad_id: string; created_by: string | null;
+  destination: AdDestination; link_url: string; cta: string; special_category: string; ends_on: string | null; ads_video_id: string; ads_video_key: string;
+  platform_adset_id: string; needs_activation: boolean;
   launched_by: string | null; launched_at: string | null; launch_started_at: string | null; retry_until: string | null; created_at: string; updated_at: string;
 }
 
 const COLUMNS = `id, account_id, connection_id, ad_account_id, asset_id, name, headline, body, daily_budget, currency, countries, age_min, age_max,
   welcome_text, prefill_text, status, version, checked_version, problems, warnings, error, media_url, media_asset_id, media_uploaded_at, platform_campaign_id,
-  platform_ad_id, created_by, launched_by, launched_at, launch_started_at, retry_until, created_at, updated_at`;
+  platform_ad_id, destination, link_url, cta, special_category, ends_on::text AS ends_on, ads_video_id, ads_video_key, platform_adset_id, needs_activation,
+  created_by, launched_by, launched_at, launch_started_at, retry_until, created_at, updated_at`;
 
 const clip = (v: unknown, max: number) => [...String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ')].slice(0, max).join('');
 
@@ -115,9 +126,9 @@ export async function getDraft(accountId: string, id: string): Promise<AdDraftRo
 }
 
 /** Quedó en duda y repetir la misma petición todavía es seguro. */
-const canRetry = (d: AdDraftRow) => d.status === 'unconfirmed' && !!d.retry_until && new Date(d.retry_until).getTime() > Date.now();
+const canRetry = (d: Pick<AdDraftRow, 'status' | 'retry_until'>) => d.status === 'unconfirmed' && !!d.retry_until && new Date(d.retry_until).getTime() > Date.now();
 
-const publicDraft = (d: AdDraftRow) => ({
+const publicDraft = ({ ads_video_id: _v, ads_video_key: _k, platform_adset_id: _s, needs_activation: _n, ...d }: AdDraftRow) => ({
   ...d,
   error: hideProvider(d.error ?? ''),
   problems: (d.problems ?? []).map(hideProvider),
@@ -240,8 +251,12 @@ export async function deleteAdAsset(accountId: string, id: string, section?: 'cr
 
 /* ------------------------------ Armar ------------------------------ */
 
+/** La fecha de hoy en la zona del negocio. */
+const today = async (accountId: string) => localParts(new Date(), (await getSettings(accountId)).timezone).date;
+
 /** La conexión es de Meta y de este negocio, la cuenta publicitaria es de esa conexión y la pieza (foto o video) es de este negocio. */
-async function resolveInput(accountId: string, input: AdDraftInput): Promise<{ currency: string }> {
+async function resolveInput(accountId: string, raw: AdDraftInput): Promise<{ currency: string; input: AdDraftInput }> {
+  const input = normalizeDestination(raw);
   const acct = await queryOne<{ currency: string }>(
     `SELECT a.currency FROM ad_accounts a JOIN ad_connections c ON c.id = a.connection_id
       WHERE a.connection_id = $1 AND a.account_id = $2 AND a.platform_id = $3 AND c.network = 'meta' AND c.platform <> 'meta_mcp'`,
@@ -250,22 +265,25 @@ async function resolveInput(accountId: string, input: AdDraftInput): Promise<{ c
   if (input.asset_id) {
     const asset = await queryOne<{ kind: string; meta: unknown }>(`SELECT kind, meta FROM creative_assets WHERE id = $1 AND account_id = $2`, [input.asset_id, accountId]);
     if (!asset) throw new HttpError(400, 'Esa pieza de Publicidad no existe.');
-    if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
+    if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio lleva una foto o un video.');
     assertFaithful(asset.meta);
   }
   if (input.age_max < input.age_min) throw new HttpError(400, 'La edad máxima no puede ser menor que la mínima.');
   if (input.welcome_text && !input.prefill_text) throw new HttpError(400, 'Con mensaje de bienvenida, escribe también el texto que el cliente ya trae escrito.');
-  return { currency: acct.currency || '' };
+  const problem = destinationProblem(input, await today(accountId));
+  if (problem) throw new HttpError(400, problem);
+  return { currency: acct.currency || '', input };
 }
 
-export async function createDraft(accountId: string, userId: string | null, input: AdDraftInput) {
-  const { currency } = await resolveInput(accountId, input);
+export async function createDraft(accountId: string, userId: string | null, raw: AdDraftInput) {
+  const { currency, input } = await resolveInput(accountId, raw);
   const row = await queryOne<AdDraftRow>(
     `INSERT INTO ad_whatsapp_drafts (account_id, connection_id, ad_account_id, asset_id, name, headline, body, daily_budget, currency, countries,
-                                     age_min, age_max, welcome_text, prefill_text, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING ${COLUMNS}`,
+                                     age_min, age_max, welcome_text, prefill_text, created_by, destination, link_url, cta, special_category, ends_on)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING ${COLUMNS}`,
     [accountId, input.connection_id, input.ad_account_id, input.asset_id, input.name, input.headline, input.body, input.daily_budget, currency,
-      input.countries, input.age_min, input.age_max, input.welcome_text, input.prefill_text, userId]);
+      input.countries, input.age_min, input.age_max, input.welcome_text, input.prefill_text, userId,
+      input.destination, input.link_url, input.cta, input.special_category, input.ends_on]);
   return publicDraft(row!);
 }
 
@@ -275,18 +293,20 @@ function assertConfirmed(d: AdDraftRow) {
 }
 
 /** Cambiar un borrador lo regresa a «sin revisar» (sube la versión): lo revisado ya no es lo que se lanzaría. */
-export async function updateDraft(accountId: string, id: string, input: AdDraftInput) {
+export async function updateDraft(accountId: string, id: string, raw: AdDraftInput) {
   const current = await getDraft(accountId, id);
   assertConfirmed(current);
   if (!EDITABLE.includes(current.status)) throw new HttpError(409, 'Un anuncio publicado ya no se edita aquí; páusalo y crea otro.');
-  const { currency } = await resolveInput(accountId, input);
+  const { currency, input } = await resolveInput(accountId, raw);
   const row = await queryOne<AdDraftRow>(
     `UPDATE ad_whatsapp_drafts SET connection_id = $3, ad_account_id = $4, asset_id = $5, name = $6, headline = $7, body = $8, daily_budget = $9,
             currency = $10, countries = $11, age_min = $12, age_max = $13, welcome_text = $14, prefill_text = $15, status = 'draft',
+            destination = $17, link_url = $18, cta = $19, special_category = $20, ends_on = $21,
             version = version + 1, checked_version = NULL, problems = '[]', warnings = '[]', error = '', updated_at = now()
       WHERE id = $1 AND account_id = $2 AND status = ANY($16) RETURNING ${COLUMNS}`,
     [id, accountId, input.connection_id, input.ad_account_id, input.asset_id, input.name, input.headline, input.body, input.daily_budget, currency,
-      input.countries, input.age_min, input.age_max, input.welcome_text, input.prefill_text, EDITABLE]);
+      input.countries, input.age_min, input.age_max, input.welcome_text, input.prefill_text, EDITABLE,
+      input.destination, input.link_url, input.cta, input.special_category, input.ends_on]);
   if (!row) throw new HttpError(409, 'El anuncio cambió mientras lo editabas; vuelve a abrirlo.');
   return publicDraft(row);
 }
@@ -302,17 +322,24 @@ export async function deleteDraft(accountId: string, id: string) {
 
 /** Un video de anuncio se sube entero (Meta lo baja de una dirección pública); más que esto tarda demasiado en subir. */
 export const AD_VIDEO_MAX_BYTES = 100 * 1024 * 1024;
-export interface AdMedia { url: string; type: 'image' | 'video' }
+/** Lo que va a Meta: la dirección de la foto, o el id del video ya subido a la cuenta publicitaria. */
+export type AdMedia = { type: 'image'; url: string } | { type: 'video'; id: string };
+type UploadedFile = { url: string; type: 'image' | 'video' };
+
+/** De qué pieza y cuenta publicitaria es el video ya subido (cambiar cualquiera de las dos obliga a subirlo otra vez). */
+const videoKey = (d: AdDraftRow) => `${d.asset_id}|${d.connection_id}|${d.ad_account_id}`;
+const hasAdVideo = (d: AdDraftRow) => !!d.ads_video_id && d.ads_video_key === videoKey(d);
 
 /** Sube la foto o el video a Zernio una vez por pieza (Meta lo toma de una dirección pública) y lo recuerda en el borrador. */
-async function ensureMedia(d: AdDraftRow, o: { sameAsBefore?: boolean } = {}): Promise<AdMedia> {
+async function ensureFile(d: AdDraftRow, o: { sameAsBefore?: boolean } = {}): Promise<UploadedFile> {
   if (!d.asset_id) throw new HttpError(400, 'Elige una foto o un video para el anuncio.');
   const asset = await queryOne<{ file_path: string; kind: string; format: string; meta: unknown }>(
     `SELECT file_path, kind, format, meta FROM creative_assets WHERE id = $1 AND account_id = $2`, [d.asset_id, d.account_id]);
   if (!asset) throw new HttpError(400, 'La pieza de este anuncio ya no existe; elige otra.');
-  if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio a WhatsApp lleva una foto o un video.');
+  if (asset.kind !== 'image' && asset.kind !== 'video') throw new HttpError(400, 'El anuncio lleva una foto o un video.');
   assertFaithful(asset.meta);
-  const kind = asset.kind as AdMedia['type'];
+  const kind = asset.kind as UploadedFile['type'];
+  if (kind === 'video' && hasAdVideo(d)) return { url: '', type: kind };
   // Zernio borra a los 7 días lo que se sube: un borrador de hace más se vuelve a subir.
   const fresh = !!d.media_uploaded_at && Date.now() - new Date(d.media_uploaded_at).getTime() < MEDIA_MAX_AGE_MS;
   if (d.media_url && d.media_asset_id === d.asset_id && (fresh || o.sameAsBefore)) return { url: d.media_url, type: kind };
@@ -334,28 +361,87 @@ async function ensureMedia(d: AdDraftRow, o: { sameAsBefore?: boolean } = {}): P
   return { url: media.url, type: kind };
 }
 
-/** El cuerpo de `POST /v1/ads/messaging` (un solo anuncio, presupuesto diario, destino WhatsApp): foto o video, nunca los dos. */
-export async function messagingBody(d: AdDraftRow, media: AdMedia) {
+/**
+ * Meta solo revisa (`validateOnly`) un video que ya está en la cuenta publicitaria: se sube una vez, se espera a que Meta lo
+ * procese y después se usa su id. Subirlo no crea ningún anuncio ni gasta.
+ */
+async function ensureAdVideo(d: AdDraftRow, zernioAccountId: string, url: string): Promise<string> {
+  const client = clientForAccount(d.account_id);
+  const where = { accountId: zernioAccountId, adAccountId: d.ad_account_id };
+  const forget = () => query(`UPDATE ad_whatsapp_drafts SET ads_video_id = '', ads_video_key = '' WHERE id = $1`, [d.id]);
+  let id = hasAdVideo(d) ? d.ads_video_id : '';
+  let status = '';
+  try {
+    if (!id) {
+      const up = await client.call<any>('POST', '/ads/videos', { ...where, videoUrl: url, name: d.name, async: true }, { timeoutMs: 90_000 });
+      id = clip(up?.video?.id ?? '', 120);
+      if (!id) throw new HttpError(502, 'Meta no recibió el video; inténtalo de nuevo en unos minutos.');
+      status = String(up.video.status ?? '');
+      await query(`UPDATE ad_whatsapp_drafts SET ads_video_id = $2, ads_video_key = $3 WHERE id = $1`, [d.id, id, videoKey(d)]);
+    }
+    const until = Date.now() + videoWait.totalMs;
+    for (;;) {
+      if (status === 'ready') return id;
+      if (status === 'error') {
+        await forget();
+        throw new HttpError(400, 'Meta no pudo procesar ese video. Usa un MP4 de al menos 3 segundos o elige otra pieza.');
+      }
+      if (status && Date.now() >= until) throw new HttpError(409, 'Meta todavía está procesando el video. Espera un minuto y pulsa «Revisar» otra vez.');
+      if (status) await new Promise((done) => setTimeout(done, videoWait.everyMs));
+      const now = await client.call<any>('GET', `/ads/videos/${encodeURIComponent(id)}?${new URLSearchParams(where)}`);
+      status = String(now?.video?.status ?? 'processing');
+    }
+  } catch (e) {
+    // Lo borraron de la cuenta publicitaria: la próxima revisión lo sube de nuevo.
+    if (id && e instanceof ZernioError && e.status === 404) { await forget(); throw new HttpError(409, 'Meta ya no tiene ese video. Pulsa «Revisar» otra vez para volver a subirlo.'); }
+    viaZernioErr(e);
+  }
+}
+
+/** La conexión de Meta con que se crea el anuncio. */
+async function adsConnection(d: AdDraftRow): Promise<string> {
   const conn = await queryOne<{ zernio_account_id: string; status: string }>(
     `SELECT zernio_account_id, status FROM ad_connections WHERE id = $1 AND account_id = $2 AND network = 'meta'`, [d.connection_id, d.account_id]);
   if (!conn) throw new HttpError(400, 'La conexión de anuncios de Meta ya no está; vuelve a conectarla en Anuncios.');
   if (conn.status !== 'active') throw new HttpError(409, 'Hay que volver a conectar los anuncios de Meta antes de seguir.');
+  return conn.zernio_account_id;
+}
+
+/** La foto o el video listos para Meta. Al publicar, el video ya se subió al revisar: no se sube ni se espera nada. */
+async function readyMedia(d: AdDraftRow, zernioAccountId: string, o: { launching?: boolean; sameAsBefore?: boolean } = {}): Promise<AdMedia> {
+  const file = await ensureFile(d, o);
+  if (file.type === 'image') return { type: 'image', url: file.url };
+  if (o.launching) {
+    if (!hasAdVideo(d)) throw new HttpError(409, 'Falta subir el video a Meta: pulsa «Revisar» otra vez.');
+    return { type: 'video', id: d.ads_video_id };
+  }
+  return { type: 'video', id: await ensureAdVideo(d, zernioAccountId, file.url) };
+}
+
+/** La petición que crea el anuncio (uno solo, con presupuesto diario): foto o video, nunca los dos. */
+export function adRequest(d: AdDraftRow, zernioAccountId: string, media: AdMedia) {
+  const to = destinationRequest(d);
   return {
-    accountId: conn.zernio_account_id,
-    adAccountId: d.ad_account_id,
-    name: d.name,
-    preset: 'click_to_whatsapp',
-    budgetAmount: Number(d.daily_budget),
-    budgetType: 'daily',
-    ...(d.currency ? { currency: d.currency } : {}),
-    headline: d.headline,
-    body: d.body,
-    // Sin portada, Meta toma un cuadro del video.
-    ...(media.type === 'video' ? { video: { url: media.url } } : { imageUrl: media.url }),
-    countries: d.countries,
-    ageMin: d.age_min,
-    ageMax: d.age_max,
-    ...(d.welcome_text ? { welcomeMessage: { text: d.welcome_text, prefillText: d.prefill_text } } : {}),
+    path: to.path,
+    body: {
+      accountId: zernioAccountId,
+      adAccountId: d.ad_account_id,
+      name: d.name,
+      ...to.body,
+      budgetAmount: Number(d.daily_budget),
+      budgetType: 'daily',
+      ...(d.currency ? { currency: d.currency } : {}),
+      headline: d.headline,
+      body: d.body,
+      // Sin portada, Meta toma un cuadro del video.
+      ...(media.type === 'video' ? { video: { id: media.id } } : { imageUrl: media.url }),
+      countries: d.countries,
+      ageMin: d.age_min,
+      ageMax: d.age_max,
+      // Solo la fecha: termina a las 23:59:59 de ese día en la hora de la cuenta publicitaria.
+      ...(d.ends_on ? { endDate: d.ends_on } : {}),
+      ...(d.special_category ? { specialAdCategories: [d.special_category], specialAdCategoryCountry: d.countries } : {}),
+    },
   };
 }
 
@@ -367,10 +453,14 @@ export async function checkDraft(accountId: string, id: string) {
   const d = await getDraft(accountId, id);
   assertConfirmed(d);
   if (!EDITABLE.includes(d.status)) throw new HttpError(409, 'Este anuncio ya se publicó.');
-  const body = await messagingBody(d, await ensureMedia(d));
+  const day = await today(accountId);
+  const late = endProblem(d.ends_on, day);
+  if (late) throw new HttpError(409, late);
+  const zernioAccountId = await adsConnection(d);
+  const req = adRequest(d, zernioAccountId, await readyMedia(d, zernioAccountId));
   let res: any;
   try {
-    res = await clientForAccount(accountId).call<any>('POST', '/ads/messaging', { ...body, validateOnly: true });
+    res = await clientForAccount(accountId).call<any>('POST', req.path, { ...req.body, validateOnly: true });
   } catch (e) {
     if (e instanceof ZernioError && (e.status === 400 || e.status === 403 || e.status === 409 || e.status === 422)) {
       const row = await queryOne<AdDraftRow>(
@@ -386,6 +476,8 @@ export async function checkDraft(accountId: string, id: string) {
   const warnings = [
     // Primero lo del texto: un precio o una oferta que el negocio no tiene se corrige antes de gastar en el anuncio.
     ...ownText.map((i) => clip(i.detalle, 240)),
+    ...(d.destination !== 'web' && !(await answersOn(accountId, d.destination))
+      ? [`No hay un agente encendido contestando en ${CHAT_NAME[d.destination]}: quien toque el anuncio no recibirá respuesta automática.`] : []),
     ...(Array.isArray(res?.warnings) ? res.warnings : []).map((w: unknown) => clip(typeof w === 'string' ? w : (w as any)?.message ?? JSON.stringify(w), 240)),
     ...(Array.isArray(res?.results) ? res.results : [])
       .filter((r: any) => r?.status === 'unverified')
@@ -455,6 +547,9 @@ export async function launchDraft(accountId: string, id: string, userId: string 
   const unit = await adUnitBlocker(accountId, d.asset_id);
   if (unit) throw new HttpError(409, unit);
   const wasInDoubt = d.status === 'unconfirmed';
+  // Uno en duda se repite tal cual; su fecha ya se revisó al publicarlo.
+  const late = wasInDoubt ? null : endProblem(d.ends_on, await today(accountId));
+  if (late) throw new HttpError(409, late);
   const claimed = await queryOne<AdDraftRow>(
     `UPDATE ad_whatsapp_drafts SET status = 'launching', launch_started_at = date_trunc('milliseconds', now()), error = '', updated_at = now(),
             retry_until = CASE WHEN status = 'unconfirmed' THEN retry_until END
@@ -465,15 +560,16 @@ export async function launchDraft(accountId: string, id: string, userId: string 
   let res: any;
   let asked = false;
   try {
-    const body = await messagingBody(claimed, await ensureMedia(claimed, { sameAsBefore: wasInDoubt }));
+    const zernioAccountId = await adsConnection(claimed);
+    const req = adRequest(claimed, zernioAccountId, await readyMedia(claimed, zernioAccountId, { launching: true, sameAsBefore: wasInDoubt }));
     asked = true;
-    res = await clientForAccount(accountId).call<any>('POST', '/ads/messaging', body, { idempotencyKey: `riverrun-ctwa-${id}-v${claimed.version}`, timeoutMs: 90_000 });
+    res = await clientForAccount(accountId).call<any>('POST', req.path, req.body, { idempotencyKey: `riverrun-ctwa-${id}-v${claimed.version}`, timeoutMs: 90_000 });
   } catch (e) {
     const doubt = asked ? launchDoubt(e) : 'no';
     // Al repetir uno en duda, un rechazo de ahora no dice qué pasó con el primer intento: la duda sigue.
     if (doubt !== 'no' || wasInDoubt) {
       const msg = await markUnconfirmed(claimed, doubt === 'look' ? 'look' : 'retry');
-      await logEvent({ level: 'error', source: 'admin', message: 'Anuncio a WhatsApp: no se sabe si se publicó', accountId, details: { draft: id, error: clip((e as any)?.message ?? e, 300) } });
+      await logEvent({ level: 'error', source: 'admin', message: 'Anuncio: no se sabe si se publicó', accountId, details: { draft: id, error: clip((e as any)?.message ?? e, 300) } });
       // Si sí salió, aparecerá entre las campañas de Anuncios.
       await queueAdSync(accountId, d.connection_id, 60_000).catch(() => undefined);
       throw new HttpError(502, msg);
@@ -481,19 +577,20 @@ export async function launchDraft(accountId: string, id: string, userId: string 
     const msg = e instanceof ZernioError ? zernioProblem(e) : e instanceof HttpError ? e.message
       : e instanceof ZernioBusyError ? 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.'
         : 'No se pudo abrir la conexión con Meta y el anuncio no se publicó. Inténtalo de nuevo en unos minutos.';
-    // Versión nueva: el siguiente intento lleva su propia llave, con sus 24 horas completas.
+    // Versión nueva: el siguiente intento lleva su propia llave, con su plazo completo.
     await query(`UPDATE ad_whatsapp_drafts SET status = 'failed', version = version + 1, checked_version = NULL, error = $3, updated_at = now() WHERE id = $1 AND account_id = $2 AND ${OWN_ATTEMPT('$4', '$5')}`,
       [id, accountId, clip(msg, 500), claimed.version, claimed.launch_started_at]);
-    await logEvent({ level: 'warn', source: 'admin', message: 'Anuncio a WhatsApp: no se pudo lanzar', accountId, details: { draft: id, error: clip(msg, 300) } });
+    await logEvent({ level: 'warn', source: 'admin', message: 'Anuncio: no se pudo lanzar', accountId, details: { draft: id, error: clip(msg, 300) } });
     throw new HttpError(e instanceof ZernioError && e.status === 402 ? 402 : 502, msg);
   }
   const ad = res?.ad ?? (Array.isArray(res?.ads) ? res.ads[0] : null) ?? {};
   const campaignId = clip(ad?.platformCampaignId ?? res?.platformCampaignId ?? '', 120);
   const adId = clip(ad?.platformAdId ?? '', 120);
+  const adSetId = clip(ad?.platformAdSetId ?? '', 120);
   // Aceptado pero sin decir cuál (respuesta cortada): repetir con la misma llave trae los datos del anuncio.
   if (!campaignId) {
     const msg = await markUnconfirmed(claimed, 'retry');
-    await logEvent({ level: 'error', source: 'admin', message: 'Anuncio a WhatsApp: se aceptó sin decir qué campaña creó', accountId, details: { draft: id } });
+    await logEvent({ level: 'error', source: 'admin', message: 'Anuncio: se aceptó sin decir qué campaña creó', accountId, details: { draft: id } });
     await queueAdSync(accountId, d.connection_id, 60_000).catch(() => undefined);
     throw new HttpError(502, msg);
   }
@@ -508,18 +605,19 @@ export async function launchDraft(accountId: string, id: string, userId: string 
     // launch_price: el precio que tenía el producto de la pieza al publicarse (el que pudo salir en el anuncio); el Auditor
     // avisa si después cambia en el inventario (src/team/price-alerts.ts).
     `UPDATE ad_whatsapp_drafts SET status = $3, platform_campaign_id = $4, platform_ad_id = $5, warnings = $6, launched_by = $7, launched_at = now(), retry_until = NULL,
+            platform_adset_id = $11, needs_activation = $12,
             launch_price = (SELECT nullif(p.price, '') FROM creative_assets a JOIN creative_products p ON p.id = a.product_id AND p.account_id = a.account_id
                              WHERE a.id = ad_whatsapp_drafts.asset_id AND a.account_id = ad_whatsapp_drafts.account_id),
             updated_at = now()
       -- Una respuesta tardía también cuenta si nadie lo lanzó mientras tanto: el anuncio existe y así ya no se publica otro.
       WHERE id = $1 AND account_id = $2 AND ((${OWN_ATTEMPT('$8', '$9')}) OR status = ANY($10)) RETURNING ${COLUMNS}`,
-    [id, accountId, activationFailed ? 'paused' : 'launched', campaignId, adId, JSON.stringify(warnings.slice(0, 10)), userId, claimed.version, claimed.launch_started_at, ['unconfirmed', ...EDITABLE]]);
+    [id, accountId, activationFailed ? 'paused' : 'launched', campaignId, adId, JSON.stringify(warnings.slice(0, 10)), userId, claimed.version, claimed.launch_started_at, ['unconfirmed', ...EDITABLE], adSetId, activationFailed]);
   if (!row) {
     // Otro intento ya sigue su curso (con la misma llave recibe este mismo anuncio).
-    await logEvent({ level: 'error', source: 'admin', message: `Anuncio a WhatsApp: una respuesta tardía creó la campaña ${campaignId}; revisa en Meta que no haya dos`, accountId, details: { draft: id, campaign: campaignId } });
+    await logEvent({ level: 'error', source: 'admin', message: `Anuncio: una respuesta tardía creó la campaña ${campaignId}; revisa en Meta que no haya dos`, accountId, details: { draft: id, campaign: campaignId } });
     return publicDraft(await getDraft(accountId, id));
   }
-  await logEvent({ level: 'info', source: 'admin', message: `Anuncio a WhatsApp publicado: ${d.name}`, accountId, details: { draft: id, campaign: campaignId, budget: Number(d.daily_budget), currency: d.currency } });
+  await logEvent({ level: 'info', source: 'admin', message: `Anuncio publicado: ${d.name}`, accountId, details: { draft: id, campaign: campaignId, budget: Number(d.daily_budget), currency: d.currency } });
   await queueAdSync(accountId, d.connection_id, 60_000).catch(() => undefined);
   return publicDraft(row);
 }
@@ -538,7 +636,7 @@ export async function resolveUnconfirmed(accountId: string, id: string, userId: 
           WHERE id = $1 AND account_id = $2 AND status = 'unconfirmed' RETURNING ${COLUMNS}`,
     published ? [id, accountId, userId, JSON.stringify(['Este anuncio se pausa desde el Administrador de anuncios de Meta: aquí no quedó ligado a su campaña.'])] : [id, accountId]);
   if (!row) throw new HttpError(409, 'Este anuncio ya no está sin confirmar; recarga la página.');
-  await logEvent({ level: 'info', source: 'admin', message: `Anuncio a WhatsApp sin confirmar: una persona dijo que ${published ? 'sí' : 'no'} se publicó`, accountId, details: { draft: id, user: userId } });
+  await logEvent({ level: 'info', source: 'admin', message: `Anuncio sin confirmar: una persona dijo que ${published ? 'sí' : 'no'} se publicó`, accountId, details: { draft: id, user: userId } });
   return publicDraft(row);
 }
 
@@ -552,6 +650,7 @@ export async function setDraftRunning(accountId: string, id: string, running: bo
     if (!launch.enabled) throw new HttpError(403, 'Publicar anuncios está apagado en esta instalación. El superadministrador lo enciende en Sistema › Publicar anuncios (o con ADS_LAUNCH_ENABLED en el servidor).');
     // El tope pudo bajar mientras estaba en pausa: reanudar gasta igual que lanzar.
     if (Number(d.daily_budget) > launch.max_daily_budget) throw new HttpError(409, `El presupuesto diario pasa del tope de la instalación (${launch.max_daily_budget}).`);
+    if (endProblem(d.ends_on, await today(accountId))) throw new HttpError(409, 'Este anuncio ya terminó en su fecha final; arma uno nuevo para volver a anunciarte.');
   }
   const unit = running ? await adUnitBlocker(accountId, d.asset_id) : null;
   if (unit) throw new HttpError(409, unit);
@@ -576,16 +675,23 @@ export async function setDraftRunning(accountId: string, id: string, running: bo
     }
   } else {
     try {
-      await clientForAccount(accountId).call<any>('PUT', `/ads/campaigns/${encodeURIComponent(d.platform_campaign_id)}/status`,
+      const client = clientForAccount(accountId);
+      // Meta no lo encendió al crearlo: encender solo la campaña dejaría apagados el conjunto o el anuncio.
+      if (running && d.needs_activation) {
+        if (!d.platform_ad_id || !d.platform_adset_id) throw new HttpError(409, 'Meta no encendió una parte de este anuncio: enciéndelo en el Administrador de anuncios de Meta.');
+        await client.call<any>('PUT', `/ads/${encodeURIComponent(d.platform_ad_id)}/status`, { status: 'active' });
+        await client.call<any>('PUT', `/ads/ad-sets/${encodeURIComponent(d.platform_adset_id)}/status`, { status: 'active', platform: 'facebook' });
+      }
+      await client.call<any>('PUT', `/ads/campaigns/${encodeURIComponent(d.platform_campaign_id)}/status`,
         { status: running ? 'active' : 'paused', platform: 'facebook' });
     } catch (e) {
       viaZernioErr(e);
     }
   }
   const row = await queryOne<AdDraftRow>(
-    `UPDATE ad_whatsapp_drafts SET status = $3, updated_at = now() WHERE id = $1 AND account_id = $2 RETURNING ${COLUMNS}`,
+    `UPDATE ad_whatsapp_drafts SET status = $3, needs_activation = needs_activation AND $3 = 'paused', updated_at = now() WHERE id = $1 AND account_id = $2 RETURNING ${COLUMNS}`,
     [id, accountId, running ? 'launched' : 'paused']);
-  await logEvent({ level: 'info', source: 'admin', message: `Anuncio a WhatsApp ${running ? 'reanudado' : 'pausado'}: ${d.name}`, accountId, details: { draft: id } });
+  await logEvent({ level: 'info', source: 'admin', message: `Anuncio ${running ? 'reanudado' : 'pausado'}: ${d.name}`, accountId, details: { draft: id } });
   await queueAdSync(accountId, d.connection_id, 30_000).catch(() => undefined);
   return publicDraft(row!);
 }
@@ -599,6 +705,14 @@ export async function releaseStuckLaunches(): Promise<number> {
   return rows.length;
 }
 
+/**
+ * Los que ya pasaron su último día quedan en pausa: Meta dejó de mostrarlos, así que no deben contarse como activos ni
+ * pedir que alguien los pause. Un día de margen, porque terminan en la hora de la cuenta publicitaria.
+ */
+export async function closeEndedAds(): Promise<number> {
+  return (await query(`UPDATE ad_whatsapp_drafts SET status = 'paused', updated_at = now() WHERE status = 'launched' AND ends_on < current_date - 1 RETURNING id`)).length;
+}
+
 export function startAdLaunchWatch(intervalMs = 60_000) {
-  setInterval(() => void releaseStuckLaunches().catch((e) => logEvent({ level: 'warn', source: 'channel', message: `Anuncios a WhatsApp: ${e?.message ?? e}` })), intervalMs).unref();
+  setInterval(() => void Promise.all([releaseStuckLaunches(), closeEndedAds()]).catch((e) => logEvent({ level: 'warn', source: 'channel', message: `Anuncios: ${e?.message ?? e}` })), intervalMs).unref();
 }
