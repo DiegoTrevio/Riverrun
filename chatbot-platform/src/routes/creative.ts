@@ -24,7 +24,7 @@ import { AD_VIDEO_MAX_BYTES, deleteAdAsset, uploadAdAsset } from '../ads/whatsap
 import { withUploadSlot } from '../upload-slots.js';
 import { addonStatus, assertAddonEnabled, setAddon } from '../creative/budget.js';
 import { assetMime, logoPath, photoTypeOrThrow, PHOTO_MAX_BYTES, REFERENCE_VIDEO_MAX_BYTES, referenceVideoType, removeRel, writeNew } from '../creative/files.js';
-import { AD_KINDS, CreateJob, JobInput, cancelJob, createJob, estimate, getJob, listJobs, publicJob, sectionOf, type JobRow, type Section } from '../creative/jobs.js';
+import { AD_KINDS, CreateJob, DesignPreviewBody, JobInput, cancelJob, createJob, estimate, getJob, listJobs, previewDesign, publicJob, sectionOf, type JobInputT, type JobRow, type Section } from '../creative/jobs.js';
 import * as motor from '../creative/motor-client.js';
 import { MotorError, NOT_CONFIGURED, motorConfigured } from '../creative/motor-client.js';
 import * as products from '../creative/service.js';
@@ -34,7 +34,7 @@ import { dispositionHeader, parse, sendRanged } from './util.js';
 
 const HOUR = 3600_000;
 /** Trabajos que gastan, por cuenta y hora; estimados por cuenta y hora. */
-export const CREATIVE_LIMITS = { jobsPerHour: 30, estimatesPerHour: 120 };
+export const CREATIVE_LIMITS = { jobsPerHour: 30, estimatesPerHour: 120, previewsPerHour: 120 };
 
 const Id = z.object({ id: z.string().uuid() });
 const PRODUCTS_FROM_INVENTORY_MAX = 500;
@@ -118,6 +118,13 @@ function assertSection(section: Section, kind: string) {
   if (sectionOf(kind) !== section) throw new HttpError(400, WRONG_SECTION[section], undefined, { code: section === 'creative' ? 'use_advertising' : 'use_creative' });
 }
 
+/** Los textos de un diseño salen tal cual en la imagen: los escribe una persona en el panel, nunca el Copiloto ni el Equipo. */
+function assertOwnWords(req: FastifyRequest, input: JobInputT) {
+  if (input.kind === 'disenos' && input.options.textos && fromCopilot(req)) {
+    throw new HttpError(400, 'Los textos propios de un diseño los escribe una persona en Contenido → Pedir un diseño. Sin ellos, el diseño usa los datos del producto.');
+  }
+}
+
 /** Un trabajo de otro apartado responde como si no existiera (cada apartado ve solo lo suyo). */
 async function sectionJob(section: Section, accountId: string, id: string): Promise<JobRow> {
   const job = await getJob(accountId, id);
@@ -140,6 +147,7 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
     const accountId = await spendingAccount(req, 'estimates');
     const input = parse(JobInput, req.body);
     assertSection(section, input.kind);
+    assertOwnWords(req, input);
     return estimate(accountId, input);
   });
 
@@ -148,6 +156,7 @@ function sectionRoutes(api: FastifyInstance, section: Section) {
     const accountId = await spendingAccount(req, 'jobs');
     const input = parse(JobInput, req.body);
     assertSection(section, input.kind);
+    assertOwnWords(req, input);
     const c = parse(CreateJob, { ...req.body, idempotency_key: req.body?.idempotency_key ?? req.headers['idempotency-key'] });
     const r = await createJob(accountId, req.user.id, input, c);
     return reply.code(r.replay ? 200 : 202).send({ ...publicJob(r.job), replay: r.replay });
@@ -392,6 +401,16 @@ export async function creativeRoutes(api: FastifyInstance) {
     const { accountId, id } = await ownedProduct(req);
     const b = parse(z.object({ approve: z.boolean(), photo_id: z.string().uuid().optional() }), req.body);
     return products.reviewCutout(accountId, id, b);
+  });
+
+  /* ------------------------------ Pedir un diseño ------------------------------ */
+
+  /** Vista previa gratis de un diseño (textos, precio, logo y colores reales; fondo de muestra). */
+  api.post('/api/creative/products/:id/design-preview', { preHandler: admin }, async (req: any) => {
+    const { accountId, id } = await ownedProduct(req);
+    const body = parse(DesignPreviewBody, req.body);
+    if (await limited(`creative-previews:${accountId}`, CREATIVE_LIMITS.previewsPerHour, HOUR)) throw new HttpError(429, 'Pediste muchas vistas previas en la última hora; espera un rato.');
+    return previewDesign(accountId, id, body);
   });
 
   /* ------------------------------ Estudio de imagen ------------------------------ */

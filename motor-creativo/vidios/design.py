@@ -427,6 +427,11 @@ def _chevron(size: int, color, light):
     return img
 
 
+def spec_row_height(el: dict, H: int, rows: int) -> float:
+    """Height of each row of a spec list; `row_max` keeps a list of one or two rows from growing out of proportion."""
+    return min(el["box"][3], rows * float(el.get("row_max", 1))) * H / rows
+
+
 def _specs(W: int, H: int, el: dict, specs: list, brand: dict, colors: dict, probe):
     """Spec list: arrow icon + LABEL (small caps) + value (big), one row per spec, optional zig-zag."""
     from PIL import Image, ImageDraw
@@ -437,7 +442,7 @@ def _specs(W: int, H: int, el: dict, specs: list, brand: dict, colors: dict, pro
         return None
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
-    rh = bh / len(rows)
+    rh = spec_row_height(el, H, len(rows))
     icon = int(rh * 0.62)
     acc = _color(colors, el.get("accent_color"), "accent")
     light = tuple(int(c + (255 - c) * 0.55) for c in acc) + (255,)
@@ -675,6 +680,22 @@ def _draw_safe_zone(img, zone: tuple[int, int, int, int]):
     return out
 
 
+def element_text(el: dict, copy: dict, brand: dict) -> str:
+    """What a text element of a template prints with this copy ('' = nothing)."""
+    kind = el["kind"]
+    raw = {"brand": brand.get("name", ""), "title": copy.get("title", ""), "subtitle": copy.get("subtitle", ""),
+           "cta": copy.get("cta", ""), "price": copy.get("price", ""),
+           "price_before": copy.get("price_before", ""), "discount": discount_text(copy),
+           "deadline": (el.get("prefix", "") + " " + str(copy["deadline"])).strip() if copy.get("deadline") else "",
+           "tag": copy.get("tag") or el.get("text", ""),
+           "model": copy.get("model") or copy.get("title", ""),
+           "tagline": copy.get("tagline", ""), "legal": copy.get("legal", ""), "footer": copy.get("footer", ""),
+           "price_label": copy.get("price_label", "")}.get(kind, el.get("text", ""))
+    if el.get("field"):                       # any copy key, e.g. field: model, with optional fallbacks
+        raw = next((copy.get(k) for k in [el["field"], *(el.get("fallback") or [])] if copy.get(k)), "")
+    return " ".join(str(raw or "").split())
+
+
 # ----------------------------------------------------------------------------- render
 def render_design(template: dict, background: Path, copy: dict, brand: dict, out_path: Path,
                   product: Path | None = None, comp_cfg: dict | None = None, editable: bool = True,
@@ -750,6 +771,12 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             label = {"specs": "especificaciones", "offer_box": "financiamiento", "logos": "logos aliados",
                      "line": "línea", "logo2": "logo distribuidor"}[kind]
             lay = _art_layer(label, art, "logo" if kind in ("logos", "logo2") else "art")
+            if lay and el.get("veil"):               # a list over a photo: same readable contrast as any text
+                shown = (lay.x, lay.y, lay.x + lay.image.width, lay.y + lay.image.height)
+                mask, tone = _veil_mask(flatten((W, H), layers), shown, _color(colors, el.get("color"), "dark"))
+                veil = _mask_layer(f"velo: {kind}", mask, tone, "veil") if mask is not None else None
+                if veil:
+                    layers.append(veil)
             if lay:
                 layers.append(lay)
                 if kind == "specs":
@@ -773,17 +800,7 @@ def render_design(template: dict, background: Path, copy: dict, brand: dict, out
             layers.append(Layer("logo", logo, lx, y + (bh - logo.height) // 2, "logo"))
             continue
 
-        raw = {"brand": brand.get("name", ""), "title": copy.get("title", ""), "subtitle": copy.get("subtitle", ""),
-               "cta": copy.get("cta", ""), "price": copy.get("price", ""),
-               "price_before": copy.get("price_before", ""), "discount": discount_text(copy),
-               "deadline": (el.get("prefix", "") + " " + str(copy["deadline"])).strip() if copy.get("deadline") else "",
-               "tag": copy.get("tag") or el.get("text", ""),
-               "model": copy.get("model") or copy.get("title", ""),
-               "tagline": copy.get("tagline", ""), "legal": copy.get("legal", ""), "footer": copy.get("footer", ""),
-               "price_label": copy.get("price_label", "")}.get(kind, el.get("text", ""))
-        if el.get("field"):                       # any copy key, e.g. field: model, with optional fallbacks
-            raw = next((copy.get(k) for k in [el["field"], *(el.get("fallback") or [])] if copy.get(k)), "")
-        raw = " ".join(str(raw or "").split())
+        raw = element_text(el, copy, brand)
         if not raw:
             continue
         text = raw.upper() if el.get("upper") else raw
@@ -1000,7 +1017,7 @@ def resolve_slides(project: Project, state, copy: dict, slides: list[dict], clie
     middle = [i for i, sl in enumerate(slides) if sl.get("role", "beneficio") == "beneficio"]
     key = f"slides_auto_{len(middle)}"
     auto = (state.data.get(key) if state is not None else None) or []
-    missing = [i for i in middle if i >= len(given) or not (given[i] or {}).get("title")]
+    missing = [i for i in middle if i >= len(given) or not ((given[i] or {}).get("title") or (given[i] or {}).get("own"))]
     lang = copy.get("language") or (project.settings.get("designs") or {}).get("copy_language", "es")
     desc = project.vehicle.get("description") or ((state.data.get("description") or {}).get("text", "") if state else "")
     voice, never, spoken = _brand_voice(project)
@@ -1028,7 +1045,8 @@ def resolve_slides(project: Project, state, copy: dict, slides: list[dict], clie
             base = {"title": copy.get("title", ""), "subtitle": ""}
         else:
             j = middle.index(i)
-            base = auto[j] if j < len(auto) else {}
+            # what a person left out of a slide stays out: it is not filled with the cover's text
+            base = {"title": "", "subtitle": ""} if mine.get("own") else auto[j] if j < len(auto) else {}
         out.append({**base, **mine})
     return out
 
@@ -1136,13 +1154,18 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
                    out_dir: Path | None = None) -> list[Path]:
     """Every design on its background. A design's own copy edits (design_overrides.<name>.copy, from the studio's
     edit with words) win over the product copy. `out_dir` (default output/designs) e.g. for translations."""
-    from .images import design_names, images_state, selected_image
+    from .images import design_names, images_state
 
     names = design_names(project, names)
     if not names:
         raise DesignError("No hay plantillas de diseño (settings.designs.templates o designs: en el proyecto)")
     state = images_state(project)
-    copy = resolve_copy(project, state, client)
+    if project.data.get("_own_copy"):               # a person wrote every text of this run: Claude writes nothing
+        from .design_texts import given_copy
+
+        copy = given_copy(project)
+    else:
+        copy = resolve_copy(project, state, client)
     brand = dict(project.data.get("brand") or {})
 
     def here(pth):
@@ -1152,7 +1175,7 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
         brand[key] = here(brand.get(key))
     brand["partner_logos"] = [here(x) for x in brand.get("partner_logos") or []]
     brand["fonts"] = {k: here(v) for k, v in (brand.get("fonts") or {}).items()}
-    from .images import composite_cfg, product_over_photo, selected_take, user_background
+    from .images import composite_cfg, design_image, product_over_photo, selected_take, user_background
 
     out = []
     dest = Path(out_dir) if out_dir else project.output_dir / "designs"
@@ -1176,7 +1199,7 @@ def render_designs(project: Project, names: list[str] | None = None, log=print, 
 
             bg, product = project.dir / take["scene_file"], product_cutout(project)
         else:
-            bg = selected_image(project, bid) or selected_image(project, "01-hero")
+            bg = design_image(project, name, tpl)
         if not bg:
             raise DesignError(f"No hay fondo para '{name}': corre primero 'imagenes' (o 'disenos', que lo genera)")
         if tpl.get("slides"):

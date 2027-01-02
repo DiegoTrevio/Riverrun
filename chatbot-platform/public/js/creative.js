@@ -8,6 +8,8 @@ import { CINE_CONTROLS, KINDS, QUALITIES, kindsOf } from './creative-kinds.js';
 import { ideasCard, isIdeasFile } from './creative-ideas.js';
 import { libraryCard, pieceNetworkActions, pieceSchedule } from './creative-library.js';
 import { pieceFidelity } from './creative-fidelity.js';
+import { canChangeTexts, designerUrl, designerView, designsCard } from './creative-designs.js';
+import { BUSINESS, designName } from './creative-designs-catalog.js';
 import { ANGLES, adFileName, adName, adTextBlock, adTexts } from './creative-ads.js';
 
 /**
@@ -24,7 +26,7 @@ const STATUS = { queued: ['', 'En la fila'], running: ['orange', 'Trabajando…'
 const usd = (n) => `USD ${Number(n || 0).toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const newKey = () => `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
-export async function viewCreative(root, sectionKey, productId) {
+export async function viewCreative(root, sectionKey, productId, params = new URLSearchParams()) {
   const section = SECTION[sectionKey];
   root.append(h('h1', {}, section.title));
   const superadmin = isSuper();
@@ -47,6 +49,7 @@ export async function viewCreative(root, sectionKey, productId) {
     return;
   }
   root.append(h('p', { class: 'muted' }, section.intro, ' ', addon.monthly_usd != null ? `Este mes llevas ${usd(addon.used_usd)} de ${usd(addon.monthly_usd)}.` : `Este mes llevas ${usd(addon.used_usd)}.`));
+  if (sectionKey === 'contenido' && productId === 'disenar') return designerView(root, params);
   if (productId) return productView(root, sectionKey, productId);
   return productList(root, sectionKey);
 }
@@ -75,13 +78,28 @@ function addonForm(addon) {
 
 /* ------------------------------ Productos ------------------------------ */
 
+/** El producto con su recorte al día: el motor es quien sabe si ya está listo. Si no responde, lo último guardado. */
+export async function withCutout(p) {
+  if (!p.photos.length || p.subject_type === BUSINESS) return p;
+  try {
+    const c = await api('GET', withAcct(`/api/creative/products/${p.id}/cutout`));
+    return { ...p, cutout_status: c.status, cutout_approved: c.status === 'approved' };
+  } catch { return p; }
+}
+/** Hay un recorte que se puede ver (por revisar, aprobado o descartado). */
+export const hasCutout = (p) => ['review', 'approved', 'rejected'].includes(p.cutout_status);
+
 async function productList(root, sectionKey) {
-  const [list, library] = await Promise.all([api('GET', withAcct('/api/creative/products')), libraryCard(sectionKey)]);
+  const [all, library] = await Promise.all([api('GET', withAcct('/api/creative/products')), libraryCard(sectionKey)]);
   if (!root.isConnected) return;
+  const list = all.filter((p) => p.subject_type !== BUSINESS);
+  const business = sectionKey === 'contenido' ? all.find((p) => p.subject_type === BUSINESS) : null;
   const grid = h('div', { class: 'cr-products' }, list.map((p) => h('a', { class: 'card cr-product', href: `#/${sectionKey}/${p.id}` },
     p.photos[0] ? h('img', { src: withAcct(p.photos[0].url), alt: '', loading: 'lazy' }) : h('span', { class: 'cr-noimg', 'aria-hidden': 'true' }, icon('image', 28)),
     h('strong', {}, p.title), p.price ? h('span', { class: 'muted' }, p.price) : null,
     h('span', { class: 'muted small' }, `${p.photos.length} ${p.photos.length === 1 ? 'foto' : 'fotos'}`))));
+  if (sectionKey === 'contenido') root.append(designsCard());
+  if (business) root.append(h('p', {}, h('a', { href: `#/contenido/${business.id}` }, 'Ver tus avisos y vacantes')));
   root.append(h('h2', {}, 'Tus productos'), inventoryCard(),
     list.length ? grid : h('div', { class: 'card empty' }, h('p', {}, 'Agrega tu primer producto con sus fotos para empezar.')),
     library, productForm(null, (p) => { location.hash = `#/${sectionKey}/${p.id}`; }));
@@ -145,20 +163,25 @@ async function productView(root, sectionKey, productId) {
   // Las ideas son de Contenido: Publicidad no las pide.
   const getIdeas = () => (sectionKey === 'contenido' ? api('GET', withAcct(`/api/creative/ideas?product_id=${productId}`)) : []);
   const [p, jobs, assets, ideas] = await Promise.all([
-    api('GET', withAcct(`/api/creative/products/${productId}`)),
+    api('GET', withAcct(`/api/creative/products/${productId}`)).then(withCutout),
     api('GET', withAcct(`${section.api}/jobs?product_id=${productId}`)),
     api('GET', withAcct(`${section.api}/assets?product_id=${productId}`)),
     getIdeas(),
   ]);
   if (!root.isConnected) return;
-  root.querySelector('h1').textContent = `${section.title} · ${p.title}`;
+  // Los avisos y vacantes no son un producto: sin fotos, precio ni Publicidad; solo sus diseños y cómo arreglarlos.
+  const business = p.subject_type === BUSINESS;
+  root.querySelector('h1').textContent = business ? `${section.title} · Avisos y vacantes` : `${section.title} · ${p.title}`;
   const other = sectionKey === 'contenido' ? 'publicidad' : 'contenido';
-  root.append(h('p', {}, h('a', { href: `#/${sectionKey}` }, '← Todos los productos'), ' · ', h('a', { href: `#/${other}/${p.id}` }, `Ver en ${SECTION[other].title}`)));
-  const form = jobForm(sectionKey, p, assets);
+  root.append(h('p', {}, h('a', { href: `#/${sectionKey}` }, business ? '← Volver a Contenido' : '← Todos los productos'), business ? null : [' · ', h('a', { href: `#/${other}/${p.id}` }, `Ver en ${SECTION[other].title}`)]));
+  if (sectionKey === 'contenido') root.append(h('p', {}, h('a', { class: 'btn primary', href: designerUrl(business ? { base: 'aviso' } : { producto: p.id }) }, 'Pedir un diseño')));
+  const form = jobForm(sectionKey, p, assets, business ? ['editar', 'traducir'] : undefined);
   let jobsEl = jobsCard(sectionKey, jobs, form);
   let galleryEl = galleryCard(sectionKey, assets, form);
   let ideasEl = ideasCard(ideas, assets, jobs, form);
-  root.append(photosCard(p, sectionKey), form.el, jobsEl, ideasEl, galleryEl, productForm(p, () => render()));
+  let photosEl = photosCard(p, sectionKey);
+  if (business) root.append(jobsEl, galleryEl, form.el);
+  else root.append(photosEl, form.el, jobsEl, ideasEl, galleryEl, productForm(p, () => render()));
   // Mientras algo trabaja se actualizan solo los trabajos y la galería: lo que la persona escribe en los formularios no se pierde.
   const seen = (js, as) => [JSON.stringify(js), JSON.stringify(as)];
   let [jobsSeen, assetsSeen] = seen(jobs, assets);
@@ -168,6 +191,15 @@ async function productView(root, sectionKey, productId) {
     const [js, as] = await Promise.all([api('GET', withAcct(`${section.api}/jobs?product_id=${productId}`)), api('GET', withAcct(`${section.api}/assets?product_id=${productId}`))]);
     if (!root.isConnected) return;
     busy = js.some((j) => j.status === 'queued' || j.status === 'running');
+    // Terminó de recortar: aparece para aprobarlo, sin tocar lo que la persona escribe abajo.
+    if (!business && !busy && js.some((j) => j.kind === 'recorte' && j.status === 'done') && JSON.stringify(js) !== jobsSeen) {
+      const nextPhotos = photosCard(await withCutout(p), sectionKey);
+      if (!root.isConnected) return;
+      const focused = photosEl.contains(document.activeElement);
+      photosEl.replaceWith(nextPhotos); photosEl = nextPhotos;
+      if (focused) (photosEl.querySelector('input:not([disabled]), button') || photosEl).focus({ preventScroll: true });
+      toast('Recorte listo para revisar');
+    }
     form.setVideos(as);
     // Solo se redibuja lo que cambió, y los textos que la persona tenía abiertos siguen abiertos.
     const [nextJobsSeen, nextAssetsSeen] = seen(js, as);
@@ -201,7 +233,7 @@ function photosCard(p, sectionKey) {
       render();
     }, 'Fotos subidas') });
   const review = (approve) => run(async () => { await api('POST', withAcct(`/api/creative/products/${p.id}/cutout`), { approve }); render(); }, approve ? 'Recorte aprobado' : 'Recorte descartado');
-  const cutout = p.cutout_status && p.cutout_status !== 'none'
+  const cutout = hasCutout(p)
     ? h('div', { class: 'row wrap', style: 'gap:8px;align-items:center' },
       h('img', { src: withAcct(`/api/creative/products/${p.id}/cutout/file`), alt: 'Producto recortado sin fondo', class: 'cr-thumb' }),
       p.cutout_approved ? h('span', { class: 'badge green' }, 'Recorte aprobado')
@@ -226,8 +258,18 @@ function photosCard(p, sectionKey) {
 
 /* ------------------------------ Pedir un trabajo ------------------------------ */
 
-function jobForm(sectionKey, product, assets) {
-  const kinds = kindsOf(sectionKey);
+export const quoteJob = (sectionKey, input) => api('POST', withAcct(`${SECTION[sectionKey].api}/estimate`), input);
+
+/** Confirma el costo con la persona (salvo `ask: false`, para lo que no cuesta) y crea el trabajo; null = no quiso. */
+export async function createJob(sectionKey, input, e, { ask = true } = {}) {
+  const ok = !ask || await dialog('Confirma el trabajo', h('div', { class: 'stack' },
+    h('p', {}, e.free ? 'Este trabajo no tiene costo.' : `Costo estimado: ${usd(e.usd)}. Lo máximo que puede costar, con reintentos y la corrección automática: ${usd(e.worst_usd)}.`),
+    h('p', { class: 'muted small' }, 'Se aparta el máximo de tu tope y al terminar se cobra solo lo que se gastó.')), 'Crear');
+  if (!ok) return null;
+  return api('POST', withAcct(`${SECTION[sectionKey].api}/jobs`), { ...input, confirm_usd: e.worst_usd, idempotency_key: newKey() });
+}
+
+function jobForm(sectionKey, product, assets, kinds = kindsOf(sectionKey)) {
   const studioVideos = (list) => list.filter((a) => a.kind === 'video' && a.meta?.copy?.video_id).map((a) => [a.meta.copy.video_id, `${a.meta.copy.guion?.titulo || 'Video'} (${fmtDate(a.created_at)})`]);
   const characters = (list) => list.filter((a) => a.kind === 'image' && a.meta?.copy?.personaje).map((a) => [a.meta.copy.personaje, `${a.meta.copy.nombre || 'Personaje'} (personaje de tu marca)`]);
   const ctx = { product, videos: studioVideos(assets), characters: characters(assets) };
@@ -247,7 +289,7 @@ function jobForm(sectionKey, product, assets) {
 
   async function quote() {
     const input = { kind: current.kind, product_id: product.id, options: KINDS[current.kind].collect(current.values) };
-    return { input, e: await api('POST', withAcct(`${SECTION[sectionKey].api}/estimate`), input) };
+    return { input, e: await quoteJob(sectionKey, input) };
   }
 
   const estimate = () => run(async () => { fill(status, estimateBox((await quote()).e)); });
@@ -255,11 +297,7 @@ function jobForm(sectionKey, product, assets) {
     const { input, e } = await quote();
     fill(status, estimateBox(e));
     if (e.blocked) return;
-    const ok = await dialog('Confirma el trabajo', h('div', { class: 'stack' },
-      h('p', {}, e.free ? 'Este trabajo no tiene costo.' : `Costo estimado: ${usd(e.usd)}. Lo máximo que puede costar, con reintentos y la corrección automática: ${usd(e.worst_usd)}.`),
-      h('p', { class: 'muted small' }, 'Se aparta el máximo de tu tope y al terminar se cobra solo lo que se gastó.')), 'Crear');
-    if (!ok) return;
-    await api('POST', withAcct(`${SECTION[sectionKey].api}/jobs`), { ...input, confirm_usd: e.worst_usd, idempotency_key: newKey() });
+    if (!(await createJob(sectionKey, input, e))) return;
     toast('Trabajo creado: aquí ves cuando esté listo');
     render();
   });
@@ -284,8 +322,8 @@ function jobForm(sectionKey, product, assets) {
   };
 }
 
-function estimateBox(e) {
-  if (e.blocked) return h('div', { class: 'banner danger', role: 'alert' }, h('p', {}, h('strong', {}, 'No se puede crear así: '), e.blocked.message || 'revisa los datos.'));
+export function estimateBox(e) {
+  if (e.blocked) return h('div', { class: 'banner danger' }, h('p', {}, h('strong', {}, 'No se puede crear así: '), e.blocked.message || 'revisa los datos.'));
   return h('div', { class: 'banner' },
     h('p', {}, e.free ? 'Sin costo.' : `Costo estimado ${usd(e.usd)} · máximo ${usd(e.worst_usd)}`),
     e.items?.length ? h('ul', { class: 'small' }, e.items.map((i) => h('li', {}, `${i.what}: ${usd(i.usd)}`))) : null);
@@ -416,7 +454,8 @@ function jobsCard(sectionKey, jobs, form) {
         active ? h('progress', { max: 1, value: j.progress || 0, 'aria-label': `Avance de ${name}` }) : null,
         j.error ? h('p', { class: 'small', role: 'note' }, j.error.message) : null,
         active ? h('button', { class: 'small secondary', onclick: () => cancel(j) }, `Cancelar ${name}`)
-          : canRepeat(sectionKey, j) ? h('button', { class: 'small secondary', 'aria-label': `Repetir con cambios: ${name}, ${fmtDate(j.created_at)}`, onclick: () => form.open(j.kind, structuredClone(j.options)) }, 'Repetir con cambios') : null);
+          : canRepeat(sectionKey, j) ? h('button', { class: 'small secondary', 'aria-label': `Repetir con cambios: ${name}, ${fmtDate(j.created_at)}`, onclick: () => form.open(j.kind, structuredClone(j.options)) }, 'Repetir con cambios')
+            : canChangeTexts(j) ? h('a', { class: 'btn small secondary', href: designerUrl({ trabajo: j.id }), 'aria-label': `Cambiar los textos: ${name}, ${fmtDate(j.created_at)}` }, 'Cambiar los textos') : null);
     })));
 }
 
@@ -462,7 +501,7 @@ function adTextsBox(id, copy, name) {
 function piece(sectionKey, a, form) {
   const productId = a.product_id;
   const copy = a.meta?.copy || {};
-  const name = adName(a) || copy.guion?.titulo || copy.title || copy.nombre || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
+  const name = adName(a) || copy.guion?.titulo || copy.title || copy.nombre || designName(a.format) || a.format || (a.kind === 'video' ? 'Video' : 'Imagen');
   // Las versiones de un mismo formato se llaman igual: el título del anuncio las distingue para quien usa lector de pantalla.
   const label = adName(a) && copy.headline ? `${name}, ${copy.headline}` : name;
   const actions = sectionKey !== 'contenido' ? []

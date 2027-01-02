@@ -266,7 +266,8 @@ t('subir de nivel: solo con 80 % en 20 medidas y la última prueba aprobada; cam
   await rejects(proposeLevel(d.id, 'jefe', { runId: null }), LevelError, /80 % de aciertos o más \(tiene 79\.2 %\)/);
   await measured(d.id, 'jefe', 'propuesta', 1, 0);
   await rejects(proposeLevel(d.id, 'jefe', { runId: null }), LevelError, /última prueba fija no pasó/);
-  await pool.query(`INSERT INTO team_evals (account_id, role, reason, status, passed, total, started_at, finished_at) VALUES ($1, 'jefe', 'dueno', 'failed', 1, 3, now(), now())`, [d.id]);
+  // Un minuto antes que la aprobada: con las dos en el mismo milisegundo, la reprobada podía quedar como la última.
+  await pool.query(`INSERT INTO team_evals (account_id, role, reason, status, passed, total, started_at, finished_at) VALUES ($1, 'jefe', 'dueno', 'failed', 1, 3, now() - interval '1 minute', now() - interval '1 minute')`, [d.id]);
   await rejects(proposeLevel(d.id, 'jefe', { runId: null }), LevelError, /última prueba fija no pasó/);
   await passedEval(d.id, 'jefe', new Date());
   // Con todo: la propone el Entrenador con su herramienta (no cambia nada todavía).

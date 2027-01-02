@@ -115,6 +115,8 @@ t('aislamiento: otra cuenta no ve ni toca productos, trabajos ni piezas ajenos',
   assert.equal(job.statusCode, 202, job.body);
   fake.finish([...fake.jobs.keys()][0], { spent: 0, outputs: [{ path: 'output/cutouts/hero.png', kind: 'image', data: PNG }] });
   await h.fastForward();
+  // Al terminar el recorte, el producto queda por revisar sin que nadie lo pregunte: si no, el panel nunca ofrece aprobarlo.
+  assert.equal((await adminA('GET', `/api/creative/products/${productA}`)).json().cutout_status, 'review');
   const assets = (await adminA('GET', `/api/creative/assets?job_id=${job.json().id}`)).json();
   assert.equal(assets.length, 1);
   assert.equal((await adminB('GET', `/api/creative/jobs/${job.json().id}`)).statusCode, 404);

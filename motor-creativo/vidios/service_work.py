@@ -211,7 +211,7 @@ def ensure_type(pdir: Path, log=LOG.info) -> None:
     from .director import classify_subject
     from .media import prepare_reference
 
-    subjects = {k: cfg.load_named("subjects", k).get("label", k) for k in cfg.list_named("subjects")}
+    subjects = cfg.classifiable_subjects()
     tmp = Path(tempfile.mkdtemp(prefix="motor_classify_"))
     try:
         ready = [prepare_reference(f, tmp)[0] for f in refs[:6]]

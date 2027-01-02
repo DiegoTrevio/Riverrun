@@ -33,7 +33,7 @@ const LANGUAGES = [['es', 'Español'], ['en', 'Inglés'], ['pt', 'Portugués'], 
 const RESOLUTIONS = [['', 'La recomendada'], ['480p', '480p (más barato)'], ['720p', '720p'], ['1080p', '1080p (la más nítida)']];
 const PRESENTERS = [['sofia', 'Sofía'], ['mateo', 'Mateo'], ['valeria', 'Valeria']];
 const OBJECTIVES = [['whatsapp', 'Que te escriban por WhatsApp'], ['formulario', 'Que dejen sus datos'], ['visita', 'Que visiten tu negocio'], ['sitio', 'Que entren a tu sitio']];
-const DESIGNS = [['post-feed', 'Post de feed'], ['historia', 'Historia'], ['banner', 'Banner'], ['carrusel', 'Carrusel'], ['oferta', 'Oferta'], ['financiamiento', 'Financiamiento'], ['ficha-tecnica', 'Ficha técnica']];
+const DESIGNS = [['post-feed', 'Post de feed'], ['historia', 'Historia'], ['banner', 'Banner'], ['carrusel', 'Carrusel'], ['oferta', 'Oferta']];
 
 /** Formatos de Marketing Studio (no acepta 4:5). */
 const MS_FORMATS = [['1:1', 'Cuadrado 1:1'], ['3:4', 'Retrato 3:4 (feed)'], ['9:16', 'Vertical 9:16 (historias)'], ['16:9', 'Horizontal 16:9'], ['auto', 'El que mejor le quede al estilo']];
@@ -112,7 +112,7 @@ export const KINDS = {
   personaje: { section: 'contenido', group: 'Fotos y diseños', label: 'Personaje de tu marca', help: 'Un personaje ficticio (persona o mascota) con varias vistas. Luego lo eliges como presentador en «Video con presentador» y sale igual en cada video.',
     fields: [{ key: 'nombre', type: 'text', label: 'Nombre del personaje', max: 40, placeholder: 'Ej.: Luna' }, { key: 'descripcion', type: 'area', label: 'Cómo es', max: 600, placeholder: 'Ej.: mujer de 30 años, cabello rizado, sonrisa amable, ropa casual de colores claros' }, { key: 'tipo', type: 'select', label: 'Tipo', options: CHARACTER_TYPES, default: 'persona' }, { key: 'voz', type: 'select', label: 'Voz en los videos', options: CHARACTER_VOICES, default: 'femenina' }, { key: 'con_producto', type: 'check', label: 'Que lleve o use tu producto' }],
     collect: (v) => pick(v, ['nombre', 'descripcion', 'tipo', 'voz', 'con_producto']) },
-  disenos: { section: 'contenido', group: 'Fotos y diseños', label: 'Diseños para redes', help: 'Posts, historias y banners con tu marca. El texto y el precio salen de los datos del producto.',
+  disenos: { section: 'contenido', group: 'Fotos y diseños', label: 'Diseños para redes', help: 'Varios diseños de una vez con los datos del producto. Para escribir tú los textos y verlos antes, usa «Pedir un diseño».',
     fields: [{ key: 'plantillas', type: 'multi', label: 'Qué diseños (vacío = post, historia y banner)', options: DESIGNS, default: [] }, look, brief],
     collect: (v) => ({ ...pick(v, ['brief', 'estilo_visual']), ...(v.plantillas?.length ? { plantillas: v.plantillas } : {}) }) },
   ideas: { section: 'contenido', group: 'Fotos y diseños', label: 'Ideas de fotos', help: 'Propuestas de fotos para tu producto; guarda las que te gusten y créalas después.',

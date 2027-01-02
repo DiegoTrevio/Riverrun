@@ -8,6 +8,9 @@ import http from 'node:http';
 export interface FakeJob { job_id: string; account_id: string; product_id: string | null; kind: string; options: unknown; budget_usd: number; idempotency_key: string; status: string; progress: number; spent_usd: number; outputs: unknown[]; error: unknown; log: string[] }
 export interface FakeReq { method: string; path: string; auth: string; body: unknown; raw: Buffer }
 
+/** Un JPEG gris de 4:5 en base64: lo que el motor devuelve como vista previa. */
+const PREVIEW_JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCABkAFADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAEC/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AmAaQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/9k=';
+
 export const fake = {
   token: 'prueba-motor-sin-valor-real',
   requests: [] as FakeReq[],
@@ -16,6 +19,7 @@ export const fake = {
   byKey: new Map<string, string>(),
   files: new Map<string, Buffer>(),
   cutout: { status: 'review', hero_ref: 'refs/01-foto.jpg', file: 'output/cutouts/hero.png', error: null as string | null },
+  preview: { images: [PREVIEW_JPEG], problem: '', sample_background: true },
   /** Próximas respuestas forzadas por ruta ("POST /trabajos"): un error del contrato, un estado HTTP o una caída. */
   fail: new Map<string, { status: number; code?: string; message?: string; drop?: boolean }[]>(),
   photoN: 0,
@@ -27,6 +31,7 @@ export const fake = {
     this.fail.clear();
     this.estimate = { usd: 0.16, worst_usd: 0.32, free: false, items: [{ what: 'fondo meta-historia', usd: 0.16 }], blocked: null };
     this.cutout = { status: 'review', hero_ref: 'refs/01-foto.jpg', file: 'output/cutouts/hero.png', error: null };
+    this.preview = { images: [PREVIEW_JPEG], problem: '', sample_background: true };
   },
   failNext(route: string, f: { status: number; code?: string; message?: string; drop?: boolean }) {
     const list = this.fail.get(route) ?? [];
@@ -91,7 +96,18 @@ export function motorRejects(shape: Shape, body: unknown, at = ''): string | nul
 }
 /** Ids de plantilla, toma, imagen y plataforma del motor (ID_RE). */
 const MOTOR_ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
+/** Topes de `textos` (vidios/service_models.py → DesignTexts). */
+const DESIGN_TEXTS: Record<string, number> = { titulo: 90, subtitulo: 200, boton: 40, etiqueta: 30, descuento: 12, vigencia: 40, modelo: 40, pie: 90, legal: 180, credito_etiqueta: 20, credito_valor: 12, credito_plazo: 20 };
+function designTextsRejected(textos: any): string | null {
+  for (const [k, v] of Object.entries(textos ?? {})) {
+    if (k === 'datos' || k === 'beneficios') continue;
+    if (!DESIGN_TEXTS[k] || String(v).length > DESIGN_TEXTS[k]) return `textos.${k}: no válido`;
+  }
+  return null;
+}
 function optionsRejected(options: any): string | null {
+  const texts = designTextsRejected(options?.textos);
+  if (texts) return texts;
   if (options && 'idea_id' in options) return 'idea_id: campo desconocido';
   for (const key of ['solo', 'plantillas', 'plataformas', 'tomas']) {
     const list = options?.[key];
@@ -135,6 +151,10 @@ const server = http.createServer((req, res) => {
     if (req.method === 'DELETE' && /^\/cuentas\/[^/]+\/productos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
     if (req.method === 'POST' && /\/referencias$/.test(path)) return send(res, 200, { name: `${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 8)}.png` });
     if (req.method === 'POST' && /\/fotos$/.test(path)) return send(res, 200, { name: `${String(++fake.photoN).padStart(2, '0')}-foto.jpg`, refs: fake.photoN });
+    if (req.method === 'POST' && /\/disenos\/vista$/.test(path)) {
+      const bad = designTextsRejected(body?.textos);
+      return bad ? err(res, 400, 'invalid', bad) : send(res, 200, fake.preview);
+    }
     if (req.method === 'DELETE' && /\/fotos\/[^/]+$/.test(path)) return send(res, 200, { ok: true });
     if (req.method === 'POST' && /\/videos-referencia$/.test(path)) return send(res, 200, { name: '0a1b2c3d4e5f6a7b.mp4', seconds: 12.5 });
     if (req.method === 'GET' && /\/recorte$/.test(path)) return send(res, 200, fake.cutout);

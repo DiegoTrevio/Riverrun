@@ -13,6 +13,7 @@ let ana: Awaited<ReturnType<typeof h.loginAs>>;
 let luis: Awaited<ReturnType<typeof h.loginAs>>;
 let anaId = '';
 let luisId = '';
+let firstDay = '';
 
 /** Un cliente nuevo que escribe y recibe respuesta: queda creada su conversación. */
 async function chat(phone: string, text = 'Hola') {
@@ -47,6 +48,7 @@ before(async () => {
   luisId = (await pool.query(`SELECT id FROM users WHERE email = 'luis@clinica.mx'`)).rows[0].id;
   ana = await h.loginAs('ana@clinica.mx', PASS);
   luis = await h.loginAs('luis@clinica.mx', PASS);
+  firstDay = await localDay(0);
 });
 after(async () => {
   if (h) await h.app.close();
@@ -198,8 +200,9 @@ t('variación contra el periodo anterior del mismo largo', async () => {
 });
 
 t('primera respuesta: tiempo promedio en minutos y cuántas conversaciones se miden', async () => {
-  const s = await stats('range=today');
-  assert.ok(s.totals.first_response_samples >= 3, 'se miden las conversaciones de hoy que tuvieron respuesta');
+  // Desde el día en que empezó la prueba: si pasa la medianoche del negocio a la mitad, «hoy» ya no trae las de arriba.
+  const s = await stats(`range=custom&from=${firstDay}&to=${await localDay(0)}`);
+  assert.ok(s.totals.first_response_samples >= 3, 'se miden las conversaciones de la prueba que tuvieron respuesta');
   assert.equal(typeof s.totals.first_response_minutes, 'number');
   assert.ok(s.totals.first_response_minutes >= 0);
 });

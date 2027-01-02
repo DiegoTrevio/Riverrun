@@ -222,7 +222,7 @@ def _classify(refs: list[Path], full_settings: dict, log) -> dict | None:
     from .director import classify_subject
     from .media import prepare_reference
 
-    subjects = {n: cfg.load_named("subjects", n).get("label", n) for n in cfg.list_named("subjects")}
+    subjects = cfg.classifiable_subjects()
     tmp = cfg.PROJECTS_DIR / f".tmp_classify_{os.getpid()}"
     try:
         ready = [prepare_reference(f, tmp)[0] for f in refs[:6]]

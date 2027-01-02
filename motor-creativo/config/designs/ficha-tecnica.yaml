@@ -4,6 +4,7 @@
 label: Ficha técnica 4:5
 group: Promoción
 size: [1080, 1350]
+needs: [specs]
 style_override: estudio-claro
 background:
   aspect_ratio: "4:5"
@@ -17,7 +18,7 @@ elements:
      skew: -0.18, watermark: true, opacity: 0.06, fit: width}
   - {kind: model,  box: [0.52, 0.045, 0.44, 0.085], size: 0.09, align: right, color: dark, font: display, upper: true,
      skew: -0.2, underline: true, fit: width}
-  - {kind: specs,  box: [0.03, 0.04, 0.47, 0.48], color: dark, stagger: 0.05}
+  - {kind: specs,  box: [0.03, 0.04, 0.47, 0.48], color: dark, stagger: 0.05, row_max: 0.16}
   - {kind: logo,   box: [0.05, 0.875, 0.4, 0.07],  align: left}
   - {kind: logo2,  box: [0.58, 0.875, 0.38, 0.07], align: right}
   - {kind: footer, box: [0.02, 0.955, 0.96, 0.03], size: 0.018, align: left, color: dark, weight: bold, upper: true}

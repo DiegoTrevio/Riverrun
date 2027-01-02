@@ -41,6 +41,18 @@ def all_design_names(project: Project) -> list[str]:
     return list_named("designs", project.dir)
 
 
+def background_ids(project: Project, name: str, template: dict) -> list[str]:
+    """Image jobs a design may be made on, best first. One without product never falls back to the product's photo."""
+    from .design import background_id
+
+    own = [background_id(project, name), f"fondo-{name}"]
+    return own if (template.get("background") or {}).get("product") is False else [*own, "01-hero"]
+
+
+def design_image(project: Project, name: str, template: dict) -> Path | None:
+    return next((img for img in (selected_image(project, i) for i in background_ids(project, name, template)) if img), None)
+
+
 def design_names(project: Project, override: list[str] | None = None) -> list[str]:
     if override is not None:
         return override
@@ -63,7 +75,10 @@ def background_shot(project: Project, template_name: str, template: dict) -> dic
     if bg.get("product_box"):
         job.update(product_box=bg["product_box"], anchor=bg.get("anchor", "bottom"),
                    empty_scene=bg.get("empty_scene") or base.get("empty_scene"))
-    if bg.get("mode"):
+    if bg.get("product") is False:           # notices, vacancies: an empty scene is the whole picture (no product at all)
+        job.update(mode="scene", framing="advertising background image with generous empty space for text",
+                   own_scene=bool(bg.get("scene")))
+    elif bg.get("mode"):
         job["mode"] = bg["mode"]
     style = template.get("style_override") or bg.get("style_override")
     if style:
@@ -98,11 +113,18 @@ def product_over_photo(project: Project) -> Path | None:
 
 
 def job_mode(project: Project, job: dict) -> str:
-    """composite (real product, pixel-exact) needs a product_box; otherwise the model redraws the product."""
+    """composite (real product, pixel-exact) needs a product_box; scene has no product; otherwise the model redraws it."""
     mode = job.get("mode") or (project.settings.get("fidelity") or {}).get("default_mode", "composite")
+    if mode == "scene":
+        return "scene"
     if not looks.is_real(project):
         return "generate"            # animado o dibujado: pegar la foto real en una escena dibujada no combina
     return "composite" if mode == "composite" and job.get("product_box") else "generate"
+
+
+def uses_scene_model(mode: str) -> bool:
+    """Empty scenes (for the real product or for a notice) come from the scene model, without reference photos."""
+    return mode in ("composite", "scene")
 
 
 def composite_cfg(project: Project, job_or_template: dict | None = None) -> dict:
@@ -198,6 +220,8 @@ def _review(project: Project, state: State, job: dict, n: int, description: str,
     from .qc import review_take
 
     qc = project.settings.get("qc") or {}
+    if job_mode(project, job) == "scene":
+        return None                      # no product in it: nothing to compare with the photos
     t = state.take(job["id"], n) or {}
     composite = bool(t.get("scene_file"))
     floors = None if composite else (project.settings.get("images") or {}).get("qc_floors")
@@ -251,7 +275,7 @@ def generate_images(
         raise HiggsfieldError("No hay imágenes que generar (revisa el set de imágenes, --solo o los diseños)")
     gen_key, gen_cfg = prompts.image_model(project)
     modes = {j["id"]: job_mode(project, j) for j in jobs}
-    scene_key, scene_cfg = prompts.scene_model(project) if "composite" in modes.values() else (gen_key, gen_cfg)
+    scene_key, scene_cfg = prompts.scene_model(project) if any(map(uses_scene_model, modes.values())) else (gen_key, gen_cfg)
     poll = project.settings.get("polling") or {}
     qc_cfg = project.settings.get("qc") or {}
     qc_on = _qc_on(project, qc_client)
@@ -259,12 +283,14 @@ def generate_images(
     limit = float(budget if budget is not None else (project.settings.get("images") or {}).get("max_usd", 1e9))
 
     def model_for(job):
-        return (scene_key, scene_cfg) if modes[job["id"]] == "composite" else (gen_key, gen_cfg)
+        return (scene_key, scene_cfg) if uses_scene_model(modes[job["id"]]) else (gen_key, gen_cfg)
 
     est = sum(float(model_for(j)[1].get("price_per_image_usd", 0)) for j in jobs)
     n_fiel = sum(1 for m in modes.values() if m == "composite")
+    n_scene = sum(1 for m in modes.values() if m == "scene")
     log(f"▶ {project.name} [imágenes] {len(jobs)} imagen(es): {n_fiel} fieles (producto real) con {scene_key} + "
-        f"{len(jobs) - n_fiel} generadas con {gen_key} · ~${est:.2f} · tope ${limit:.2f} (gastado ${state.spent:.2f})")
+        + (f"{n_scene} fondos sin producto con {scene_key} + " if n_scene else "") +
+        f"{len(jobs) - n_fiel - n_scene} generadas con {gen_key} · ~${est:.2f} · tope ${limit:.2f} (gastado ${state.spent:.2f})")
     for key, cfg in {model_for(j)[0]: model_for(j)[1] for j in jobs}.items():
         if not cfg.get("verified"):
             log(f"  ⓘ el path '{cfg.get('path')}' de {key} aún no está verificado en tu consola")
@@ -289,8 +315,9 @@ def generate_images(
     from .brief import ensure_direction, is_current, take_key
 
     ensure_direction(project, log)                      # what the client asked for → art direction (cached)
-    ref_urls, ref_paths = upload_references(project, client, state, log)
-    description = get_description(project, state, log, ref_paths=ref_paths)
+    only_scenes = n_scene == len(jobs)                  # the photos are not used: don't upload or describe them
+    ref_urls, ref_paths = ([], []) if only_scenes else upload_references(project, client, state, log)
+    description = "" if only_scenes else get_description(project, state, log, ref_paths=ref_paths)
     nonce = str(time.time()) if redo else ""
     by_id = {j["id"]: j for j in jobs}
     if redo:
@@ -310,7 +337,7 @@ def generate_images(
         unit = float(model_cfg.get("price_per_image_usd", 0))
         _check_budget(state, unit, limit)
         aspect = job.get("aspect_ratio") or project.fmt.get("aspect_ratio", "4:5")
-        if modes[job["id"]] == "composite":   # empty scene only: the product never goes to the model
+        if uses_scene_model(modes[job["id"]]):   # empty scene only: the product never goes to the model
             prompt = prompts.build_scene_prompt(project, job, job.get("layout", ""), fix_hint, model_cfg)
             payload = prompts.build_image_payload(project, model_cfg, prompt, [], aspect)
         else:
@@ -337,6 +364,7 @@ def generate_images(
             return None
         state.charge(job["id"], n, unit, "image")
         state.set_take(job["id"], n, request_id=sub.request_id, status="queued", prompt=prompt, model=model_key,
+                       no_product=modes[job["id"]] == "scene",
                        direction=take_key(project, job),
                        aspect_ratio=payload.get((model_cfg.get("fields") or {}).get("aspect_ratio", ""), aspect),
                        file=None, url=None, error=None, qc=None, fix_hint=fix_hint)
@@ -569,14 +597,15 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     job = dict(jobs[jid])
     state = images_state(project)
     current = selected_take(project, jid)
-    fiel = job_mode(project, job) == "composite"
+    mode = job_mode(project, job)
+    fiel = mode == "composite"
     poll = project.settings.get("polling") or {}
     limit = float(budget if budget is not None else (project.settings.get("images") or {}).get("max_usd", 1e9))
     n = max((t["take"] for t in state.shot(jid)["takes"]), default=0) + 1
     aspect = job.get("aspect_ratio") or project.fmt.get("aspect_ratio", "4:5")
 
-    if fiel:
-        if (project.settings.get("fidelity") or {}).get("match_camera", True):
+    if uses_scene_model(mode):
+        if fiel and (project.settings.get("fidelity") or {}).get("match_camera", True):
             from .cutout import photo_view
 
             job["view"] = photo_view(project, None, log)
@@ -607,7 +636,8 @@ def edit_image(project: Project, client: HiggsfieldClient, job_id: str, instruct
     prompts.validate_payload(model_key, model_cfg, payload)
     sub = client.submit(model_cfg["path"], payload, _idem_key(project, TIER, jid, n, payload, instruction))
     state.charge(jid, n, unit, "edit")
-    state.set_take(jid, n, request_id=sub.request_id, status="queued", prompt=prompt, model=model_key, edits=edits)
+    state.set_take(jid, n, request_id=sub.request_id, status="queued", prompt=prompt, model=model_key, edits=edits,
+                   no_product=mode == "scene")
     log(f"  ✎ editando {jid} (take {n}): {instruction}")
     data = client.wait(sub.request_id, timeout=poll.get("timeout_seconds", 2400), poll_every=poll.get("every_seconds", 6))
     urls = extract_output_urls(data)

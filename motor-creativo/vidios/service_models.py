@@ -6,7 +6,7 @@ import re
 import uuid
 from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 IMAGE_STUDIO_KINDS = ("ideas", "variaciones", "clonar", "traducir", "editar")   # estudio de imagen (studio.py)
 VIDEO_STUDIO_KINDS = ("video_ideas", "video_guion", "video_presentador", "video_clonar", "video_variaciones",
@@ -223,14 +223,57 @@ class ImagenesOpts(WithModels):
         return _ids(v, "imagen")
 
 
+class Benefit(Strict):
+    titulo: str = Field(default="", max_length=60)
+    texto: str = Field(default="", max_length=120)
+
+
+class DesignTexts(Strict):
+    """What a person wrote for one design, printed word for word (design_texts.py). Prices are the product's."""
+    titulo: str = Field(default="", max_length=90)
+    subtitulo: str = Field(default="", max_length=200)
+    boton: str = Field(default="", max_length=40)
+    etiqueta: str = Field(default="", max_length=30)
+    descuento: str = Field(default="", max_length=12)
+    vigencia: str = Field(default="", max_length=40)
+    modelo: str = Field(default="", max_length=40)
+    pie: str = Field(default="", max_length=90)
+    legal: str = Field(default="", max_length=180)
+    credito_etiqueta: str = Field(default="", max_length=20)
+    credito_valor: str = Field(default="", max_length=12)
+    credito_plazo: str = Field(default="", max_length=20)
+    datos: list[Spec] = Field(default_factory=list, max_length=8)
+    beneficios: list[Benefit] = Field(default_factory=list, max_length=2)
+
+
 class DisenosOpts(WithBrief):
     plantillas: Optional[list[str]] = Field(default=None, max_length=30)
     sin_generar: bool = False
+    textos: Optional[DesignTexts] = None         # empty = the product's own texts
+    con_precio: bool = True                      # False = without the product's price (only with `textos`)
+
+    @model_validator(mode="after")
+    def _check_price(self):
+        if not self.con_precio and self.textos is None:
+            raise ValueError("con_precio: solo se puede quitar el precio en un diseño con tus propios textos")
+        return self
 
     @field_validator("plantillas")
     @classmethod
     def _check_plantillas(cls, v):
         return _ids(v, "plantilla")
+
+
+class PreviewBody(Strict):
+    """Free preview of a design before asking for it."""
+    plantilla: str
+    textos: DesignTexts
+    con_precio: bool = True
+
+    @field_validator("plantilla")
+    @classmethod
+    def _check_plantilla(cls, v):
+        return _ids([v], "plantilla")[0]
 
 
 PROMO_MAX = 60

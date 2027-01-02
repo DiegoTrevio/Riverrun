@@ -1,0 +1,18 @@
+# Producto nuevo 1080x1350 (4:5): etiqueta NUEVO, título centrado, tu producto y, si lo tiene, su precio.
+label: Producto nuevo 4:5
+group: Promoción
+size: [1080, 1350]
+background:
+  aspect_ratio: "4:5"
+  product_box: [0.2, 0.39, 0.6, 0.44]
+  layout: >-
+    the {noun} centered in the lower half of the frame, the upper 38% of the image is clean, dark, empty negative
+    space with no objects, for a headline
+scrim: {side: top, size: 0.55, opacity: 0.55}
+elements:
+  - {kind: tag,      box: [0.07, 0.045, 0.5, 0.055],  size: 0.03,  align: left, text: NUEVO, upper: true}
+  - {kind: logo,     box: [0.73, 0.04, 0.2, 0.065],   align: right}
+  - {kind: title,    box: [0.07, 0.13, 0.86, 0.16],   size: 0.08,  align: center, color: text, weight: bold}
+  - {kind: subtitle, box: [0.12, 0.295, 0.76, 0.08],  size: 0.032, align: center, color: muted}
+  - {kind: price,    box: [0.07, 0.875, 0.38, 0.07],  size: 0.05,  align: left, color: text, weight: bold}
+  - {kind: cta,      box: [0.5, 0.875, 0.43, 0.07],   size: 0.03,  align: right, weight: bold}

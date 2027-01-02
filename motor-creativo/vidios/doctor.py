@@ -130,7 +130,7 @@ def check_models(r: Report, settings: dict) -> None:
 
 def check_project(r: Report, name: str) -> None:
     """Build every request this project would send and validate it against the documented schemas (free)."""
-    from .images import all_design_names, image_jobs, job_mode
+    from .images import all_design_names, image_jobs, job_mode, uses_scene_model
     from .media import MediaError, prepare_reference
 
     try:
@@ -162,7 +162,7 @@ def check_project(r: Report, name: str) -> None:
     for variant in cfg.variant_names(p.data) or [None]:
         pv = cfg.load_project(name, None, variant)
         for job in image_jobs(pv, None, all_design_names(pv), True):
-            fiel = job_mode(pv, job) == "composite"
+            fiel = uses_scene_model(job_mode(pv, job))
             key, mcfg = prompts.scene_model(pv) if fiel else prompts.image_model(pv)
             try:
                 prompt = (prompts.build_scene_prompt(pv, job, job.get("layout", ""), "", mcfg) if fiel else

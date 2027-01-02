@@ -121,6 +121,12 @@ export const Estimate = z.object({
   items: z.array(z.object({ what: z.string().max(300), usd: Usd })).max(500).default([]),
   blocked: z.object({ code: z.string(), message: z.string().max(1000) }).nullable().optional(),
 });
+/** Vista previa de un diseño: JPEG en base64 (uno, o uno por lámina del carrusel) y lo que falta corregir. */
+export const DesignPreview = z.object({
+  images: z.array(z.string().max(2_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/)).min(1).max(8),
+  problem: z.string().max(2000).default(''),
+  sample_background: z.boolean().default(true),
+});
 export const Output = z.object({
   id: z.string().min(1).max(300), kind: z.enum(['image', 'video', 'zip', 'csv', 'json']),
   platform: z.string().max(40).nullable().optional(), format: z.string().max(80).nullable().optional(),
@@ -140,6 +146,7 @@ export const JobStatus = z.object({
 });
 export type MotorEstimate = z.infer<typeof Estimate>;
 export type MotorJob = z.infer<typeof JobStatus>;
+export type MotorDesignPreview = z.infer<typeof DesignPreview>;
 export type MotorOutput = z.infer<typeof Output>;
 export type MotorCutout = z.infer<typeof Cutout>;
 
@@ -170,6 +177,8 @@ export const deletePhoto = async (accountId: string, productId: string, name: st
 export const uploadReferenceVideo = async (accountId: string, productId: string, f: MotorFile) =>
   json(await call('POST', `${prod(accountId, productId)}/videos-referencia`, { form: form(f), timeoutMs: config.motor.downloadTimeoutMs }),
     z.object({ name: z.string().regex(/^[0-9a-f]{16}\.(mp4|mov|webm)$/), seconds: z.number().min(0) }));
+export const previewDesign = async (accountId: string, productId: string, body: { plantilla: string; textos: Record<string, unknown>; con_precio: boolean }) =>
+  json(await call('POST', `${prod(accountId, productId)}/disenos/vista`, { json: body, timeoutMs: config.motor.downloadTimeoutMs }), DesignPreview);
 export const deleteProduct = async (accountId: string, productId: string) => { await call('DELETE', prod(accountId, productId)); };
 export const getCutout = async (accountId: string, productId: string) => json(await call('GET', `${prod(accountId, productId)}/recorte`), Cutout);
 export const approveCutout = async (accountId: string, productId: string, body: { aprobar: boolean; foto?: string }) => json(await call('POST', `${prod(accountId, productId)}/recorte/aprobar`, { json: body }), Cutout.partial().passthrough());

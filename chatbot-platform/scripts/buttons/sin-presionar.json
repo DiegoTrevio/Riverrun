@@ -829,7 +829,18 @@
     "profile-access.js|button|Devolver acceso|click|0",
     "profile-access.js|button|Nuevo enlace|click|0",
     "profile-access.js|button|Cancelar|click|0",
-    "profile-access.js|form||submit|0"
+    "profile-access.js|form||submit|0",
+    "creative-designs.js|button|Ver cómo queda (gratis)|click|0",
+    "creative-designs.js|button|Crear diseño|click|0",
+    "creative-designs.js|input||change|0",
+    "creative-designs.js|select||change|0",
+    "creative-designs.js|button|Aprobar recorte|click|0",
+    "creative-designs.js|button|Descartar recorte|click|0",
+    "creative-designs.js|button|Recortar el producto|click|0",
+    "creative-designs.js|button||click|0",
+    "creative-designs.js|button|+ Agregar dato|click|0",
+    "creative-designs.js|input||change|2",
+    "creative-designs.js|input||change|1"
   ],
   "sin_presionar": {
     "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
@@ -1267,6 +1278,17 @@
     "profile-access.js|button|Quitar acceso|click|0": "Otra prueba: test:account:ux lo presiona",
     "profile-access.js|button|Devolver acceso|click|0": "Otra prueba: test:account:ux lo presiona",
     "profile-access.js|button|Nuevo enlace|click|0": "Otra prueba: test:account:ux lo presiona",
-    "profile-access.js|button|Cancelar|click|0": "Otra prueba: test:account:ux lo presiona"
+    "profile-access.js|button|Cancelar|click|0": "Otra prueba: test:account:ux lo presiona",
+    "creative-designs.js|button|Ver cómo queda (gratis)|click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|button|Crear diseño|click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|input||change|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|select||change|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|button|Aprobar recorte|click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|button|Descartar recorte|click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|button|Recortar el producto|click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|button||click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|button|+ Agregar dato|click|0": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|input||change|2": "Otra prueba: test:designs:ux lo presiona",
+    "creative-designs.js|input||change|1": "Otra prueba: test:designs:ux lo presiona"
   }
 }

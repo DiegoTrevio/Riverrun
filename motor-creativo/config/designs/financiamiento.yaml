@@ -5,6 +5,7 @@
 label: Financiamiento 4:5
 group: Promoción
 size: [1080, 1350]
+needs: [finance_value]
 style_override: neon-rojo
 composite: {reflection: true, reflection_opacity: 0.28}
 background:

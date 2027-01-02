@@ -29,9 +29,9 @@ from pydantic import ValidationError
 
 from . import __version__
 from .service_jobs import Busy, IdempotencyConflict, JobQueue
-from .service_kinds import JobCanceled, RunContext, estimate, run
+from .service_kinds import JobCanceled, RunContext, estimate, preview_design, run
 from .service_models import (
-    BrandBody, CutoutDecision, EstimateBody, JobBody, ProductBody, canonical_uuid, parse_options,
+    BrandBody, CutoutDecision, EstimateBody, JobBody, PreviewBody, ProductBody, canonical_uuid, parse_options,
 )
 from .service_work import (
     ServiceError, Workspace, add_photo, add_style_reference, cutout_decide, cutout_status, delete_photo, delete_product, ensure_type,
@@ -315,6 +315,9 @@ def _token_from_env() -> str | None:
     raise RuntimeError("Falta MOTOR_TOKEN: el motor no arranca sin token (usa MOTOR_ALLOW_NO_TOKEN=1 solo en desarrollo)")
 
 
+PREVIEWS_WAITING = 4         # previews drawn or in line at once
+
+
 def create_app(service: Service | None = None, token: Any = _UNSET):
     from fastapi import Body, FastAPI, File, Request, UploadFile
     from fastapi.exceptions import RequestValidationError
@@ -325,6 +328,8 @@ def create_app(service: Service | None = None, token: Any = _UNSET):
     service = service or Service()
     app = FastAPI(title="Motor creativo", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.service = service
+    preview_lock = threading.Lock()
+    preview_slots = threading.BoundedSemaphore(PREVIEWS_WAITING)
 
     def error(code: str, message: str, status: int | None = None) -> JSONResponse:
         from .service_work import ERROR_STATUS
@@ -436,6 +441,19 @@ def create_app(service: Service | None = None, token: Any = _UNSET):
         cap = int((studio_settings().get("referencia_video") or {}).get("max_bytes", 50_000_000))
         _, content = read_upload(request, file, cap)
         return save_reference_video(pdir, content)
+
+    @app.post("/cuentas/{account_id}/productos/{product_id}/disenos/vista")
+    def design_preview(account_id: str, product_id: str, payload: Any = Body(None)):
+        """How a design will look with these texts, on a sample background. Free, and one at a time (it is CPU work)."""
+        acc, pid = ids(account_id, product_id)
+        body = model(PreviewBody, payload)
+        if not preview_slots.acquire(blocking=False):     # more would take every thread of the service while they wait
+            raise ServiceError("busy", "Hay muchas vistas previas a la vez; inténtalo de nuevo en unos segundos")
+        try:
+            with preview_lock:
+                return preview_design(service.ws, acc, pid, body)
+        finally:
+            preview_slots.release()
 
     @app.get("/cuentas/{account_id}/productos/{product_id}/recorte")
     def cutout_get(account_id: str, product_id: str):

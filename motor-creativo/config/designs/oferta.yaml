@@ -3,6 +3,7 @@
 # Nunca se inventan precios: si no hay precio_antes ni discount, el sello no aparece.
 label: Oferta / descuento 4:5
 size: [1080, 1350]
+needs: [price, discount]     # sin esto la pieza sale a medias: se pide antes de cobrar (vidios/design_texts.py)
 background:
   aspect_ratio: "4:5"
   product_box: [0.2, 0.36, 0.6, 0.4]

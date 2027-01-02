@@ -150,9 +150,9 @@ def with_models(project, opts):
 
 def _job_model(project, job: dict) -> str:
     from . import prompts
-    from .images import job_mode
+    from .images import job_mode, uses_scene_model
 
-    return (prompts.scene_model(project) if job_mode(project, job) == "composite" else prompts.image_model(project))[0]
+    return (prompts.scene_model(project) if uses_scene_model(job_mode(project, job)) else prompts.image_model(project))[0]
 
 
 def _model_matches(project, job: dict, take: dict) -> bool:
@@ -168,6 +168,18 @@ def _no_refs(project) -> dict | None:
     return None
 
 
+def _only_scenes(project, kind: str, opts) -> bool:
+    """Notices and vacancies show no product: they don't need its photos."""
+    names = (getattr(opts, "plantillas", None) or []) if kind == "disenos" else \
+        [opts.pieza] if kind == "editar" else []
+    return truth.no_product(project) or (bool(names) and all(_without_product(project, n) for n in names))
+
+
+def _without_product(project, name: str) -> bool:
+    return (name in cfg.list_named("designs", project.dir)
+            and (cfg.load_named("designs", name, project.dir).get("background") or {}).get("product") is False)
+
+
 def _image_todo(project, jobs: list[dict]) -> list[dict]:
     from .brief import is_current
     from .images import images_state
@@ -179,17 +191,19 @@ def _image_todo(project, jobs: list[dict]) -> list[dict]:
 
 def _estimate_images(project, todo: list[dict], est: Estimate, label: str) -> None:
     from . import prompts
-    from .images import job_mode
+    from .images import job_mode, uses_scene_model
 
     if not todo:
         return
     _, gen = prompts.image_model(project)
     composite = any(job_mode(project, j) == "composite" for j in todo)
-    scene = prompts.scene_model(project)[1] if composite else gen
+    scene = prompts.scene_model(project)[1] if any(uses_scene_model(job_mode(project, j)) for j in todo) else gen
     retries = _qc_retries(project)
     for j in todo:
-        model = scene if job_mode(project, j) == "composite" else gen
-        est.add(f"{label} {j['id']}", float(model.get("price_per_image_usd", 0)), retries)
+        mode = job_mode(project, j)
+        model = scene if uses_scene_model(mode) else gen
+        # a scene without product has nothing to compare, so it is never made again by the review
+        est.add(f"{label} {j['id']}", float(model.get("price_per_image_usd", 0)), 0 if mode == "scene" else retries)
     if composite and not est.blocked:
         est.blocked = cutout_block(project)
 
@@ -218,15 +232,25 @@ def _check_designs(project, names: list[str]) -> None:
     ads_only = [n for n in names if is_ad_template(project, n)]
     if ads_only:
         raise ServiceError("invalid", f"plantillas: {', '.join(ads_only)} es de Publicidad; pídela como anuncio")
+    if truth.no_product(project) and not all(_without_product(project, n) for n in names):
+        raise ServiceError("invalid", "Esa plantilla muestra un producto: elige de qué producto es el diseño")
 
 
 def _has_background(project, design: str) -> bool:
-    from .design import background_id
-    from .images import selected_image, user_background
+    from .images import design_image, user_background
 
-    if user_background(project, cfg.load_named("designs", design, project.dir)):
-        return True
-    return bool(selected_image(project, background_id(project, design)) or selected_image(project, "01-hero"))
+    template = cfg.load_named("designs", design, project.dir)
+    return bool(user_background(project, template) or design_image(project, design, template))   # your own photo or a made one
+
+
+def preview_design(ws: Workspace, account_id: str, product_id: str, body) -> dict:
+    """Free preview of one design with the texts of the request (design_texts.preview)."""
+    from . import design_texts
+
+    project = ws.load(account_id, product_id)
+    _check_designs(project, [body.plantilla])
+    design_texts.apply(project, [body.plantilla], body)
+    return design_texts.preview(project, body.plantilla)
 
 
 def _ads_args(project, opts) -> tuple[list[str], str, int]:
@@ -292,7 +316,7 @@ def estimate(ws: Workspace, account_id: str, product_id: str | None, kind: str, 
     est.blocked = truth.block(project, kind, opts)
     if est.blocked:
         return est.as_dict()
-    est.blocked = _no_refs(project) if kind not in NO_PHOTOS_NEEDED else None
+    est.blocked = _no_refs(project) if kind not in NO_PHOTOS_NEEDED and not _only_scenes(project, kind, opts) else None
     if kind != "recorte":
         ESTIMATORS[kind](ws, project, opts, est)
     return est.as_dict()
@@ -307,11 +331,30 @@ def _est_imagenes(ws, project, opts, est: Estimate) -> None:
     _estimate_images(project, _image_todo(project, jobs), est, "foto")
 
 
+def _design_texts(project, names: list[str], opts, est: Estimate | None = None) -> None:
+    """The texts of this request in the run; what is missing or does not fit is said before spending."""
+    from . import design_texts
+
+    notices = opts.textos is None and any(_without_product(project, n) for n in names)
+    design_texts.apply(project, names, opts)
+    if notices:                                   # there is no product data to lean on: nobody invents a notice
+        problem = "Los textos de un aviso o una vacante los escribe una persona en Contenido → Pedir un diseño"
+    elif opts.textos is None and opts.sin_generar:
+        problem = ""                              # free touch-up of a design that is already made and paid
+    else:
+        problem = design_texts.check(project, names)
+    if problem and est is None:
+        raise ServiceError("invalid", problem)
+    if problem and not est.blocked:
+        est.blocked = {"code": "invalid", "message": problem}
+
+
 def _est_disenos(ws, project, opts, est: Estimate) -> None:
     from .images import design_names, image_jobs
 
     names = opts.plantillas or design_names(project)
     _check_designs(project, names)
+    _design_texts(project, names, opts, est)
     if opts.sin_generar:
         if not est.blocked and not any(_has_background(project, d) for d in names):
             est.blocked = {"code": "invalid", "message": "Todavía no hay fondos para esos diseños: genéralos primero"}
@@ -502,9 +545,13 @@ def _est_clonar(ws, project, opts, est: Estimate) -> None:
 
 
 def _studio_designs(project, plantillas) -> list[str]:
+    from . import design_texts
     from .images import design_names
 
-    names = list(plantillas or [d for d in design_names(project) if not is_ad_template(project, d)])
+    names = list(plantillas or [])
+    if not names:                                 # the usual ones, plus those a person asked for with their own texts
+        usual = [] if truth.no_product(project) else [d for d in design_names(project) if not is_ad_template(project, d)]
+        names = list(dict.fromkeys([*usual, *design_texts.own_designs(project)]))
     _check_designs(project, names)
     return names
 
@@ -551,7 +598,7 @@ def _edit_target(project, pieza: str) -> tuple[str | None, dict]:
 
 def _est_editar(ws, project, opts, est: Estimate) -> None:
     from . import prompts
-    from .images import job_mode, selected_image
+    from .images import job_mode, selected_image, uses_scene_model
 
     design, job = _edit_target(project, opts.pieza)
     ready = _has_background(project, design) if design else bool(selected_image(project, job["id"]))
@@ -559,7 +606,7 @@ def _est_editar(ws, project, opts, est: Estimate) -> None:
         est.blocked = {"code": "invalid", "message": "Esa pieza todavía no existe: genérala primero"}
     if job:                                          # a design on your own photo has no AI scene to change
         composite = job_mode(project, job) == "composite"
-        model = prompts.scene_model(project)[1] if composite else prompts.image_model(project)[1]
+        model = prompts.scene_model(project)[1] if uses_scene_model(job_mode(project, job)) else prompts.image_model(project)[1]
         est.add("escena nueva (solo si pides cambiar el fondo o la escena)", float(model.get("price_per_image_usd", 0)))
         if composite and not est.blocked:
             est.blocked = cutout_block(project)
@@ -657,12 +704,15 @@ def _design_copy(project, names: list[str], stem: str) -> dict:
 
 
 def run_disenos(ctx: RunContext) -> list[dict]:
+    from . import design_texts
     from .design import render_designs
     from .images import design_names, image_jobs, recompose
 
     project = with_brief(ctx.ws.load(ctx.account_id, ctx.product_id), ctx.opts)
     names = ctx.opts.plantillas or design_names(project)
     _check_designs(project, names)
+    _design_texts(project, names, ctx.opts)
+    design_texts.save(project, names)
     if not ctx.opts.sin_generar and _image_todo(project, image_jobs(project, None, names, False)):
         _gen_images(ctx, project, names, False, None)
     elif ctx.opts.sin_generar:
