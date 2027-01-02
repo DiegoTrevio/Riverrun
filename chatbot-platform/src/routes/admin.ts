@@ -53,6 +53,7 @@ import { assertWithinLimit, effectiveLimits, LimitsSchema, usageOf } from '../bi
 import { billingEnabled, paymentDue, setOwnerPlan } from '../billing/service.js';
 import { deleteAccountFully } from '../accounts/delete.js';
 import { deletionDate } from '../accounts/retention.js';
+import { CLIENT_RANGES, clientStats } from '../accounts/stats.js';
 import { parse } from './util.js';
 import { metaConnectEnabled } from '../channels/meta-connect.js';
 import { metaPublishEnabled } from '../social/meta-publish-connect.js';
@@ -382,6 +383,12 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     if (all) for (const r of rows as any[]) r.deletion_date = deletionDate(r);
     // Al agente, solo los campos de su lista (sin totales, dueño, límites especiales ni borrado).
     return rows.map((r) => store.publicAccount(r as Record<string, unknown>, req.user));
+  });
+
+  /** Las cifras de cada perfil en el periodo, para la pantalla «Clientes» de la cuenta maestra. Solo lee. */
+  api.get('/api/accounts/stats', { preHandler: requireRole('superadmin') }, async (req: any) => {
+    const { range } = parse(z.object({ range: z.enum(CLIENT_RANGES).default('30') }), req.query);
+    return { range, accounts: await clientStats(range) };
   });
 
   /* ------------------------------ Consumo de IA ------------------------------ */

@@ -319,6 +319,78 @@ try {
   assert.equal(await sa.page.getByLabel('Nombre de tu negocio').inputValue(), 'Talento Ñu');
   checks.push('Un perfil nuevo guarda su tipo de negocio y «Crear agente» lo propone, también al asignarlo a otro perfil');
 
+  // Clientes: la cuenta maestra da de alta uno solo con su nombre y ve las cifras de cada uno.
+  const wonPipe = (await pool.query(`INSERT INTO pipelines (account_id, name, stages, currency) VALUES ($1, 'Ventas', '[{"id":"g","name":"Ganado","kind":"won"}]', 'MXN') RETURNING id`, [h.accountId])).rows[0].id;
+  const webchat = (await pool.query(`INSERT INTO channels (account_id, type, name, webhook_token) VALUES ($1, 'webchat', 'Web', 'clientes-ux') RETURNING id`, [h.accountId])).rows[0].id;
+  for (const status of ['bot', 'bot', 'human']) {
+    const contact = (await pool.query(`INSERT INTO contacts (account_id, channel_id, external_id, name) VALUES ($1, $2, gen_random_uuid()::text, 'Cliente') RETURNING id`, [h.accountId, webchat])).rows[0].id;
+    const conv = (await pool.query(`INSERT INTO conversations (account_id, channel_id, contact_id, status) VALUES ($1, $2, $3, $4) RETURNING id`, [h.accountId, webchat, contact, status])).rows[0].id;
+    if (status === 'human') await pool.query(`INSERT INTO pipeline_cards (account_id, pipeline_id, conversation_id, stage_id, value) VALUES ($1, $2, $3, 'g', 18500)`, [h.accountId, wonPipe, conv]);
+  }
+  await sa.page.locator('#profile-switch').click();
+  await sa.page.getByRole('link', { name: 'Nuevo cliente' }).click();
+  await sa.page.getByRole('heading', { name: 'Nuevo cliente', level: 1 }).waitFor();
+  await sa.page.getByLabel('Nombre del cliente').fill('Cafetería Ñam');
+  await accessible(sa.page, 'Nuevo cliente');
+  if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/nuevo-cliente.png` });
+  await sa.page.getByRole('button', { name: 'Crear perfil' }).click();
+  const newCard = sa.page.locator('.client-card', { hasText: 'Cafetería Ñam' });
+  await newCard.getByText('Todavía no tiene agente.').waitFor();
+  const busy = sa.page.locator(`.client-card[data-client="${h.accountId}"]`);
+  assert.equal(await sa.page.locator('.client-card').first().getAttribute('data-client'), h.accountId, 'el de más movimiento va primero');
+  assert.match((await busy.innerText()).replace(/\s+/g, ' '), /Conversaciones nuevas 3 .*Esperan a una persona 1 .*Ventas 1 \$18,500/);
+  await accessible(sa.page, 'Clientes');
+  if (process.env.SHOTS) {
+    await sa.page.screenshot({ path: `${process.env.SHOTS}/clientes.png`, fullPage: true });
+    await sa.page.setViewportSize({ width: 390, height: 844 });
+    await sa.page.waitForTimeout(500); // el menú termina de plegarse
+    await sa.page.screenshot({ path: `${process.env.SHOTS}/clientes-celular.png`, fullPage: true });
+    await sa.page.setViewportSize({ width: 1366, height: 900 });
+  }
+  // Si un periodo no carga, el selector regresa al de las cifras que siguen en pantalla.
+  await sa.page.route('**/api/accounts/stats?range=90', (r) => r.fulfill({ status: 500, json: { error: 'Falla de prueba' } }));
+  await sa.page.getByLabel('Periodo').selectOption('90');
+  await sa.page.getByText('Falla de prueba').waitFor();
+  assert.equal(await sa.page.getByLabel('Periodo').inputValue(), '30');
+  const weekly = sa.page.waitForResponse((r) => r.url().endsWith('/api/accounts/stats?range=7'));
+  await sa.page.getByLabel('Periodo').selectOption('7');
+  assert.equal((await weekly).status(), 200);
+  await busy.getByRole('button', { name: /^Ver estadísticas de/ }).click();
+  await sa.page.getByRole('heading', { name: 'Estadísticas', level: 1 }).waitFor();
+  assert.equal(await sa.page.getByLabel('Periodo').inputValue(), '7', 'los Reportes abren con el mismo periodo');
+  assert.equal(await sa.page.evaluate(() => localStorage.getItem('cp-account')), h.accountId, 'entró a ese perfil');
+  // Cada botón de la tarjeta abre lo suyo, ya dentro de ese cliente.
+  const tile = (name: string) => sa.page.locator('.client-card', { hasText: name }).first();
+  const press = async (name: string, button: string) => {
+    await go(sa.page, 'clientes', 'Clientes');
+    await tile(name).getByRole('button', { name: button }).click();
+  };
+  await press('nora@cuenta-ux.mx', 'Abrir perfil');
+  await sa.page.getByRole('heading', { name: 'Agentes', level: 1 }).waitFor();
+  await press('nora@cuenta-ux.mx', 'Atender a quien espera');
+  await sa.page.waitForURL(/#\/conversations\?status=human/);
+  await press('Cafetería Ñam', 'Crear su agente');
+  await sa.page.waitForURL(/#\/agentes\/nuevo/);
+  await sa.page.locator('.banner.master').getByText('Cafetería Ñam').waitFor();
+  await press('Cafetería Ñam', 'Dar acceso al dueño');
+  await sa.page.locator('dialog[open]').getByText('Dar acceso al dueño de Cafetería Ñam').waitFor();
+  await sa.page.locator('dialog[open]').getByRole('button', { name: 'Cancelar' }).click();
+  await press('Talento Ñu', 'Nuevo enlace de acceso');
+  await sa.page.locator('dialog[open]').getByText('¿Crear un enlace nuevo para tere@cuenta-ux.mx?').waitFor();
+  await sa.page.locator('dialog[open]').getByRole('button', { name: 'Cancelar' }).click();
+  // El mismo nombre otra vez: pregunta antes, y «Cancelar» no crea nada.
+  await go(sa.page, 'clientes/nuevo', 'Nuevo cliente');
+  await sa.page.getByLabel('Nombre del cliente').fill(' cafetería ñam ');
+  await sa.page.getByRole('button', { name: 'Crear perfil' }).click();
+  await sa.page.locator('dialog[open]').getByText('Ya tienes un perfil que se llama').waitFor();
+  await sa.page.locator('dialog[open]').getByRole('button', { name: 'Cancelar' }).click();
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM accounts WHERE lower(name) = 'cafetería ñam'`)).rows[0].n, 1);
+  // Quien no es la cuenta maestra no tiene la pantalla.
+  await nora.page.goto(`${base}/#/clientes`);
+  await nora.page.getByText('Página no encontrada').waitFor();
+  assert.equal(await nora.page.locator('.sidebar a[href="#/clientes"]').count(), 0);
+  checks.push('Clientes: alta solo con el nombre, cifras de cada uno, aviso de nombre repetido y solo para la cuenta maestra (accesible en móvil)');
+
   assert.deepEqual(errors, []);
   assert.deepEqual(cspViolations, [], 'La CSP bloqueó algo del panel');
   process.stdout.write(JSON.stringify({ checks, errors }, null, 2) + '\n');

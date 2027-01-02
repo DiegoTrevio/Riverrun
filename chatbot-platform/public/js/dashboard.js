@@ -143,7 +143,7 @@ export async function viewDashboard(root, params = new URLSearchParams(), home =
       h('div', {}, h('h1', {}, 'Agentes'), h('p', { class: 'finding' }, finding)),
       h('div', { class: 'row' }, waitingCount ? h('a', { class: 'btn primary', href: '#/conversations?status=human' }, 'Atender a quien espera') : null, create)),
     checklistCard(checklist),
-    noAccounts ? h('div', { class: 'card' }, h('p', {}, 'Primero crea una cuenta (cliente) en ', h('a', { href: '#/accounts' }, 'Cuentas'), '.')) : null,
+    noAccounts ? h('div', { class: 'card' }, h('p', {}, 'Primero crea un cliente en ', h('a', { href: '#/clientes/nuevo' }, 'Clientes'), '.')) : null,
     stats ? null : h('div', { class: 'banner warn', role: 'status', style: 'margin-bottom:24px' }, 'No pudimos cargar las cifras de hoy. Puedes configurar tus agentes; vuelve a entrar para actualizarlas.'),
     bots.length || noAccounts ? null : h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Crea tu primer agente'), h('p', {}, 'Créalo en 3 pasos: cuéntale de tu negocio, elige qué hará y conéctalo a tu WhatsApp.'), h('a', { class: 'btn primary', href: '#/agentes/nuevo' }, 'Crear mi agente')),
     // En el celular la cola va primero (lo urgente), luego los agentes y al final lo reciente.
