@@ -1,0 +1,20 @@
+# Aviso 1080x1350 (4:5), sin producto: cambio de horario, día festivo, sucursal nueva, servicio, mensaje.
+# background.product: false = el fondo es una escena vacía y no se pega ni se dibuja ningún producto.
+label: Aviso 4:5
+group: Avisos
+size: [1080, 1350]
+background:
+  aspect_ratio: "4:5"
+  product: false
+  scene: an elegant empty interior wall with soft light falling across it and a hint of blurred foliage at one edge
+  layout: >-
+    a calm, uniform, slightly dark area fills the whole center of the image, any detail stays near the edges and out
+    of focus, for a large message in the middle
+scrim: {side: bottom, size: 1.0, opacity: 0.6}
+elements:
+  - {kind: logo,     box: [0.3, 0.07, 0.4, 0.085],   align: center}
+  - {kind: tag,      box: [0.15, 0.215, 0.7, 0.055], size: 0.028, align: center, text: AVISO, upper: true}
+  - {kind: title,    box: [0.08, 0.3, 0.84, 0.25],   size: 0.09,  align: center, color: text, weight: bold}
+  - {kind: subtitle, box: [0.1, 0.57, 0.8, 0.18],    size: 0.036, align: center, color: text}
+  - {kind: cta,      box: [0.2, 0.785, 0.6, 0.07],   size: 0.03,  align: center, weight: bold}
+  - {kind: footer,   box: [0.07, 0.905, 0.86, 0.035], size: 0.022, align: center, color: text}

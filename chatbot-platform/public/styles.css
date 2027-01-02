@@ -292,7 +292,7 @@ button.ghost.danger, .btn.ghost.danger { color: var(--negative); }
 .item-actions button, .item-actions .btn { border-color: transparent; background: transparent; padding-left: 8px; padding-right: 8px; }
 .item-actions button:hover, .item-actions .btn:hover { background: var(--raised); }
 .item-actions button[aria-pressed="true"] { background: var(--active); }
-button:disabled { opacity: .55; cursor: default; }
+button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: default; }
 button.small, .btn.small { min-height: var(--size-element-sm); padding: 4px 10px; font-size: 13px; }
 
 /* ------------------------------ Pestañas: subrayado de 2px sobre una línea ------------------------------ */
@@ -1086,7 +1086,26 @@ details.system-security > .card { border: 0; padding: 12px 0 0; margin: 0; box-s
 .cr-jobs li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border, #e5e5e5); }
 .cr-jobs progress { width: 100%; }
 .cr-scene { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border, #e5e5e5); }
-.cr-jobs li > button { justify-self: start; }
+.cr-jobs li > :is(button, .btn) { justify-self: start; }
+
+#cr-photo-input:focus-visible + label { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: 2px; }
+/* Pedir un diseño (public/js/creative-designs.js) */
+.cr-bases { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); max-width: 860px; }
+.cr-bases > li { display: grid; }
+.cr-base { display: flex; flex-direction: column; gap: 4px; padding: 8px; margin: 0; border: 1px solid var(--line); border-radius: var(--radius-card); color: inherit; font-weight: 400; cursor: pointer; }
+.cr-base:hover { border-color: var(--accent); }
+.cr-base:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.cr-base:has(input:focus-visible) { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: 2px; }
+.cr-base-name { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.cr-base img { width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; }
+.cr-step { border: 0; padding: 0 0 16px; margin: 0; min-width: 0; }
+.cr-step > legend, .cr-step > h3 { font-size: 1rem; font-weight: 600; margin: 0 0 12px; padding: 0; }
+.cr-row { display: grid; gap: 8px; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; margin-top: 8px; }
+.cr-rows > button { margin-top: 8px; }
+.cr-previews { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.cr-previews figure { margin: 0; width: min(100%, 300px); }
+.cr-previews img { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--line); }
+@media (max-width: 480px) { .cr-bases { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Actividad: línea de tiempo del negocio */
 .activity-filters { gap: 8px; flex-wrap: wrap; margin: 12px 0 16px; }

@@ -22,7 +22,7 @@ import * as motor from './motor-client.js';
 import { MotorError, type CreativeKind, type MotorJob, type MotorOutput } from './motor-client.js';
 import { REAL_ONLY_QUALITIES, VISUAL_STYLES } from './looks.js';
 export { REAL_ONLY_QUALITIES, VISUAL_STYLES } from './looks.js';
-import { BRIEF_MAX, getProduct, syncProduct } from './service.js';
+import { cutout, BRIEF_MAX, getProduct, syncProduct } from './service.js';
 import { applyIdeaOutputs, ideaBrief } from './studio.js';
 import fs from 'node:fs/promises';
 
@@ -159,12 +159,26 @@ const marketingOptions = {
   brief: Brief,
 };
 
+const DesignText = (max: number) => z.string().trim().max(max).optional();
+/**
+ * Textos de un diseño escritos por una persona (vidios/service_models.py → DesignTexts, con los mismos topes). Salen tal
+ * cual. El precio no va aquí: es siempre el del producto.
+ */
+export const DesignTexts = z.object({
+  titulo: DesignText(90), subtitulo: DesignText(200), boton: DesignText(40), etiqueta: DesignText(30), descuento: DesignText(12),
+  vigencia: DesignText(40), modelo: DesignText(40), pie: DesignText(90), legal: DesignText(180),
+  credito_etiqueta: DesignText(20), credito_valor: DesignText(12), credito_plazo: DesignText(20),
+  datos: z.array(z.object({ label: z.string().trim().max(40).default(''), value: z.string().trim().min(1).max(60) }).strict()).max(8).optional(),
+  beneficios: z.array(z.object({ titulo: DesignText(60), texto: DesignText(120) }).strict()).max(2).optional(),
+}).strict();
+export const DesignPreviewBody = z.object({ plantilla: Slug, textos: DesignTexts, con_precio: z.boolean().default(true) }).strict();
+
 /** Opciones por tipo de trabajo (las del contrato). */
 export const JobInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('marca'), options: z.object({ url: PublicUrl }).strict() }),
   z.object({ kind: z.literal('recorte'), product_id: z.string().uuid(), options: z.object({ forzar: z.boolean().default(false) }).strict().default({ forzar: false }) }),
   z.object({ kind: z.literal('imagenes'), product_id: z.string().uuid(), options: z.object({ solo: z.array(Slug).min(1).max(20).optional(), brief: Brief, estilo_visual: VisualStyle, ...withModels }).strict().default({}) }),
-  z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), brief: Brief, estilo_visual: VisualStyle }).strict().default({ sin_generar: false }) }),
+  z.object({ kind: z.literal('disenos'), product_id: z.string().uuid(), options: z.object({ plantillas: z.array(Slug).min(1).max(20).optional(), sin_generar: z.boolean().default(false), textos: DesignTexts.optional(), con_precio: z.boolean().optional(), brief: Brief, estilo_visual: VisualStyle }).strict().default({ sin_generar: false }) }),
   z.object({ kind: z.literal('anuncios'), product_id: z.string().uuid(), options: z.object({ plataformas: z.array(z.enum(['meta', 'tiktok', 'google'])).min(1).max(3), objetivo: Objective, variantes: z.number().int().min(1).max(5).default(1), sin_generar: z.boolean().default(false), promocion: ShortText, textos_nuevos: z.boolean().optional(), brief: Brief, estilo_visual: VisualStyle }).strict() }),
   z.object({ kind: z.literal('video_anuncio'), product_id: z.string().uuid(), options: z.object({ objetivo: Objective.optional(), duracion: z.number().int().min(6).max(60).default(15), gancho: ShortText }).strict().default({ duracion: 15 }) }),
   z.object({ kind: z.literal('comercial'), product_id: z.string().uuid(), options: z.object({ calidad: Quality, tomas: z.array(z.string().regex(/^\d{2}$/)).min(1).max(10).optional(), cine: CineOptions.optional(), vista_previa: z.boolean().optional(), brief: Brief, estilo_visual: VisualStyle }).strict()
@@ -251,6 +265,13 @@ export async function estimate(accountId: string, raw: JobInputT) {
   await prepare(accountId, input);
   const e = await motor.estimate(request(accountId, input));
   return { usd: e.usd, worst_usd: e.free ? 0 : e.worst_usd, free: e.free, items: e.items, blocked: e.blocked ?? null };
+}
+
+/** Cómo va a quedar un diseño con esos textos, sobre un fondo de muestra: no gasta ni crea un trabajo. */
+export async function previewDesign(accountId: string, productId: string, body: z.infer<typeof DesignPreviewBody>): Promise<motor.MotorDesignPreview> {
+  await syncProduct(await getProduct(accountId, productId));
+  await pushBrand(accountId);
+  return motor.previewDesign(accountId, productId, body);
 }
 
 /**
@@ -391,6 +412,7 @@ export async function pollJob(jobId: string): Promise<void> {
     }
     if (job.kind === 'marca') await applyBrandOutputs(job);
     if (job.kind === 'ideas') await applyIdeaOutputs(job);
+    if (job.kind === 'recorte') await refreshCutout(job);
     return finish(job, 'done', st.spent_usd ?? 0, null);
   }
   return finish(job, st.status, st.spent_usd ?? 0, st.error ?? (st.status === 'error' ? { code: 'motor_error', message: 'El trabajo no se pudo terminar.' } : null));
@@ -476,6 +498,18 @@ async function downloadOutputs(job: JobRow, outputs: MotorOutput[]): Promise<'ok
     }
   }
   return failed ? 'failed' : unreachable ? 'unreachable' : 'ok';
+}
+
+/** Trabajo `recorte`: el producto queda «por revisar» en Riverrun; sin esto el panel nunca ofrecería aprobarlo. */
+async function refreshCutout(job: JobRow): Promise<void> {
+  if (!job.product_id) return;
+  try {
+    await cutout(job.account_id, job.product_id);
+  } catch (e) {
+    if (!(e instanceof MotorError)) throw e;
+    // El trabajo sí terminó: el panel vuelve a preguntar el estado del recorte al abrir el producto.
+    await logEvent({ level: 'warn', source: 'system', message: `Contenido: no se pudo leer el recorte al terminar (${e.code})`, accountId: job.account_id, details: { creative_job_id: job.id } });
+  }
 }
 
 /** Trabajo `marca`: el perfil importado entra «por revisar» y los productos de la tienda se crean (sin fotos). */

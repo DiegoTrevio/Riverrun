@@ -346,6 +346,12 @@ def validate_project(project: Project) -> list[str]:
     return problems
 
 
+def classifiable_subjects() -> dict[str, str]:
+    """{type: label} that a photo can be: `negocio` (no_product) has no photo to recognize."""
+    found = {n: load_named("subjects", n) for n in list_named("subjects")}
+    return {n: s.get("label", n) for n, s in found.items() if not s.get("no_product")}
+
+
 def project_template(
     name: str, vtype: str, style: str, shotlist: str, model: str,
     description: str = "", variants: list[dict] | None = None,

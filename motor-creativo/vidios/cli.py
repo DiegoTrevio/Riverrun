@@ -175,7 +175,7 @@ def create_project(files: list[Path], name: str | None = None, kind: str | None 
             try:
                 ready = [prepare_reference(f, tmp)[0] for f in files[:6]]
                 log("🎬 Claude está identificando tu producto…")
-                found = classify_subject(ready, {k: v.get("label", k) for k, v in subjects.items()},
+                found = classify_subject(ready, {k: v.get("label", k) for k, v in subjects.items() if not v.get("no_product")},
                                          director.get("model", "claude-sonnet-5-5"))
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)

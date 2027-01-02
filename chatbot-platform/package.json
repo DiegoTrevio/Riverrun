@@ -46,6 +46,7 @@
     "test:account:ux": "node --import tsx scripts/test-account-ux.mts",
     "test:signup:ux": "node --import tsx scripts/test-signup-ux.mts",
     "test:brand-identity:ux": "node --import tsx scripts/test-brand-identity-ux.mts",
+    "test:designs:ux": "node --import tsx scripts/test-designs-ux.mts",
     "test:creative:ux": "node --import tsx scripts/test-creative-ux.mts",
     "test:library:ux": "node --import tsx scripts/test-library-ux.mts",
     "test:whatsapp:ux": "node --import tsx scripts/test-whatsapp-connect-ux.mts",

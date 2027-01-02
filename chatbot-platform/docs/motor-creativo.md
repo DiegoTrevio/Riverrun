@@ -23,6 +23,23 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
   Las palabras que el negocio no usa se revisan en los textos del motor (`vidios/voice.py`). Cambiar los lineamientos deja
   pendientes las piezas hechas con los anteriores.
   La foto de catálogo con fondo limpio no cambia con el pedido. La IA nunca escribe textos, precios ni logos en la imagen.
+- **Pedir un diseño** (`#/contenido/disenar`, `vidios/design_texts.py`): la persona elige una base con su muestra, escribe
+  los textos, ve gratis cómo queda y crea. Higgsfield solo hace el fondo vacío; el producto es su foto recortada y las letras
+  las pone el motor con tipografías reales.
+  - Bases (`public/js/creative-designs-catalog.js`): producto, oferta, novedad, carrusel, financiamiento, ficha técnica, aviso y
+    vacante. Las muestras (`public/img/disenos/`) salen de `motor-creativo/scripts/muestras_disenos.py`: córrelo si cambias una plantilla.
+  - `textos` (`DesignTexts`) sale palabra por palabra y lo escribe una persona: del Copiloto o del Equipo se rechaza, y sin ellos no se hace un aviso ni una vacante. El precio es
+    siempre el del producto; `con_precio: false` lo quita. Lo que queda vacío no lo llena nadie.
+  - Antes de cobrar se revisa que no falte nada de lo que la plantilla necesita (`needs` en su YAML), que cada texto quepa a un
+    tamaño legible y que la letra pueda escribirlo (sin emojis). Si algo falla, el estimado viene `blocked` y el trabajo se rechaza.
+  - Vista previa: `POST /cuentas/{a}/productos/{p}/disenos/vista` con `{plantilla, textos, con_precio}` →
+    `{images: [JPEG en base64], problem, sample_background}`. No gasta ni guarda nada; en Riverrun es
+    `POST /api/creative/products/:id/design-preview` (120 por hora y cuenta).
+  - Avisos y vacantes no llevan producto (`background.product: false`): no piden fotos ni recorte, y se guardan en un «producto» de
+    tipo `negocio` que el panel crea solo y muestra como «Avisos y vacantes». Su `revision.producto` es `ninguno`.
+  - Con el mismo fondo, cambiar los textos no cuesta («Cambiar los textos» en un trabajo terminado).
+- **Recorte:** al terminar el trabajo `recorte`, Riverrun lee su estado y el producto queda «por revisar»; el panel también lo
+  pregunta al abrir el producto.
 - **Estilo visual elegible y consistente:** `imagenes`, `disenos`, `variaciones`, `clonar`, `comercial`, `video_guion`,
   `video_presentador`, `video_clonar`, `video_variaciones`, `anuncios` y `conceptos` aceptan
   `"estilo_visual": "realista│animacion_3d│caricatura│ilustracion│plastilina│anime"` (motor: `vidios/looks.py`, textos en
@@ -46,7 +63,7 @@ habla: el negocio nunca ve al motor. Este documento es el contrato entre los dos
 - **Revisión**: con `ANTHROPIC_API_KEY`, el motor compara cada imagen generada con las fotos. Si aparece algo que no está en
   las fotos ni en los datos, la pieza se reprueba aunque lo demás salga perfecto.
 - **Contrato**: las imágenes y los videos donde sale el producto traen `copy.revision = {ok, problemas, revisada, producto}`. `producto` es `real` (los pixeles
-  de la foto) o `redibujado` (la IA lo dibujó). Los
+  de la foto) o `redibujado` (la IA lo dibujó) o `ninguno` (un aviso o una vacante, sin producto). Los
   videos del estudio traen además `corregido`; un video corregido se vuelve a comparar. El comercial y el video de anuncio
   valen lo que su peor toma o foto, y el video de anuncio con fotos solo usa las que se pueden usar.
 - **Freno** (`src/creative/fidelity.ts`): una pieza con `ok: false`, o `redibujado` sin revisar, no entra a una
@@ -143,7 +160,7 @@ Responde `202 {"job_id": "…"}`. Con la misma `idempotency_key` devuelve el mis
 | `marca` | null | `{"url": "https://…"}` | Perfil de marca + productos de la tienda (`outputs` json) |
 | `recorte` | sí | `{"forzar": bool}` | Recorte del producto para revisar (gratis) |
 | `imagenes` | sí | `{"solo": ["01-hero"], "modelo_foto"?, "modelo_escena"?}` (todo opcional; escenas también con `z-image-turbo` o `recraft-4-1`, que usa los colores de la marca) | Fotos de producto (con otro modelo, las que se hicieron con otro se rehacen) |
-| `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool}` (sin plantillas de Publicidad) | Diseños editables |
+| `disenos` | sí | `{"plantillas": ["post-feed"], "sin_generar": bool, "textos": {…}, "con_precio": bool}` (sin plantillas de Publicidad; `textos` y `con_precio`, en «Pedir un diseño») | Diseños editables |
 | `anuncios` | sí | `{"plataformas": [...], "objetivo": "whatsapp|formulario|visita|sitio", "variantes": n, "sin_generar": bool, "promocion": "…"?, "textos_nuevos": bool?}` | Imágenes por plataforma, `textos.csv`, ZIP (Publicidad). Cada variante trae su título y su texto con un enfoque de venta (`copy.angulo`: beneficio, problema, uso, emocion o confianza). `promocion` (máx. 60) sale entera y tal cual en las imágenes de Meta y TikTok y en sus textos; en Google solo donde cabe completa. Los textos no llevan cifras, ofertas ni garantías que el negocio no haya escrito. `textos_nuevos` escribe ideas distintas a las ya usadas |
 | `video_anuncio` | sí | `{"objetivo": "…", "duracion": 15, "gancho": "…"?}` | Video 9:16, gratis: usa las tomas del comercial o, si no hay, las fotos del producto (sin sonido). `gancho` (máx. 60) es la frase de los primeros segundos, tal cual (Publicidad) |
 | `comercial` | sí | `{"calidad": "borrador|economico|final|realista|realista_hd|realista_kling|cine", "tomas": ["01"], "cine": {…}?, "vista_previa": bool?}` (tomas opcional; `cine` solo con calidad cine; `vista_previa` solo con economico y realista*) | Tomas + `final.mp4`; con `vista_previa`, solo las imágenes `inicio-<toma>` y `fin-<toma>` (el comercial después las reutiliza y no las vuelve a cobrar) |

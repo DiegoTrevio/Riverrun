@@ -1,0 +1,22 @@
+# Promoción en historia 1080x1920 (9:16): lo mismo que `oferta`, dentro de lo que la interfaz de Instagram y TikTok
+# deja libre (~12% arriba, ~18% abajo).
+label: Oferta / descuento 9:16
+group: Promoción
+size: [1080, 1920]
+needs: [price, discount]
+background:
+  aspect_ratio: "9:16"
+  product_box: [0.18, 0.37, 0.64, 0.31]
+  layout: >-
+    the {noun} in the middle of the frame between 37% and 68% of the height, the top third and the bottom third of the
+    image are clean, dark, empty negative space with no objects, for headline and price
+scrim: {side: top, size: 0.5, opacity: 0.6}
+elements:
+  - {kind: tag,          box: [0.08, 0.13, 0.36, 0.042],  size: 0.022, align: left, text: OFERTA, upper: true}
+  - {kind: discount,     box: [0.66, 0.125, 0.26, 0.15],  size: 0.05,  align: right}
+  - {kind: title,        box: [0.08, 0.19, 0.56, 0.12],   size: 0.05,  align: left, color: text, weight: bold}
+  - {kind: logo,         box: [0.08, 0.32, 0.22, 0.04],   align: left}
+  - {kind: price_before, box: [0.08, 0.69, 0.84, 0.03],   size: 0.024, align: center, color: muted}
+  - {kind: price,        box: [0.08, 0.718, 0.84, 0.055], size: 0.048, align: center, color: text, weight: bold}
+  - {kind: deadline,     box: [0.08, 0.776, 0.84, 0.022], size: 0.016, align: center, color: muted, prefix: "Válido hasta"}
+  - {kind: cta,          box: [0.18, 0.806, 0.64, 0.05],  size: 0.023, align: center, weight: bold}

@@ -386,7 +386,7 @@ def _check_templates(designs: list[str]) -> None:
 
 def estimate(name: str, variant: str | None, designs: list[str], photos: bool, models: dict | None = None) -> dict:
     """Cost of what is still missing: images already generated are never charged again."""
-    from .images import image_jobs, images_state, job_mode
+    from .images import image_jobs, images_state, job_mode, uses_scene_model
 
     p = _load(name, variant, models)
     _check_templates(designs)
@@ -398,7 +398,7 @@ def estimate(name: str, variant: str | None, designs: list[str], photos: bool, m
         if any(t.get("status") == "completed" for t in state.shot(j["id"])["takes"]):
             continue
         todo.append(j["id"])
-        total += float((scene if job_mode(p, j) == "composite" else gen).get("price_per_image_usd", 0))
+        total += float((scene if uses_scene_model(job_mode(p, j)) else gen).get("price_per_image_usd", 0))
     retries = int((p.settings.get("qc") or {}).get("max_retries", 1))
     return {"jobs": todo, "usd": round(total, 2), "worst_usd": round(total * (1 + retries), 2),
             "spent": round(state.spent, 2)}
@@ -432,13 +432,10 @@ def job_generate(log, name: str, variant: str | None, designs: list[str], photos
 
 
 def _has_background(p, design: str) -> bool:
-    from .images import selected_image, user_background
+    from .images import design_image, user_background
 
-    if user_background(p, cfg.load_named("designs", design, p.dir)):
-        return True                                     # your own storefront photo
-    from .design import background_id
-
-    return bool(selected_image(p, background_id(p, design)) or selected_image(p, "01-hero"))
+    template = cfg.load_named("designs", design, p.dir)
+    return bool(user_background(p, template) or design_image(p, design, template))   # your own photo or a made one
 
 
 def job_retext(log, name: str, variant: str | None, designs: list[str]):

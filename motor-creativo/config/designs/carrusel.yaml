@@ -17,7 +17,7 @@ slides:
       - {kind: logo,     box: [0.78, 0.035, 0.15, 0.07], align: right}
       - {kind: title,    box: [0.07, 0.11, 0.86, 0.17],  size: 0.075, align: left, color: text, weight: bold}
       - {kind: subtitle, box: [0.07, 0.285, 0.75, 0.08], size: 0.032, align: left, color: muted}
-      - {kind: text,     box: [0.62, 0.9, 0.31, 0.04],   size: 0.022, align: right, color: muted, text: "Desliza →"}
+      - {kind: text,     box: [0.62, 0.9, 0.31, 0.04],   size: 0.022, align: right, color: muted, text: "Desliza »"}
   - role: beneficio
     background: {product_box: [0.42, 0.46, 0.52, 0.4]}
     elements:

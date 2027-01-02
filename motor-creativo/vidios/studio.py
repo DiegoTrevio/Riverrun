@@ -478,14 +478,14 @@ def translate_project_copy(project: Project, names: list[str], lang: str, client
     overrides = project.data.get("design_overrides") or {}
     for name in names:
         own = (overrides.get(name) or {}).get("copy") or {}
-        texts.update({f"ov.{name}.{k}": v for k, v in own.items() if isinstance(v, str) and v.strip()})
+        texts.update({f"ov.{name}.{k}": v for k, v in _flatten(own).items()})
     done = translate_texts(project, texts, lang, client, log)
     project.data["copy"] = {**_unflatten(base, {k[5:]: v for k, v in done.items() if k.startswith("copy.")}),
                             "language": lang}
     for name in names:
         own = dict((overrides.get(name) or {}).get("copy") or {})
         if own:
-            own.update({k.split(".", 2)[2]: v for k, v in done.items() if k.startswith(f"ov.{name}.")})
+            own = _unflatten(own, {k.split(".", 2)[2]: v for k, v in done.items() if k.startswith(f"ov.{name}.")})
             project.data.setdefault("design_overrides", {}).setdefault(name, {})["copy"] = own
 
 

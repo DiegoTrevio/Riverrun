@@ -665,7 +665,8 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
     noun = noun_of(p)
     default_empty = ("an empty pedestal or surface prepared for a product shot, nothing standing on it"
                      if p.category == "product" else "an empty stretch of ground where a vehicle will be placed")
-    empty = pick(p, job.get("empty_scene")) or default_empty
+    bare = job.get("mode") == "scene"            # a notice or a vacancy: no product will be placed on it
+    empty = pick(p, job.get("scene") if bare else job.get("empty_scene")) or default_empty
     from . import looks
 
     real = looks.is_real(p)
@@ -675,16 +676,20 @@ def build_scene_prompt(project: Project, job: dict, layout: str = "", fix_hint: 
     # (label, text, priority): with a short prompt limit (Z-Image 800, Ideogram 2048) the look goes first; the clear
     # product area and the "no product, no people, no text" rules always arrive (fit_sections).
     sections: list[tuple[str, str, float]] = [
-        ("", ("Photorealistic photograph of an EMPTY scene prepared for product photography, shot on a real camera, not "
+        ("", ((f"{'Photorealistic photograph' if real else looks.adjective(p) + ' image'} of an EMPTY place, used as a "
+               f"clean background{', shot on a real camera, not CGI' if real else ''}") if bare else
+              "Photorealistic photograph of an EMPTY scene prepared for product photography, shot on a real camera, not "
               "CGI" if real else f"{looks.adjective(p)} image of an EMPTY scene prepared for a product shot"), 9),
         ("", looks.text(p, "scene", _clean(p.settings.get("realism_scene"))), 6 if real else 9),
         ("Scene", empty, 9),
-        ("", (f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
+        ("", "" if bare else
+             (f"Leave {_placement_text(job.get('product_box'), job.get('anchor', 'bottom'))} completely clear: no product "
               f"there, the real {noun} will be placed in that spot later, so the surface, perspective and light must suit "
               f"a {noun}"), 9),
         ("Composition", pick(p, job.get("framing")), 7),
         ("Layout", fill(_clean(layout), p), 8),
-        ("Setting", environment_for(p), 8),
+        # a notice's own place wins over the style's studio, unless the client's brief asks for another one
+        ("Setting", "" if job.get("own_scene") and not direction_of(p).get("environment") else environment_for(p), 8),
         ("Camera", (f"match the product photo exactly ({_clean(view.get('camera'))}); the floor and horizon must be seen "
                     "from that same height, angle and lens so the product sits on it naturally"
                     if view.get("camera") else ""), 8),

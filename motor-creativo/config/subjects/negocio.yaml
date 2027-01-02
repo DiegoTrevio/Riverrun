@@ -1,0 +1,14 @@
+# Tu negocio: avisos, vacantes y servicios que no muestran un producto.
+# no_product: no hay fotos que comparar ni producto que dibujar; solo acepta diseños sobre una escena vacía
+# (plantillas con background.product: false). Lo demás se bloquea antes de gastar (vidios/truth.py).
+label: Tu negocio (avisos, vacantes y servicios, sin producto)
+category: product
+no_product: true
+default_shotlist: producto-5-tomas
+campaign_styles: [estudio-negro]
+noun: product
+physics: >-
+  Real interior photography: true perspective, natural light, believable materials.
+interaction: >-
+  soft daylight moves slowly across the room
+sound: calm warm ambient music, soft room tone

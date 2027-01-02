@@ -1,0 +1,21 @@
+# Vacante 1080x1350 (4:5), sin producto: puesto, hasta 6 datos (sueldo, horario, lugar, requisitos) y cómo postularse.
+# Los datos son SOLO los que escribe el negocio: nunca se inventa un sueldo ni una prestación.
+label: Vacante 4:5
+group: Avisos
+size: [1080, 1350]
+needs: [specs]
+background:
+  aspect_ratio: "4:5"
+  product: false
+  scene: a bright modern workplace seen from the entrance, tidy and empty, out of focus
+  layout: >-
+    soft out-of-focus background with no strong detail in the center, calm and slightly dark, for a list of text
+scrim: {side: bottom, size: 1.0, opacity: 0.75}
+elements:
+  - {kind: tag,      box: [0.07, 0.05, 0.6, 0.055],   size: 0.028, align: left, text: ESTAMOS CONTRATANDO, upper: true}
+  - {kind: logo,     box: [0.71, 0.045, 0.22, 0.065], align: right}
+  - {kind: title,    box: [0.07, 0.135, 0.86, 0.16],  size: 0.085, align: left, color: text, weight: bold}
+  - {kind: subtitle, box: [0.07, 0.305, 0.86, 0.075], size: 0.03,  align: left, color: text}
+  - {kind: specs,    box: [0.07, 0.4, 0.86, 0.4],     color: text, max: 6, row_max: 0.11, veil: true}
+  - {kind: cta,      box: [0.07, 0.83, 0.6, 0.07],    size: 0.03,  align: left, weight: bold}
+  - {kind: footer,   box: [0.07, 0.925, 0.86, 0.033], size: 0.021, align: left, color: text}

@@ -218,9 +218,14 @@ neutro listo para Shopify o Amazon. Claude revisa cada foto contra tus originale
 la forma o el color), la repite con la corrección.
 
 **Diseños** (`disenos`, o la app): plantillas en `config/designs/`: `post-feed`, `historia`, `banner`, `oferta`,
-`carrusel`, `ad-cuadrado` y `google-rectangulo`. Cada una es un YAML que puedes copiar y ajustar (cajas de texto,
+`oferta-historia`, `novedad` y `novedad-historia`, `financiamiento`, `ficha-tecnica`, `carrusel`, `ad-cuadrado` y
+`google-rectangulo`. `aviso` y `vacante` (y sus `-historia`) no llevan producto: son una escena vacía con tus textos. Cada una es un YAML que puedes copiar y ajustar (cajas de texto,
 colores, `slides:` del carrusel). Textos extra en `copy:`: `price_before`, `discount` ("30%", "2x1" o vacío para
 calcularlo), `deadline`, `tag` y `slides: [{title, subtitle}]`.
+
+Las muestras que enseña el panel de Riverrun («Pedir un diseño») salen de `scripts/muestras_disenos.py`; córrelo cuando
+cambies una de esas plantillas. `needs:` en el YAML dice qué no puede faltar: se revisa antes de gastar
+(`vidios/design_texts.py`).
 
  los modelos de IA todavía escriben mal las letras, así que aquí **la IA solo hace la foto**
 y deja vacío el espacio donde va el texto. El texto lo compone Vidios con tipografía real:

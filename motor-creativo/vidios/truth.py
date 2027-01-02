@@ -1,7 +1,7 @@
 """Que ninguna pieza muestre algo que el negocio no vende: de dónde sale el producto de cada imagen y qué dijo la revisión.
 
 Cada imagen que entrega el servicio lleva `copy.revision`:
-- `producto`: «real» (los pixeles son los de la foto del negocio) o «redibujado» (la IA lo volvió a dibujar).
+- `producto`: «real» (los pixeles son los de la foto del negocio) «redibujado» (la IA lo volvió a dibujar) o «ninguno» (un aviso o vacante, sin producto).
 - `revisada`: si se comparó con las fotos (Claude). Sin ANTHROPIC_API_KEY, o si la revisión falló, es false.
 - `ok` y `problemas`: el resultado. Riverrun no deja publicar una pieza con `ok: false`, ni una redibujada sin revisar,
   hasta que una persona la compare con su foto (chatbot-platform/src/creative/fidelity.ts).
@@ -16,18 +16,30 @@ from pathlib import Path
 from typing import Any
 
 REAL, REDRAWN = "real", "redibujado"
+NO_PRODUCT = "ninguno"            # avisos y vacantes: no muestran producto
 # Trabajos que un producto real_only sí puede pedir: se arman con sus fotos, sin que la IA dibuje nada.
 REAL_ONLY_KINDS = ("recorte", "disenos", "anuncios", "video_anuncio", "traducir", "editar", "personaje")
 REAL_ONLY_MESSAGE = ("Una propiedad solo se anuncia con sus fotos reales: la IA podría inventar muebles, vistas o acabados. "
                      "Pide diseños, anuncios o el video de anuncio, que usan tus fotos tal cual.")
 
 
+# El perfil `negocio` no tiene producto: solo diseños sobre una escena vacía (avisos, vacantes, servicios).
+NO_PRODUCT_KINDS = ("disenos", "traducir", "editar")
+NO_PRODUCT_MESSAGE = "Aquí solo se hacen avisos y vacantes, que no muestran un producto. Para fotos o videos elige un producto."
+
+
 def real_only(project) -> bool:
     return bool(project.vehicle.get("real_only"))
 
 
+def no_product(project) -> bool:
+    return bool(project.vehicle.get("no_product"))
+
+
 def block(project, kind: str, opts: Any = None) -> dict | None:
-    """Why this job can't be made for a real_only product (before spending), or None."""
+    """Why this job can't be made for a real_only product, or for a business without product (before spending), or None."""
+    if no_product(project) and kind not in NO_PRODUCT_KINDS:
+        return {"code": "invalid", "message": NO_PRODUCT_MESSAGE}
     if not real_only(project):
         return None
     if kind not in REAL_ONLY_KINDS or (kind == "personaje" and getattr(opts, "con_producto", False)):
@@ -57,11 +69,14 @@ def revision(product: str, review: dict | None) -> dict:
 
 
 OWN_PHOTO = {"ok": True, "problemas": [], "revisada": True, "producto": REAL}
+NOTHING_SHOWN = {**OWN_PHOTO, "producto": NO_PRODUCT}
 
 
 def of_take(take: dict | None) -> dict:
     """Revision of an image job's take. A scene_file means the real cut-out was placed on an empty scene."""
     take = take or {}
+    if take.get("no_product"):                       # a scene for a notice: there is no product that could be wrong
+        return dict(NOTHING_SHOWN)
     return revision(REAL if take.get("scene_file") else REDRAWN, take.get("qc"))
 
 
@@ -73,12 +88,13 @@ def of_image(project, job_id: str) -> dict:
 
 def of_design(project, name: str) -> dict:
     """Revision of a design or ad: the one of the background it was made on (see design.render_designs)."""
-    from .design import background_id, design_template
-    from .images import selected_take, user_background
+    from .design import design_template
+    from .images import background_ids, selected_take, user_background
 
-    if user_background(project, design_template(project, name)):
+    template = design_template(project, name)
+    if user_background(project, template):
         return dict(OWN_PHOTO)
-    for job_id in (background_id(project, name), f"fondo-{name}", "01-hero"):
+    for job_id in background_ids(project, name, template):
         take = selected_take(project, job_id)
         if take:
             return of_take(take)
@@ -90,6 +106,14 @@ def usable(rev: dict) -> bool:
     return bool(rev["ok"]) and (rev["producto"] == REAL or bool(rev["revisada"]))
 
 
+def _origin(products: list[str]) -> str:
+    """Of a piece made with several images: redrawn if any is, «ninguno» only if none shows a product."""
+    shown = [p for p in products if p != NO_PRODUCT]
+    if not shown:
+        return NO_PRODUCT if products else REAL
+    return REAL if all(p == REAL for p in shown) else REDRAWN
+
+
 def merge(revisions: list[dict]) -> dict:
     """Revision of a piece made of others (a commercial, a video ad): as good as the worst of its parts."""
     if not revisions:
@@ -97,7 +121,7 @@ def merge(revisions: list[dict]) -> dict:
     return {"ok": all(r["ok"] for r in revisions),
             "problemas": list(dict.fromkeys(p for r in revisions for p in r["problemas"])),
             "revisada": all(r["revisada"] for r in revisions),
-            "producto": REAL if all(r["producto"] == REAL for r in revisions) else REDRAWN}
+            "producto": _origin([r["producto"] for r in revisions])}
 
 
 def of_clips(project, clips: list[Path]) -> dict:
