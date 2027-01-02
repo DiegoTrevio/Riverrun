@@ -565,7 +565,7 @@ export const ChannelConfigSchemas = {
     page_access_token: secret.default(''),
     app_secret: secret.default(''),
     verify_token: z.string().max(200).default(''),
-    graph_version: z.string().max(10).default('v21.0'),
+    graph_version: z.string().max(10).default(''),
     /** facebook = conectado con el botón (webhook de la plataforma); manual = tokens propios. */
     connected_via: z.enum(['manual', 'facebook']).default('manual'),
     /** Marca del servidor al conectar con el botón: sin ella el canal no recibe eventos del webhook de la plataforma. */
@@ -580,7 +580,7 @@ export const ChannelConfigSchemas = {
     page_access_token: secret.default(''),
     app_secret: secret.default(''),
     verify_token: z.string().max(200).default(''),
-    graph_version: z.string().max(10).default('v21.0'),
+    graph_version: z.string().max(10).default(''),
     connected_via: z.enum(['manual', 'facebook']).default('manual'),
     meta_connected_at: z.string().max(40).default(''),
     meta_verify: z.string().max(20).default(''),

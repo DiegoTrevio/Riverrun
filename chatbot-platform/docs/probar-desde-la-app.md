@@ -63,10 +63,10 @@ anuncios.
 4. Después de unos días, enciende el resto (Estratega, Contenido, Campaña, Seguimiento, Orgánico, Probador de
    creativos, Calidad de chats y Entrenador).
 
-## 5. Primer anuncio a WhatsApp
+## 5. Primer anuncio pagado
 
 1. En **Contenido**, trae un producto del inventario y genera o sube la foto o el video.
-2. En **Anuncios**, en anuncios a WhatsApp, arma el borrador (o deja que Campaña lo proponga) y pulsa *Revisar*.
+2. En **Anuncios**, en *Crear anuncios*, elige a dónde lleva, arma el borrador (o deja que Campaña lo proponga) y pulsa *Revisar*.
 3. Para lanzarlo: tu código, escribir el mismo presupuesto diario y que no pase del tope de Sistema. Meta cobra a la
    tarjeta de la cuenta publicitaria del negocio.
 

@@ -110,6 +110,10 @@ export const zer = {
   /** Algo que pasa mientras se espera la respuesta (una sola vez). */
   adsMessagingBefore: null as null | (() => Promise<void>),
   adsActivationFails: false,
+  /** Videos en la cuenta publicitaria y cómo quedan los que se suban (`processing`, `ready` o `error`). */
+  adVideos: new Map<string, string>(),
+  adVideoStatus: 'ready',
+  adPartStatusChanges: [] as Array<{ part: 'ad' | 'adset'; id: string; status: string }>,
   adStatusChanges: [] as Array<{ campaignId: string; status: string; platform: string }>,
 };
 /** Graph de Meta simulado para «Conectar con Facebook»: páginas que devuelve me/accounts y tokens que Meta retiró. */
@@ -337,14 +341,18 @@ const extServer = http.createServer((req, res) => {
         if (zer.adsAlready) { const id = zer.adsAlready; zer.adsAlready = ''; return json(200, { alreadyConnected: true, accountId: id, platform: zer.accounts.get(id)?.platform, username: zer.accounts.get(id)?.username }); }
         return json(200, { authUrl: `https://zernio.example/ads-auth/${++ext.n}`, state: 'st' });
       }
-      if (p === '/ads/messaging' && m === 'POST') {
+      if ((p === '/ads/messaging' || p === '/ads/create') && m === 'POST') {
         if (zer.adsMessagingBefore) { const f = zer.adsMessagingBefore; zer.adsMessagingBefore = null; await f(); }
         if (zer.adsMessagingFail) { const f = zer.adsMessagingFail; zer.adsMessagingFail = null; return json(f.status, f.body); }
         if (!zer.accounts.has(body.accountId)) return json(404, { error: { type: 'not_found', message: 'Account not found' } });
         for (const f of ['adAccountId', 'name', 'headline', 'body']) if (!body[f]) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: `${f} is required`, param: f } });
         // Como Zernio: exactamente uno de `imageUrl` o `video` (con `url` o `id`).
         if (!body.imageUrl === !(body.video?.url || body.video?.id)) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: 'exactly one of imageUrl / video is required', param: 'imageUrl' } });
-        if (body.preset !== 'click_to_whatsapp') return json(400, { error: { type: 'invalid_request_error', message: 'destination or preset required', param: 'preset' } });
+        if (p === '/ads/messaging' && body.preset !== 'click_to_whatsapp' && !['messenger', 'instagram_direct'].includes(body.destination)) return json(400, { error: { type: 'invalid_request_error', message: 'destination or preset required', param: 'preset' } });
+        if (p === '/ads/create') for (const f of ['goal', 'linkUrl', 'callToAction']) if (!body[f]) return json(400, { error: { type: 'invalid_request_error', code: 'invalid_field_value', message: `${f} is required`, param: f } });
+        // Como Zernio: un video nuevo hay que subirlo antes; solo se revisa uno que ya está en la cuenta publicitaria.
+        if (body.validateOnly && body.video?.url) return json(400, { error: { type: 'invalid_request_error', message: 'validateOnly does not support a new video.url', param: 'video.url' } });
+        if (body.video?.id && zer.adVideos.get(body.video.id) !== 'ready') return json(409, { error: { type: 'invalid_request_error', code: 'invalid_resource_state', message: 'Video still processing' } });
         if (body.validateOnly) return json(200, { validateOnly: true, results: [{ node: 'campaign', status: 'validated' }, { node: 'adSet', status: 'validated' }, { node: 'creative', status: 'unverified', reason: 'media checked at create time' }, { node: 'ad', status: 'skipped' }], message: 'Validation passed' });
         const key = String(req.headers['idempotency-key'] ?? '');
         const seen = key && zer.idem.get(`ads:${key}`);
@@ -352,10 +360,26 @@ const extServer = http.createServer((req, res) => {
         const n = ++ext.n;
         const out = { adType: 'single', ad: { _id: `ad_${n}`, platformCampaignId: `cmp_${n}`, platformAdSetId: `set_${n}`, platformAdId: `pad_${n}`, status: zer.adsActivationFails ? 'paused' : 'pending_review' },
           message: zer.adsActivationFails ? 'activation_failed: Meta refused to activate the ad' : 'Ad created and submitted for review' };
-        zer.adsCreated.push({ ...body, idempotencyKey: key });
+        zer.adsCreated.push({ ...body, path: p, idempotencyKey: key });
         if (key) zer.idem.set(`ads:${key}`, JSON.stringify(out));
         if (zer.adsMessagingDrop) { zer.adsMessagingDrop = false; return req.socket.destroy(); }
         return json(201, out);
+      }
+      if (p === '/ads/videos' && m === 'POST') {
+        if (!body.videoUrl || !body.accountId || !body.adAccountId) return json(400, { error: { type: 'invalid_request_error', message: 'videoUrl is required' } });
+        const id = `vid_${++ext.n}`;
+        zer.adVideos.set(id, zer.adVideoStatus);
+        return json(202, { adAccountId: body.adAccountId, video: { id, status: 'processing', thumbnailUrl: null } });
+      }
+      const videoMatch = /^\/ads\/videos\/([^/]+)$/.exec(p);
+      if (videoMatch && m === 'GET') {
+        const status = zer.adVideos.get(videoMatch[1]);
+        return status ? json(200, { video: { id: videoMatch[1], status } }) : json(404, { error: { type: 'not_found', message: 'Video not found' } });
+      }
+      const partMatch = /^\/ads\/(?:(ad-sets)\/)?([^/]+)\/status$/.exec(p);
+      if (partMatch && m === 'PUT') {
+        zer.adPartStatusChanges.push({ part: partMatch[1] ? 'adset' : 'ad', id: partMatch[2], status: body.status });
+        return json(200, { success: true });
       }
       const statusMatch = /^\/ads\/campaigns\/([^/]+)\/status$/.exec(p);
       if (statusMatch && m === 'PUT') {

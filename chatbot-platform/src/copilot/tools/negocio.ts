@@ -9,7 +9,7 @@
  *    con el permiso de un uso que da ese código).
  *  - Un borrador de publicación es reversible; publicar o programar sale a las redes del negocio y se confirma.
  *  - Traer el inventario a Contenido es reversible (Deshacer quita los productos que creó) y no gasta.
- *  - Anuncio a WhatsApp: armarlo y revisarlo con Meta es reversible (no publica ni gasta); pausarlo se confirma.
+ *  - Anuncio pagado: armarlo y revisarlo con Meta es reversible (no publica ni gasta); pausarlo se confirma.
  *    Publicarlo gasta dinero de la tarjeta del negocio cada día: eso queda en el panel (Anuncios), escribiendo el
  *    presupuesto y con el código de verificación; ni el Copiloto ni los asistentes externos lo publican.
  */
@@ -422,13 +422,17 @@ export const publicar = defineTool({
 });
 
 
-/* ------------------------------ Anuncio a WhatsApp ------------------------------ */
+/* ------------------------------ Anuncios pagados ------------------------------ */
+
+const AD_TO: Record<string, string> = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', web: 'una página web' };
+const WEB_CTA = { mas_informacion: 'LEARN_MORE', comprar: 'SHOP_NOW', reservar: 'BOOK_NOW', registrarte: 'SIGN_UP', contactarnos: 'CONTACT_US', cotizar: 'GET_QUOTE', postularme: 'APPLY_NOW' } as const;
+const SPECIAL = { ninguna: '', empleo: 'EMPLOYMENT', vivienda: 'HOUSING', credito: 'FINANCIAL_PRODUCTS_SERVICES' } as const;
 
 const AD_STATUS: Record<string, string> = {
   draft: 'borrador', checked: 'revisado por Meta', launching: 'publicándose', unconfirmed: 'sin confirmar (no se sabe si Meta lo publicó; no armes otro igual)', launched: 'publicado', paused: 'pausado', failed: 'no se publicó',
 };
 const adOut = (d: any) => ({
-  id: d.id, nombre: d.name, estado: AD_STATUS[d.status] ?? d.status, listo_para_publicar: d.ready_to_launch, presupuesto_diario: d.daily_budget ?? 'Meta no lo indica',
+  id: d.id, nombre: d.name, lleva_a: AD_TO[d.destination] ?? 'WhatsApp', pagina: d.link_url || undefined, termina: d.ends_on ?? undefined, estado: AD_STATUS[d.status] ?? d.status, listo_para_publicar: d.ready_to_launch, presupuesto_diario: d.daily_budget ?? 'Meta no lo indica',
   moneda: d.currency, titulo: d.headline, texto: String(d.body ?? '').slice(0, 300), paises: d.countries, edades: `${d.age_min}-${d.age_max}`,
   problemas: d.problems?.length ? d.problems : undefined, avisos: d.warnings?.length ? d.warnings : undefined, error: d.error || undefined,
   publicado: d.launched_at ?? undefined,
@@ -438,15 +442,15 @@ export const verAnunciosWhatsapp = defineTool({
   name: 'ver_anuncios_whatsapp',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Anuncios a WhatsApp (Facebook e Instagram con botón a WhatsApp): borradores y publicados con su estado, cuentas publicitarias de Meta conectadas (con su id) y fotos y videos del motor creativo que se pueden usar.',
+  description: 'Anuncios pagados de Facebook e Instagram (a WhatsApp, Messenger, Instagram o una página web): borradores y publicados con su estado, cuentas publicitarias de Meta (con su id) y fotos y videos que se pueden usar.',
   schema: z.object({}),
-  label: () => 'Revisando los anuncios a WhatsApp…',
+  label: () => 'Revisando los anuncios…',
   risk: () => 'read',
   available: zernioEnabled,
   async execute(_a, ctx) {
     const w = await ctx.call.get<any>('/api/ads/whatsapp');
     return {
-      title: `Revisé los anuncios a WhatsApp: ${w.drafts.length}`,
+      title: `Revisé los anuncios: ${w.drafts.length}`,
       links: [links.ads()],
       data: {
         publicar_encendido: w.launch_enabled,
@@ -471,7 +475,12 @@ const AdDraft = z.object({
   paises: z.array(z.string().regex(/^[A-Za-z]{2}$/)).min(1).max(25).default(['MX']).describe('Códigos de dos letras'),
   edad_min: z.number().int().min(13).max(65).default(18),
   edad_max: z.number().int().min(13).max(65).default(65),
-  bienvenida: z.string().max(300).default('').describe('Mensaje que el cliente ve al abrir WhatsApp (opcional)'),
+  destino: z.enum(['whatsapp', 'messenger', 'instagram', 'web']).default('whatsapp').describe('Qué abre el anuncio: un chat o una página web'),
+  pagina: z.string().max(500).default('').describe('Solo con destino web: dirección completa con https:// que dio la persona o que está en la información del negocio; nunca inventada'),
+  boton: z.enum(['mas_informacion', 'comprar', 'reservar', 'registrarte', 'contactarnos', 'cotizar', 'postularme']).default('mas_informacion').describe('Solo con destino web: texto del botón'),
+  categoria_especial: z.enum(['ninguna', 'empleo', 'vivienda', 'credito']).default('ninguna').describe('Obligatoria si anuncia vacantes, venta o renta de vivienda, o créditos y servicios financieros; Meta fija las edades de 18 a 65'),
+  termina: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Último día que se muestra (AAAA-MM-DD); sin él, sigue hasta que lo pausen'),
+  bienvenida: z.string().max(300).default('').describe('Mensaje que el cliente ve al abrir el chat (opcional)'),
   texto_escrito: z.string().max(160).default('').describe('Lo que el cliente ya trae escrito (obligatorio si hay bienvenida)'),
 });
 
@@ -479,9 +488,9 @@ export const prepararAnuncioWhatsapp = defineTool({
   name: 'preparar_anuncio_whatsapp',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Arma un anuncio a WhatsApp en borrador y le pide a Meta que lo revise sin publicarlo ni gastar. Devuelve si Meta lo aceptaría y qué falta. Publicarlo lo hace la persona en Anuncios.',
+  description: 'Arma en borrador un anuncio pagado de Facebook e Instagram (a un chat o a una página web) y Meta lo revisa sin publicarlo ni gastar. Devuelve si lo aceptaría y qué falta. Publicarlo lo hace la persona en Anuncios.',
   schema: AdDraft,
-  label: () => 'Armando un anuncio a WhatsApp…',
+  label: () => 'Armando un anuncio…',
   risk: () => 'reversible',
   available: zernioEnabled,
   async preview(a, ctx) {
@@ -494,12 +503,15 @@ export const prepararAnuncioWhatsapp = defineTool({
     } catch { /* sin bloquear la tarjeta si aún no responde */ }
     const budget = currency ? `${a.presupuesto_diario} ${currency}/día` : `${a.presupuesto_diario}/día`;
     return {
-      title: `Armar anuncio a WhatsApp «${a.nombre}»`,
+      title: `Armar anuncio a ${AD_TO[a.destino]} «${a.nombre}»`,
       lines: [
         `Cuenta publicitaria: ${acctName}`,
         `Título: ${a.titulo}`,
-        `Presupuesto diario: ${budget} · Países: ${a.paises.map((c) => c.toUpperCase()).join(', ')} · Edad: ${a.edad_min}–${a.edad_max}`,
-        ...(a.bienvenida ? [`Bienvenida en WhatsApp: ${a.bienvenida}`] : []),
+        `Presupuesto diario: ${budget} · Países: ${a.paises.map((c) => c.toUpperCase()).join(', ')} · Edad: ${a.categoria_especial === 'ninguna' ? `${a.edad_min}–${a.edad_max}` : '18–65'}`,
+        ...(a.destino === 'web' ? [`Página que se abre: ${a.pagina || 'falta escribirla'}`] : []),
+        ...(a.termina ? [`Último día: ${a.termina}`] : []),
+        ...(a.categoria_especial !== 'ninguna' ? [`Se declara a Meta como anuncio de ${a.categoria_especial === 'credito' ? 'crédito' : a.categoria_especial}`] : []),
+        ...(a.bienvenida ? [`Mensaje de bienvenida: ${a.bienvenida}`] : []),
         ...(a.texto_escrito ? [`Texto prellenado: ${a.texto_escrito}`] : []),
         'Solo guarda el borrador y pide a Meta revisarlo: no publica ni gasta.',
       ],
@@ -511,13 +523,14 @@ export const prepararAnuncioWhatsapp = defineTool({
       connection_id: a.conexion_id, ad_account_id: a.cuenta_id, asset_id: a.pieza_id, name: a.nombre, headline: a.titulo, body: a.texto,
       daily_budget: a.presupuesto_diario, countries: a.paises.map((c) => c.toUpperCase()), age_min: a.edad_min, age_max: a.edad_max,
       welcome_text: a.bienvenida, prefill_text: a.texto_escrito,
+      destination: a.destino, link_url: a.pagina, cta: WEB_CTA[a.boton], special_category: SPECIAL[a.categoria_especial], ends_on: a.termina ?? null,
     });
     let checked = d;
     let checkError: string | undefined;
     try { checked = await ctx.call.send<any>('POST', path`/api/ads/whatsapp/${d.id}/check`, {}); }
     catch (e: any) { checkError = e?.message || 'Meta no pudo revisarlo ahora; se puede revisar en Anuncios.'; }
     return {
-      title: `Armé el anuncio a WhatsApp «${a.nombre}»`,
+      title: `Armé el anuncio a ${AD_TO[a.destino]} «${a.nombre}»`,
       links: [links.ads()],
       undo: { label: 'Deshacer', custom: { tool: 'preparar_anuncio_whatsapp', params: { id: d.id } } },
       data: { ...adOut(checked), error_al_revisar: checkError, siguiente: 'Para publicarlo, la persona pulsa «Publicar» en Anuncios.' },
@@ -532,7 +545,7 @@ export const pausarAnuncioWhatsapp = defineTool({
   name: 'pausar_anuncio_whatsapp',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Pausa un anuncio a WhatsApp publicado: deja de mostrarse y de gastar. Se confirma antes. Reanudarlo se hace en Anuncios.',
+  description: 'Pausa un anuncio publicado: deja de mostrarse y de gastar. Se confirma antes. Reanudarlo se hace en Anuncios.',
   schema: z.object({ anuncio_id: Id }),
   label: () => 'Preparando la pausa del anuncio…',
   risk: () => ({ level: 'confirm', reasons: ['El anuncio deja de mostrarse en Facebook e Instagram.'] }),
@@ -546,7 +559,7 @@ export const pausarAnuncioWhatsapp = defineTool({
   },
   async execute(a, ctx) {
     await ctx.call.send('POST', path`/api/ads/whatsapp/${a.anuncio_id}/pause`, {});
-    return { title: 'Pausé el anuncio a WhatsApp', links: [links.ads()], data: { estado: 'pausado' } };
+    return { title: 'Pausé el anuncio', links: [links.ads()], data: { estado: 'pausado' } };
   },
 });
 
@@ -558,7 +571,7 @@ export const verRevisorCampanas = defineTool({
   name: 'ver_revisor_campanas',
   area: 'contenido',
   roles: ['admin'],
-  description: 'Revisor de campañas: metas de costo por chat y por venta, y por cada anuncio a WhatsApp publicado su gasto, chats, ventas y veredicto (seguir, vigilar, pausar…) con su porqué. Solo lee.',
+  description: 'Revisor de campañas: metas de costo por chat y por venta, y por cada anuncio publicado que abre un chat su gasto, chats, ventas y veredicto (seguir, vigilar, pausar…) con su porqué. Solo lee.',
   schema: z.object({}),
   label: () => 'Revisando el revisor de campañas…',
   risk: () => 'read',

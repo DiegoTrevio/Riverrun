@@ -157,6 +157,20 @@ t('una campaña con varios anuncios suma los chats y ventas de todos, cada conve
   await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'paused' WHERE id = $1`, [d]);
 });
 
+t('un anuncio que lleva a una página web o que ya terminó no se juzga por chats ni se pausa', async () => {
+  await settings({ target_cost_per_chat: 100, auto_pause: true });
+  const web = await launched({ ad: 'pad_web', campaign: 'cmp_web', spend: 1000, name: 'A la web' });
+  await pool.query(`UPDATE ad_whatsapp_drafts SET destination = 'web', link_url = 'https://hotel.mx', cta = 'LEARN_MORE' WHERE id = $1`, [web]);
+  const over = await launched({ ad: 'pad_fin', campaign: 'cmp_fin', spend: 1000, name: 'Ya terminó' });
+  await pool.query(`UPDATE ad_whatsapp_drafts SET ends_on = current_date - 3 WHERE id = $1`, [over]);
+  const ids = (await owner('GET', '/api/ads/judge')).json().results.map((x: any) => x.draft_id);
+  assert.ok(!ids.includes(web) && !ids.includes(over));
+  await runJudge(h.accountId);
+  assert.deepEqual([await draftStatus(web), await draftStatus(over)], ['launched', 'launched']);
+  assert.deepEqual([...(await judgments(web)), ...(await judgments(over))], []);
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'paused' WHERE id = ANY($1::uuid[])`, [[web, over]]);
+});
+
 t('pausa automática apagada: decide «pausar» y lo anota, pero no toca la campaña; repetir no anota de nuevo', async () => {
   await settings({ target_cost_per_chat: 100, auto_pause: false });
   const d = await launched({ ad: 'pad_caro', campaign: 'cmp_caro', spend: 1000, name: 'Caro' });

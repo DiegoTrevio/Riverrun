@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { fromMetaReferral } from '../ads/referral.js';
 import { config } from '../config.js';
+import { usableGraphVersion } from '../graph-version.js';
 import { fetchPublic } from '../knowledge-import.js';
 import { toPlainText } from '../engine/text.js';
 import { sleep, type OutgoingButton, type OutgoingFile, type Transport } from '../engine/transport.js';
@@ -38,7 +39,7 @@ const INSTAGRAM_TEXT_BYTES = 1000;
 
 export const splitByBytes = (text: string, max: number): string[] => splitText(text, { max, unit: 'bytes' });
 
-const graphFor = (channel: Channel) => new GraphClient(channel.config.page_access_token, channel.config.graph_version || 'v21.0');
+const graphFor = (channel: Channel) => new GraphClient(channel.config.page_access_token, usableGraphVersion(channel.config.graph_version || config.meta.graphVersion));
 
 class MetaTransport implements Transport {
   private dispatchGuard?:()=>Promise<void>;
