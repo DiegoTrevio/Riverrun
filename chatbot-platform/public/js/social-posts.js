@@ -35,7 +35,7 @@ const whenOf = (p) => p.scheduled_for || p.published_at || p.created_at;
 
 export async function viewSocialPosts(root, sub, params) {
   if (!state.meta.zernio_enabled) {
-    root.append(h('h1', {}, 'Publicaciones'), h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador de la plataforma que configure Zernio.'));
+    root.append(h('h1', {}, 'Publicaciones'), h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador de la plataforma que active la conexión con las redes.'));
     return;
   }
   if (sub === 'nueva' || (sub && sub !== 'calendario')) return compose(root, sub === 'nueva' ? null : sub, params);
@@ -66,7 +66,7 @@ async function list(root, params) {
         h('a', { class: 'btn primary', href: '#/publicaciones/nueva' }, '+ Nueva publicación')) : null),
     h('p', { class: 'muted' }, `Escribe una vez y publícala en tus redes, ya o a la hora que quieras (horario de tu negocio: ${tz}).`));
   if (!data.accounts.length) {
-    root.append(h('div', { class: 'card' }, h('p', {}, 'Conecta Instagram, Facebook, LinkedIn, TikTok, YouTube u otra red para publicar desde aquí.'), h('a', { class: 'btn', href: '#/redes' }, 'Conectar redes')));
+    root.append(h('div', { class: 'card' }, h('p', {}, 'Conecta Instagram, Facebook, LinkedIn, TikTok, YouTube u otra red para publicar desde aquí.'), h('a', { class: 'btn', href: '#/conexiones' }, 'Conectar redes')));
     if (!data.items.length) return;
   }
   const monthName = (k) => upperFirst(new Intl.DateTimeFormat(LOCALE, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${k}-15T12:00:00Z`)));
@@ -254,7 +254,7 @@ async function compose(root, id, params) {
   if (gone.length) root.append(h('p', { class: 'banner warn' }, `Ya no está conectada: ${gone.map((t) => `${networkLabel(t.platform)}${t.username ? ` @${t.username}` : ''}`).join(', ')}. Se quitará de esta publicación.`));
   if (copyFrom && existing?.status === 'cancelada' && existing.media.length) root.append(h('p', { class: 'small muted' }, 'Vuelve a subir las fotos o el video: los de una publicación cancelada ya no están disponibles.'));
   if (!data.accounts.length) {
-    root.append(h('p', { class: 'banner warn' }, 'Primero conecta una red en Ajustes → Redes sociales.'));
+    root.append(h('p', { class: 'banner warn' }, 'Primero conecta una red en Conexiones.'));
     return;
   }
 

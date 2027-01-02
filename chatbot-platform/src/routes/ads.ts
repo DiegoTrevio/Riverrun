@@ -28,17 +28,17 @@ import { parse } from './util.js';
  */
 
 const zernioOn = () => {
-  if (!zernioEnabled()) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que configure Zernio.');
+  if (!zernioEnabled()) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que active la conexión con las redes.');
 };
 
 async function viaZernio<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e: any) {
-    if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+    if (e instanceof ZernioBusyError) throw new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
     if (e instanceof ZernioOwnershipError) throw new HttpError(409, e.message);
-    if (e instanceof ZernioError && e.status === 402) throw new HttpError(402, 'La cuenta de Zernio de la plataforma necesita un método de pago para conectar anuncios. Avisa al administrador.');
-    if (e instanceof ZernioError) throw new HttpError(502, `Zernio respondió con un error: ${e.message}`);
+    if (e instanceof ZernioError && e.status === 402) throw new HttpError(402, 'La cuenta de conexión de la plataforma necesita un método de pago para conectar anuncios. Avisa al administrador.');
+    if (e instanceof ZernioError) throw new HttpError(502, `La conexión con las redes respondió con un error: ${e.message}`);
     throw e;
   }
 }

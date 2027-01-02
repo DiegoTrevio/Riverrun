@@ -31,7 +31,7 @@ import { parse } from './util.js';
  */
 
 const zernioOn = () => {
-  if (!zernioEnabled()) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que configure Zernio.');
+  if (!zernioEnabled()) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que active la conexión con las redes.');
 };
 
 /** Un error de Zernio llega como un aviso claro (no como "error interno"). */
@@ -39,8 +39,8 @@ async function viaZernio<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e: any) {
-    if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
-    if (e instanceof ZernioError) throw new HttpError(502, `Zernio respondió con un error: ${e.message}`);
+    if (e instanceof ZernioBusyError) throw new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
+    if (e instanceof ZernioError) throw new HttpError(502, `La conexión con las redes respondió con un error: ${e.message}`);
     throw e;
   }
 }
@@ -123,7 +123,7 @@ export async function socialRoutes(api: FastifyInstance) {
     try {
       return { kind: 'oauth', authUrl: await viaZernio(() => connectAuthUrl(session, token)) };
     } catch (e: any) {
-      await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo iniciar la conexión de ${network.label}: ${e?.message ?? e}`, accountId });
+      await logEvent({ level: 'error', source: 'channel', message: `Conexión: no se pudo iniciar la conexión de ${network.label}: ${e?.message ?? e}`, accountId });
       throw new HttpError(400, e?.message ?? String(e));
     }
   });
@@ -204,7 +204,7 @@ export async function socialRoutes(api: FastifyInstance) {
   api.post('/api/system/zernio/tenants/:id/profile', superadmin, async (req: any) => {
     const acc = await tenant(req);
     const profileId = await viaZernio(() => accountProfile(acc.id));
-    await logEvent({ level: 'info', source: 'admin', message: `Zernio: perfil del negocio listo (lo pidió ${req.user.email})`, accountId: acc.id });
+    await logEvent({ level: 'info', source: 'admin', message: `Conexión: perfil del negocio listo (lo pidió ${req.user.email})`, accountId: acc.id });
     return { profile_id: profileId };
   });
 
@@ -216,7 +216,7 @@ export async function socialRoutes(api: FastifyInstance) {
   api.post('/api/system/zernio/tenants/:id/disconnect-all', superadmin, async (req: any) => {
     const acc = await tenant(req);
     const n = await viaZernio(() => disconnectAllTenant(acc.id));
-    await logEvent({ level: 'warn', source: 'admin', message: `Zernio: ${n} red(es) del negocio desconectadas por ${req.user.email}`, accountId: acc.id });
+    await logEvent({ level: 'warn', source: 'admin', message: `Conexión: ${n} red(es) del negocio desconectadas por ${req.user.email}`, accountId: acc.id });
     return { disconnected: n };
   });
 
@@ -226,7 +226,7 @@ export async function socialRoutes(api: FastifyInstance) {
     const b = parse(z.object({ platform: z.string().max(40), /** Quién contestará los mensajes (sin agente, solo se guardan). */ chatbot_id: z.string().uuid().nullable().optional() }), req.body ?? {});
     await checkBot(req.user, acc.id, b.chatbot_id);
     const s = await createConnectSession(acc.id, b.platform, { kind: 'link', chatbotId: b.chatbot_id ?? null, userId: req.user.id, noAgent: b.chatbot_id === null });
-    await logEvent({ level: 'info', source: 'admin', message: `Zernio: enlace para conectar ${networkOf(b.platform)?.label} creado por ${req.user.email}`, accountId: acc.id });
+    await logEvent({ level: 'info', source: 'admin', message: `Conexión: enlace para conectar ${networkOf(b.platform)?.label} creado por ${req.user.email}`, accountId: acc.id });
     return { url: `${config.publicBaseUrl}/conectar-red/${s.token}`, expires_at: s.expires_at };
   });
 
@@ -276,7 +276,7 @@ export async function socialPublicRoutes(app: FastifyInstance) {
     if (await limited(ipLimitKey('zernio-return', req.ip), 60, 60_000)) return page(reply, 429, 'Demasiadas visitas', 'Intenta de nuevo en un minuto.');
     const { code, session } = await finishConnect(String(req.params.state), req.query ?? {});
     if (!session || (code === 'invalid' && session.kind === 'panel')) {
-      await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: retorno de conexión con estado inválido o ya usado; se rechaza', details: { ip: req.ip } });
+      await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: retorno de conexión con estado inválido o ya usado; se rechaza', details: { ip: req.ip } });
       return reply.code(403).send('forbidden');
     }
     if (session.kind === 'link') {
@@ -287,7 +287,7 @@ export async function socialPublicRoutes(app: FastifyInstance) {
       const [title, body] = LINK_RESULT[code];
       return page(reply, 200, title, body);
     }
-    return reply.redirect(`${config.publicBaseUrl}/#/redes?zernio=${code}`);
+    return reply.redirect(`${config.publicBaseUrl}/#/conexiones?conexion=${code}`);
   });
 
   /**
@@ -317,7 +317,7 @@ export async function socialPublicRoutes(app: FastifyInstance) {
         if (lang) return reply.code(200).type('text/html; charset=utf-8').send(continueToMeta(lang, url));
         return reply.redirect(url);
       } catch (e: any) {
-        await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo abrir el enlace de conexión: ${e?.message ?? e}`, accountId: session.account_id });
+        await logEvent({ level: 'error', source: 'channel', message: `Conexión: no se pudo abrir el enlace de conexión: ${e?.message ?? e}`, accountId: session.account_id });
         return page(reply, 502, ...LINK_RESULT.error);
       }
     };

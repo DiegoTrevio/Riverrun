@@ -1,12 +1,12 @@
 /**
- * Qué módulos que dependen del servidor (Anuncios por Zernio; Contenido y Publicidad por el motor creativo) se muestran
+ * Qué módulos que dependen del servidor (Anuncios por la conexión con las redes; Contenido y Publicidad por el motor creativo) se muestran
  * en el menú y qué le dice el panel a cada quien cuando aún no están listos. Sin DOM, para probarlo con node:test.
  *
  * Quien tiene la cuenta maestra ve los tres siempre: es quien los activa, así que cada pantalla le dice el paso exacto
  * que falta. Los demás administradores solo los ven cuando el servidor ya los ofrece.
  */
 
-export const ZERNIO_STEP = 'Pega la llave de Zernio en Ajustes → Sistema → Redes sociales y pulsa «Guardar y probar».';
+export const ZERNIO_STEP = 'Pega la llave de conexión en Conexiones y pulsa «Guardar y probar».';
 export const MOTOR_STEP = 'En la consola del servidor, dentro de la carpeta de Riverrun, corre ./riverrun motor activar (pide las llaves de Higgsfield).';
 
 /** Entradas del menú: `{ campanas, anuncios, contenido, publicidad }` en true si se muestran. */
@@ -16,12 +16,12 @@ export function setupMenu(meta, { admin, superadmin }) {
   return { campanas: !!admin && (!!meta?.zernio_enabled || !!superadmin), anuncios: ads, contenido: creative, publicidad: creative };
 }
 
-/** Aviso de Anuncios cuando Zernio no está configurado; null si ya lo está. */
+/** Aviso de Anuncios cuando la conexión con las redes no está configurada; null si ya lo está. */
 export function adsSetupNotice(meta, { superadmin }) {
   if (meta?.zernio_enabled) return null;
   return superadmin
     ? `Anuncios todavía no está activo en esta instalación. ${ZERNIO_STEP}`
-    : 'Los anuncios no están activados en esta instalación. Pide al administrador que configure Zernio.';
+    : 'Los anuncios no están activados en esta instalación. Pide al administrador que active la conexión con las redes.';
 }
 
 /**

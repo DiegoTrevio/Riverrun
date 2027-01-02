@@ -105,7 +105,7 @@ export async function socialPostRoutes(api: FastifyInstance) {
         uploadPostMedia(accountId, await fs.promises.readFile(abs), asset.file_path.split('/').pop() || `pieza.${asset.format || 'jpg'}`, { asset: { id: asset_id, file: abs } }));
       return { ...media, asset_id };
     } catch (e) {
-      if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+      if (e instanceof ZernioBusyError) throw new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
       if (e instanceof ZernioError || /subir el archivo/.test(String((e as Error)?.message))) throw new HttpError(502, 'No se pudo subir el archivo a la red; inténtalo de nuevo.');
       throw e;
     }
@@ -144,7 +144,7 @@ export async function socialPostRoutes(api: FastifyInstance) {
       try {
         return await uploadPostMedia(accountId, file.buffer, file.name);
       } catch (e) {
-        if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+        if (e instanceof ZernioBusyError) throw new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
         if (e instanceof ZernioError || /subir el archivo/.test(String((e as Error)?.message))) throw new HttpError(502, 'No se pudo subir el archivo a la red; inténtalo de nuevo.');
         throw e;
       }

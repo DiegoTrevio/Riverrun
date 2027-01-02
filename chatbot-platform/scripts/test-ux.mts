@@ -123,13 +123,19 @@ try {
     await p.getByRole('link', { name: 'Hacerlo ahora' }).click();
     await p.locator('.main h1').waitFor();
     assert.notEqual(new URL(p.url()).hash, '#/ajustes', '«Hacerlo ahora» lleva al paso que falta');
-    // Todo pasa por Zernio: Redes sociales no manda a «Conectar con Facebook».
-    await p.goto(`${base}/#/redes`); await p.getByRole('heading', { name: 'Conectar otra red' }).waitFor();
+    // Conexiones no manda a «Conectar con Facebook».
+    await p.goto(`${base}/#/conexiones`); await p.getByRole('heading', { name: 'Conectar otra red' }).waitFor();
     assert.equal(await p.getByText(/Conectar con Facebook/).count(), 0, 'Redes no guía hacia la app de Meta');
+    // Todo lo que se conecta se encuentra ahí; el negocio no ve la llave, y los enlaces de avisos anteriores siguen sirviendo.
+    await p.getByRole('heading', { name: 'Otras conexiones' }).waitFor();
+    assert.equal(await p.locator('#llave-conexion').count(), 0, 'la llave es solo de la cuenta maestra');
+    assert.equal(await p.locator('.nav-item[aria-current=page]').innerText(), 'Conexiones');
+    await p.goto(`${base}/#/redes`); await p.waitForURL(/#\/conexiones$/);
+    await p.getByRole('heading', { name: 'Conectar otra red' }).waitFor();
     await ctx.close();
     // En el celular, el nombre de cada red conectada no se parte letra por letra (las acciones bajan a su línea).
     const phoneCtx = await contextFor('admin', { viewport: { width: 390, height: 844 } }); const pp = await phoneCtx.newPage();
-    await pp.goto(`${base}/#/redes`); await pp.getByRole('heading', { name: 'Tus redes conectadas' }).waitFor();
+    await pp.goto(`${base}/#/conexiones`); await pp.getByRole('heading', { name: 'Tus redes conectadas' }).waitFor();
     const narrowest = await pp.locator('.social-account-title strong').evaluateAll((els) => Math.min(...els.map((e) => e.getBoundingClientRect().width)));
     assert.ok(narrowest > 80, `nombre de red demasiado angosto en el celular: ${narrowest}px`);
     // Crear agente: en el celular los tres pasos caben en una línea.
@@ -138,6 +144,16 @@ try {
     assert.equal(tops, 1, 'los pasos de Crear agente caben en una línea a 390 px');
     await phoneCtx.close();
     const sa = await contextFor('superadmin'); const sp = await sa.newPage();
+    // La cuenta maestra tiene la llave en Conexiones, también sin un perfil elegido; la dirección anterior lleva ahí.
+    await sp.goto(`${base}/#/sistema/zernio`); await sp.waitForURL(/#\/conexiones\/negocios$/);
+    await sp.getByRole('heading', { name: 'Negocios y redes' }).waitFor();
+    await sp.goto(`${base}/#/conexiones`); await sp.locator('#llave-conexion').getByRole('heading', { name: 'Llave de conexión' }).waitFor();
+    assert.doesNotMatch(await sp.locator('.main').innerText(), /zernio/i);
+    // Con «Todos los perfiles» la llave sigue ahí y se pide elegir un perfil para conectar redes.
+    const all = await contextFor('superadmin'); await all.addInitScript(() => localStorage.setItem('cp-account', '')); const ap = await all.newPage();
+    await ap.goto(`${base}/#/conexiones`); await ap.locator('#llave-conexion').waitFor();
+    await ap.getByRole('heading', { name: '¿Qué perfil quieres gestionar?' }).waitFor();
+    await all.close();
     await sp.goto(`${base}/#/sistema`);
     await sp.getByRole('heading', { name: /cosas? por revisar/ }).waitFor();
     assert.equal(await sp.locator('details.system-security').evaluate((d) => (d as HTMLDetailsElement).open), false, 'la bitácora de seguridad empieza plegada');

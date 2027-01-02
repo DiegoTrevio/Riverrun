@@ -1,12 +1,16 @@
 import { api, ask, confirmAction, dialog, field, h, run, select, state, toast } from './core.js';
 import { icon, networkIcon } from './icons.js';
 import { render } from './main.js';
+import { needAccount } from './admin.js';
+import { connectionKeyCard } from './connection-key.js';
 import { connectMetaPublish, metaPublishCard } from './meta-publish.js';
-import { isSuper, withAcct } from './session.js';
+import { setupMenu } from './module-setup.js';
+import { isAdmin, isSuper, withAcct } from './session.js';
 
 /**
- * Redes sociales del negocio (por Zernio): las cuentas conectadas, quién contesta los mensajes de cada una y el botón
- * para conectar otra red. El negocio nunca ve llaves ni identificadores de Zernio.
+ * «Conexiones»: las redes del negocio (las cuentas conectadas, quién contesta los mensajes de cada una y el botón para
+ * conectar otra), a dónde ir por las demás conexiones y, para la cuenta maestra, la llave que las hace funcionar. El
+ * negocio nunca ve llaves ni el nombre o los identificadores del proveedor.
  */
 
 const STATUS = { active: ['green', 'Conectada'], needs_reconnect: ['red', 'Hay que reconectarla'], disconnected: ['red', 'Desconectada'], stale: ['orange', 'Hay que volver a conectarla'] };
@@ -25,17 +29,41 @@ const RETURN = {
 /** Lo que permite una red, en palabras simples (con "Conectar con Facebook", los mensajes de Facebook e Instagram van por ahí). */
 const can = (n, metaDirect) => [n.dm && !(metaDirect && ['facebook', 'instagram'].includes(n.id)) ? 'mensajes' : null, n.comments ? 'comentarios' : null, n.reviews ? 'reseñas' : null, n.posts ? 'publicaciones' : null, n.analytics ? 'estadísticas' : null].filter(Boolean).join(' · ');
 
-export async function viewSocialAccounts(root, params = new URLSearchParams()) {
+/** Lo que se conecta en otra pantalla, para que todo se encuentre desde aquí. */
+function otherConnections() {
+  const tile = (href, iconName, title, desc) => h('a', { class: 'tile', href },
+    icon(iconName), h('span', { class: 'tile-title' }, h('strong', {}, title)), h('span', { class: 'desc' }, desc), h('span', { class: 'chev' }, icon('chevron-right', 16)));
+  return [
+    h('h2', { class: 'settings-group' }, 'Otras conexiones'),
+    h('div', { class: 'settings-index' },
+      tile('#/agentes', 'bot', 'WhatsApp con código QR, chat web y correo', 'Se conectan dentro de cada agente, en su pestaña Conexiones.'),
+      setupMenu(state.meta, { admin: isAdmin(), superadmin: isSuper() }).anuncios ? tile('#/anuncios', 'chart', 'Cuentas de anuncios', 'Meta, Google, TikTok y las demás donde pagas publicidad.') : null,
+      tile('#/integraciones', 'plug', 'Calendarios y otros sistemas', 'Google Calendar, Outlook y tu propio sistema.')),
+  ];
+}
+
+export async function viewConnections(root, params = new URLSearchParams()) {
   const networks = state.meta.social_capabilities || [];
+  const title = h('h1', {}, 'Conexiones');
+  const intro = h('p', { class: 'muted' }, 'Conecta las redes de tu negocio. En las que tienen mensajes directos, tu agente puede contestar.');
+  const keyCard = isSuper() ? await connectionKeyCard() : null;
+  if (!root.isConnected) return;
+  // La cuenta maestra con «Todos los perfiles»: la llave es de toda la plataforma; para conectar redes elige un perfil.
+  if (isSuper() && !state.accountId) {
+    root.append(title, intro, keyCard);
+    needAccount(root);
+    return;
+  }
   if (!state.meta.zernio_enabled) {
-    root.append(h('h1', {}, 'Redes sociales'), h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que configure Zernio.'));
+    root.append(title, intro, ...(keyCard ? [keyCard] : [h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que active la conexión con las redes.')]), ...otherConnections());
     return;
   }
   // Al volver de Facebook la dirección dice de qué negocio es: la tarjeta lo elige antes de traer sus redes.
   const directCard = await metaPublishCard(params);
   const [data, bots] = await Promise.all([api('GET', withAcct('/api/social-accounts')), api('GET', withAcct('/api/chatbots'))]);
   if (!root.isConnected) return;
-  const code = params.get('zernio');
+  // `zernio`: el nombre anterior del dato, por si alguien vuelve de una conexión empezada antes de actualizar.
+  const code = params.get('conexion') || params.get('zernio');
   const notice = RETURN[code] ? h('p', { class: `banner ${code === 'ok' ? '' : 'warn'}`, role: code === 'ok' ? 'status' : 'alert' }, RETURN[code], code === 'ok' ? [' ', h('a', { href: '#/campanas' }, 'Crear una campaña')] : null) : null;
   const byId = Object.fromEntries(networks.map((n) => [n.id, n]));
 
@@ -119,13 +147,13 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
       h('div', { class: 'social-account-head' }, avatar,
         h('div', { class: 'social-account-name' },
           h('div', { class: 'social-account-title' }, h('strong', {}, a.display_name || a.username || n.label), h('span', { class: `badge ${color}` }, label)),
-          h('div', { class: 'small muted' }, n.label, a.username ? ` · @${a.username}` : '', direct ? ' · Publica directo, sin Zernio' : ''),
+          h('div', { class: 'small muted' }, n.label, a.username ? ` · @${a.username}` : '', direct ? ' · Publica directo' : ''),
           a.status === 'active' && a.health?.problem ? h('div', { class: 'small stats-warn' }, icon('alert', 14), ' ', a.health.problem) : null,
           a.meta_payment_issue ? h('div', { class: 'small stats-warn', role: 'alert' }, icon('alert', 14), ' ', 'Meta no está enviando mensajes de este número porque falta una tarjeta válida.', ' ',
             h('a', { href: billing.payment_url, target: '_blank', rel: 'noopener noreferrer' }, 'Poner tu tarjeta en Meta')) : null),
         h('div', { class: 'social-account-actions' },
           a.status !== 'active' || a.health?.reconnect ? h('button', { class: 'small primary', onclick: () => (direct ? connectMetaPublish() : connect(a.platform, a.chatbot_id, a.id)) }, 'Reconectar') : null,
-          a.platform === 'whatsapp' ? h('a', { class: 'btn small', href: `#/redes/whatsapp/${a.id}` }, 'Plantillas') : null,
+          a.platform === 'whatsapp' ? h('a', { class: 'btn small', href: `#/conexiones/whatsapp/${a.id}` }, 'Plantillas') : null,
           a.platform === 'whatsapp' ? h('button', { class: 'small', title: 'Si tu número tiene verificación en dos pasos y no salen los mensajes', onclick: async () => {
             const pin = await ask('PIN de verificación en dos pasos de tu número (6 dígitos)', '', { title: 'PIN de WhatsApp', accept: 'Registrar' });
             if (pin === null) return;
@@ -159,8 +187,7 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
   };
 
   root.append(
-    h('h1', {}, 'Redes sociales'),
-    h('p', { class: 'muted' }, 'Conecta las redes de tu negocio. En las que tienen mensajes directos, tu agente puede contestar.'),
+    title, intro,
     notice,
     // Al volver de Facebook, lo que falta por hacer va primero.
     params.has('directo') || params.has('directo_error') ? directCard : null,
@@ -171,15 +198,16 @@ export async function viewSocialAccounts(root, params = new URLSearchParams()) {
       data.accounts.length ? h('p', { class: 'small', style: 'margin-bottom:0' }, h('a', { href: '#/estadisticas/redes' }, 'Ver sus estadísticas →')) : null),
     h('div', { class: 'card' },
       h('h2', { style: 'margin-top:0' }, 'Conectar otra red'),
-      // Todas las redes se conectan aquí, por Zernio. Si la instalación todavía tiene la app de Meta, solo se avisa que sus
+      // Todas las redes se conectan aquí. Si la instalación todavía tiene la app de Meta, solo se avisa que sus
       // mensajes de Facebook e Instagram llegan por otro lado (sin mandar a la persona a ese camino).
       data.meta_direct ? h('p', { class: 'small muted' }, 'En esta instalación, los mensajes de Facebook e Instagram todavía llegan por otra conexión; aquí se usan para comentarios, publicaciones y estadísticas.') : null,
       h('div', { class: 'social-catalog' }, networks.map((n) => h('button', { class: 'social-network', onclick: () => connect(n.id) },
         h('span', { class: 'net-icon' }, networkIcon(n.id, 22)),
         h('span', { class: 'social-network-text' }, h('strong', {}, n.label), h('span', { class: 'small muted' }, can(n, data.meta_direct))))))),
     params.has('directo') || params.has('directo_error') ? null : directCard,
-    isSuper() ? h('p', { class: 'small muted' }, 'Como superadmin también puedes administrar los perfiles de todos los negocios en Sistema → Zernio.') : null,
+    keyCard,
+    ...otherConnections(),
   );
-  if (code) history.replaceState(null, '', '#/redes');
+  if (code) history.replaceState(null, '', '#/conexiones');
   if (code === 'ok') toast(RETURN.ok);
 }

@@ -100,14 +100,14 @@ export async function checkZernioHealth(o: { force?: boolean; client?: ZernioCli
   // avisa al administrador de la plataforma.
   const mass = newlyBroken.length > 5 && newlyBroken.length > active.length / 2;
   if (mass) {
-    const inc = await openIncident('zernio_health_mass', 'Zernio: muchas cuentas aparecen desconectadas a la vez', `${newlyBroken.length} de ${active.length} cuentas activas. No se marcaron como caídas; revisa el estado de Zernio.`);
+    const inc = await openIncident('zernio_health_mass', 'Conexión: muchas cuentas aparecen desconectadas a la vez', `${newlyBroken.length} de ${active.length} cuentas activas. No se marcaron como caídas; revisa el estado del servicio de conexión.`);
     if (inc.created || !inc.alerted_at) {
-      await sendAlert('Zernio: muchas cuentas aparecen desconectadas a la vez', `${newlyBroken.length} de ${active.length} cuentas activas. No se marcaron como caídas; revisa el estado de Zernio.`).catch(() => undefined);
+      await sendAlert('Conexión: muchas cuentas aparecen desconectadas a la vez', `${newlyBroken.length} de ${active.length} cuentas activas. No se marcaron como caídas; revisa el estado del servicio de conexión.`).catch(() => undefined);
       await markAlerted(inc.id);
     }
   } else {
     const was = await resolveIncident('zernio_health_mass');
-    if (was?.alerted_at) await sendAlert('Zernio: las cuentas volvieron a la normalidad', 'La revisión de salud ya no ve caídas masivas.').catch(() => undefined);
+    if (was?.alerted_at) await sendAlert('Conexión: las cuentas volvieron a la normalidad', 'La revisión de salud ya no ve caídas masivas.').catch(() => undefined);
   }
   let down = 0;
   let back = 0;
@@ -134,7 +134,7 @@ export async function checkZernioHealth(o: { force?: boolean; client?: ZernioCli
   }
   for (const [accountId, list] of notices) await notifyDown(accountId, list);
   const warned = await warnExpiring();
-  await checkPlatformWebhook(client).catch((e) => logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo revisar el webhook de la plataforma: ${e?.message ?? e}` }));
+  await checkPlatformWebhook(client).catch((e) => logEvent({ level: 'warn', source: 'channel', message: `Conexión: no se pudo revisar el webhook de la plataforma: ${e?.message ?? e}` }));
   return { down, back, warned, mass, skipped: false };
 }
 
@@ -145,7 +145,7 @@ export async function notifyDown(accountId: string, list: Pick<Row, 'id' | 'plat
   const mine = list.filter((x) => claimed.some((c) => c.id === x.id));
   if (!mine.length) return;
   await notifySocialAccounts(accountId, mine.length === 1 ? `Hay que volver a conectar ${label(mine[0])}` : `Hay que volver a conectar ${mine.length} redes`,
-    `${mine.map(label).join(', ')} ${mine.length === 1 ? 'dejó' : 'dejaron'} de estar conectada${mine.length === 1 ? '' : 's'}: no llegan sus comentarios, publicaciones ni estadísticas. Vuelve a conectarla${mine.length === 1 ? '' : 's'} en Redes sociales.`);
+    `${mine.map(label).join(', ')} ${mine.length === 1 ? 'dejó' : 'dejaron'} de estar conectada${mine.length === 1 ? '' : 's'}: no llegan sus comentarios, publicaciones ni estadísticas. Vuelve a conectarla${mine.length === 1 ? '' : 's'} en Conexiones.`);
 }
 
 /** Permisos que vencen en 1 a 7 días: un aviso por fecha de vencimiento. */
@@ -159,7 +159,7 @@ async function warnExpiring() {
   for (const [accountId, list] of byAccount) {
     const days = Math.max(1, Math.ceil((Math.min(...list.map((r) => Date.parse(r.token_expires_at!))) - Date.now()) / 86400_000));
     await notifySocialAccounts(accountId, `El permiso de ${list.length === 1 ? label(list[0]) : `${list.length} redes`} vence en ${days} día${days === 1 ? '' : 's'}`,
-      `Para no perder la conexión de ${list.map(label).join(', ')}, vuelve a conectar${list.length === 1 ? 'la' : 'las'} en Redes sociales antes de que venza (es un momento: inicias sesión y autorizas otra vez).`);
+      `Para no perder la conexión de ${list.map(label).join(', ')}, vuelve a conectar${list.length === 1 ? 'la' : 'las'} en Conexiones antes de que venza (es un momento: inicias sesión y autorizas otra vez).`);
   }
   return rows.length;
 }
@@ -180,9 +180,9 @@ export async function checkPlatformWebhook(client: ZernioClient) {
     await ensurePlatformWebhook(client);
   }
   await query(`INSERT INTO system_state (key, value, updated_at) VALUES ('zernio_webhook_health', $1, now()) ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()`, [state]);
-  const problem = !state.exists ? 'no existía y se volvió a crear' : !state.active ? 'Zernio lo había apagado (por fallas de entrega) y se volvió a activar' : state.failure_count >= 5 ? `tiene ${state.failure_count} entregas fallidas seguidas` : '';
+  const problem = !state.exists ? 'no existía y se volvió a crear' : !state.active ? 'el servicio de conexión lo había apagado (por fallas de entrega) y se volvió a activar' : state.failure_count >= 5 ? `tiene ${state.failure_count} entregas fallidas seguidas` : '';
   if (problem) {
-    const title = 'Zernio: el webhook de la plataforma tiene problemas';
+    const title = 'Conexión: el webhook de la plataforma tiene problemas';
     const detail = `El webhook (${platformWebhookUrl()}) ${problem}. Mientras falla no llegan mensajes, comentarios ni avisos de las redes. Revisa que el servidor responda en ${config.publicBaseUrl}.`;
     // Ya reparado (o solo con fallas) es un aviso; no se escala como si siguiera caído.
     const inc = await openIncident('zernio_webhook', title, detail, new Date(), state.active || state.repaired ? 'warn' : 'fail');
@@ -192,7 +192,7 @@ export async function checkPlatformWebhook(client: ZernioClient) {
     }
   } else {
     const was = await resolveIncident('zernio_webhook');
-    if (was?.alerted_at) await sendAlert('Zernio: el webhook de la plataforma volvió a la normalidad', 'Las entregas de Zernio llegan otra vez.').catch(() => undefined);
+    if (was?.alerted_at) await sendAlert('Conexión: el webhook de la plataforma volvió a la normalidad', 'Las entregas llegan otra vez.').catch(() => undefined);
   }
   return state;
 }
@@ -221,16 +221,16 @@ export function publicHealth(r: { platform: string; status: string; health: any;
   // Solo avisan las redes cuyo permiso hay que renovar a mano, y el de estadísticas solo donde hay estadísticas.
   const soon = EXPIRY_WARN.has(r.platform) && r.token_expires_at && Date.parse(r.token_expires_at) - Date.now() < 7 * 86400_000 && Date.parse(r.token_expires_at) > Date.now();
   const problem = r.status !== 'active' ? 'Hay que volver a conectarla'
-    : h.level === 'error' ? 'Zernio reporta un problema con la cuenta'
+    : h.level === 'error' ? 'La red reporta un problema con la cuenta'
       : soon ? 'Su permiso vence pronto: vuelve a conectarla'
         : h.can_fetch_analytics === false && networkOf(r.platform)?.analytics ? 'Falta el permiso de estadísticas: vuelve a conectarla'
-          : h.level === 'warning' ? 'Zernio reporta un aviso' : '';
-  return { level: r.status !== 'active' ? 'error' : h.level ?? 'ok', problem, reconnect: !!problem && problem !== 'Zernio reporta un aviso', token_expires_at: r.token_expires_at };
+          : h.level === 'warning' ? 'La red reporta un aviso' : '';
+  return { level: r.status !== 'active' ? 'error' : h.level ?? 'ok', problem, reconnect: !!problem && problem !== 'La red reporta un aviso', token_expires_at: r.token_expires_at };
 }
 
 /** Cada 6 h (la primera, 5 minutos después de arrancar). */
 export function startZernioHealthWatch(intervalMs = 6 * 3600_000) {
-  const run = () => void checkZernioHealth().catch((e) => logEvent({ level: 'error', source: 'channel', message: `Revisión de salud de Zernio: ${e?.message ?? e}` }));
+  const run = () => void checkZernioHealth().catch((e) => logEvent({ level: 'error', source: 'channel', message: `Revisión de salud de las conexiones: ${e?.message ?? e}` }));
   setTimeout(run, 5 * 60_000).unref();
   setInterval(run, intervalMs).unref();
 }

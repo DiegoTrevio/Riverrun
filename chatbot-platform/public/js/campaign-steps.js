@@ -11,7 +11,7 @@ import { ZERNIO_STEP } from './module-setup.js';
 const zernioStep = (s, superadmin) => ({
   key: 'zernio', done: s.zernio, needed: true, title: 'Activar las redes en esta instalación',
   hint: superadmin ? ZERNIO_STEP : 'Pide al administrador de la plataforma que las active.',
-  href: superadmin ? '#/sistema' : '', action: superadmin ? 'Ir a Sistema' : '',
+  href: superadmin ? '#/conexiones' : '', action: superadmin ? 'Ir a Conexiones' : '',
 });
 
 /** Publicar en las redes: la IA escribe con la información del agente y sale en las redes conectadas. */
@@ -23,7 +23,7 @@ export function postSteps(s, { superadmin } = {}) {
     ...(s.zernio ? [] : [zernioStep(s, superadmin)]),
     { key: 'networks', done: s.networks.ready > 0, needed: true, title: 'Conectar tus redes',
       hint: s.networks.broken ? 'Una de tus redes se desconectó: vuelve a conectarla.' : 'Instagram, Facebook, TikTok, LinkedIn u otra. Se conecta en un minuto.',
-      href: '#/redes', action: s.networks.broken ? 'Volver a conectar' : 'Conectar redes' },
+      href: '#/conexiones', action: s.networks.broken ? 'Volver a conectar' : 'Conectar redes' },
     { key: 'agent', done: s.agent.active, needed: true, title: 'Tener un agente encendido', ...agent },
     { key: 'knowledge', done: s.agent.knowledge > 0, needed: false, title: 'Darle información de tu negocio',
       hint: 'Con tus productos y precios, los textos salen concretos y sin datos inventados.',

@@ -99,8 +99,8 @@ t('el regreso de Facebook sirve una vez y solo en el navegador que lo pidió', a
   const url = `/meta/publish/callback?code=ok&state=${s.state}`;
   assert.match(await back(url), /directo_error=navegador$/);
   assert.match(await back(url, 'meta_publish_nonce=de-otra-persona'), /directo_error=vencido$/);
-  assert.match(await back('/meta/publish/callback?error=access_denied&error_description=<b>x</b>', s.header), /#\/redes\?directo_error=cancelado$/);
-  assert.match(await back(url, s.header), /#\/redes\?directo=[0-9a-f-]{36}&account_id=/);
+  assert.match(await back('/meta/publish/callback?error=access_denied&error_description=<b>x</b>', s.header), /#\/conexiones\?directo_error=cancelado$/);
+  assert.match(await back(url, s.header), /#\/conexiones\?directo=[0-9a-f-]{36}&account_id=/);
   assert.match(await back(url, s.header), /directo_error=vencido$/, 'no se puede usar dos veces');
   const bad = await begin();
   assert.match(await back(`/meta/publish/callback?code=bad&state=${bad.state}`, bad.header), /directo_error=fallo$/);

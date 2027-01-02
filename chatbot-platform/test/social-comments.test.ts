@@ -36,7 +36,7 @@ async function connect(platform: string, zid: string) {
   const profileId = q.get('profileId')!;
   zer.accounts.set(zid, { _id: zid, platform, profileId, username: `palmas_${platform}`, displayName: `Palmas ${platform}`, isActive: true });
   const ret = await h.app.inject({ method: 'GET', url: `/zernio/return/${q.get('redirect_url')!.split('/').pop()}?connected=${platform}&profileId=${profileId}&accountId=${zid}` });
-  assert.match(String(ret.headers.location), /zernio=ok$/, String(ret.headers.location));
+  assert.match(String(ret.headers.location), /conexion=ok$/, String(ret.headers.location));
   const socialId = (await pool.query(`SELECT id FROM social_accounts WHERE zernio_account_id = $1`, [zid])).rows[0].id;
   nets[platform] = { profileId, socialId };
 }

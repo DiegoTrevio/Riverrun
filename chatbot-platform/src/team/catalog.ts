@@ -203,7 +203,7 @@ Cómo trabajas con Meta Ads MCP (flujo completo cuando meta_mcp_catalogo reporta
 3. Si tienes pieza_ids de Riverrun, súbelos primero con meta_mcp_subir_pieza para obtener image_hash o video_id real.
 4. Usa meta_mcp_ejecutar para construir la estructura completa EN PAUSA: ads_create_campaign → ads_create_ad_set → ads_create_creative → ads_create_ad (y si aplica, audiencias personalizadas, reglas de píxel o prueba A/B).
 5. Para editar campañas vivas, pausar, ajustar presupuestos o proponer activar (ads_activate_entity), llama a meta_mcp_ejecutar con un resumen claro en español: Riverrun lo dejará como tarjeta pendiente de aprobación del dueño (nunca activa gasto sin su confirmación).
-Cómo trabajas con Zernio (cuando no hay Meta Ads MCP o el pedido es un anuncio rápido):
+Cómo trabajas con la conexión de anuncios de la plataforma (cuando no hay Meta Ads MCP o el pedido es un anuncio rápido):
 - Usa piezas aprobadas (pieza_ids) con preparar_anuncio_whatsapp y pausar_anuncio_whatsapp. Sin otra indicación abre WhatsApp; destino lo lleva a Messenger, Instagram o una página web (solo con la dirección que dio el dueño).
 - Vacantes, vivienda o créditos llevan su categoria_especial: Meta rechaza el anuncio si no se declara.
 Reglas fijas:

@@ -108,14 +108,14 @@ export function socialConnector(ch, { persist, setup, cfg }) {
   function draw(reconnect = false) {
     stop();
     if (!state.meta.zernio_enabled && !ch.config.api_key) {
-      return fill(root, h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que configure Zernio.'));
+      return fill(root, h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que active la conexión con las redes.'));
     }
     fill(root, returnNotice(), ch.config.connected && !reconnect ? connectedView() : connectView());
   }
 
   /** Al volver de Zernio sin conectar: por qué (con textos fijos; el código viene en la dirección). */
   function returnNotice() {
-    const code = new URLSearchParams(location.hash.split('?')[1] || '').get('zernio');
+    const code = new URLSearchParams(location.hash.split('?')[1] || '').get('conexion');
     const why = {
       not_yours: 'Esa cuenta no pertenece a este negocio. Vuelve a pulsar "Conectar" e inicia sesión con la cuenta correcta.',
       in_use: 'Esa cuenta ya está conectada en otra conexión. Desconéctala ahí primero.',

@@ -129,9 +129,9 @@ export async function accountSetupStatus(accountId: string, userId: string | nul
       : { key: 'prices', state: 'optional', detail: 'Agrega tus precios para que tu agente pueda cotizar.', href: '#/cotizaciones' },
     extra.brand ? { key: 'brand', state: 'ok', detail: 'Tu identidad está guardada.', href: '#/identidad' }
       : { key: 'brand', state: 'optional', detail: 'Toma tu logo, colores y tono de tu página web.', href: '#/identidad' },
-    extra.social_down ? { key: 'social', state: 'warn', detail: `${plural(extra.social_down, 'red necesita', 'redes necesitan')} volver a conectarse.`, href: '#/redes' }
-      : extra.social_ok ? { key: 'social', state: 'ok', detail: `${plural(extra.social_ok, 'red conectada', 'redes conectadas')}.`, href: '#/redes' }
-        : { key: 'social', state: 'optional', detail: 'Conecta Instagram, Facebook y más para contestar comentarios y publicar.', href: '#/redes' },
+    extra.social_down ? { key: 'social', state: 'warn', detail: `${plural(extra.social_down, 'red necesita', 'redes necesitan')} volver a conectarse.`, href: '#/conexiones' }
+      : extra.social_ok ? { key: 'social', state: 'ok', detail: `${plural(extra.social_ok, 'red conectada', 'redes conectadas')}.`, href: '#/conexiones' }
+        : { key: 'social', state: 'optional', detail: 'Conecta Instagram, Facebook y más para contestar comentarios y publicar.', href: '#/conexiones' },
     s.users > 1 ? { key: 'team', state: 'ok', detail: `${plural(s.users, 'persona', 'personas')} en tu equipo.`, href: '#/users' }
       : { key: 'team', state: 'optional', detail: s.invited ? `${plural(s.invited, 'invitación', 'invitaciones')} por aceptar.` : 'Invita a quien atiende contigo.', href: '#/users' },
   ];

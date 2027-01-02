@@ -126,7 +126,7 @@ export async function channelRoutes(api: FastifyInstance) {
     if (b.type === 'whatsapp' && !given.instance) given.instance = newInstanceName(accountId);
     if (b.type === 'zernio') {
       if (!dmNetworkOf(String(given.platform ?? ''))) throw new HttpError(400, 'Elige la red que quieres conectar');
-      if (!zernioKey({ config: given })) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación (falta ZERNIO_API_KEY)');
+      if (!zernioKey({ config: given })) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación (falta la llave de conexión)');
     }
     // El chat web nace con el color del negocio (Ajustes → Identidad).
     if (b.type === 'webchat' && !given.color) given.color = (await identityColor(accountId)) || undefined;
@@ -276,7 +276,7 @@ export async function channelRoutes(api: FastifyInstance) {
     return ch;
   };
   const zernioError = async (ch: Channel, what: string, e: any): Promise<never> => {
-    await logEvent({ level: 'error', source: 'channel', message: `Zernio: ${what}: ${e?.message ?? e}`, accountId: ch.account_id, channelId: ch.id });
+    await logEvent({ level: 'error', source: 'channel', message: `Conexión: ${what}: ${e?.message ?? e}`, accountId: ch.account_id, channelId: ch.id });
     throw new HttpError(400, e?.message ?? String(e));
   };
 
@@ -289,7 +289,7 @@ export async function channelRoutes(api: FastifyInstance) {
     assertVerified(req.user);
     const ch = await zernio(req.user, req.params.id);
     const network = networkOf(ch.config.platform);
-    if (network?.flow === 'oauth' && !config.publicBaseUrl.startsWith('https://')) throw new HttpError(400, 'Zernio exige HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
+    if (network?.flow === 'oauth' && !config.publicBaseUrl.startsWith('https://')) throw new HttpError(400, 'Para conectar redes se necesita HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
     // El estado lleva la hora en que se generó: el retorno solo vale durante ZERNIO_CONNECT_TTL_MS.
     const state = `${Date.now().toString(36)}.${crypto.randomBytes(24).toString('base64url')}`;
     const b = parse(z.object({ identifier: z.string().max(200).optional(), app_password: z.string().max(200).optional() }), req.body ?? {});
@@ -320,7 +320,7 @@ export async function channelRoutes(api: FastifyInstance) {
       if (e instanceof ZernioDisconnectError) throw new HttpError(502, e.message);
       throw e;
     });
-    await logEvent({ level: 'warn', source: 'admin', message: `Zernio: cuenta desconectada desde el panel (${ch.name})`, accountId: ch.account_id, channelId: ch.id });
+    await logEvent({ level: 'warn', source: 'admin', message: `Conexión: cuenta desconectada desde el panel (${ch.name})`, accountId: ch.account_id, channelId: ch.id });
     return { ok: true, channel: publicChannel(updated, req.user) };
   });
 

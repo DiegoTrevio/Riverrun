@@ -43,10 +43,15 @@ export async function viewSystem(root) {
         !sys.alerts_configured.email && !sys.alerts_configured.webhook ? h('p', { class: 'banner danger', role: 'alert' }, 'Ninguna alerta sale del panel: si algo falla de noche, nadie se entera. Configura RESEND_API_KEY (o SMTP_URL) o ALERT_WEBHOOK_URL.') : null)));
   // Lo que se configura va antes que la bitácora; la bitácora de seguridad (larga) queda plegada al final.
   root.insertBefore(await configSection(), root.querySelector(':scope > .grid'));
-  root.append(await mailCard(), await zernioCard(), await adsLaunchCard(),
+  root.append(await mailCard(), connectionsLink(), await adsLaunchCard(),
     h('details', { class: 'card system-security' }, h('summary', {}, h('strong', {}, 'Seguridad: accesos y cambios'), h('span', { class: 'small muted' }, ' · entradas, verificación en dos pasos, descargas y avisos de detección')),
       securityCard({ superadmin: true })));
 }
+
+/** La llave de las redes vive en Conexiones; aquí queda el camino para quien la busque en Sistema. */
+const connectionsLink = () => h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Conexiones'),
+  h('p', { class: 'small muted' }, 'La llave de conexión y las redes de cada negocio están en su propio apartado.'),
+  h('a', { class: 'btn', href: '#/conexiones' }, 'Ir a Conexiones'));
 
 /**
  * Lo primero de Sistema: lo que falla o hay que revisar, en una sola lista y con su detalle. Si todo está bien, no se
@@ -97,7 +102,6 @@ async function mailCard() {
   return card;
 }
 
-/** Una sola llave de Zernio para todas las cuentas: se pega aquí, se prueba y queda activa sin reiniciar. */
 /**
  * Publicar anuncios a WhatsApp (gasta dinero de verdad): se enciende aquí si el .env no lo define. Encenderlo no gasta:
  * cada anuncio se revisa en Meta y se lanza a mano desde Anuncios, con código y escribiendo su presupuesto.
@@ -135,47 +139,3 @@ async function adsLaunchCard() {
   return card;
 }
 
-async function zernioCard() {
-  const card = h('div', { class: 'card', id: 'zernio-key' });
-  const draw = (s) => {
-    const form = { api_key: '' };
-    const input = h('input', { type: 'password', autocomplete: 'off', placeholder: s.source === 'panel' ? 'Pega una llave nueva para reemplazarla' : 'sk_…', oninput: (e) => (form.api_key = e.target.value) });
-    const busy = async (button, fn) => { button.disabled = true; try { const r = await fn(); if (r) draw(r); } finally { button.disabled = false; } };
-    fill(card,
-      h('div', { class: 'row between' }, h('h2', { style: 'margin:0' }, 'Redes sociales (Zernio)'),
-        h('span', { class: `badge ${s.enabled ? 'green' : 'orange'}` }, s.enabled ? 'Activa' : 'Sin llave')),
-      h('p', { class: 'small muted' }, 'Una sola llave para toda la plataforma: cada negocio conecta sus redes desde su panel, con su propio perfil de Zernio, sin ver nunca la llave.'),
-      s.source === 'env' ? h('p', { class: 'small' }, `Definida en el servidor (ZERNIO_API_KEY), termina en …${s.hint}. Se administra en el .env.`)
-        : s.source === 'panel' ? h('p', { class: 'small' }, `Guardada en el panel (cifrada), termina en …${s.hint}`, s.updated_at ? ` · ${fmtDate(s.updated_at)}` : '', '.')
-          : h('p', { class: 'small' }, 'Crea una llave en zernio.com → Settings → API Keys y pégala aquí.'),
-      s.enabled ? h('p', { class: 'small' }, `Negocios con perfil de Zernio: ${s.accounts_with_profile} de ${s.accounts_total} (se crea al conectar su primera red)`, s.checking_profiles ? ` · revisando ${s.checking_profiles} perfiles…` : '', ` · redes conectadas: ${s.connected_channels}`) : null,
-      // Todo pasa por Zernio: si la app de Meta sigue activa, Facebook e Instagram contestan mensajes por ella y no por Zernio.
-      state.meta?.meta_connect_enabled ? h('p', { class: 'banner warn', role: 'note' }, 'META_APP_ID está activo: los mensajes de Facebook e Instagram pasan por la app de Meta, no por Zernio. Para que todo pase por Zernio, quita META_APP_ID y META_APP_SECRET del .env, reinicia y que cada negocio conecte Facebook e Instagram desde Redes sociales.') : null,
-      s.webhook ? h('p', { class: `small ${s.webhook.ok ? '' : 'error'}` }, okMark(s.webhook.ok), ' ', s.webhook.ok ? 'Webhook registrado en Zernio: ' : 'No se pudo registrar el webhook: ', s.webhook.ok ? h('code', {}, s.webhook_url) : s.webhook.error) : null,
-      s.source !== 'env' ? h('div', { class: 'row', style: 'align-items:flex-end' },
-        field(s.source === 'panel' ? 'Reemplazar llave' : 'Llave de Zernio', input),
-        h('button', { class: 'primary', onclick: (e) => busy(e.currentTarget, () => {
-          if (!form.api_key.trim()) { input.focus(); return null; }
-          const save = (confirm_workspace_change) => api('PUT', '/api/system/zernio', { api_key: form.api_key.trim(), ...(confirm_workspace_change ? { confirm_workspace_change } : {}) });
-          return run(async () => {
-            try {
-              return await save(false);
-            } catch (e) {
-              // Llave de otra cuenta de Zernio: se pide confirmar (los negocios tendrán que reconectar sus redes).
-              if (e.status !== 409 || !/otra cuenta de Zernio/.test(e.message)) throw e;
-              return (await confirmAction(e.message)) ? save(true) : null;
-            }
-          }).then((r) => {
-            if (r) toast(r.webhook?.ok === false ? `Llave guardada, pero no se pudo registrar el webhook: ${r.webhook.error}` : 'Llave guardada y verificada', r.webhook?.ok === false);
-            return r;
-          });
-        }) }, 'Guardar y probar')) : null,
-      h('div', { class: 'row' },
-        s.enabled ? h('a', { class: 'btn primary', href: '#/sistema/zernio' }, 'Negocios, enlaces y webhook') : null,
-        s.enabled ? h('button', { onclick: (e) => busy(e.currentTarget, () => run(() => api('POST', '/api/system/zernio/check'), 'Llave y webhook verificados')) }, 'Probar y reparar') : null,
-        s.source === 'panel' ? h('button', { class: 'danger', onclick: (e) => busy(e.currentTarget, async () =>
-          (await confirmAction('¿Quitar la llave de Zernio? Las redes sociales de todas las cuentas dejarán de recibir y enviar mensajes.')) ? run(() => api('DELETE', '/api/system/zernio'), 'Llave quitada') : null) }, 'Quitar llave') : null));
-  };
-  try { draw(await api('GET', '/api/system/zernio')); } catch (e) { fill(card, h('h2', { style: 'margin-top:0' }, 'Redes sociales (Zernio)'), h('p', { class: 'error' }, e.message)); }
-  return card;
-}

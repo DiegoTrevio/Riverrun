@@ -46,7 +46,7 @@ export async function metaPublishPublicRoutes(app: FastifyInstance) {
     const q = (req.query ?? {}) as Record<string, string | undefined>;
     const nonce = String(req.cookies?.[META_PUBLISH_COOKIE] ?? '');
     reply.clearCookie(META_PUBLISH_COOKIE, { path: '/meta/publish' });
-    const back = (params: string) => reply.redirect(`${config.publicBaseUrl}/#/redes?${params}`);
+    const back = (params: string) => reply.redirect(`${config.publicBaseUrl}/#/conexiones?${params}`);
     if (q.error || !q.code || !q.state) return back('directo_error=cancelado');
     const r = await finishPublishConnect(String(q.state), String(q.code), nonce);
     return back('error' in r ? `directo_error=${r.error}` : `directo=${r.sessionId}&account_id=${r.accountId}`);

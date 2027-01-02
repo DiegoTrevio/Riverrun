@@ -36,7 +36,7 @@ async function connect(platform: string, zid: string) {
   const profileId = q.get('profileId')!;
   zer.accounts.set(zid, { _id: zid, platform, profileId, username: `palmas_${platform}`, displayName: `Palmas ${platform}`, isActive: true });
   const ret = await h.app.inject({ method: 'GET', url: `/zernio/return/${q.get('redirect_url')!.split('/').pop()}?connected=${platform}&profileId=${profileId}&accountId=${zid}` });
-  assert.match(String(ret.headers.location), /zernio=ok$/, String(ret.headers.location));
+  assert.match(String(ret.headers.location), /conexion=ok$/, String(ret.headers.location));
   nets[platform] = (await pool.query(`SELECT id FROM social_accounts WHERE zernio_account_id = $1`, [zid])).rows[0].id;
 }
 
@@ -73,7 +73,7 @@ t('salud: caída con canal cierra el canal; sin canal avisa con enlace a Redes; 
   const ch = (await pool.query(`SELECT c.connection_state FROM channels c JOIN social_accounts s ON s.channel_id = c.id WHERE s.id = $1`, [nets.instagram])).rows[0];
   assert.equal(ch.connection_state, 'close');
   assert.equal(await notes('%volver a conectar LinkedIn%'), 1);
-  assert.equal((await pool.query(`SELECT link FROM notifications WHERE account_id = $1 AND title LIKE '%LinkedIn%'`, [h.accountId])).rows[0].link, '#/redes');
+  assert.equal((await pool.query(`SELECT link FROM notifications WHERE account_id = $1 AND title LIKE '%LinkedIn%'`, [h.accountId])).rows[0].link, '#/conexiones');
   assert.deepEqual((await pool.query(`SELECT platform, status FROM social_accounts WHERE account_id = $1 ORDER BY platform`, [h.accountId])).rows.map((x) => [x.platform, x.status]),
     [['googlebusiness', 'active'], ['instagram', 'needs_reconnect'], ['linkedin', 'needs_reconnect']]);
   // Otra vuelta igual: nada nuevo.

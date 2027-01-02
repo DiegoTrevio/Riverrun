@@ -17,7 +17,7 @@ const posts = (n) => (n === 1 ? '1 publicación' : `${n} publicaciones`);
 
 export async function viewSocialCampaigns(root, sub) {
   if (!state.meta.zernio_enabled) {
-    root.append(h('h1', {}, 'Campañas de redes'), h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador de la plataforma que configure Zernio.'));
+    root.append(h('h1', {}, 'Campañas de redes'), h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador de la plataforma que active la conexión con las redes.'));
     return;
   }
   if (sub === 'nueva') return newCampaign(root);

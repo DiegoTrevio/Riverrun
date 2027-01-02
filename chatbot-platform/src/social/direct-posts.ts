@@ -24,7 +24,7 @@ const MAX_ATTEMPTS = 10;
 const LATE_MS = 24 * 3600_000;
 
 const DOUBT = 'Meta no confirmó si salió: revisa en la red antes de volver a publicarla';
-const RECONNECT = 'La conexión con Meta venció o se retiró el permiso: vuelve a conectarla en Redes sociales';
+const RECONNECT = 'La conexión con Meta venció o se retiró el permiso: vuelve a conectarla en Conexiones';
 
 interface State {
   /** Instagram: contenedor por publicar, y las piezas de un carrusel. */

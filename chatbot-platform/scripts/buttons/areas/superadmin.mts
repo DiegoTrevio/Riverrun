@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { toast, type AreaContext } from '../areas.mts';
 import { pickProfile } from '../../profile-picker.mts';
 
-const PER_ACCOUNT = ['comentarios', 'publicaciones', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes'];
+const PER_ACCOUNT = ['comentarios', 'publicaciones', 'cobros', 'estadisticas', 'integraciones', 'conexiones', 'datos-clientes'];
 
 export const checks = {
   'Con «Todos los perfiles», cada pantalla de un perfil pide elegirlo en lugar de fallar': async ({ open, go, h, base }: AreaContext) => {
@@ -30,7 +30,7 @@ export const checks = {
   'Un admin que abre a mano una pantalla del maestro no ve sus datos y recibe un aviso': async ({ open, base }: AreaContext) => {
     const { page } = await open('admin');
     const leaks: string[] = [];
-    for (const route of ['sistema', 'sistema/zernio', 'marcas', 'negocio', 'accounts', 'planes']) {
+    for (const route of ['sistema', 'conexiones/negocios', 'marcas', 'negocio', 'accounts', 'planes']) {
       const codes: number[] = [];
       // Solo lo que es de la plataforma (no lo que toda pantalla pide de fondo, ni los planes que el admin ve en «Mi plan»).
       const listen = (r: any) => { if (/^\/api\/(system|brands|business|billing\/overview|accounts\/)/.test(new URL(r.url()).pathname)) codes.push(r.status()); };

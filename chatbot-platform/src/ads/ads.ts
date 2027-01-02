@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { hideProvider } from '../connection-name.js';
 import { HttpError } from '../access.js';
 import { scheduleJob } from '../automation/store.js';
 import { ZernioBusyError } from '../channels/zernio-budget.js';
@@ -80,9 +81,9 @@ async function parentAccount(accountId: string, platform: string): Promise<strin
 export async function startAdsConnect(accountId: string, networkId: string, userId: string | null): Promise<AdConnectResult> {
   const net = adNetworkOf(networkId);
   if (!net) throw new HttpError(400, 'Elige una red válida');
-  if (!config.publicBaseUrl.startsWith('https://')) throw new HttpError(400, 'Zernio exige HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
+  if (!config.publicBaseUrl.startsWith('https://')) throw new HttpError(400, 'Para conectar redes se necesita HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
   const parent = net.parent ? await parentAccount(accountId, net.parent) : '';
-  if (net.parentRequired && !parent) throw new HttpError(400, `Primero conecta tu cuenta de ${net.label} en Ajustes → Redes sociales; después conecta sus anuncios.`);
+  if (net.parentRequired && !parent) throw new HttpError(400, `Primero conecta tu cuenta de ${net.label} en Conexiones; después conecta sus anuncios.`);
   const profileId = await accountProfile(accountId);
   await query(`DELETE FROM zernio_connect_sessions WHERE expires_at < now() - interval '1 day'`);
   const token = crypto.randomBytes(24).toString('base64url');
@@ -98,7 +99,7 @@ export async function startAdsConnect(accountId: string, networkId: string, user
     return { kind: 'connected', id: await saveAdConnection(accountId, net, String(r.accountId), profileId, userId) };
   }
   const authUrl = String(r?.authUrl ?? r?.url ?? '');
-  if (!/^https:\/\//i.test(authUrl)) throw new Error('Zernio no devolvió la página para autorizar los anuncios');
+  if (!/^https:\/\//i.test(authUrl)) throw new Error('La conexión con las redes no devolvió la página para autorizar los anuncios');
   return { kind: 'oauth', authUrl };
 }
 
@@ -163,7 +164,7 @@ export async function disconnectAdConnection(accountId: string, id: string, user
   }
   await disconnectAccount(clientFor(), row.zernio_account_id).catch((e) => {
     if (e instanceof ZernioError && e.status === 404) return;
-    throw new HttpError(502, `No se pudo desconectar en Zernio; inténtalo de nuevo en unos minutos (${e?.message ?? e})`);
+    throw new HttpError(502, `No se pudo desconectar la cuenta; inténtalo de nuevo en unos minutos (${e?.message ?? e})`);
   });
   await query(`DELETE FROM ad_connections WHERE id = $1 AND account_id = $2`, [id, accountId]);
   await recordAdEventSafe({ accountId, connectionId: null, network: row.network, kind: 'disconnected', name: row.display_name || row.username, userId });
@@ -282,7 +283,7 @@ async function listCampaigns(client: ZernioClient, zid: string, from: string, to
 
 /** Zernio respondió con una forma que no se conoce: no se borra nada con esa respuesta. */
 class ShapeError extends Error {
-  constructor(what: string) { super(`Zernio respondió sin la lista de ${what}`); }
+  constructor(what: string) { super(`La conexión con las redes respondió sin la lista de ${what}`); }
 }
 
 const int = (v: unknown, max = Number.MAX_SAFE_INTEGER) => Math.min(Math.max(Math.trunc(num(v) ?? 0), 0), max);
@@ -404,8 +405,8 @@ export async function syncAdConnection(connectionId: string, client: ZernioClien
     const gone = e instanceof ZernioError && e.status === 404
       && !(await accountInfo(client, conn.profile_id, conn.zernio_account_id).catch(() => ({} as any)));
     const billing = e instanceof ZernioError && e.status === 402;
-    const why = gone ? 'Zernio ya no tiene esta conexión de anuncios; vuelve a conectarla.'
-      : billing ? 'La cuenta de Zernio de la plataforma necesita un método de pago para traer anuncios.'
+    const why = gone ? 'Esta conexión de anuncios ya no existe; vuelve a conectarla.'
+      : billing ? 'La cuenta de conexión de la plataforma necesita un método de pago para traer anuncios.'
         : 'No se pudieron traer los anuncios en la última revisión.';
     await query(`UPDATE ad_connections SET status = $2, sync_error = $3, synced_at = now(), sync_started_at = NULL, updated_at = now() WHERE id = $1`,
       [conn.id, gone ? 'needs_reconnect' : 'error', why]);
@@ -486,7 +487,7 @@ export async function adsOverview(accountId: string) {
       const totals = byConn.get(c.id) ?? { spend: {}, impressions: 0, clicks: 0, conversions: 0 };
       return {
         id: c.id, network: c.network, label: label(c.network), name: c.display_name || c.username || label(c.network), status: c.status,
-        error: c.sync_error || '', synced_at: c.synced_at, syncing: !!c.sync_started_at && (!c.synced_at || c.sync_started_at > c.synced_at),
+        error: hideProvider(c.sync_error || ''), synced_at: c.synced_at, syncing: !!c.sync_started_at && (!c.synced_at || c.sync_started_at > c.synced_at),
         alerts: Array.isArray(c.alerts) ? c.alerts.length : 0, totals: { ...totals, conversions: Math.round(totals.conversions * 100) / 100 },
       };
     }),

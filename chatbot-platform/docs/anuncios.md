@@ -6,14 +6,14 @@ La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar 
 
 Todo pasa por la API de anuncios de [Zernio](https://docs.zernio.com) con la misma llave de la plataforma y el mismo perfil de Zernio del negocio (ver [zernio.md](zernio.md)). No hay apps propias en Meta, Google ni TikTok.
 
-Sin llave de Zernio, la pantalla solo aparece en el menú de la cuenta maestra y le dice dónde pegarla (Ajustes → Sistema → Redes sociales, *Guardar y probar*); los demás administradores la ven en cuanto la llave está guardada.
+Sin llave de Zernio, la pantalla solo aparece en el menú de la cuenta maestra y le dice dónde pegarla (Conexiones, *Guardar y probar*); los demás administradores la ven en cuanto la llave está guardada.
 
 | Red | Se conecta con |
 |---|---|
-| Meta (Facebook e Instagram) | La autorización de Facebook ya conectada en *Redes sociales*, si existe; si no, una nueva |
+| Meta (Facebook e Instagram) | La autorización de Facebook ya conectada en *Conexiones*, si existe; si no, una nueva |
 | Google Ads, Microsoft Ads, Reddit, Snapchat | Su propia autorización |
 | TikTok, LinkedIn, Pinterest | Reutiliza la cuenta de la red si ya está conectada |
-| X | Primero hay que conectar la cuenta de X en *Redes sociales* |
+| X | Primero hay que conectar la cuenta de X en *Conexiones* |
 
 1. *Conectar* pide a Zernio el enlace de autorización (`GET /v1/connect/{red}/ads`) con un retorno de un solo uso (`/zernio/ads-return/:estado`, 30 minutos).
 2. Al volver solo se guarda una cuenta del **perfil del negocio** y de la **red elegida**; una cuenta que ya es de otro negocio no se toma.
@@ -133,7 +133,7 @@ Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Ze
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas), 152 (ventas a Meta, apagado), 155 (subida manual de fotos/videos), 156 (Meta Ads MCP oficial) y 177 (a dónde lleva el anuncio, último día y categoría especial). Para ver anuncios por Zernio basta con la llave en *Sistema → Redes sociales*; para usar **Meta Ads MCP** basta con conectar tu cuenta en *Anuncios → Meta Ads MCP oficial*; para publicar anuncios, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
+`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas), 152 (ventas a Meta, apagado), 155 (subida manual de fotos/videos), 156 (Meta Ads MCP oficial) y 177 (a dónde lleva el anuncio, último día y categoría especial). Para ver anuncios por Zernio basta con la llave en *Conexiones*; para usar **Meta Ads MCP** basta con conectar tu cuenta en *Anuncios → Meta Ads MCP oficial*; para publicar anuncios, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
 
 Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/meta-mcp-client.ts` y `src/ads/meta-mcp.ts` (Meta Ads MCP oficial y sincronización directa), `src/ads/whatsapp.ts` (crear, revisar y publicar anuncios) y `src/ads/destinations.ts` (lo que cambia según el destino), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts`, `test/meta-mcp.unit.test.ts`, `test/meta-mcp.test.ts` y `npm run test:ads:ux`.
 

@@ -101,7 +101,7 @@ export async function listTemplates(accountId: string, socialAccountId?: string)
 export async function syncTemplates(accountId: string, socialAccountId: string): Promise<number> {
   const wa = await waAccount(accountId, socialAccountId);
   const r = await clientForAccount(accountId).call<any>('GET', `/whatsapp/templates?accountId=${encodeURIComponent(wa.zernio_account_id)}`);
-  if (!Array.isArray(r?.templates)) throw new HttpError(502, 'Zernio no devolvió las plantillas');
+  if (!Array.isArray(r?.templates)) throw new HttpError(502, 'La conexión con las redes no devolvió las plantillas');
   const keep: string[] = [];
   for (const t of r.templates) {
     const name = String(t?.name ?? '');
@@ -231,7 +231,7 @@ export async function handleTemplateStatus(body: any) {
     await notifyUsers(r.account_id, admins.map((a) => a.id), {
       title: `Plantilla de WhatsApp "${r.name}"`,
       body: `${text}${status === 'REJECTED' && reason && reason !== 'NONE' ? ` Motivo: ${reason.slice(0, 300)}` : ''}`,
-      link: '#/redes',
+      link: '#/conexiones',
       kind: 'channel',
     });
   }
