@@ -98,6 +98,15 @@ try {
   fake.finish(cut.job_id, { spent: 0 });
   await h.fastForward();
   await page.getByText('¿Tu producto quedó bien recortado?').waitFor();
+  // Se descarta y se vuelve a recortar: también se puede.
+  await page.getByRole('button', { name: 'Descartar recorte' }).click();
+  await page.getByText('El recorte anterior no sirvió.', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Recortar el producto' }).click();
+  const recut = await newJob();
+  assert.equal(recut.kind, 'recorte');
+  fake.cutout.status = 'review';
+  fake.finish(recut.job_id, { spent: 0 });
+  await h.fastForward();
   await page.getByRole('button', { name: 'Aprobar recorte' }).click();
   await page.getByText('Producto listo', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), 'Ya llegó Noir', 'lo escrito no se pierde');
@@ -166,6 +175,22 @@ try {
   await page.getByRole('button', { name: 'Crear diseño' }).click();
   await page.getByText('Escribe el descuento', { exact: false }).waitFor();
   assert.equal(fake.jobs.size, seen);
+
+  // Cambiar de producto con el teclado: el selector sigue con el foco y el paso del recorte es el del otro producto.
+  const other = (await h.authed('POST', `/api/creative/products?account_id=${h.accountId}`, { title: 'Crema Sol', price: '$199' })).json();
+  await page.goto(`${base}/#/contenido/disenar?producto=${product.id}&base=novedad`);
+  const picker = page.getByLabel('¿De qué producto?');
+  await picker.focus();
+  await picker.selectOption(other.id);
+  await page.getByText('Este producto no tiene fotos.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLSelectElement)?.name), 'producto');
+  await picker.selectOption(product.id);
+  await page.getByText('Producto listo', { exact: true }).waitFor();
+  await page.getByLabel('Mostrar el precio').uncheck();
+  await page.getByLabel('Título', { exact: true }).fill('Sin precio');
+  const asked = page.waitForRequest((r) => r.url().includes('/design-preview'));
+  await page.getByRole('button', { name: 'Ver cómo queda (gratis)' }).click();
+  assert.equal((await asked).postDataJSON().con_precio, false, 'sin «Mostrar el precio» el diseño no lo lleva');
 
   // Una vacante: sin producto. Falta el dato → se dice; luego se crea en «Avisos y vacantes».
   await page.goto(`${base}/#/contenido/disenar?base=vacante`);
