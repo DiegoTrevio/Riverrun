@@ -790,9 +790,6 @@
     "identity.js|button|Guardar identidad|click|0",
     "identity-form.js|button||click|1",
     "identity-form.js|button|Quitar|click|0",
-    "admin.js|button|Copiar enlace|click|0",
-    "admin.js|button|Nuevo enlace de acceso|click|0",
-    "admin.js|button|Dar acceso al dueño|click|0",
     "creative-library.js|button|Borrar|click|0",
     "creative-library.js|button||click|0",
     "creative-library.js|button|Ver más piezas|click|0",
@@ -824,9 +821,15 @@
     "ads.js|button|No se publicó|click|0",
     "account-switch.js|a| Nuevo cliente|click|0",
     "clients.js|button||click|0",
-    "clients.js|button|Nuevo enlace de acceso|click|0",
-    "clients.js|button|Dar acceso al dueño|click|0",
-    "clients.js|select||change|0"
+    "clients.js|select||change|0",
+    "admin.js|button|Accesos|click|0",
+    "clients.js|button|Accesos|click|0",
+    "profile-access.js|button|Copiar enlace|click|0",
+    "profile-access.js|button|Quitar acceso|click|0",
+    "profile-access.js|button|Devolver acceso|click|0",
+    "profile-access.js|button|Nuevo enlace|click|0",
+    "profile-access.js|button|Cancelar|click|0",
+    "profile-access.js|form||submit|0"
   ],
   "sin_presionar": {
     "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
@@ -1232,9 +1235,6 @@
     "identity.js|button|Guardar identidad|click|0": "Otra prueba: test:brand-identity:ux lo presiona",
     "identity-form.js|button||click|1": "Estado no alcanzado: button solo aparece según haya o no un color elegido",
     "identity-form.js|button|Quitar|click|0": "Estado no alcanzado: button solo aparece según haya o no un color elegido",
-    "admin.js|button|Copiar enlace|click|0": "Otra prueba: test:account:ux lo presiona",
-    "admin.js|button|Nuevo enlace de acceso|click|0": "Otra prueba: test:account:ux lo presiona",
-    "admin.js|button|Dar acceso al dueño|click|0": "Otra prueba: test:account:ux lo presiona",
     "creative-library.js|button|Borrar|click|0": "Otra prueba: test:library:ux lo presiona",
     "creative-library.js|button||click|0": "Otra prueba: test:library:ux lo presiona",
     "creative-library.js|button|Ver más piezas|click|0": "Otra prueba: test:library:ux lo presiona",
@@ -1261,8 +1261,12 @@
     "ads.js|button|No se publicó|click|0": "Otra prueba: test:ads:ux lo presiona",
     "account-switch.js|a| Nuevo cliente|click|0": "Otra prueba: test:account:ux lo presiona",
     "clients.js|button||click|0": "Otra prueba: test:account:ux lo presiona",
-    "clients.js|button|Nuevo enlace de acceso|click|0": "Otra prueba: test:account:ux lo presiona",
-    "clients.js|button|Dar acceso al dueño|click|0": "Otra prueba: test:account:ux lo presiona",
-    "clients.js|select||change|0": "Otra prueba: test:account:ux lo presiona"
+    "clients.js|select||change|0": "Otra prueba: test:account:ux lo presiona",
+    "clients.js|button|Accesos|click|0": "Otra prueba: test:account:ux lo presiona",
+    "profile-access.js|button|Copiar enlace|click|0": "Otra prueba: test:account:ux lo presiona",
+    "profile-access.js|button|Quitar acceso|click|0": "Otra prueba: test:account:ux lo presiona",
+    "profile-access.js|button|Devolver acceso|click|0": "Otra prueba: test:account:ux lo presiona",
+    "profile-access.js|button|Nuevo enlace|click|0": "Otra prueba: test:account:ux lo presiona",
+    "profile-access.js|button|Cancelar|click|0": "Otra prueba: test:account:ux lo presiona"
   }
 }
