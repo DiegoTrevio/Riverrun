@@ -44,6 +44,7 @@ Antes de empezar cada tarea, revisa qué skill o agente de ECC (prefijo `ecc:`) 
 | Costo de las llamadas a la IA | `ecc:cost-aware-llm-pipeline` |
 | Leer texto libre (cotizador escrito, datos como los escribe la gente) | `ecc:regex-vs-llm-structured-text` |
 | Panel web: pantallas, formularios, accesibilidad | `ecc:frontend-patterns`, `ecc:accessibility` y el agente `ecc:a11y-architect` |
+| Crear una pantalla o mejorar cómo se ve | skill `design-taste-frontend` con referencias de 21st.dev, como dice `.claude/rules/diseno-interfaces.md` (léelo antes de empezar) |
 | Flujos de principio a fin del panel (Playwright) | `ecc:e2e-testing` o el agente `ecc:e2e-runner`; `ecc:browser-qa` para probar a mano en el navegador |
 | Documentación de una librería o API externa | `ecc:documentation-lookup` |
 | README y `docs/` después de un cambio | `ecc:update-docs` o el agente `ecc:doc-updater` |
