@@ -56,7 +56,7 @@ try {
     await r.fulfill({ status: 200, contentType: 'text/html', body: '<p>Facebook</p>' });
   });
 
-  await page.goto(`${base}/#/redes`);
+  await page.goto(`${base}/#/conexiones`);
   const connect = page.getByRole('button', { name: 'Conectar directo con Facebook' });
   await connect.waitFor();
   await axeClean(page, 'tarjeta para conectar');
@@ -71,13 +71,13 @@ try {
   await axeClean(page, 'elegir páginas');
   await shot(page, 'directo-elegir');
   await page.getByRole('button', { name: 'Conectar lo elegido' }).click();
-  await page.getByText('Publica directo, sin Zernio').first().waitFor();
-  assert.equal(await page.getByText('Publica directo, sin Zernio').count(), 2);
-  assert.match(page.url(), /#\/redes$/);
+  await page.getByText('Publica directo').first().waitFor();
+  assert.equal(await page.getByText('Publica directo').count(), 2);
+  assert.match(page.url(), /#\/conexiones$/);
   await page.getByText('Facebook · Publica directo').waitFor();
   await shot(page, 'directo-conectado');
 
-  await page.goto(`${base}/#/redes?directo_error=cancelado`);
+  await page.goto(`${base}/#/conexiones?directo_error=cancelado`);
   await page.getByRole('alert').filter({ hasText: 'Se canceló la conexión con Facebook' }).waitFor();
 
   await page.goto(`${base}/#/publicaciones/nueva`);

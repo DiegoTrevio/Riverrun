@@ -20,7 +20,7 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
 export async function viewSocialInbox(root, params) {
   root.append(h('h1', {}, 'Comentarios y reseñas'));
   if (!state.meta.zernio_enabled) {
-    root.append(h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador de la plataforma que configure Zernio.'));
+    root.append(h('p', { class: 'banner warn' }, 'Las redes sociales no están activadas en esta instalación. Pide al administrador de la plataforma que active la conexión con las redes.'));
     return;
   }
   const f = { tipo: params.get('tipo') || 'all', estado: params.get('estado') || 'pendientes', red: params.get('red') || '' };
@@ -44,7 +44,7 @@ export async function viewSocialInbox(root, params) {
         toast(r.failed ? `Se revisaron tus redes, menos ${r.failed} que no respondieron` : 'Listo: se revisaron tus redes', !!r.failed);
         render();
       } }, 'Revisar ahora') : null,
-      isAdmin() ? h('a', { href: '#/redes', class: 'small' }, 'Respuestas automáticas y avisos →') : null));
+      isAdmin() ? h('a', { href: '#/conexiones', class: 'small' }, 'Respuestas automáticas y avisos →') : null));
   if (!data.items.length) {
     root.append(h('div', { class: 'card empty' }, h('p', {}, f.estado === 'pendientes' ? 'No hay nada pendiente.' : 'No hay nada con estos filtros.'),
       h('p', { class: 'small muted' }, 'Los comentarios nuevos llegan solos en cuanto alguien escribe; X y las reseñas de Facebook se revisan una vez al día.')));

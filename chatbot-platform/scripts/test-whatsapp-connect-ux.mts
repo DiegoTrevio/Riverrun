@@ -49,7 +49,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
 
   // Panel: con un solo agente, queda elegido; al continuar, la conexión lo lleva.
-  await page.goto(`${base}/#/redes`);
+  await page.goto(`${base}/#/conexiones`);
   await page.locator('.social-network', { hasText: 'WhatsApp Business' }).click();
   const dialog = page.locator('dialog[open]');
   const agent = dialog.getByLabel('Contesta sus mensajes');
@@ -69,7 +69,7 @@ try {
   await page.getByRole('alert').filter({ hasText: 'Meta no aceptó el número' }).waitFor();
 
   // Administrador: enlace para el cliente con su agente elegido.
-  await page.goto(`${base}/#/sistema/zernio`);
+  await page.goto(`${base}/#/conexiones/negocios`);
   const box = page.locator('details', { has: page.locator('summary', { hasText: 'Enlace de conexión' }) }).first();
   await box.locator('summary').click();
   await box.getByLabel('Red', { exact: true }).selectOption('whatsapp');

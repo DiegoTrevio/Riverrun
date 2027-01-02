@@ -123,7 +123,7 @@ t('una llave de otra cuenta de Zernio pide confirmación; al confirmar, las rede
   try {
     const r = await h.authed('PUT', '/api/system/zernio', { api_key: 'zk_de_otra_cuenta_5678' });
     assert.equal(r.statusCode, 409, r.body);
-    assert.match(r.json().error, /otra cuenta de Zernio/);
+    assert.match(r.json().error, /otra cuenta del servicio de conexión/);
     assert.notEqual((await pool.query('SELECT zernio_profile_id FROM accounts WHERE id = $1', [h.accountId])).rows[0].zernio_profile_id, '', 'sin confirmar no cambia nada');
     const ok = await h.authed('PUT', '/api/system/zernio', { api_key: 'zk_de_otra_cuenta_5678', confirm_workspace_change: true });
     assert.equal(ok.statusCode, 200, ok.body);

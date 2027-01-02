@@ -511,7 +511,7 @@ export async function viewSocialStats(root, params = new URLSearchParams()) {
       ? h('img', { src: a.picture, alt: '', width: 36, height: 36, style: 'border-radius:50%;object-fit:cover', referrerpolicy: 'no-referrer' })
       : h('span', { class: 'net-icon' }, networkIcon(a.platform, 24));
     const health = a.health.problem
-      ? h('p', { class: 'small stats-warn' }, icon('alert', 14), ' ', a.health.problem, a.health.reconnect ? [' · ', h('a', { href: '#/redes' }, 'Reconectar')] : null)
+      ? h('p', { class: 'small stats-warn' }, icon('alert', 14), ' ', a.health.problem, a.health.reconnect ? [' · ', h('a', { href: '#/conexiones' }, 'Reconectar')] : null)
       : h('p', { class: 'small muted' }, okMark(true), ' Funcionando');
     let body;
     if (!a.analytics) body = h('p', { class: 'small muted' }, `${a.label} no da estadísticas por esta vía.`);
@@ -541,7 +541,7 @@ export async function viewSocialStats(root, params = new URLSearchParams()) {
 
   function render(d) {
     if (!d.accounts.length) {
-      fill(frame, h('div', { class: 'card' }, h('p', {}, 'Todavía no conectas redes sociales.'), h('a', { class: 'btn primary', href: '#/redes' }, 'Conectar una red')));
+      fill(frame, h('div', { class: 'card' }, h('p', {}, 'Todavía no conectas redes sociales.'), h('a', { class: 'btn primary', href: '#/conexiones' }, 'Conectar una red')));
       return;
     }
     const counted = d.accounts.filter((a) => a.analytics);
@@ -553,7 +553,7 @@ export async function viewSocialStats(root, params = new URLSearchParams()) {
       d.analytics_available === false ? h('p', { class: 'banner warn', role: 'status' }, 'Las estadísticas de redes están pausadas en la plataforma; avisa al administrador. Mientras tanto ves lo que ya se tenía.') : null,
       attention.length ? h('p', { class: 'banner warn', role: 'status' },
         attention.length === 1 ? `${attention[0].label} necesita que la vuelvas a conectar. ` : `${attention.length} redes necesitan que las vuelvas a conectar. `,
-        h('a', { href: '#/redes' }, 'Ir a Redes sociales')) : null,
+        h('a', { href: '#/conexiones' }, 'Ir a Conexiones')) : null,
       h('div', { class: 'stats-kpis' },
         tile('Seguidores', withFollowers.length ? withFollowers.reduce((t, a) => t + a.followers, 0) : null, { sub: withFollowers.length ? `${growth >= 0 ? '+' : ''}${fmt(growth)} en el periodo` : 'Sin datos todavía' }),
         tile('Impresiones', sum('impressions'), { sub: `últimos ${d.days} días` }),

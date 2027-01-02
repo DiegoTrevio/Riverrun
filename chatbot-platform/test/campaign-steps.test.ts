@@ -18,7 +18,7 @@ test('una cuenta nueva: primero lo que impide empezar, y cada paso dice a dónde
   const posts = progress(postSteps(empty, ME));
   assert.equal(posts.ready, false);
   assert.equal(posts.next!.key, 'networks');
-  assert.equal(posts.next!.href, '#/redes');
+  assert.equal(posts.next!.href, '#/conexiones');
   const ads = progress(adSteps(empty, ME));
   assert.equal(ads.ready, false);
   assert.equal(ads.next!.key, 'meta');
@@ -48,7 +48,7 @@ test('Meta recién conectado sin cuentas todavía: se espera, no se pide conecta
 test('lo que solo resuelve la plataforma: la cuenta maestra tiene el botón; los demás saben a quién pedirlo', () => {
   const off = setup({ zernio: false, launch: { enabled: false, max_daily_budget: 1000 } });
   const step = (steps: any[], key: string) => steps.find((x) => x.key === key);
-  assert.equal(step(postSteps(off, { superadmin: true }), 'zernio').href, '#/sistema');
+  assert.equal(step(postSteps(off, { superadmin: true }), 'zernio').href, '#/conexiones');
   assert.equal(step(postSteps(off, ME), 'zernio').action, '');
   assert.match(step(postSteps(off, ME), 'zernio').hint, /administrador/);
   assert.equal(step(adSteps(off, ME), 'launch').action, '');

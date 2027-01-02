@@ -15,6 +15,7 @@ import { adUnitBlocker } from '../panorama/units.js';
 import { MEDIA_MAX_AGE_MS, uploadMedia } from '../social/media.js';
 import { checkBrandText } from '../team/brand-check.js';
 import { queueAdSync } from './ads.js';
+import { hideProvider } from '../connection-name.js';
 import { adsLaunchSettings, type AdsLaunchSettings } from './launch-settings.js';
 
 /**
@@ -83,24 +84,24 @@ const PROBLEM_BY_CODE: Record<string, string> = {
   invalid_field_value: 'Meta no acepta uno de los datos del anuncio; revisa el texto, la foto o el video y el presupuesto.',
   meta_object_not_accessible: 'Meta no deja usar la página o la cuenta publicitaria con esta conexión.',
   ads_connection_required: 'Hay que volver a conectar los anuncios de Meta.',
-  account_parked: 'La conexión de Meta está en pausa en Zernio; vuelve a conectarla.',
-  ads_allowance_exceeded: 'Se acabó el cupo de anuncios de la cuenta de Zernio de la plataforma. Avisa al administrador.',
+  account_parked: 'La conexión de Meta está en pausa; vuelve a conectarla.',
+  ads_allowance_exceeded: 'Se acabó el cupo de anuncios de la cuenta de conexión de la plataforma. Avisa al administrador.',
   ad_account_not_selected: 'Falta elegir la cuenta publicitaria en la conexión de Meta.',
-  PAYMENT_REQUIRED: 'La cuenta de Zernio de la plataforma necesita un método de pago. Avisa al administrador.',
-  workspace_billing_required: 'La cuenta de Zernio de la plataforma necesita un método de pago. Avisa al administrador.',
+  PAYMENT_REQUIRED: 'La cuenta de conexión de la plataforma necesita un método de pago. Avisa al administrador.',
+  workspace_billing_required: 'La cuenta de conexión de la plataforma necesita un método de pago. Avisa al administrador.',
 };
 
 export function zernioProblem(e: ZernioError): string {
   const err = e.data?.error && typeof e.data.error === 'object' ? e.data.error : e.data ?? {};
   const code = String(err?.code ?? e.data?.code ?? '');
   if (PROBLEM_BY_CODE[code]) return PROBLEM_BY_CODE[code];
-  const why = clip(err?.message ?? e.data?.message ?? (typeof e.data?.error === 'string' ? e.data.error : e.message), 240);
+  const why = clip(hideProvider(String(err?.message ?? e.data?.message ?? (typeof e.data?.error === 'string' ? e.data.error : e.message))), 240);
   const param = err?.param ? ` (${clip(err.param, 40)})` : '';
-  return `Meta o Zernio no lo aceptaron: ${why}${param}`;
+  return `Meta no lo aceptó: ${why}${param}`;
 }
 
 function viaZernioErr(e: unknown): never {
-  if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+  if (e instanceof ZernioBusyError) throw new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
   if (e instanceof ZernioError) throw new HttpError(e.status === 402 ? 402 : 502, zernioProblem(e));
   throw e;
 }
@@ -118,6 +119,8 @@ const canRetry = (d: AdDraftRow) => d.status === 'unconfirmed' && !!d.retry_unti
 
 const publicDraft = (d: AdDraftRow) => ({
   ...d,
+  error: hideProvider(d.error ?? ''),
+  problems: (d.problems ?? []).map(hideProvider),
   daily_budget: d.daily_budget === null ? null : Number(d.daily_budget),
   ready_to_launch: d.status === 'checked' && d.checked_version === d.version,
   can_retry: canRetry(d),
@@ -476,8 +479,8 @@ export async function launchDraft(accountId: string, id: string, userId: string 
       throw new HttpError(502, msg);
     }
     const msg = e instanceof ZernioError ? zernioProblem(e) : e instanceof HttpError ? e.message
-      : e instanceof ZernioBusyError ? 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.'
-        : 'No se pudo conectar con Zernio y el anuncio no se publicó. Inténtalo de nuevo en unos minutos.';
+      : e instanceof ZernioBusyError ? 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.'
+        : 'No se pudo abrir la conexión con Meta y el anuncio no se publicó. Inténtalo de nuevo en unos minutos.';
     // Versión nueva: el siguiente intento lleva su propia llave, con sus 24 horas completas.
     await query(`UPDATE ad_whatsapp_drafts SET status = 'failed', version = version + 1, checked_version = NULL, error = $3, updated_at = now() WHERE id = $1 AND account_id = $2 AND ${OWN_ATTEMPT('$4', '$5')}`,
       [id, accountId, clip(msg, 500), claimed.version, claimed.launch_started_at]);
@@ -490,7 +493,7 @@ export async function launchDraft(accountId: string, id: string, userId: string 
   // Aceptado pero sin decir cuál (respuesta cortada): repetir con la misma llave trae los datos del anuncio.
   if (!campaignId) {
     const msg = await markUnconfirmed(claimed, 'retry');
-    await logEvent({ level: 'error', source: 'admin', message: 'Anuncio a WhatsApp: Zernio lo aceptó sin decir qué campaña creó', accountId, details: { draft: id } });
+    await logEvent({ level: 'error', source: 'admin', message: 'Anuncio a WhatsApp: se aceptó sin decir qué campaña creó', accountId, details: { draft: id } });
     await queueAdSync(accountId, d.connection_id, 60_000).catch(() => undefined);
     throw new HttpError(502, msg);
   }

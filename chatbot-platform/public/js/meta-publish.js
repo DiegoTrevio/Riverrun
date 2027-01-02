@@ -21,12 +21,12 @@ export async function connectMetaPublish() {
   if (r?.url) location.href = r.url;
 }
 
-/** La tarjeta de Redes sociales. `params`: lo que trae la dirección al volver de Facebook. */
+/** La tarjeta de Conexiones. `params`: lo que trae la dirección al volver de Facebook. */
 export async function metaPublishCard(params) {
   if (!metaPublishAvailable()) return null;
   const code = params.get('directo_error');
   const session = params.get('directo');
-  const title = h('h2', { style: 'margin-top:0' }, 'Publicar directo, sin Zernio');
+  const title = h('h2', { style: 'margin-top:0' }, 'Publicar directo con tu app de Meta');
   const button = h('button', { onclick: connectMetaPublish }, 'Conectar directo con Facebook');
   if (session) {
     const accountId = params.get('account_id') || state.accountId;
@@ -38,7 +38,7 @@ export async function metaPublishCard(params) {
   }
   return h('div', { class: 'card' }, title,
     code ? h('p', { class: 'banner warn', role: 'alert' }, ERRORS[code] ?? ERRORS.fallo) : null,
-    h('p', { class: 'muted' }, 'Para las páginas de Facebook y cuentas de Instagram de tu propia empresa. Solo publica: los mensajes, comentarios y estadísticas siguen por Zernio.'),
+    h('p', { class: 'muted' }, 'Para las páginas de Facebook y cuentas de Instagram de tu propia empresa. Solo publica: los mensajes, comentarios y estadísticas siguen por la conexión normal.'),
     button);
 }
 
@@ -51,7 +51,7 @@ function picker(session, pages) {
     const r = await run(() => api('POST', withAcct(`/api/meta-publish/sessions/${encodeURIComponent(session)}/apply`), { pages: chosen }), 'Conectado');
     save.disabled = false;
     if (!r) return;
-    history.replaceState(null, '', '#/redes');
+    history.replaceState(null, '', '#/conexiones');
     render();
   } }, 'Conectar lo elegido');
   return h('div', {},

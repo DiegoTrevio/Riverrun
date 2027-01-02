@@ -1,5 +1,9 @@
 # Zernio: una sola llave para todos los negocios
 
+> El panel nunca nombra a Zernio: todo se llama «conexión» y vive en el apartado **Conexiones** del menú. El nombre queda
+> solo en el código, en esta guía y en los avisos de privacidad (dicen quién recibe los datos). Los errores del proveedor
+> y lo guardado antes pasan por `hideProvider` (`src/connection-name.ts`); `test/connection-name.test.ts` lo vigila.
+
 [Zernio](https://zernio.com) (antes Late) es una API unificada para redes sociales. La plataforma usa **una sola llave
 de Zernio** (la del administrador de la instalación) y separa a cada negocio con **un perfil de Zernio por negocio**. Es
 la arquitectura que Zernio recomienda para plataformas con muchos clientes.
@@ -10,7 +14,7 @@ la arquitectura que Zernio recomienda para plataformas con muchos clientes.
 
 | Pieza | Dónde | Regla |
 |---|---|---|
-| Llave de la plataforma | `ZERNIO_API_KEY` en el `.env` o **Sistema → Redes sociales (Zernio)** (cifrada en `platform_secrets`) | Nunca sale al navegador; el `.env` manda. |
+| Llave de la plataforma | `ZERNIO_API_KEY` en el `.env` o **Conexiones → Llave de conexión** (cifrada en `platform_secrets`) | Nunca sale al navegador; el `.env` manda. |
 | Perfil por negocio | `accounts.zernio_profile_id` y `zernio_profiles` | `externalId` = id del negocio. Se crea al conectar la primera red, con `Idempotency-Key`; nunca dos. |
 | Dueño de cada cuenta conectada | `social_accounts` (`zernio_account_id` único) | La única fuente de qué negocio es dueño de cada cuenta (mensajes, comentarios, publicaciones y estadísticas). |
 | Conexión de mensajes | `channels` tipo `zernio` | Una cuenta de Zernio en un solo canal (índice único `channels_zernio_account_idx`). |
@@ -20,7 +24,7 @@ minutos. La cuenta solo se guarda si Zernio confirma que está en el perfil de *
 la URL) y es de la red elegida. Armar el retorno a mano con la cuenta de otro negocio responde "no pertenece a este
 negocio".
 
-**Desde "Redes sociales"** (o con el enlace que le mandas al cliente) el retorno es `/zernio/return/<estado>`: el estado
+**Desde "Conexiones"** (o con el enlace que le mandas al cliente) el retorno es `/zernio/return/<estado>`: el estado
 se guarda solo como huella en `zernio_connect_sessions`. El del panel sirve una vez y vence a los 30 minutos; el del
 enlace sirve 7 días y solo hasta que el cliente conecta (si cancela, puede volver a abrirlo). La regla de propiedad es la
 misma: Zernio confirma que la cuenta está en el perfil del negocio y es de la red elegida.
@@ -49,7 +53,7 @@ como de ese negocio. Una de un perfil que no es de nadie se ignora.
 
 ## Redes sociales del negocio
 
-En **Ajustes → Redes sociales** el negocio ve todas sus redes conectadas (foto, usuario y estado) y conecta otras:
+En **Conexiones** el negocio ve todas sus redes conectadas (foto, usuario y estado) y conecta otras:
 
 - **Con mensajes directos** (X, Reddit, WhatsApp, Telegram, Bluesky, y Facebook e Instagram si no usas "Conectar con
   Facebook"): elige qué agente contesta. Se crea (o se reutiliza) su conexión de mensajes; al desconectar la red, la
@@ -62,7 +66,7 @@ En **Ajustes → Redes sociales** el negocio ve todas sus redes conectadas (foto
 - Telegram y Bluesky terminan en su conexión (código para el bot o contraseña de aplicación).
 
 Cada plan limita cuántas redes se conectan (`social_accounts` en **Planes y cobro**; en la prueba, `TRIAL_MAX_SOCIAL_ACCOUNTS`,
-2 por omisión), por cualquier camino: "Redes sociales", la conexión de un agente o el enlace. Una red que ya no cabe se
+2 por omisión), por cualquier camino: "Conexiones", la conexión de un agente o el enlace. Una red que ya no cabe se
 quita de Zernio en el momento (para no pagar por ella) y el negocio ve el aviso de su plan. Reconectar una que ya tiene
 no cuenta como nueva.
 
@@ -84,7 +88,7 @@ reparte entre todos los procesos con una cubeta en la base (`rate_buckets`), al 
 
 ## WhatsApp Business (API oficial)
 
-**Conectar (alta guiada).** En **Redes sociales → WhatsApp Business** el panel explica qué se necesita y pregunta si el
+**Conectar (alta guiada).** En **Conexiones → WhatsApp Business** el panel explica qué se necesita y pregunta si el
 negocio quiere **seguir usando la app WhatsApp Business en su teléfono**:
 
 - *Sí* (`onboarding=business_app`, coexistencia): contesta desde el teléfono y el agente también responde en el panel.
@@ -107,7 +111,7 @@ el negocio pone en Meta. Zernio no los revende y Riverrun no los cobra. Por eso:
   de precios; con el enlace, una por negocio y versión).
   Reconectar un número no pide aceptar otra vez.
 - Si Meta rechaza un mensaje por falta de pago (código 131042), los administradores reciben un aviso (uno al día por
-  número) y la tarjeta del número en Redes sociales lo dice, con el enlace para poner la tarjeta en Meta.
+  número) y la tarjeta del número en Conexiones lo dice, con el enlace para poner la tarjeta en Meta.
 - Los precios viven en `src/billing/whatsapp-meta.ts`. Meta los cambia al inicio de cada trimestre: al actualizarlos,
   cambia también `META_WHATSAPP_TERMS_VERSION`.
 
@@ -118,7 +122,7 @@ el negocio pone en Meta. Zernio no los revende y Riverrun no los cobra. Por eso:
 (error 133005, o "(#200) You do not have the necessary permission"): botón **PIN** en la tarjeta del número
 (`POST /accounts/{id}/whatsapp/register`). El PIN no se guarda.
 
-**Plantillas** (**Redes sociales → Plantillas** del número):
+**Plantillas** (**Conexiones → Plantillas** del número):
 
 - Se crean en el panel (tipo *Avisos y seguimiento* o *Promoción*, idioma, encabezado, mensaje con `{{1}}`, `{{2}}`…, un
   ejemplo por variable, pie y hasta 3 botones) y van a revisión de Meta (de minutos a 24 h).
@@ -159,7 +163,7 @@ la IA) y `src/routes/social-inbox.ts`; en el panel, **Comentarios** (`#/comentar
   canal o el primero activo) y cobra en Consumo de IA como «Respuestas a comentarios». Si la sugerencia trae una cifra,
   un enlace o un teléfono que no está en la información del negocio, se marca para revisión. Un mensaje delicado
   (riesgo de daño) no va a la IA: avisa al equipo al momento.
-- **Respuesta automática** (por cuenta, en *Redes sociales → Respuestas a comentarios*; por omisión solo sugiere):
+- **Respuesta automática** (por cuenta, en *Conexiones → Respuestas a comentarios*; por omisión solo sugiere):
   contesta sola solo lo positivo, reciente (menos de 7 días), sin cifras inventadas, reseñas de 4 o 5 estrellas, con
   un tope de respuestas por hora (10 por omisión). Solo contesta comentarios a la publicación o respuestas a un
   comentario del negocio (no conversaciones entre clientes). Nunca contesta quejas, lo neutral, mensajes delicados, lo
@@ -293,13 +297,13 @@ Campañas** (`#/publicaciones/campana`, solo administradores).
 ## Estadísticas y salud
 
 `src/social/stats.ts` y `src/social/health.ts`; en el panel, **Reportes → Redes sociales** (`#/estadisticas/redes`,
-administradores), el estado de cada red en **Ajustes → Redes sociales** y la tarjeta *Salud de las redes* en
-**Sistema → Zernio**.
+administradores), el estado de cada red en **Conexiones** y la tarjeta *Salud de las redes* en
+**Conexiones → Negocios, enlaces y webhook**.
 
 - **Salud (cada 6 h, una réplica por vuelta):** una sola llamada a `GET /accounts/health` para todas las cuentas.
   - Una cuenta que Zernio marca para reconectar queda *Hay que reconectarla*. Si tiene canal de mensajes, el canal se
     cierra y avisa como cualquier desconexión; si no, los administradores del negocio reciben **un** aviso (notificación
-    con enlace a Redes sociales y correo) que agrupa las redes caídas.
+    con enlace a Conexiones y correo) que agrupa las redes caídas.
   - Al recuperarse vuelve a *Conectada* y el canal se reabre. Las cuentas que Zernio no menciona no se tocan.
   - Meta a veces marca un permiso como vencido sin serlo: hace falta verlo **dos veces seguidas** para darlo por caído.
   - Si se caen más de 5 cuentas y más de la mitad a la vez, parece un problema de Zernio: no se marca ninguna y se
@@ -327,9 +331,9 @@ envían campañas ni avisos por esas redes. Telegram, X, Bluesky y Reddit no la 
 
 ## Manual del administrador
 
-- **Activar las redes:** pega la llave en **Sistema → Redes sociales (Zernio)** y pulsa *Guardar y probar*. Se prueba
+- **Activar las redes:** pega la llave en **Conexiones → Llave de conexión** y pulsa *Guardar y probar*. Se prueba
   con Zernio antes de guardarla y se registra el webhook (requiere `PUBLIC_BASE_URL` en HTTPS y `SESSION_SECRET`).
-- **Salud de las redes** (Sistema → Zernio): cuántas cuentas están bien, con aviso o con problema, cuáles hay que
+- **Salud de las redes** (Conexiones → Negocios, enlaces y webhook): cuántas cuentas están bien, con aviso o con problema, cuáles hay que
   reconectar y desde cuándo, el estado del webhook y si la llave tiene el complemento de estadísticas. *Revisar ahora*
   no espera la vuelta de 6 h (máximo 6 por minuto).
 - **Probar y reparar:** vuelve a enviar el webhook completo (URL, eventos y secreto). Úsalo si cambiaste
@@ -337,7 +341,7 @@ envían campañas ni avisos por esas redes. Telegram, X, Bluesky y Reddit no la 
   existiendo; los que ya no existan quedan sin perfil y sus redes, por reconectar (el negocio recibe el aviso).
 - **Cambiar la llave a la de otra cuenta de Zernio:** el panel avisa cuántos negocios tienen redes y pide confirmar.
   Al confirmar, esos negocios quedan sin perfil y sus redes, por reconectar.
-- **Página Zernio (Sistema → Zernio → "Negocios, enlaces y webhook"):** cada negocio con su perfil, sus redes (con su
+- **Negocios y redes (Conexiones → "Negocios, enlaces y webhook"):** cada negocio con su perfil, sus redes (con su
   estado) y los mensajes que envió este mes por Zernio, más el costo estimado y las llamadas disponibles ahora.
 - **Crear el perfil de un negocio** antes de que conecte nada: botón *Crear perfil*.
 - **Mandarle un enlace al cliente:** *Enlace de conexión* → elige la red y qué agente contesta → *Crear enlace* y cópialo. El cliente lo abre

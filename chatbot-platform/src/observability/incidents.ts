@@ -3,6 +3,7 @@
  * (última vez vista, detalle, severidad) en vez de crear otra. Los avisos (correo, webhook) los decide monitor.ts; aquí
  * solo se guarda qué pasó, cuándo, si ya se escaló y cuándo salió el último aviso.
  */
+import { hideProvider } from '../connection-name.js';
 import { query } from '../db.js';
 
 export type Severity = 'critica' | 'alta' | 'media' | 'baja';
@@ -89,11 +90,12 @@ export async function markEscalated(id: number, now = new Date()): Promise<boole
 }
 
 export async function listIncidents(limit = 50): Promise<Incident[]> {
-  return query<Incident>(
+  const rows = await query<Incident>(
     `SELECT id, component, severity, state, title, detail, opened_at, last_seen_at, escalated_at, resolved_at, alerted_at
        FROM incidents ORDER BY opened_at DESC LIMIT $1`,
     [Math.min(Math.max(1, limit), 500)],
   );
+  return rows.map((r) => ({ ...r, title: hideProvider(r.title), detail: hideProvider(r.detail ?? '') }));
 }
 
 /** Cantidad de incidencias abiertas por severidad (para /metrics). */

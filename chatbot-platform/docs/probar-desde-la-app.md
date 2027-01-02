@@ -22,7 +22,7 @@ Estas tres cosas no se hacen desde el panel:
 
 ## 1. Como superadministrador, en Sistema
 
-1. **Redes sociales:** pega la llave de Zernio y pulsa *Probar y reparar*. Debe quedar «Activa».
+1. **Conexiones:** pega la llave de conexión (la de Zernio) y pulsa *Probar y reparar*. Debe quedar «Activa».
 2. **Publicar anuncios:** marca *Dejar publicar anuncios*, pon el *Tope diario por anuncio* (por ejemplo 150, en la
    moneda de la cuenta publicitaria) y *Guardar*. Te pide confirmar y tu código. Encenderlo no gasta nada: cada
    anuncio se revisa en Meta y se lanza a mano.

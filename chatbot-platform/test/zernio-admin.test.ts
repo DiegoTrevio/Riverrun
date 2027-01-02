@@ -61,7 +61,7 @@ t('Redes sociales: el retorno sirve una vez y solo guarda cuentas del perfil del
   assert.ok(q.get('brandName'));
   let r = await back(forged, 'connected=linkedin&accountId=acc_lila_li');
   assert.equal(r.statusCode, 302);
-  assert.match(String(r.headers.location), /#\/redes\?zernio=not_yours$/);
+  assert.match(String(r.headers.location), /#\/conexiones\?conexion=not_yours$/);
   assert.equal((await pool.query(`SELECT 1 FROM social_accounts WHERE zernio_account_id = 'acc_lila_li' AND account_id = $1`, [h.accountId])).rowCount, 0);
   // El mismo retorno no sirve dos veces.
   assert.equal((await back(forged, 'connected=linkedin&accountId=acc_lila_li')).statusCode, 403);
@@ -70,7 +70,7 @@ t('Redes sociales: el retorno sirve una vez y solo guarda cuentas del perfil del
   const real = await startPanel(owner, 'linkedin');
   zAccount('acc_palmas_li', await profileOf(h.accountId), 'linkedin');
   r = await back(real, 'connected=linkedin&accountId=acc_palmas_li');
-  assert.match(String(r.headers.location), /#\/redes\?zernio=ok$/);
+  assert.match(String(r.headers.location), /#\/conexiones\?conexion=ok$/);
   const list = (await owner('GET', '/api/social-accounts')).json();
   const li = list.accounts.find((a: any) => a.platform === 'linkedin');
   assert.equal(li.status, 'active');
@@ -84,10 +84,10 @@ t('una cuenta de otra red que la elegida no se guarda; un retorno cancelado tamp
   const token = await startPanel(owner, 'reddit');
   zAccount('acc_palmas_tt', await profileOf(h.accountId), 'tiktok');
   let r = await back(token, 'connected=reddit&accountId=acc_palmas_tt');
-  assert.match(String(r.headers.location), /zernio=not_yours$/);
+  assert.match(String(r.headers.location), /conexion=not_yours$/);
   const cancelled = await startPanel(owner, 'reddit');
   r = await back(cancelled, 'error=oauth_denied&platform=reddit&is_user_fixable=true');
-  assert.match(String(r.headers.location), /zernio=cancelled$/);
+  assert.match(String(r.headers.location), /conexion=cancelled$/);
   assert.equal((await pool.query(`SELECT 1 FROM social_accounts WHERE platform IN ('reddit', 'tiktok')`)).rowCount, 0);
 });
 
@@ -274,7 +274,7 @@ t('si Zernio no quita la cuenta, no se dice "desconectada"; un error de Zernio l
   try {
     const r = await owner('POST', `/api/social-accounts/${li.id}/disconnect`);
     assert.equal(r.statusCode, 502);
-    assert.match(r.json().error, /No se pudo desconectar en Zernio/);
+    assert.match(r.json().error, /No se pudo desconectar la cuenta/);
     assert.equal((await pool.query(`SELECT status FROM social_accounts WHERE id = $1`, [li.id])).rows[0].status, 'active');
     assert.ok(zer.accounts.has('acc_palmas_li'));
   } finally {
@@ -285,7 +285,7 @@ t('si Zernio no quita la cuenta, no se dice "desconectada"; un error de Zernio l
   try {
     const r = await h.authed('POST', `/api/system/zernio/tenants/${h.accountId}/sync`);
     assert.equal(r.statusCode, 502);
-    assert.match(r.json().error, /Zernio respondió con un error/);
+    assert.match(r.json().error, /La conexión con las redes respondió con un error/);
     assert.equal((await pool.query(`SELECT count(*)::int AS n FROM social_accounts WHERE account_id = $1 AND status = 'disconnected'`, [h.accountId])).rows[0].n, 0);
   } finally {
     ext.fail.delete('/api/v1/accounts');
@@ -303,7 +303,7 @@ t('el límite de redes también se respeta al conectar desde la conexión del ag
     const cfg = (await store.getChannel(c.id))!.config;
     zAccount('acc_palmas_rd', cfg.profile_id, 'reddit');
     const r = await h.app.inject({ method: 'GET', url: `/zernio/callback/${c.webhook_token}/${cfg.connect_state}?accountId=acc_palmas_rd` });
-    assert.match(String(r.headers.location), /zernio=limit$/);
+    assert.match(String(r.headers.location), /conexion=limit$/);
     assert.ok(!zer.accounts.has('acc_palmas_rd'), 'se quitó de Zernio para no pagar por ella');
     assert.equal((await pool.query(`SELECT 1 FROM social_accounts WHERE zernio_account_id = 'acc_palmas_rd'`)).rowCount, 0);
     assert.equal((await store.getChannel(c.id))!.config.account_id, '');

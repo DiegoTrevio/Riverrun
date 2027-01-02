@@ -117,7 +117,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
       h('h1', {}, 'Anuncios'),
       META_MCP_RETURN[mcpCode] ? h('p', { class: `banner ${mcpCode === 'ok' ? 'ok' : 'warn'}`, role: mcpCode === 'ok' ? 'status' : 'alert' }, META_MCP_RETURN[mcpCode]) : null,
       h('p', { class: 'banner warn' }, notice),
-      isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null,
+      isSuper() ? h('a', { class: 'btn primary', href: '#/conexiones' }, 'Ir a Conexiones') : null,
     );
     return;
   }
@@ -137,7 +137,7 @@ export async function viewAds(root, params = new URLSearchParams()) {
       h('h1', {}, 'Anuncios'),
       META_MCP_RETURN[mcpCode] ? h('p', { class: `banner ${mcpCode === 'ok' ? 'ok' : 'warn'}`, role: mcpCode === 'ok' ? 'status' : 'alert' }, META_MCP_RETURN[mcpCode]) : null,
       h('p', { class: 'banner warn' }, notice),
-      isSuper() ? h('a', { class: 'btn primary', href: '#/sistema' }, 'Ir a Sistema') : null,
+      isSuper() ? h('a', { class: 'btn primary', href: '#/conexiones' }, 'Ir a Conexiones') : null,
       mcp?.enabled ? metaMcpBox(mcp) : null,
     );
     return;
@@ -446,7 +446,7 @@ function emptyConnectHero(d) {
         h('li', {}, h('span', { class: 'step-num' }, '1'), h('span', {}, h('strong', {}, 'Solo lectura al inicio: '), 'leemos tus campañas y cifras sin modificar nada.')),
         h('li', {}, h('span', { class: 'step-num' }, '2'), h('span', {}, h('strong', {}, 'Sin mezclar monedas: '), 'cada cuenta muestra su gasto exacto en su moneda.')),
         h('li', {}, h('span', { class: 'step-num' }, '3'), h('span', {}, h('strong', {}, 'Alertas claras: '), 'si Meta o Google rechazan un anuncio, te avisamos aquí.'))),
-      h('p', { class: 'small muted', style: 'margin:14px 0 0' }, 'Meta, LinkedIn y Pinterest usan la autorización de la red que ya conectaste en Redes sociales; si falta algún permiso, te lo pedirá.')),
+      h('p', { class: 'small muted', style: 'margin:14px 0 0' }, 'Meta, LinkedIn y Pinterest usan la autorización de la red que ya conectaste en Conexiones; si falta algún permiso, te lo pedirá.')),
     connectBox(d, true));
 }
 
@@ -465,7 +465,7 @@ function connectBox(d, compact = false) {
     compact ? h('h3', { style: 'margin-top:0' }, 'Elegir red publicitaria') : h('h2', { id: 'ads-connect-title', style: 'margin-top:0' }, 'Conectar anuncios'),
     h('p', { class: 'small muted' }, 'Inicia sesión en la red con la cuenta que administra tus anuncios. Por ahora solo leemos tus campañas y cifras: nada cambia en tus anuncios.'),
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, pick, h('button', { class: 'primary', onclick: go }, 'Conectar')),
-    d.networks.some((n) => n.needs_social) ? h('p', { class: 'small muted', style: 'margin-bottom:0' }, 'Para X primero conecta tu cuenta de X en ', h('a', { href: '#/redes' }, 'Redes sociales'), '.') : null);
+    d.networks.some((n) => n.needs_social) ? h('p', { class: 'small muted', style: 'margin-bottom:0' }, 'Para X primero conecta tu cuenta de X en ', h('a', { href: '#/conexiones' }, 'Conexiones'), '.') : null);
 }
 
 function alertsBox(alerts) {
@@ -1112,7 +1112,7 @@ function metaSalesBox(initial) {
           h('h2', { id: 'ads-meta-sales-title', class: 'with-icon', style: 'margin:0' }, icon('trending-up', 18), 'Ventas a Meta'),
           h('p', { class: 'small muted', style: 'margin:4px 0 0' }, 'Avisa a Meta cuando un chat de anuncio termina en venta para optimizar tus campañas hacia compradores reales.')),
         h('span', { class: `badge ${m.settings.enabled ? 'green' : ''}` }, m.settings.enabled ? 'Activo' : 'Apagado')),
-      m.whatsapps.length ? null : h('p', { class: 'banner warn' }, 'Solo funciona con WhatsApp conectado por la API oficial (Canales › Redes sociales › WhatsApp Business). Con WhatsApp por código QR, Meta no recibe ventas.'),
+      m.whatsapps.length ? null : h('p', { class: 'banner warn' }, 'Solo funciona con WhatsApp conectado por la API oficial (Conexiones › WhatsApp Business). Con WhatsApp por código QR, Meta no recibe ventas.'),
       h('div', { class: 'sales-counters' },
         h('div', { class: 'sales-counter' }, h('span', {}, 'Mandadas'), h('strong', {}, count(c.enviada))),
         h('div', { class: 'sales-counter' }, h('span', {}, 'Por mandar'), h('strong', {}, count(c.pendiente))),

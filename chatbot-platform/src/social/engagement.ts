@@ -155,7 +155,7 @@ function explain(e: unknown): never {
   if (e instanceof ZernioError) {
     const code = String(e.data?.error?.code ?? e.data?.code ?? '');
     if (e.status === 403 && /add.?on|inbox/i.test(JSON.stringify(e.data ?? {}))) {
-      throw new HttpError(403, 'La cuenta de Zernio de la plataforma no tiene la bandeja de comentarios (Inbox add-on). Pide al administrador que la active.');
+      throw new HttpError(403, 'La cuenta de conexión de la plataforma no tiene la bandeja de comentarios (Inbox add-on). Pide al administrador que la active.');
     }
     if (code === 'PLATFORM_LIMITATION' || code === 'PLATFORM_BETA_RESTRICTED') throw new HttpError(400, 'Esta red no permite esa acción.');
     if (e.status === 404) throw new HttpError(404, 'La red ya no tiene ese comentario o publicación.');
@@ -249,7 +249,7 @@ const authorOf = (a: any): CommentRow['author'] => ({
 export async function handleCommentEvent(body: any) {
   const sa = await ownerOf(body);
   if (!sa) {
-    await logEvent({ level: 'warn', source: 'webhook', message: `Zernio: comentario de una cuenta que no es de este negocio o no está conectada (${eventAccountId(body)}); se ignora` });
+    await logEvent({ level: 'warn', source: 'webhook', message: `Conexión: comentario de una cuenta que no es de este negocio o no está conectada (${eventAccountId(body)}); se ignora` });
     return;
   }
   const c = body?.comment ?? {};
@@ -271,7 +271,7 @@ export async function handleCommentEvent(body: any) {
 export async function handleReviewEvent(body: any) {
   const sa = await ownerOf(body);
   if (!sa) {
-    await logEvent({ level: 'warn', source: 'webhook', message: `Zernio: reseña de una cuenta que no es de este negocio o no está conectada (${eventAccountId(body)}); se ignora` });
+    await logEvent({ level: 'warn', source: 'webhook', message: `Conexión: reseña de una cuenta que no es de este negocio o no está conectada (${eventAccountId(body)}); se ignora` });
     return;
   }
   const r = body?.review ?? {};
@@ -440,7 +440,7 @@ export async function syncEngagement(socialAccountId: string, opts: { first?: bo
     // Sin el complemento Inbox en Zernio no hay comentarios ni reseñas: se avisa sin reintentar cada hora.
     if (e instanceof ZernioError && e.status === 403) {
       await query(`UPDATE social_accounts SET engagement_synced_at = now() WHERE id = $1`, [sa.id]);
-      await logEvent({ level: 'warn', source: 'channel', message: 'Zernio no permite leer comentarios ni reseñas (¿falta el complemento Inbox en la cuenta de Zernio de la plataforma?)', accountId: sa.account_id });
+      await logEvent({ level: 'warn', source: 'channel', message: 'La conexión con las redes no permite leer comentarios ni reseñas (¿falta el complemento Inbox en la cuenta de conexión de la plataforma?)', accountId: sa.account_id });
       return;
     }
     throw e;
@@ -485,7 +485,7 @@ export async function syncDue(limit = 20) {
      UPDATE social_accounts s SET engagement_synced_at = now() FROM due WHERE s.id = due.id RETURNING s.id, due.prev`, [platforms, limit]);
   for (const r of rows) {
     await syncEngagement(r.id, { first: r.prev === null }).catch((e) =>
-      logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudieron revisar comentarios y reseñas: ${e?.message ?? e}` }));
+      logEvent({ level: 'warn', source: 'channel', message: `Conexión: no se pudieron revisar comentarios y reseñas: ${e?.message ?? e}` }));
   }
 }
 const networkIds = (pick: (n: NonNullable<ReturnType<typeof networkOf>>) => boolean) => NETWORK_IDS.filter((id) => pick(networkOf(id)!));

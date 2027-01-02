@@ -58,6 +58,7 @@ import { metaConnectEnabled } from '../channels/meta-connect.js';
 import { metaPublishEnabled } from '../social/meta-publish-connect.js';
 import { verifyZernioKey, workspaceChange, zernioSystemStatus } from '../channels/zernio-connect.js';
 import { removePlatformSecret, savePlatformSecret } from '../platform-secrets.js';
+import { hideProvider } from '../connection-name.js';
 import { motorConfigured } from '../creative/motor-client.js';
 
 /**
@@ -243,10 +244,10 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
   // Historial de incidencias, de la más reciente a la más antigua. Sin contenido de mensajes.
   /* Llave de Zernio de la plataforma: una sola para todas las cuentas. */
   const superadmin = { preHandler: requireRole('superadmin') };
-  const envOwned = () => new HttpError(409, 'La llave está definida en el servidor (ZERNIO_API_KEY en el .env). Para administrarla desde aquí, quítala de allí y reinicia.');
+  const envOwned = () => new HttpError(409, 'La llave está definida en el archivo .env del servidor. Para administrarla desde aquí, quítala de allí y reinicia.');
   api.get('/api/system/zernio', superadmin, async () => zernioSystemStatus(false));
   api.post('/api/system/zernio/check', superadmin, async () => {
-    if (!zernioEnabled()) throw new HttpError(400, 'Primero guarda la llave de Zernio.');
+    if (!zernioEnabled()) throw new HttpError(400, 'Primero guarda la llave de conexión.');
     const v = await verifyZernioKey(zernioKey());
     if (!v.ok) throw new HttpError(400, v.error);
     return zernioSystemStatus(true);
@@ -259,17 +260,17 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
     // Una llave de OTRA cuenta de Zernio: los perfiles y redes de los negocios no existen allá (hay que reconectarlas).
     const ws = await workspaceChange(api_key, false);
     if (ws.changed && ws.affected && !confirm_workspace_change) {
-      throw new HttpError(409, `Esta llave es de otra cuenta de Zernio. Los ${ws.affected} negocios con redes conectadas tendrán que volver a conectarlas. Confírmalo para continuar.`, ['confirm_workspace_change']);
+      throw new HttpError(409, `Esta llave es de otra cuenta del servicio de conexión. Los ${ws.affected} negocios con redes conectadas tendrán que volver a conectarlas. Confírmalo para continuar.`, ['confirm_workspace_change']);
     }
     await workspaceChange(api_key, true);
     await savePlatformSecret(ZERNIO_SECRET, api_key, req.user.id);
-    await logEvent({ level: 'info', source: 'admin', message: `Llave de Zernio guardada desde el panel por ${req.user.email} (termina en ${api_key.slice(-4)})` });
+    await logEvent({ level: 'info', source: 'admin', message: `Llave de conexión guardada desde el panel por ${req.user.email} (termina en ${api_key.slice(-4)})` });
     return zernioSystemStatus(true);
   });
   api.delete('/api/system/zernio', { ...superadmin, ...stepUp }, async (req: any) => {
     if (zernioKeySource() === 'env') throw envOwned();
     await removePlatformSecret(ZERNIO_SECRET);
-    await logEvent({ level: 'warn', source: 'admin', message: `Llave de Zernio quitada desde el panel por ${req.user.email}: las redes sociales dejan de funcionar` });
+    await logEvent({ level: 'warn', source: 'admin', message: `Llave de conexión quitada desde el panel por ${req.user.email}: las redes sociales dejan de funcionar` });
     return zernioSystemStatus(false);
   });
 
@@ -762,7 +763,8 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
   };
 
   api.get('/api/logs', admins, async (req: any) =>
-    filtered(req, 'event_logs', ['chatbot_id', 'channel_id', 'level', 'source', 'conversation_id'], Math.min(Number(req.query.limit) || 200, 1000)),
+    (await filtered(req, 'event_logs', ['chatbot_id', 'channel_id', 'level', 'source', 'conversation_id'], Math.min(Number(req.query.limit) || 200, 1000)))
+      .map((r: any) => ({ ...r, message: hideProvider(r.message) })),
   );
 
   api.get('/api/ai-runs', admins, async (req: any) => filtered(req, 'ai_runs', ['chatbot_id', 'conversation_id'], 100));

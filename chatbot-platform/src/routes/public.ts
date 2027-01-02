@@ -150,7 +150,7 @@ export async function publicRoutes(app: FastifyInstance, service: ChatService) {
    */
   app.post('/zernio/events', webhookRoute, async (req: any, reply) => {
     if (!verifySignature(req.headers, req.rawBody, [platformWebhookSecret()])) {
-      await logRejected(req, 'zernio', { level: 'warn', source: 'webhook', message: 'Zernio: firma inválida en el webhook de la plataforma; se rechaza', details: { ip: req.ip } });
+      await logRejected(req, 'zernio', { level: 'warn', source: 'webhook', message: 'Conexión: firma inválida en el webhook de la plataforma; se rechaza', details: { ip: req.ip } });
       return reply.code(401).send({ ok: false });
     }
     try {
@@ -234,7 +234,7 @@ export async function publicRoutes(app: FastifyInstance, service: ChatService) {
     const channel = await store.getChannelByToken(req.params.token);
     const expected = channel?.type === 'zernio' ? String(channel.config.connect_state ?? '') : '';
     if (!channel || !expected || !safeEqual(String(req.params.state), expected)) {
-      await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: retorno de conexión con estado inválido; se rechaza', details: { ip: req.ip } });
+      await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: retorno de conexión con estado inválido; se rechaza', details: { ip: req.ip } });
       return reply.code(403).send('forbidden');
     }
     // Un solo uso, salga bien o no: el enlace queda en el historial del navegador y no debe servir después.
@@ -242,22 +242,22 @@ export async function publicRoutes(app: FastifyInstance, service: ChatService) {
     const panel = `${config.publicBaseUrl}/#/channel/${channel.id}`;
     const issued = parseInt(expected.split('.')[0], 36);
     if (!Number.isFinite(issued) || Date.now() - issued > ZERNIO_CONNECT_TTL_MS) {
-      await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: el enlace de conexión venció; vuelve a pulsar "Conectar cuenta"', accountId: channel.account_id, channelId: channel.id });
+      await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: el enlace de conexión venció; vuelve a pulsar "Conectar cuenta"', accountId: channel.account_id, channelId: channel.id });
       return reply.redirect(panel);
     }
     const q = req.query as Record<string, string | undefined>;
     // El texto de error de la URL no se muestra (cualquiera puede armar el enlace): solo un código fijo.
     if (q.error || !q.accountId) {
-      await logEvent({ level: 'warn', source: 'channel', message: `Zernio: la conexión no se completó${q.error ? ` (${String(q.error).slice(0, 80)})` : ''}`, accountId: channel.account_id, channelId: channel.id });
-      return reply.redirect(`${panel}?zernio=${q.error ? 'cancelled' : 'error'}`);
+      await logEvent({ level: 'warn', source: 'channel', message: `Conexión: la conexión no se completó${q.error ? ` (${String(q.error).slice(0, 80)})` : ''}`, accountId: channel.account_id, channelId: channel.id });
+      return reply.redirect(`${panel}?conexion=${q.error ? 'cancelled' : 'error'}`);
     }
     try {
       await saveZernioAccount(channel, { id: String(q.accountId), username: String(q.username ?? '') });
     } catch (e: any) {
-      if (e instanceof ZernioOwnershipError) return reply.redirect(`${panel}?zernio=${e.code}`);
-      if (e instanceof HttpError && e.issues?.includes('limit_reached')) return reply.redirect(`${panel}?zernio=limit`);
-      await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo guardar la cuenta conectada: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id });
-      return reply.redirect(`${panel}?zernio=error`);
+      if (e instanceof ZernioOwnershipError) return reply.redirect(`${panel}?conexion=${e.code}`);
+      if (e instanceof HttpError && e.issues?.includes('limit_reached')) return reply.redirect(`${panel}?conexion=limit`);
+      await logEvent({ level: 'error', source: 'channel', message: `Conexión: no se pudo guardar la cuenta conectada: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id });
+      return reply.redirect(`${panel}?conexion=error`);
     }
     return reply.redirect(panel);
   });

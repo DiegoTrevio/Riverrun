@@ -2,13 +2,13 @@ import { api, confirmAction, field, fill, fmtDate, h, run, toast, LOCALE } from 
 import { icon, networkIcon, okMark } from './icons.js';
 
 /**
- * Zernio para el administrador de la plataforma: una sola llave, un perfil por negocio. Aquí se ve cada negocio con su
+ * Las conexiones de todos los negocios, para el administrador de la plataforma: una sola llave, un perfil por negocio. Aquí se ve cada negocio con su
  * perfil y sus redes, se crean enlaces de conexión para mandarle al cliente, se revisa el webhook y lo que cuesta.
  */
 
 const STATUS_COLOR = { active: 'green', needs_reconnect: 'red', disconnected: 'red', stale: 'orange' };
 
-/** Costo mensual estimado con la tabla pública de Zernio (2 cuentas gratis; luego por cuenta; mensajes salientes). */
+/** Costo mensual estimado con la tabla pública del servicio de conexión (2 cuentas gratis; luego por cuenta; mensajes salientes). */
 function estimate(accounts, outbound) {
   let usd = 0;
   for (let i = 3; i <= accounts; i++) usd += i <= 10 ? 6 : i <= 100 ? 3 : 1;
@@ -17,11 +17,11 @@ function estimate(accounts, outbound) {
 }
 
 export async function viewZernioAdmin(root) {
-  root.append(h('a', { href: '#/sistema', class: 'breadcrumb' }, '← Sistema'), h('h1', {}, 'Zernio: negocios y redes'));
+  root.append(h('a', { href: '#/conexiones', class: 'breadcrumb' }, '← Conexiones'), h('h1', {}, 'Negocios y redes'));
   const status = await api('GET', '/api/system/zernio');
   if (!root.isConnected) return;
   if (!status.enabled) {
-    root.append(h('p', { class: 'banner warn' }, 'Primero guarda la llave de Zernio en Sistema → Redes sociales (Zernio).'));
+    root.append(h('p', { class: 'banner warn' }, 'Primero guarda la llave de conexión en Conexiones.'));
     return;
   }
   const [tenants, budget, networks, health] = await Promise.all([
@@ -110,12 +110,12 @@ export async function viewZernioAdmin(root) {
     return [
       h('p', {}, `${c.ok || 0} bien · ${c.warning || 0} con aviso · ${c.error || 0} con problema`),
       hook ? h('p', { class: `small ${hook.active ? '' : 'stats-warn'}` },
-        okMark(hook.active), ' ', hook.active ? 'Webhook activo' : 'Webhook apagado por Zernio',
+        okMark(hook.active), ' ', hook.active ? 'Webhook activo' : 'Webhook apagado por el servicio de conexión',
         hook.repaired ? ' · se reactivó en la última revisión' : '',
         hook.failure_count ? ` · ${hook.failure_count} entregas fallidas seguidas` : '',
         hook.last_fired_at ? ` · último evento ${fmtDate(hook.last_fired_at)}` : '',
         hook.checked_at ? ` · revisado ${fmtDate(hook.checked_at)}` : '') : h('p', { class: 'small muted' }, 'El webhook todavía no se ha revisado.'),
-      x.analytics_available === false ? h('p', { class: 'small stats-warn' }, icon('alert', 14), ' Tu cuenta de Zernio no tiene el complemento de estadísticas: los negocios no ven cifras nuevas de sus redes. Se vuelve a intentar cada día.') : null,
+      x.analytics_available === false ? h('p', { class: 'small stats-warn' }, icon('alert', 14), ' Tu cuenta del servicio de conexión no tiene el complemento de estadísticas: los negocios no ven cifras nuevas de sus redes. Se vuelve a intentar cada día.') : null,
       x.broken.length ? h('div', { class: 'table-scroll' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Negocio'), h('th', {}, 'Red'), h('th', {}, 'Desde'))),
         h('tbody', {}, x.broken.map((b) => h('tr', {}, h('td', {}, b.business), h('td', {}, networkIcon(b.platform, 16), ' ', label(b.platform), b.username ? ` · @${b.username}` : ''), h('td', { class: 'small' }, b.since ? fmtDate(b.since) : '—'))))))
@@ -128,26 +128,26 @@ export async function viewZernioAdmin(root) {
     h('div', { class: 'card' },
       h('h2', { style: 'margin-top:0' }, 'Resumen'),
       h('p', {}, `Cuentas conectadas: ${totalAccounts} · Mensajes salientes este mes: ${totalOutbound.toLocaleString(LOCALE)}`),
-      h('p', { class: 'small muted' }, `Costo estimado de Zernio: ~${estimate(totalAccounts, totalOutbound)} USD al mes (según su tabla pública: 2 cuentas gratis, luego por cuenta; 10 000 mensajes salientes gratis). Lo cobra Zernio a la llave de la plataforma.`),
-      budget ? h('p', { class: 'small' }, `Llamadas a Zernio disponibles ahora: ${Math.floor(budget.tokens)} de ${budget.capacity} por minuto (compartidas entre todos los negocios).`) : null),
+      h('p', { class: 'small muted' }, `Costo estimado de las conexiones: ~${estimate(totalAccounts, totalOutbound)} USD al mes (según la tabla pública del servicio: 2 cuentas gratis, luego por cuenta; 10 000 mensajes salientes gratis). Se cobra a la llave de la plataforma.`),
+      budget ? h('p', { class: 'small' }, `Llamadas al servicio de conexión disponibles ahora: ${Math.floor(budget.tokens)} de ${budget.capacity} por minuto (compartidas entre todos los negocios).`) : null),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Salud de las redes'),
-      h('p', { class: 'small muted' }, 'Se revisa sola cada 6 horas: se avisa a cada negocio si una red se cae o su permiso vence, y si Zernio apaga el webhook, se reactiva y te avisamos.'),
+      h('p', { class: 'small muted' }, 'Se revisa sola cada 6 horas: se avisa a cada negocio si una red se cae o su permiso vence, y si se apaga el webhook, se reactiva y te avisamos.'),
       healthBox,
       h('button', { class: 'small', onclick: async () => {
         const r = await run(() => api('POST', '/api/system/zernio/health/check'));
         if (!r) return;
         fill(healthBox, healthOf(r.summary));
-        toast(r.mass ? 'Muchas cuentas aparecen caídas a la vez: parece un problema de Zernio, no se marcó ninguna. Revisa su estado.'
+        toast(r.mass ? 'Muchas cuentas aparecen caídas a la vez: parece un problema del servicio de conexión, no se marcó ninguna. Revisa su estado.'
           : `Revisado: ${r.down} caída(s) nueva(s), ${r.back} recuperada(s), ${r.warned} aviso(s) de permiso`, r.mass);
       } }, 'Revisar ahora')),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Negocios'),
-      h('p', { class: 'small muted' }, 'Cada negocio tiene su perfil de Zernio (se crea con su primera red). Conecta redes por un cliente con un enlace o en Zernio, dentro de su perfil: se adoptan solas.'),
+      h('p', { class: 'small muted' }, 'Cada negocio tiene su perfil de conexión (se crea con su primera red). Conecta redes por un cliente con un enlace o en el servicio de conexión, dentro de su perfil: se adoptan solas.'),
       table),
-    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Webhook de Zernio'),
+    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Webhook de las conexiones'),
       h('p', { class: 'small' }, status.webhook_url ? ['Dirección: ', h('code', {}, status.webhook_url)] : ''),
       h('button', { class: 'small', onclick: loadLogs }, 'Ver entregas de los últimos 30 días'), logs),
     h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Perfiles sin dueño'),
-      h('p', { class: 'small muted' }, 'Perfiles de tu cuenta de Zernio que no son de ningún negocio de la plataforma (por ejemplo, de negocios borrados o creados a mano).'),
+      h('p', { class: 'small muted' }, 'Perfiles de tu cuenta del servicio de conexión que no son de ningún negocio de la plataforma (por ejemplo, de negocios borrados o creados a mano).'),
       h('button', { class: 'small', onclick: async () => {
         const r = await run(() => api('GET', '/api/system/zernio/orphans'));
         if (!r) return;

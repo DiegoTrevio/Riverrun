@@ -76,10 +76,10 @@ export async function verifyProfiles(limit = 500): Promise<number> {
       try {
         if (!(await profileExists(client, r.zernio_profile_id))) {
           await forgetProfile(r.id, r.zernio_profile_id, 'zernio_profile_missing');
-          await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: el perfil del negocio ya no existe en Zernio; sus redes deben volver a conectarse', accountId: r.id });
+          await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: el perfil del negocio ya no existe en el servicio de conexión; sus redes deben volver a conectarse', accountId: r.id });
         }
       } catch (e: any) {
-        await logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo revisar el perfil del negocio (${e?.message ?? e})`, accountId: r.id }).catch(() => undefined);
+        await logEvent({ level: 'warn', source: 'channel', message: `Conexión: no se pudo revisar el perfil del negocio (${e?.message ?? e})`, accountId: r.id }).catch(() => undefined);
       }
     }
   })();
@@ -145,7 +145,7 @@ export async function migrateLegacyZernioKeys(): Promise<number> {
   for (const r of rows) {
     const value = platform && r.key === platform ? '' : encryptSecret(r.key);
     await query(`UPDATE channels SET config = jsonb_set(config, '{api_key}', to_jsonb($2::text)) WHERE id = $1`, [r.id, value]);
-    if (value) await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: este canal usa una llave propia (de antes); conviene volver a conectarlo con la llave de la plataforma', accountId: r.account_id, channelId: r.id });
+    if (value) await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: este canal usa una llave propia (de antes); conviene volver a conectarlo con la llave de la plataforma', accountId: r.account_id, channelId: r.id });
   }
   return rows.length;
 }
@@ -193,14 +193,14 @@ export async function verifyZernioKey(key: string): Promise<{ ok: true } | { ok:
     return { ok: true };
   } catch (e: any) {
     const msg = String(e?.message ?? e);
-    return { ok: false, error: /→ 40[13]/.test(msg) ? 'Zernio rechazó la llave. Cópiala de nuevo desde zernio.com → API Keys.' : `No se pudo comprobar la llave con Zernio: ${msg}` };
+    return { ok: false, error: /→ 40[13]/.test(msg) ? 'El servicio de conexión rechazó la llave. Ábrelo desde Conexiones → Llave de conexión y cópiala de nuevo.' : `No se pudo comprobar la llave de conexión: ${msg}` };
   }
 }
 
 /** El webhook de la plataforma se revisa en cada conexión; si falla, se registra sin detener la conexión. */
 async function webhookReady(channel: Channel) {
   await ensurePlatformWebhook(clientFor(channel)).catch((e) =>
-    logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo registrar el webhook de la plataforma: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id }));
+    logEvent({ level: 'error', source: 'channel', message: `Conexión: no se pudo registrar el webhook de la plataforma: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id }));
 }
 
 /**
@@ -214,7 +214,7 @@ export async function assertSocialRoom(accountId: string, zernioAccountId: strin
     await assertWithinLimit(accountId, 'social_accounts');
   } catch (e) {
     await disconnectAccount(clientFor(), zernioAccountId).catch(() => undefined);
-    await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: la red no se conectó porque el plan no permite más redes sociales; se quitó de Zernio', accountId });
+    await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: la red no se conectó porque el plan no permite más redes sociales; se quitó la conexión', accountId });
     throw e;
   }
 }
@@ -233,14 +233,14 @@ export async function trimSocialOverLimit(accountId: string, zernioAccountId: st
   if (!rank || rank <= max) return;
   await query(`UPDATE social_accounts SET status = 'disconnected', channel_id = NULL, updated_at = now() WHERE account_id = $1 AND zernio_account_id = $2`, [accountId, zernioAccountId]);
   await disconnectAccount(clientFor(), zernioAccountId).catch(() => undefined);
-  await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: dos redes se conectaron a la vez y el plan solo permitía una; se quitó la segunda', accountId });
+  await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: dos redes se conectaron a la vez y el plan solo permitía una; se quitó la segunda', accountId });
   await assertWithinLimit(accountId, 'social_accounts');
 }
 
 /** Zernio no quitó la cuenta: no se marca como desconectada. */
 export class ZernioDisconnectError extends Error {
   constructor(cause: unknown) {
-    super(`No se pudo desconectar en Zernio; inténtalo de nuevo en unos minutos (${(cause as any)?.message ?? cause})`);
+    super(`No se pudo desconectar la cuenta; inténtalo de nuevo en unos minutos (${(cause as any)?.message ?? cause})`);
   }
 }
 
@@ -260,7 +260,7 @@ export async function saveZernioAccount(channel: Channel, acc: Partial<ZernioAcc
   const own = await withProfile(channel);
   const info = await accountInfo(clientFor(own), own.config.profile_id, acc.id);
   if (!info || (info.platform && own.config.platform && info.platform !== own.config.platform)) {
-    await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: la cuenta devuelta no pertenece al perfil de este negocio; no se conectó', accountId: channel.account_id, channelId: channel.id, details: { account: acc.id } });
+    await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: la cuenta devuelta no pertenece al perfil de este negocio; no se conectó', accountId: channel.account_id, channelId: channel.id, details: { account: acc.id } });
     throw new ZernioOwnershipError('not_yours', 'Esa cuenta no pertenece a este negocio. Vuelve a pulsar "Conectar" e inicia sesión con la cuenta correcta.');
   }
   await assertSocialRoom(own.account_id, acc.id);
@@ -285,7 +285,7 @@ export async function saveZernioAccount(channel: Channel, acc: Partial<ZernioAcc
        channel_id = $8, chatbot_id = $9, updated_at = now(), ${FRESH_CONNECTION}
      WHERE social_accounts.account_id = $1 RETURNING id`,
     [own.account_id, acc.id, own.config.profile_id, info.platform || own.config.platform, username, info.displayName || '', info.picture || '', own.id, own.chatbot_id]);
-  if (!owned.length) await logEvent({ level: 'error', source: 'channel', message: 'Zernio: la cuenta conectada figura como de otro negocio; revisa en Sistema → Zernio', accountId: own.account_id, channelId: own.id });
+  if (!owned.length) await logEvent({ level: 'error', source: 'channel', message: 'Conexión: la cuenta conectada figura como de otro negocio; revisa en Conexiones → Negocios y redes', accountId: own.account_id, channelId: own.id });
   try {
     await trimSocialOverLimit(own.account_id, acc.id);
   } catch (e) {
@@ -293,7 +293,7 @@ export async function saveZernioAccount(channel: Channel, acc: Partial<ZernioAcc
     throw e;
   }
   await recordConnectionState(updated, 'open');
-  await logEvent({ level: 'info', source: 'channel', message: `Zernio: ${networkOf(channel.config.platform)?.label ?? 'cuenta'} conectada${username ? ` (@${username})` : ''}`, accountId: channel.account_id, channelId: channel.id });
+  await logEvent({ level: 'info', source: 'channel', message: `Conexión: ${networkOf(channel.config.platform)?.label ?? 'cuenta'} conectada${username ? ` (@${username})` : ''}`, accountId: channel.account_id, channelId: channel.id });
   await webhookReady(updated);
   return updated;
 }
@@ -347,7 +347,7 @@ export async function disconnectZernio(channel: Channel, remote: 'best_effort' |
     await disconnectAccount(clientFor(channel), channel.config.account_id).catch((e) => {
       if (e instanceof ZernioError && e.status === 404) return;
       if (remote === 'strict') throw new ZernioDisconnectError(e);
-      return logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo desconectar la cuenta en Zernio: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id });
+      return logEvent({ level: 'warn', source: 'channel', message: `Conexión: no se pudo desconectar la cuenta en el servicio de conexión: ${e?.message ?? e}`, accountId: channel.account_id, channelId: channel.id });
     });
   }
   await query(`UPDATE channels SET connection_state = 'close', connection_state_at = now() WHERE id = $1`, [channel.id]);

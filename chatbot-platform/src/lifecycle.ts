@@ -349,7 +349,7 @@ async function sendConnectionAlert(ch: Pick<Channel, 'id' | 'account_id' | 'name
  * aviso por negocio, con los mismos ajustes de avisos de desconexión y enlace a Redes sociales.
  */
 export async function notifySocialAccounts(accountId: string, title: string, body: string) {
-  return sendConnectionAlert({ id: '', account_id: accountId, name: '', type: 'zernio' }, title, body, false, '#/redes');
+  return sendConnectionAlert({ id: '', account_id: accountId, name: '', type: 'zernio' }, title, body, false, '#/conexiones');
 }
 
 /** Aviso de que un canal se desconectó; `hours` si sigue así desde hace horas. El motivo dice si hay que escanear el QR. */

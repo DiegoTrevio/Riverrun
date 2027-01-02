@@ -102,7 +102,7 @@ t('en el panel, el motivo también llega a «Redes sociales»', async () => {
   const start = await h.authed('POST', `/api/social-accounts/connect?account_id=${client}`, { platform: 'whatsapp', onboarding: 'business_app', accept_meta_billing: true });
   assert.equal(start.statusCode, 200, start.body);
   const r = await comeBack('error=whatsapp_coexistence_not_registered&platform=whatsapp');
-  assert.match(String(r.headers.location), /zernio=wa_app$/);
+  assert.match(String(r.headers.location), /conexion=wa_app$/);
 });
 
 t('elegir «Nadie» al volver a conectar se respeta: el agente de antes ya no contesta', async () => {

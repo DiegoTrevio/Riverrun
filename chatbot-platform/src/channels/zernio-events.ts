@@ -90,18 +90,18 @@ export async function receiveZernioEvent(
   const event = String(body?.event ?? '');
   const at = eventTime(body);
   if (at !== null && Date.now() - at > EVENT_RETENTION_DAYS * 86400_000) {
-    await logEvent({ level: 'warn', source: 'webhook', message: `Zernio: evento ${event} de hace más de ${EVENT_RETENTION_DAYS} días; se ignora (posible repetición)` });
+    await logEvent({ level: 'warn', source: 'webhook', message: `Conexión: evento ${event} de hace más de ${EVENT_RETENTION_DAYS} días; se ignora (posible repetición)` });
     return 200;
   }
   const { channels, otherProfile } = await channelsForEvent(body);
   if (otherProfile) {
-    await logEvent({ level: 'warn', source: 'webhook', message: `Zernio: evento ${event} de otro perfil (${eventProfileId(body)}) para la cuenta ${eventAccountId(body)}; se ignora` });
+    await logEvent({ level: 'warn', source: 'webhook', message: `Conexión: evento ${event} de otro perfil (${eventProfileId(body)}) para la cuenta ${eventAccountId(body)}; se ignora` });
     await record(eventId, body, null, 'ignored', 'other_profile');
     return 200;
   }
   if (MESSAGE_EVENTS.has(event)) {
     if (!channels.length) {
-      await logEvent({ level: 'info', source: 'webhook', message: `Zernio: evento ${event} de una cuenta sin canal (${eventAccountId(body)})` });
+      await logEvent({ level: 'info', source: 'webhook', message: `Conexión: evento ${event} de una cuenta sin canal (${eventAccountId(body)})` });
       await record(eventId, body, await tenantOf(body, channels), 'ignored', 'no_channel');
       return 200;
     }
@@ -129,7 +129,7 @@ async function handleAccount(body: any, connected: boolean) {
   for (const ch of channels) {
     await recordConnectionState(ch, connected ? 'open' : 'close');
     const why = !connected && body?.account?.reason ? `: ${String(body.account.reason).slice(0, 200)}` : '';
-    await logEvent({ level: connected ? 'info' : 'warn', source: 'channel', message: connected ? 'Zernio: la cuenta quedó conectada' : `Zernio: la cuenta se desconectó${why}; hay que volver a conectarla`, accountId: ch.account_id, channelId: ch.id });
+    await logEvent({ level: connected ? 'info' : 'warn', source: 'channel', message: connected ? 'Conexión: la cuenta quedó conectada' : `Conexión: la cuenta se desconectó${why}; hay que volver a conectarla`, accountId: ch.account_id, channelId: ch.id });
   }
   const updated = await query<{ id: string; account_id: string; platform: string; username: string; display_name: string }>(
     `UPDATE social_accounts SET status = $2, updated_at = now(),
@@ -143,14 +143,14 @@ async function handleAccount(body: any, connected: boolean) {
   const tenant = await tenantOf(body, channels);
   const platform = String(body?.account?.platform ?? '');
   if (!tenant || !networkOf(platform)) {
-    await logEvent({ level: 'info', source: 'webhook', message: `Zernio: se conectó una cuenta (${zid}) de un perfil que no es de ningún negocio; no se adopta` });
+    await logEvent({ level: 'info', source: 'webhook', message: `Conexión: se conectó una cuenta (${zid}) de un perfil que no es de ningún negocio; no se adopta` });
     return;
   }
   // Sin lugar en el plan no se adopta: el retorno de la conexión la quita de Zernio y avisa al negocio.
   try {
     await assertWithinLimit(tenant, 'social_accounts');
   } catch {
-    await logEvent({ level: 'info', source: 'webhook', message: `Zernio: se conectó una cuenta (${zid}), pero el plan del negocio no permite más redes; no se adopta`, accountId: tenant });
+    await logEvent({ level: 'info', source: 'webhook', message: `Conexión: se conectó una cuenta (${zid}), pero el plan del negocio no permite más redes; no se adopta`, accountId: tenant });
     return;
   }
   const adopted = await query(
@@ -164,7 +164,7 @@ async function handleAccount(body: any, connected: boolean) {
       return;
     }
   }
-  if (adopted.length) await logEvent({ level: 'info', source: 'channel', message: `Zernio: ${networkOf(platform)!.label} conectada desde Zernio${body?.account?.username ? ` (@${body.account.username})` : ''}; ya aparece en Redes sociales`, accountId: tenant });
+  if (adopted.length) await logEvent({ level: 'info', source: 'channel', message: `Conexión: ${networkOf(platform)!.label} conectada desde el servicio de conexión${body?.account?.username ? ` (@${body.account.username})` : ''}; ya aparece en Conexiones`, accountId: tenant });
 }
 
 /** Ids con los que el evento nombra al mensaje (el de Zernio y el de la red). */
@@ -188,7 +188,7 @@ async function warnMetaPayment(channelIds: string[]) {
       await notifyUsers(r.account_id, admins.map((a) => a.id), {
         title: 'WhatsApp: Meta pide un método de pago',
         body: `Meta no envió mensajes de ${r.label} porque tu cuenta de WhatsApp Business no tiene una tarjeta válida. Meta cobra los mensajes de WhatsApp directo a tu tarjeta: agrégala o actualízala en ${META_WHATSAPP_BILLING.payment_url}`,
-        link: '#/redes',
+        link: '#/conexiones',
         kind: 'channel',
       });
     } catch (e) {
@@ -228,7 +228,7 @@ async function handleMessageStatus(body: any, event: string) {
          RETURNING m.conversation_id, c.channel_id`,
       [channelIds, ids, code, why]);
     for (const ch of channels) {
-      await logEvent({ level: 'warn', source: 'channel', message: `Zernio: un mensaje no se pudo entregar${why ? `: ${why}` : ''}${code ? ` (${code})` : ''}`, accountId: ch.account_id, channelId: ch.id });
+      await logEvent({ level: 'warn', source: 'channel', message: `Conexión: un mensaje no se pudo entregar${why ? `: ${why}` : ''}${code ? ` (${code})` : ''}`, accountId: ch.account_id, channelId: ch.id });
     }
     if (isMetaPaymentError(code, why)) await warnMetaPayment(channelIds);
     else if (failed.length) await warnUndelivered(channels.find((c) => c.id === failed[0].channel_id)!, failed[0].conversation_id);
@@ -268,7 +268,7 @@ export class ZernioEventQueue {
     if (this.stopped || config.queue.role === 'http') return;
     if (this.running) { this.again = true; return; }
     this.running = this.runDue()
-      .catch((e) => console.warn(`[zernio] Eventos pendientes conservados: ${e?.message ?? e}`))
+      .catch((e) => console.warn(`[conexiones] Eventos pendientes conservados: ${e?.message ?? e}`))
       .finally(() => { this.running = undefined; if (this.again) { this.again = false; this.wake(); } });
   }
 
@@ -291,7 +291,7 @@ export class ZernioEventQueue {
           const why = String(e?.message ?? e).slice(0, 300);
           await query(`UPDATE zernio_events SET state = $2, reason = $3, lease_until = NULL, run_at = now() + $4 * interval '1 second' WHERE event_id = $1`,
             [row.event_id, dead ? 'dead' : 'pending', why, Math.min(3600, 10 * 2 ** row.attempts)]);
-          if (dead) await logEvent({ level: 'error', source: 'webhook', message: `Zernio: no se pudo procesar el evento ${row.event} tras ${row.attempts} intentos: ${why}`, accountId: row.account_id }).catch(() => undefined);
+          if (dead) await logEvent({ level: 'error', source: 'webhook', message: `Conexión: no se pudo procesar el evento ${row.event} tras ${row.attempts} intentos: ${why}`, accountId: row.account_id }).catch(() => undefined);
         }
       }
     }

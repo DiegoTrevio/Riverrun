@@ -386,7 +386,7 @@ export async function viewConversation(root, id, opts = {}) {
   const windowNote = h('p', { class: 'banner warn small', hidden: true });
   const templateButton = h('button', { hidden: true, title: 'Enviar una plantilla aprobada de WhatsApp', onclick: async () => {
     const list = (await api('GET', withAcct('/api/wa-templates'))).filter((t) => t.sendable);
-    if (!list.length) return toast('No hay plantillas aprobadas. Créalas en Ajustes → Redes sociales → Plantillas.', true);
+    if (!list.length) return toast('No hay plantillas aprobadas. Créalas en Conexiones → Plantillas.', true);
     const pick = { template_id: list[0].id, params: [] };
     const box = h('div');
     const draw = () => {
