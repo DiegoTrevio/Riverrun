@@ -65,7 +65,8 @@ async function accessDialog(account, onChange) {
   const load = () => Promise.all([api('GET', `/api/users${q}`), api('GET', `/api/invitations${q}`)]);
   /**
    * Hace algo y, si salió bien, vuelve a leer la lista (el foco regresa a su título: el botón usado ya no existe).
-   * Mientras tanto no se acepta otro cambio: dos clics mandarían dos invitaciones.
+   * Mientras tanto no se acepta otro cambio: dos clics mandarían dos invitaciones. El aviso (`done`) va al final, con la
+   * lista ya al día: al cerrar el enlace, lo que se apriete enseguida cuenta. Si la lista no cargó, el aviso sale igual.
    */
   const act = (fn, done) => {
     if (busy) return busy;
@@ -74,11 +75,12 @@ async function accessDialog(account, onChange) {
       const r = await run(fn);
       if (!r) return;
       changed = true;
-      await done?.(r);
       const fresh = await run(load);
-      if (!fresh) return;
-      draw(...fresh);
-      body.querySelector('h3').focus();
+      if (fresh) {
+        draw(...fresh);
+        body.querySelector('h3').focus();
+      }
+      await done?.(r);
     })().finally(() => { busy = null; body.removeAttribute('aria-busy'); });
     return busy;
   };
@@ -114,11 +116,12 @@ async function accessDialog(account, onChange) {
     inv.role ||= first ? 'admin' : 'agent';
     const submit = (e) => {
       e.preventDefault();
-      return act(() => api('POST', `/api/invitations${q}`, inv), (r) => {
-        const sent = `Invitación enviada a ${inv.email}`;
+      const sent = `Invitación enviada a ${inv.email}`;
+      return act(async () => {
+        const r = await api('POST', `/api/invitations${q}`, inv);
         Object.assign(inv, { name: '', email: '', role: '' });
-        return inviteResult(r, account.name, sent);
-      });
+        return r;
+      }, (r) => inviteResult(r, account.name, sent));
     };
     fill(body,
       h('p', { class: 'muted' }, 'Cada persona entra con su propio usuario y solo ve este cliente. Tú lo sigues viendo todo con la cuenta maestra.'),

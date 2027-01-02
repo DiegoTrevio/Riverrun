@@ -264,6 +264,12 @@ try {
     return linkBox.getByLabel('Enlace de acceso').inputValue();
   };
   await accesses.getByText('Nadie todavía: solo entras tú.').waitFor();
+  // Con la red lenta, lo que se aprieta justo después de cerrar el enlace también cuenta (antes se perdía el clic).
+  const slowList = /\/api\/invitations\?account_id=/;
+  await sa.page.route(slowList, async (route) => {
+    if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 700));
+    await route.continue();
+  });
   assert.equal(await accesses.getByLabel('Qué puede hacer').inputValue(), 'admin', 'la primera persona queda como dueña');
   await accessible(sa.page, 'Accesos sin nadie');
   config.publicBaseUrl = 'https://panel.ejemplo.mx';
@@ -293,6 +299,7 @@ try {
   await accesses.getByRole('button', { name: 'Cancelar invitación a otra@cuenta-ux.mx' }).click();
   await sa.page.getByRole('button', { name: 'Cancelar invitación', exact: true }).click();
   await accesses.getByText('otra@cuenta-ux.mx').waitFor({ state: 'detached' });
+  await sa.page.unroute(slowList);
   assert.deepEqual((await pool.query(`SELECT email, count(*)::int AS n FROM account_invitations WHERE email IN ('nico@cuenta-ux.mx', 'otra@cuenta-ux.mx') GROUP BY 1 ORDER BY 1`)).rows,
     [{ email: 'nico@cuenta-ux.mx', n: 1 }, { email: 'otra@cuenta-ux.mx', n: 1 }], 'el doble clic no manda dos');
   // Ñico y Lola ya entraron: a Lola se le quita el acceso (sale al momento) y se le devuelve.
