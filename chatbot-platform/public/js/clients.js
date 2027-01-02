@@ -1,8 +1,9 @@
-import { newProfileForm, giveAccess, renewAccess, statusBadge } from './admin.js';
+import { newProfileForm, statusBadge } from './admin.js';
 import { enterAccount, plainClick } from './account-switch.js';
 import { ago, api, fill, h, LOCALE, state, toast } from './core.js';
 import { icon } from './icons.js';
 import { render } from './main.js';
+import { openAccess } from './profile-access.js';
 import { accountLabel } from './session.js';
 import { usd } from './usage.js';
 
@@ -46,7 +47,6 @@ function figure(label, value, cap, alert = false) {
 
 function clientCard(a, s, range) {
   const amounts = s.sales_amounts.map((x) => money(x.amount, x.currency)).join(' · ');
-  const noAccess = !a.owner_user_id && !a.has_admin;
   const owner = a.owner_email || (a.owner_invite ? `Invitación pendiente: ${a.owner_invite.email}` : 'Sin dueño');
   const twin = accountLabel(a) !== a.name;
   return h('section', { class: 'card agent-panel client-card', 'aria-labelledby': `client-${a.id}`, 'data-client': a.id },
@@ -69,9 +69,7 @@ function clientCard(a, s, range) {
     h('div', { class: 'agent-panel-foot' },
       clientLink(a, `#/estadisticas?range=${range}`, { class: 'btn small', 'aria-label': `Ver estadísticas de ${a.name}` }, 'Ver estadísticas'),
       clientLink(a, '#/agentes', { class: 'btn small ghost', 'aria-label': `Abrir el perfil de ${a.name}` }, 'Abrir perfil'),
-      !noAccess ? null
-        : a.owner_invite ? h('button', { class: 'small ghost', 'aria-label': `Nuevo enlace de acceso para ${a.name}`, onclick: () => renewAccess(a) }, 'Nuevo enlace de acceso')
-          : h('button', { class: 'small ghost', 'aria-label': `Dar acceso al dueño de ${a.name}`, onclick: () => giveAccess(a) }, 'Dar acceso al dueño')));
+      h('button', { class: 'small ghost', 'data-access': a.id, 'aria-label': `Accesos de ${a.name}`, onclick: () => openAccess(a, render) }, 'Accesos')));
 }
 
 export async function viewClients(root) {

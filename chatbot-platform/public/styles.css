@@ -628,6 +628,10 @@ fieldset.field { border: 0; padding: 0; }
 .app-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-container); padding: var(--spacing-6); box-shadow: var(--shadow-high); } /* taste-skill-ignore: diálogo sobre la página */
 .app-dialog::backdrop { background: var(--color-overlay); }
 .dialog-actions { justify-content: flex-end; margin-top: var(--space-3); }
+.access-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.access-row { justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: var(--space-2); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.access-row .badge { margin-inline-start: var(--space-2); }
+.access-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .loading-view { padding-top: 48px; }
 /* Silueta de carga (loadingSkeleton en core.js): barras grises con un brillo que pasa; quieta con «reducir movimiento». */
 .skeleton > div { display: grid; gap: 12px; max-width: 960px; }

@@ -253,47 +253,82 @@ try {
   const localUrl = 'http://127.0.0.1:3000';
   await go(sa.page, 'accounts', 'Perfiles de negocio');
   await sa.page.reload();
-  await sa.page.getByRole('button', { name: 'Dar acceso al dueño de Taller Ñandú' }).first().click();
-  const box = sa.page.locator('dialog');
-  await box.getByLabel('Nombre del dueño').fill('Ñico');
-  await box.getByLabel('Correo').fill('nico@cuenta-ux.mx');
-  await accessible(sa.page, 'Dar acceso al dueño');
+  await sa.page.getByRole('button', { name: 'Accesos de Taller Ñandú' }).first().click();
+  const accesses = sa.page.getByRole('dialog', { name: 'Accesos de Taller Ñandú' });
+  const linkBox = sa.page.getByRole('dialog', { name: 'Mándale su enlace de acceso' });
+  const give = async (who: string, email: string) => {
+    await accesses.getByLabel('Nombre', { exact: true }).fill(who);
+    await accesses.getByLabel('Correo', { exact: true }).fill(email);
+    // Doble clic: una sola invitación.
+    await accesses.getByRole('button', { name: 'Crear acceso' }).evaluate((b: HTMLElement) => { b.click(); b.click(); });
+    return linkBox.getByLabel('Enlace de acceso').inputValue();
+  };
+  await accesses.getByText('Nadie todavía: solo entras tú.').waitFor();
+  assert.equal(await accesses.getByLabel('Qué puede hacer').inputValue(), 'admin', 'la primera persona queda como dueña');
+  await accessible(sa.page, 'Accesos sin nadie');
   config.publicBaseUrl = 'https://panel.ejemplo.mx';
-  await box.getByRole('button', { name: 'Crear acceso' }).click();
-  const access = await box.getByLabel('Enlace de acceso').inputValue();
-  const share = await box.getByRole('link', { name: 'Mandar por WhatsApp' }).getAttribute('href');
+  const access = await give('Ñico', 'nico@cuenta-ux.mx');
+  const share = await linkBox.getByRole('link', { name: 'Mandar por WhatsApp' }).getAttribute('href');
   assert.ok(share!.startsWith('https://wa.me/?text=') && decodeURIComponent(share!).endsWith(access), 'WhatsApp lleva el mismo enlace');
   await accessible(sa.page, 'Enlace de acceso');
   await sa.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await box.getByRole('button', { name: 'Copiar enlace' }).click();
+  await linkBox.getByRole('button', { name: 'Copiar enlace' }).click();
   await sa.page.getByText('Enlace copiado').waitFor();
   assert.equal(await sa.page.evaluate(() => navigator.clipboard.readText()), access, '«Copiar enlace» copia el mismo enlace');
   if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/enlace.png` });
-  await box.getByRole('button', { name: 'Listo' }).click();
-  // Ya invitado: se ofrece un enlace nuevo, no otra invitación. Sin dirección pública avisa y no ofrece WhatsApp.
+  await linkBox.getByRole('button', { name: 'Listo' }).click();
+  // Un enlace nuevo anula el anterior. Sin dirección pública avisa y no ofrece WhatsApp.
   config.publicBaseUrl = localUrl;
-  await sa.page.getByText('Invitación pendiente: nico@cuenta-ux.mx').waitFor();
-  await sa.page.getByRole('button', { name: 'Nuevo enlace de acceso para Taller Ñandú' }).click();
-  await box.getByRole('button', { name: 'Crear enlace' }).click();
-  await box.getByText('Este enlace solo abre en el propio servidor.', { exact: false }).waitFor();
-  assert.equal(await box.getByRole('link', { name: 'Mandar por WhatsApp' }).count(), 0);
-  const renewed = await box.getByLabel('Enlace de acceso').inputValue();
+  await accesses.getByRole('button', { name: 'Nuevo enlace para nico@cuenta-ux.mx' }).click();
+  await sa.page.getByRole('button', { name: 'Crear enlace' }).click();
+  await linkBox.getByText('Este enlace solo abre en el propio servidor.', { exact: false }).waitFor();
+  assert.equal(await linkBox.getByRole('link', { name: 'Mandar por WhatsApp' }).count(), 0);
+  const renewed = await linkBox.getByLabel('Enlace de acceso').inputValue();
   assert.notEqual(renewed.split('#')[1], access.split('#')[1]);
-  await box.getByRole('button', { name: 'Listo' }).click();
+  await linkBox.getByRole('button', { name: 'Listo' }).click();
+  // Varias personas del mismo cliente; la invitación equivocada se cancela.
+  assert.equal(await accesses.getByLabel('Qué puede hacer').inputValue(), 'agent', 'las siguientes, con lo mínimo');
+  await give('Equivocada', 'otra@cuenta-ux.mx');
+  await linkBox.getByRole('button', { name: 'Listo' }).click();
+  await accesses.getByRole('button', { name: 'Cancelar invitación a otra@cuenta-ux.mx' }).click();
+  await sa.page.getByRole('button', { name: 'Cancelar invitación', exact: true }).click();
+  await accesses.getByText('otra@cuenta-ux.mx').waitFor({ state: 'detached' });
+  assert.deepEqual((await pool.query(`SELECT email, count(*)::int AS n FROM account_invitations WHERE email IN ('nico@cuenta-ux.mx', 'otra@cuenta-ux.mx') GROUP BY 1 ORDER BY 1`)).rows,
+    [{ email: 'nico@cuenta-ux.mx', n: 1 }, { email: 'otra@cuenta-ux.mx', n: 1 }], 'el doble clic no manda dos');
+  // Ñico y Lola ya entraron: a Lola se le quita el acceso (sale al momento) y se le devuelve.
+  const nandu = (await pool.query(`SELECT account_id FROM account_invitations WHERE email = 'nico@cuenta-ux.mx' LIMIT 1`)).rows[0].account_id;
+  await h.addUser({ account_id: nandu, name: 'Lola', email: 'lola@cuenta-ux.mx', password: PASS, role: 'admin' });
+  await h.addUser({ account_id: nandu, name: 'Memo', email: 'memo@cuenta-ux.mx', password: PASS, role: 'agent' });
+  const memo = await h.loginAs('memo@cuenta-ux.mx', PASS);
+  assert.deepEqual((await memo('GET', '/api/accounts')).json().map((a: any) => a.name), ['Taller Ñandú'], 'solo ve su cliente');
+  await accesses.getByRole('button', { name: 'Listo' }).click();
+  await sa.page.getByRole('button', { name: 'Accesos de Taller Ñandú' }).first().click();
+  await accesses.locator('li', { hasText: 'lola@cuenta-ux.mx' }).getByText('Dueño', { exact: true }).waitFor();
+  assert.equal(await accesses.getByRole('button', { name: 'Quitar acceso a lola@cuenta-ux.mx' }).count(), 0, 'al dueño no se le quita');
+  await accessible(sa.page, 'Accesos con varias personas');
+  if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/accesos.png` });
+  await accesses.getByRole('button', { name: 'Quitar acceso a memo@cuenta-ux.mx' }).click();
+  await sa.page.getByRole('dialog', { name: 'Quitar acceso' }).getByRole('button', { name: 'Quitar acceso' }).click();
+  await accesses.getByRole('button', { name: 'Devolver acceso a memo@cuenta-ux.mx' }).waitFor();
+  assert.equal((await memo('GET', '/api/me')).statusCode, 401, 'sin acceso sale al momento');
+  await accesses.getByRole('button', { name: 'Devolver acceso a memo@cuenta-ux.mx' }).click();
+  await accesses.getByRole('button', { name: 'Quitar acceso a memo@cuenta-ux.mx' }).waitFor();
+  await accesses.getByRole('button', { name: 'Listo' }).click();
   await sa.page.locator('#profile-switch').click();
   await search.fill('nandu');
   const twins = await sa.page.locator('.account-switch-list .twin').allInnerTexts();
   assert.equal(new Set(twins).size, 2, 'dos perfiles con el mismo nombre se distinguen');
-  assert.ok(twins.every((x) => /sin dueño, creado el/.test(x)), twins.join(' | '));
+  assert.ok(twins.every((x) => /sin dueño, creado el|lola@cuenta-ux\.mx/.test(x)), twins.join(' | '));
   await accessible(sa.page, 'Perfiles con el mismo nombre');
   if (process.env.SHOTS) await sa.page.screenshot({ path: `${process.env.SHOTS}/selector.png` });
   await search.press('Escape');
   const nico = await open();
   await nico.page.goto(`${base}/${renewed.slice(renewed.indexOf('#'))}`);
   await nico.page.getByRole('heading', { name: 'Únete a Taller Ñandú' }).waitFor();
-  checks.push('La cuenta maestra le da acceso al dueño de un perfil sin correo configurado: enlace para copiar o mandar por WhatsApp, y los perfiles con el mismo nombre se distinguen');
+  checks.push('«Accesos» de un perfil: varias personas, enlace para copiar o mandar por WhatsApp, renovar, cancelar, quitar y devolver el acceso; y los perfiles con el mismo nombre se distinguen');
 
   // Un cliente nuevo de reclutamiento: el giro que se elige al crear su perfil ya viene puesto en «Crear agente».
+  const box = sa.page.locator('dialog');
   await go(sa.page, 'accounts', 'Perfiles de negocio');
   await sa.page.getByLabel('Nombre del cliente').fill('Talento Ñu');
   await sa.page.getByLabel('Tipo de negocio').selectOption({ label: 'Reclutamiento y contratación de personal' });
@@ -336,6 +371,11 @@ try {
   await sa.page.getByRole('button', { name: 'Crear perfil' }).click();
   const newCard = sa.page.locator('.client-card', { hasText: 'Cafetería Ñam' });
   await newCard.getByText('Todavía no tiene agente.').waitFor();
+  // «Accesos» también se abre desde la tarjeta del cliente.
+  await newCard.getByRole('button', { name: 'Accesos de Cafetería Ñam' }).click();
+  const fromCard = sa.page.getByRole('dialog', { name: 'Accesos de Cafetería Ñam' });
+  await fromCard.getByText('Nadie todavía: solo entras tú.').waitFor();
+  await fromCard.getByRole('button', { name: 'Listo' }).click();
   const busy = sa.page.locator(`.client-card[data-client="${h.accountId}"]`);
   assert.equal(await sa.page.locator('.client-card').first().getAttribute('data-client'), h.accountId, 'el de más movimiento va primero');
   assert.match((await busy.innerText()).replace(/\s+/g, ' '), /Conversaciones nuevas 3 .*Esperan a una persona 1 .*Ventas 1 \$18,500/);
