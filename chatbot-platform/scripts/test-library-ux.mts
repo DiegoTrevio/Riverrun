@@ -101,6 +101,21 @@ try {
   assert.deepEqual(rows, [{ status: 'programada', n: 2 }]);
   checks.push('Borrar una pieza la quita y no toca lo programado');
 
+  // Lo que la red canceló vuelve a borrador con su fecha: se dice que no va a salir y «Editar» abre en «Programar», no en «Publicar ahora».
+  await pool.query(`UPDATE social_publications SET status = 'borrador', error = 'La red canceló esta publicación antes de que saliera.' WHERE id = (SELECT id FROM social_publications WHERE account_id = $1 LIMIT 1)`, [h.accountId]);
+  await page.goto(`${base}/#/publicaciones`);
+  const draft = page.locator('.social-publication').filter({ hasText: 'La red canceló esta publicación' });
+  await draft.getByText('no saldrá a esa hora hasta que la programes', { exact: false }).waitFor();
+  await axeClean(page, 'publicaciones con un borrador con fecha');
+  await draft.getByRole('link', { name: 'Editar' }).click();
+  await page.getByRole('heading', { name: 'Editar publicación' }).waitFor();
+  assert.ok(await page.getByRole('radio', { name: 'Programar' }).isChecked(), 'abre en «Programar»');
+  assert.equal(await page.getByLabel(/^Hora/).inputValue(), '18:30');
+  await page.getByRole('button', { name: 'Programar', exact: true }).click();
+  await page.getByRole('heading', { name: 'Publicaciones', exact: true }).waitFor();
+  await draft.waitFor({ state: 'detached' });
+  checks.push('Un borrador con fecha avisa que no va a salir y se vuelve a programar a su misma hora');
+
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(`${base}/#/contenido`);
   await page.getByText('alberca-contenido.png').waitFor();

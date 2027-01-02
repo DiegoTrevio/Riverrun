@@ -44,7 +44,7 @@ import { pollJob as pollCreativeJob } from './creative/jobs.js';
 import { configureEngagement, isPrivateReplyEcho, runAutoReply, runDigest, syncEngagement } from './social/engagement.js';
 import { syncAdConnection } from './ads/ads.js';
 import { suggestReply } from './social/replies.js';
-import { checkPublication, configurePosts, holdPausedPublications } from './social/posts.js';
+import { checkPublication, configurePosts, holdPausedPublications, revivePublicationChecks } from './social/posts.js';
 import { fillBody, outgoingTemplate, templateBody, templateForChannel, templateVarCount } from './channels/zernio-templates.js';
 import { renderTemplate } from './automation/templates.js';
 import { DeliveryUncertain,currentOperation } from './engine/coordination.js';
@@ -478,6 +478,7 @@ export class ChatService {
       if (laps % 2 === 0) {
         this.autoResumeIdle().catch(() => undefined);
         holdPausedPublications().catch((e) => logEvent({ level: 'error', source: 'system', message: `Publicaciones de cuentas en pausa: ${e?.message ?? e}` }));
+        revivePublicationChecks().catch((e) => logEvent({ level: 'error', source: 'system', message: `Publicaciones sin revisión: ${e?.message ?? e}` }));
         reviveDirectPublications().catch((e) => logEvent({ level: 'error', source: 'system', message: `Publicaciones directas sin terminar: ${e?.message ?? e}` }));
       }
       if (laps++ % 10 === 0) this.remindHumanWaiting().catch(() => undefined);
