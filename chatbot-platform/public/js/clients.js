@@ -1,10 +1,9 @@
 import { newProfileForm, giveAccess, renewAccess, statusBadge } from './admin.js';
-import { enterAccount, plainClick } from './account-switch.js';
+import { enterAccount } from './account-switch.js';
 import { ago, api, fill, h, LOCALE, state, toast } from './core.js';
 import { icon } from './icons.js';
 import { render } from './main.js';
 import { accountLabel } from './session.js';
-import { usd } from './usage.js';
 
 /*
  * Clientes (solo la cuenta maestra): cada perfil de negocio con su nombre y sus cifras del periodo, y el alta de uno
@@ -15,6 +14,7 @@ const RANGES = [['today', 'Hoy'], ['7', 'Últimos 7 días'], ['30', 'Últimos 30
 const DEFAULT_RANGE = '30';
 const STORED_RANGE = 'cp-clients-range';
 
+const usd = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const nf = new Intl.NumberFormat(LOCALE);
 const money = (amount, currency) => new Intl.NumberFormat(LOCALE, currency ? { style: 'currency', currency, maximumFractionDigits: 0 } : { maximumFractionDigits: 0 }).format(amount);
 
@@ -30,8 +30,8 @@ async function openIn(id, hash) {
   if (location.hash === hash) render(); else location.hash = hash;
 }
 
-/** Enlace a una pantalla del cliente: primero entra a su perfil (abrirlo en otra pestaña usa el perfil elegido ahí). */
-const clientLink = (a, hash, props, ...content) => h('a', { ...props, href: hash, onclick: (e) => { if (!plainClick(e)) return undefined; e.preventDefault(); return openIn(a.id, hash); } }, ...content);
+/** Botón (no enlace) a una pantalla del cliente: en otra pestaña se abriría con el perfil elegido antes, no con el suyo. */
+const clientButton = (a, hash, props, ...content) => h('button', { type: 'button', ...props, onclick: () => openIn(a.id, hash) }, ...content);
 
 /** «▲ 20% vs periodo anterior», con las mismas palabras que Reportes. */
 export function trend(now, before) {
@@ -52,64 +52,64 @@ function clientCard(a, s, range) {
   return h('section', { class: 'card agent-panel client-card', 'aria-labelledby': `client-${a.id}`, 'data-client': a.id },
     h('div', { class: 'agent-panel-head' },
       h('div', {},
-        h('h2', { id: `client-${a.id}` }, clientLink(a, `#/estadisticas?range=${range}`, {}, a.name)),
+        h('h2', { id: `client-${a.id}` }, a.name),
         // Dos clientes con el mismo nombre: su dueño o cuándo se creó los distingue.
         h('p', { class: 'sub' }, twin ? accountLabel(a).slice(a.name.length + 3) : owner)),
       statusBadge(a)),
     h('dl', { class: 'kpi-strip' },
       figure('Conversaciones nuevas', nf.format(s.conversations), trend(s.conversations, s.conversations_prev)),
       figure('Respuestas del asistente', nf.format(s.replies), 'en el periodo'),
-      figure('Esperan a una persona', s.waiting ? clientLink(a, '#/conversations?status=human', { 'aria-label': `${s.waiting} esperan a una persona en ${a.name}` }, nf.format(s.waiting)) : '0', 'ahora mismo', s.waiting > 0),
+      figure('Esperan a una persona', s.waiting ? nf.format(s.waiting) : '0', 'ahora mismo', s.waiting > 0),
       figure('Citas', nf.format(s.appointments), 'en el periodo'),
       figure('Cotizaciones', nf.format(s.quotes), s.quotes_accepted === 1 ? '1 aceptada' : `${nf.format(s.quotes_accepted)} aceptadas`),
       figure('Ventas', nf.format(s.sales), amounts || 'sin monto')),
-    a.chatbots ? null : h('p', { class: 'banner warn agent-panel-note client-note' }, 'Todavía no tiene agente. ', clientLink(a, '#/agentes/nuevo', {}, 'Crear su agente')),
+    a.chatbots ? null : h('p', { class: 'banner warn agent-panel-note client-note' }, 'Todavía no tiene agente. ', clientButton(a, '#/agentes/nuevo', { class: 'link-button', 'aria-label': `Crear su agente: ${a.name}` }, 'Crear su agente')),
     h('p', { class: 'small muted agent-panel-note client-note' },
-      a.last_activity_at ? ['Última actividad: ', ago(a.last_activity_at)] : 'Sin actividad todavía', ' · ', 'Costo de IA', ` ${usd(s.ai_cost_usd)}`),
+      s.last_activity_at ? ['Última actividad: ', ago(s.last_activity_at)] : 'Sin actividad todavía', ' · ', 'Costo de IA', ` ${usd.format(s.ai_cost_usd)}`),
     h('div', { class: 'agent-panel-foot' },
-      clientLink(a, `#/estadisticas?range=${range}`, { class: 'btn small', 'aria-label': `Ver estadísticas de ${a.name}` }, 'Ver estadísticas'),
-      clientLink(a, '#/agentes', { class: 'btn small ghost', 'aria-label': `Abrir el perfil de ${a.name}` }, 'Abrir perfil'),
+      clientButton(a, `#/estadisticas?range=${range}`, { class: 'small', 'aria-label': `Ver estadísticas de ${a.name}` }, 'Ver estadísticas'),
+      clientButton(a, '#/agentes', { class: 'small ghost', 'aria-label': `Abrir perfil de ${a.name}` }, 'Abrir perfil'),
+      s.waiting ? clientButton(a, '#/conversations?status=human', { class: 'small ghost', 'aria-label': `Atender a quien espera en ${a.name}` }, 'Atender a quien espera') : null,
       !noAccess ? null
         : a.owner_invite ? h('button', { class: 'small ghost', 'aria-label': `Nuevo enlace de acceso para ${a.name}`, onclick: () => renewAccess(a) }, 'Nuevo enlace de acceso')
           : h('button', { class: 'small ghost', 'aria-label': `Dar acceso al dueño de ${a.name}`, onclick: () => giveAccess(a) }, 'Dar acceso al dueño')));
 }
 
 export async function viewClients(root) {
-  const picked = { range: savedRange() };
-  const accounts = await api('GET', '/api/accounts');
   const list = h('div', { class: 'client-grid' });
+  let drawn = savedRange(); // el periodo de las cifras que están en pantalla
   let latest = 0;
+  const read = (range) => api('GET', `/api/accounts/stats?range=${range}`);
+  const [accounts, first] = await Promise.all([api('GET', '/api/accounts'), read(drawn)]);
 
-  async function load() {
+  function draw(rows, range) {
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    // Los de más movimiento primero. Uno creado entre las dos lecturas sale al volver a entrar.
+    const shown = accounts.filter((a) => byId.has(a.id))
+      .sort((a, b) => byId.get(b.id).conversations - byId.get(a.id).conversations || a.name.localeCompare(b.name, LOCALE));
+    fill(list, shown.map((a) => clientCard(a, byId.get(a.id), range)));
+    drawn = range;
+  }
+  async function change(range) {
     const mine = ++latest;
     list.setAttribute('aria-busy', 'true');
     try {
-      const { accounts: rows } = await api('GET', `/api/accounts/stats?range=${picked.range}`);
+      const { accounts: rows } = await read(range);
       if (mine !== latest) return; // se eligió otro periodo mientras llegaba: gana el último
-      const byId = new Map(rows.map((r) => [r.id, r]));
-      // Los de más movimiento primero. Uno creado entre las dos lecturas sale al volver a entrar.
-      const shown = accounts.filter((a) => byId.has(a.id))
-        .sort((a, b) => byId.get(b.id).conversations - byId.get(a.id).conversations || a.name.localeCompare(b.name, LOCALE));
-      fill(list, shown.map((a) => clientCard(a, byId.get(a.id), picked.range)));
+      draw(rows, range);
+      try { localStorage.setItem(STORED_RANGE, range); } catch { /* vale solo en esta visita */ }
+    } catch (error) {
+      if (mine !== latest) return;
+      period.value = drawn; // siguen en pantalla las cifras de antes: el selector también
+      toast(error.message, true);
     } finally {
       if (mine === latest) list.removeAttribute('aria-busy');
     }
   }
-  const period = h('select', { 'aria-label': 'Periodo', onchange: async (e) => {
-    const before = picked.range;
-    picked.range = e.target.value;
-    try {
-      await load();
-      try { localStorage.setItem(STORED_RANGE, picked.range); } catch { /* vale solo en esta visita */ }
-    } catch (error) {
-      // Las cifras en pantalla siguen siendo las del periodo anterior: el selector también.
-      picked.range = before;
-      period.value = before;
-      toast(error.message, true);
-    }
-  } }, RANGES.map(([v, l]) => h('option', { value: v, selected: v === picked.range }, l)));
+  const period = h('select', { 'aria-label': 'Periodo', onchange: (e) => change(e.target.value) },
+    RANGES.map(([v, l]) => h('option', { value: v, selected: v === drawn }, l)));
 
-  if (accounts.length) await load();
+  draw(first.accounts, drawn);
   root.append(
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Clientes'), h('p', { class: 'finding' }, 'Cada cliente con su perfil y sus estadísticas.')),
