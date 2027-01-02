@@ -34,14 +34,14 @@ export const checks = {
     const connected = async () => (await pool.query(`SELECT count(*)::int AS n FROM social_accounts WHERE zernio_account_id = 'meta:facebook:PAG_BOTONES'`)).rows[0].n;
     try {
       const { page } = await open('superadmin');
-      await page.goto(`${base}/#/redes?directo=${session}&account_id=${h.accountId}`);
+      await page.goto(`${base}/#/conexiones?directo=${session}&account_id=${h.accountId}`);
       const save = page.getByRole('button', { name: 'Conectar lo elegido' });
       await save.click();
       await toast(page, /Elige al menos una página/);
       assert.equal(await connected(), 0);
       await page.getByLabel('Página de Facebook').check();
       await save.click();
-      await page.getByText('Publica directo, sin Zernio').waitFor();
+      await page.getByText('Publica directo').waitFor();
       assert.equal(await connected(), 1);
     } finally {
       await pool.query(`DELETE FROM social_accounts WHERE zernio_account_id = 'meta:facebook:PAG_BOTONES'`);

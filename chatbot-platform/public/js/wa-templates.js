@@ -18,7 +18,7 @@ export async function viewWaTemplates(root, socialId) {
   const [data, list] = await Promise.all([api('GET', withAcct('/api/social-accounts')), api('GET', withAcct(`/api/wa-templates?social_account_id=${encodeURIComponent(socialId)}`))]);
   if (!root.isConnected) return;
   const wa = data.accounts.find((a) => a.id === socialId && a.platform === 'whatsapp');
-  root.append(h('a', { href: '#/redes', class: 'breadcrumb' }, '← Redes sociales'), h('h1', {}, 'Plantillas de WhatsApp'));
+  root.append(h('a', { href: '#/conexiones', class: 'breadcrumb' }, '← Conexiones'), h('h1', {}, 'Plantillas de WhatsApp'));
   if (!wa) {
     root.append(h('p', { class: 'banner warn' }, 'Ese número de WhatsApp ya no está conectado.'));
     return;

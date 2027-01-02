@@ -44,7 +44,7 @@ Necesitas ser administrador de la página. El Instagram debe ser una cuenta prof
 
    **No uses `META_APP_ID` para esto:** apaga los mensajes de Facebook e Instagram por Zernio de todos tus clientes.
 5. Pon la app en modo **Activo** (Live). En modo de desarrollo, lo que publicas solo lo ven las personas con un rol en la app.
-6. En **Ajustes → Redes sociales**, elige tu empresa arriba y pulsa **Conectar directo con Facebook**. Acepta todos los
+6. En **Conexiones**, elige tu empresa arriba y pulsa **Conectar directo con Facebook**. Acepta todos los
    permisos y elige las cuentas.
 7. Publica algo real y ábrelo **sin haber iniciado sesión**, para confirmar que cualquiera lo ve.
 

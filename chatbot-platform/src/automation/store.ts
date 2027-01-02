@@ -4,6 +4,7 @@ import { deleteInBatches, query, queryOne, updateInBatches, withTransaction } fr
 import { IMPORTANT_KINDS } from './alert-groups.js';
 import { logEvent } from '../logs.js';
 import { accountSettings, type AccountSettings, type Appointment, type Automation, type Sequence, type Service, type WaTemplateRef } from './types.js';
+import { hideProvider } from '../connection-name.js';
 import type { AlertPrefs } from '../types.js';
 
 /* ------------------------------ Configuración de la cuenta ------------------------------ */
@@ -618,7 +619,8 @@ export async function bumpCampaignStats(id: string, outcome: 'sent' | 'skipped' 
 /* ------------------------------ Notificaciones del usuario ------------------------------ */
 
 export async function listNotifications(userId: string, limit = 50, accountId: string | null = null, kinds: string[] | null = null) {
-  return query(`SELECT * FROM notifications WHERE user_id = $1 AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR kind = ANY($4)) ORDER BY id DESC LIMIT $2`, [userId, limit, accountId, kinds]);
+  const rows = await query(`SELECT * FROM notifications WHERE user_id = $1 AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR kind = ANY($4)) ORDER BY id DESC LIMIT $2`, [userId, limit, accountId, kinds]);
+  return rows.map((r: any) => ({ ...r, title: hideProvider(r.title ?? ''), body: hideProvider(r.body ?? '') }));
 }
 
 export async function unreadCount(userId: string, accountId: string | null = null) {

@@ -157,7 +157,7 @@ before(async () => {
       return;
     }
 
-    // 2. Mock Meta Graph API image upload (/v21.0/act_123456/adimages)
+    // 2. Mock Meta Graph API image upload (/v27.0/act_123456/adimages)
     const imgMatch = /\/(act_\d+)\/adimages$/.exec(u.pathname);
     if (imgMatch && req.method === 'POST') {
       const raw = bodyBuf.toString('latin1');

@@ -16,6 +16,7 @@ import {
   callMetaMcpTool, connectMetaMcpToken, disconnectMetaMcp, finishMetaMcpOAuth, inspectMetaMcpTool, listMetaMcpTools,
   META_MCP_NONCE_COOKIE, metaMcpEnabled, metaMcpOverview, startMetaMcpOAuth, syncMetaMcp, updateMetaMcpSettings, uploadAssetToMetaMcp,
 } from '../ads/meta-mcp.js';
+import { AD_DESTINATIONS, SPECIAL_CATEGORIES, WEB_CTAS } from '../ads/destinations.js';
 import { AD_VIDEO_MAX_BYTES, checkDraft, createDraft, deleteAdAsset, deleteDraft, launchDraft, resolveUnconfirmed, setDraftRunning, updateDraft, uploadAdAsset, whatsappAdsOverview, type AdDraftInput } from '../ads/whatsapp.js';
 import { withUploadSlot } from '../upload-slots.js';
 import { assertVerified } from './onboarding.js';
@@ -27,17 +28,17 @@ import { parse } from './util.js';
  */
 
 const zernioOn = () => {
-  if (!zernioEnabled()) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que configure Zernio.');
+  if (!zernioEnabled()) throw new HttpError(400, 'Las redes sociales no están activadas en esta instalación. Pide al administrador que active la conexión con las redes.');
 };
 
 async function viaZernio<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e: any) {
-    if (e instanceof ZernioBusyError) throw new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+    if (e instanceof ZernioBusyError) throw new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
     if (e instanceof ZernioOwnershipError) throw new HttpError(409, e.message);
-    if (e instanceof ZernioError && e.status === 402) throw new HttpError(402, 'La cuenta de Zernio de la plataforma necesita un método de pago para conectar anuncios. Avisa al administrador.');
-    if (e instanceof ZernioError) throw new HttpError(502, `Zernio respondió con un error: ${e.message}`);
+    if (e instanceof ZernioError && e.status === 402) throw new HttpError(402, 'La cuenta de conexión de la plataforma necesita un método de pago para conectar anuncios. Avisa al administrador.');
+    if (e instanceof ZernioError) throw new HttpError(502, `La conexión con las redes respondió con un error: ${e.message}`);
     throw e;
   }
 }
@@ -90,7 +91,7 @@ export async function adsRoutes(api: FastifyInstance) {
     return { ok: true };
   });
 
-  /* ---------------- Anuncio a WhatsApp (Click-to-WhatsApp de Meta) ---------------- */
+  /* ---------------- Anuncios pagados (a WhatsApp, Messenger, Instagram o una página web) ---------------- */
 
   api.get('/api/ads/whatsapp', admins, async (req: any) => whatsappAdsOverview(await accountOf(req)));
 
@@ -399,7 +400,7 @@ const judgeSettingsSchema = z.object({
   min_impressions: z.coerce.number().int().min(0).max(1_000_000, 'Como máximo 1,000,000 impresiones').optional(),
 }).transform(({ account_id: _a, ...rest }) => rest);
 
-/** Lo que se escribe en un anuncio a WhatsApp (los límites de Meta para un anuncio sencillo). */
+/** Lo que se escribe en un anuncio pagado (los límites de Meta para un anuncio sencillo). */
 const adDraftSchema = z.object({
   account_id: z.string().uuid().optional(),
   connection_id: z.string().uuid(),
@@ -414,6 +415,11 @@ const adDraftSchema = z.object({
   age_max: z.coerce.number().int().min(13).max(65).default(65),
   welcome_text: z.string().trim().max(300).default(''),
   prefill_text: z.string().trim().max(160).default(''),
+  destination: z.enum(AD_DESTINATIONS).default('whatsapp'),
+  link_url: z.string().trim().max(500, 'La dirección de la página es demasiado larga').default(''),
+  cta: z.union([z.literal(''), z.enum(WEB_CTAS)]).default(''),
+  special_category: z.enum(SPECIAL_CATEGORIES).default(''),
+  ends_on: z.union([z.literal('').transform(() => null), z.null(), z.iso.date('Elige una fecha válida para terminar el anuncio')]).optional().transform((v) => v ?? null),
 }).transform(({ account_id: _a, ...rest }) => rest as AdDraftInput);
 
 export async function adsPublicRoutes(app: FastifyInstance) {

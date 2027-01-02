@@ -229,7 +229,7 @@ export async function viewSettingsHub(root) {
       tile('#/automation/settings', 'clock', SETUP_TITLES.hours, 'Tu horario de atención, zona horaria y a quién avisar.', 'hours'),
       tile('#/cotizaciones', 'quote', SETUP_TITLES.prices, 'Lo que tu agente puede cotizar, con sus precios y formatos.', 'prices'),
       tile('#/identidad', 'image', SETUP_TITLES.brand, 'Tu logo, colores, tono y datos; se pueden tomar de tu página web.', 'brand'),
-      tile('#/redes', 'megaphone', SETUP_TITLES.social, 'Instagram, Facebook, TikTok y más: comentarios, publicaciones y mensajes.', 'social'),
+      tile('#/conexiones', 'megaphone', SETUP_TITLES.social, 'Instagram, Facebook, TikTok y más: comentarios, publicaciones y mensajes.', 'social'),
       tile('#/agenda/servicios', 'calendar', 'Servicios y citas', 'Qué servicios agenda tu asistente y cuánto dura cada uno.'),
       tile('#/automation', 'zap', 'Respuestas automáticas', 'Recordatorios, seguimientos y campañas a tus clientes.')),
     h('h2', { class: 'settings-group' }, 'Tu equipo y tu cuenta'),

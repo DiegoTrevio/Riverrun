@@ -1,19 +1,19 @@
 # Anuncios de todas las redes
 
-La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar los administradores de anuncios de cada red: cuánto se gasta hoy, en 7 y en 30 días, qué campañas están activas, cuáles tienen un problema y qué hay que revisar. Las campañas de todas las redes **solo se ven**; el único anuncio que se crea desde aquí es el **anuncio a WhatsApp** de Meta (abajo).
+La pantalla **Anuncios** (`#/anuncios`, solo administradores) junta en un lugar los administradores de anuncios de cada red: cuánto se gasta hoy, en 7 y en 30 días, qué campañas están activas, cuáles tienen un problema y qué hay que revisar. Las campañas de todas las redes **solo se ven**; desde aquí se crean los de Facebook e Instagram que abren WhatsApp, Messenger o Instagram, o llevan a una página web (abajo).
 
 ## Cómo funciona
 
 Todo pasa por la API de anuncios de [Zernio](https://docs.zernio.com) con la misma llave de la plataforma y el mismo perfil de Zernio del negocio (ver [zernio.md](zernio.md)). No hay apps propias en Meta, Google ni TikTok.
 
-Sin llave de Zernio, la pantalla solo aparece en el menú de la cuenta maestra y le dice dónde pegarla (Ajustes → Sistema → Redes sociales, *Guardar y probar*); los demás administradores la ven en cuanto la llave está guardada.
+Sin llave de Zernio, la pantalla solo aparece en el menú de la cuenta maestra y le dice dónde pegarla (Conexiones, *Guardar y probar*); los demás administradores la ven en cuanto la llave está guardada.
 
 | Red | Se conecta con |
 |---|---|
-| Meta (Facebook e Instagram) | La autorización de Facebook ya conectada en *Redes sociales*, si existe; si no, una nueva |
+| Meta (Facebook e Instagram) | La autorización de Facebook ya conectada en *Conexiones*, si existe; si no, una nueva |
 | Google Ads, Microsoft Ads, Reddit, Snapchat | Su propia autorización |
 | TikTok, LinkedIn, Pinterest | Reutiliza la cuenta de la red si ya está conectada |
-| X | Primero hay que conectar la cuenta de X en *Redes sociales* |
+| X | Primero hay que conectar la cuenta de X en *Conexiones* |
 
 1. *Conectar* pide a Zernio el enlace de autorización (`GET /v1/connect/{red}/ads`) con un retorno de un solo uso (`/zernio/ads-return/:estado`, 30 minutos).
 2. Al volver solo se guarda una cuenta del **perfil del negocio** y de la **red elegida**; una cuenta que ya es de otro negocio no se toma.
@@ -27,16 +27,27 @@ Sin llave de Zernio, la pantalla solo aparece en el menú de la cuenta maestra y
 - Campañas con filtros por red y estado (por omisión, las activas); se muestran las 500 con más gasto.
 - Nunca ve ids ni enlaces de Zernio.
 
-## Anuncio a WhatsApp
+## Crear anuncios (WhatsApp, Messenger, Instagram o página web)
 
-Un anuncio de Facebook e Instagram con el botón *Enviar mensaje*: quien lo toca abre WhatsApp con el negocio y el agente le contesta. Es el *Click-to-WhatsApp* de Meta, creado con `POST /v1/ads/messaging` de Zernio (`preset: click_to_whatsapp`) con la conexión de anuncios de Meta del negocio.
+Anuncios pagados de Facebook e Instagram con la conexión de anuncios de Meta del negocio. La persona elige **qué pasa al tocarlo**:
 
-1. **Armar** (borrador): cuenta publicitaria de Meta conectada, una foto o un video del motor creativo (de *Contenido* o *Publicidad*; el video hasta 100 MB), nombre, título, texto, presupuesto diario, países, edades y, si se quiere, el mensaje de bienvenida con el texto que el cliente ya trae escrito.
-   En pantalla solo se piden foto o video, título, texto, presupuesto (con lo que sumaría al mes) y país (ya puesto según la moneda de la cuenta). Edades, mensaje inicial y nombre vienen puestos y se cambian aparte; la cuenta publicitaria se pregunta solo si hay varias. *Guardar y revisar* guarda y manda a revisar en un paso.
-2. **Revisar**: la foto o el video se sube una vez a Zernio (el video va como `video: { url }` en lugar de `imageUrl`; Meta toma la portada de un cuadro del video) y el anuncio se manda con `validateOnly: true`. Meta dice si lo aceptaría **sin crear nada ni gastar**; lo que rechaza queda en español (número de WhatsApp sin ligar a la página, falta de método de pago, presupuesto bajo el mínimo…). Cualquier cambio al borrador lo regresa a *Borrador*.
-3. **Publicar**: solo administradores, con el código de dos pasos reciente, sobre la versión exacta que Meta revisó, escribiendo otra vez el presupuesto diario y bajo el tope de la instalación. Antes se lee el anuncio completo en la lista (foto o video, título, texto y bienvenida); si alguien lo cambió y lo revisó otra vez mientras tanto, no se publica hasta leerlo de nuevo. Se manda con una llave de idempotencia por versión (`riverrun-ctwa-<id>-v<versión>`), así repetir la misma petición no crea un segundo anuncio. Si Meta lo crea pero no lo enciende queda *Pausado* con el motivo. Lo que Meta rechaza con claridad queda en *No se publicó*, con el motivo, para corregirlo.
-   **Sin confirmar**: si se corta la conexión, falla el servidor de Zernio (5xx) o el anuncio se queda *Lanzando* más de 5 minutos, no se sabe si Meta lo creó. No se puede editar, revisar ni borrar, porque publicar otro a ciegas sería pagar dos. Tiene tres salidas: *Volver a intentar* (misma llave y mismo contenido, así que si ya salió solo se recupera; hasta 23 horas después, porque Zernio la reconoce 24, y no después de un 5xx, que puede soltarla), *Sí se publicó* o *No se publicó*, estas dos después de buscarlo en el Administrador de anuncios de Meta. Al decir que no se publicó se vuelve a revisar y sale con una llave nueva.
-4. **Pausar y reanudar** la campaña (`PUT /v1/ads/campaigns/{id}/status`). Reanudar vuelve a gastar: pide el código y la publicación encendida.
+| Destino | Qué hace | Cómo se crea (API de Zernio) |
+|---|---|---|
+| WhatsApp | Abre WhatsApp y el agente contesta (*Click-to-WhatsApp*) | `POST /v1/ads/messaging`, `preset: click_to_whatsapp` |
+| Messenger o Instagram | Abre ese chat; contesta el agente conectado ahí | `POST /v1/ads/messaging`, `destination: messenger` o `instagram_direct` |
+| Página web | Abre una página `https://` con un botón (Comprar, Reservar, Postularme…) | `POST /v1/ads/create`, `goal: traffic` |
+
+1. **Armar** (borrador): cuenta publicitaria de Meta conectada, una foto o un video del motor creativo o subido a mano (el video hasta 100 MB), título, texto, presupuesto diario y país. En pantalla la cuenta publicitaria se pregunta solo si hay varias; edades, mensaje de bienvenida y nombre vienen puestos y se cambian aparte. *Guardar y revisar* guarda y manda a revisar en un paso. Además:
+   - **Último día** (opcional): el anuncio se apaga solo al terminar ese día, en la hora de la cuenta publicitaria (`endDate`). Vacío: sigue gastando cada día hasta que alguien lo pausa. Al pasar ese día, Riverrun lo deja en pausa como «Terminado» y ya no cuenta como activo.
+   - **Empleo, vivienda o servicios financieros** (créditos incluidos, `FINANCIAL_PRODUCTS_SERVICES`): Meta obliga a declararlo (`specialAdCategories`) y no deja elegir edades, así que quedan de 18 a 65 años.
+2. **Revisar**: el anuncio se manda con `validateOnly: true`. Meta dice si lo aceptaría **sin crear nada ni gastar**; lo que rechaza queda en español (número de WhatsApp sin ligar a la página, falta de método de pago, presupuesto bajo el mínimo…). Un **video** se sube antes, una sola vez, a la cuenta publicitaria (`POST /v1/ads/videos`), porque Meta no revisa uno que todavía no tiene; se espera hasta 40 segundos a que lo procese y, si tarda más, se pide revisar otra vez en un minuto (no se vuelve a subir). Si ningún agente contesta en el chat que abre el anuncio, se avisa. Cualquier cambio al borrador lo regresa a *Borrador*.
+3. **Publicar**: solo administradores, con el código de dos pasos reciente, sobre la versión exacta que Meta revisó, escribiendo otra vez el presupuesto diario y bajo el tope de la instalación. Antes se lee el anuncio completo en la lista; si alguien lo cambió y lo revisó otra vez mientras tanto, no se publica hasta leerlo de nuevo. Se manda con una llave de idempotencia por versión (`riverrun-ctwa-<id>-v<versión>`), así repetir la misma petición no crea un segundo anuncio. Lo que Meta rechaza con claridad queda en *No se publicó*, con el motivo, para corregirlo.
+   **Sin confirmar**: si se corta la conexión, falla el servidor de Zernio (5xx) o el anuncio se queda *Lanzando* más de 5 minutos, no se sabe si Meta lo creó. No se puede editar, revisar ni borrar, porque publicar otro a ciegas sería pagar dos. Tiene tres salidas: *Volver a intentar* (misma llave y mismo contenido, así que si ya salió solo se recupera; **hasta 14 minutos después**, porque pasados 15 Zernio vuelve a correr una petición cortada y podría crear otro anuncio, y no después de un 5xx, que puede soltar la llave), *Sí se publicó* o *No se publicó*, estas dos después de buscarlo en el Administrador de anuncios de Meta. Al decir que no se publicó se vuelve a revisar y sale con una llave nueva.
+4. **Pausar y reanudar** la campaña (`PUT /v1/ads/campaigns/{id}/status`). Reanudar vuelve a gastar: pide el código y la publicación encendida. Si Meta creó el anuncio pero no lo encendió queda *Pausado* con el motivo; al reanudarlo se encienden también el conjunto y el anuncio, no solo la campaña.
+
+Los anuncios a una página web se miden por sus clics en la lista de campañas: el revisor de campañas no los juzga, porque no traen chats.
+
+Todavía no se crean desde aquí: formularios de Facebook, catálogo, conversiones con píxel y anuncios en otras redes. Con Meta Ads MCP o en el Administrador de anuncios de Meta sí se puede, y sus cifras aparecen igual en *Anuncios*.
 
 **Publicar está apagado por omisión.** El superadministrador lo enciende para toda la instalación en *Sistema › Publicar anuncios* (con su código), junto con el tope diario por anuncio, y vale al instante. Si el `.env` trae `ADS_LAUNCH_ENABLED` (`true` o `false`), manda él y el panel solo lo muestra; si trae `ADS_MAX_DAILY_BUDGET` (por omisión 1000, en la moneda de la cuenta publicitaria), ese es el máximo que el panel puede poner. Encenderlo no gasta nada por sí solo: cada anuncio se revisa en Meta y se lanza a mano. Meta cobra el gasto a la tarjeta de la cuenta publicitaria del negocio, no a Riverrun ni a Zernio.
 
@@ -44,15 +55,15 @@ Al elegir una pieza hecha en Publicidad, el título y el texto con que se hizo l
 
 El Copiloto y los asistentes externos (Hermes, Grok Bot) pueden ver, armar y revisar (`preparar_anuncio_whatsapp`, reversible) y pausar (se aprueba). **Publicar no es herramienta**: solo lo hace una persona en esta pantalla.
 
-**El flujo completo:** *Contenido → Traer del inventario* copia los conceptos disponibles del bot con su precio y fotos; con ese producto se piden fotos o un video de anuncio al motor (gasta del complemento, se confirma); la pieza se elige en el anuncio a WhatsApp, Meta lo revisa y una persona lo publica. Quien toca el anuncio cae en el WhatsApp del negocio y el agente le contesta con el mismo inventario.
+**El flujo completo:** *Contenido → Traer del inventario* copia los conceptos disponibles del bot con su precio y fotos; con ese producto se piden fotos o un video de anuncio al motor (gasta del complemento, se confirma); la pieza se elige en el anuncio, Meta lo revisa y una persona lo publica. Quien toca el anuncio cae en el WhatsApp del negocio y el agente le contesta con el mismo inventario.
 
-Lo que necesita el negocio en Meta: los anuncios de Meta conectados en *Anuncios*, una tarjeta en la cuenta publicitaria y el número de WhatsApp Business ligado a la página de Facebook.
+Lo que necesita el negocio en Meta: los anuncios de Meta conectados en *Anuncios*, una tarjeta en la cuenta publicitaria y, para los que abren WhatsApp, el número de WhatsApp Business ligado a la página de Facebook.
 
-Se guarda en `ad_whatsapp_drafts` (migración `143_ad_whatsapp.sql`); al publicarlo, la campaña aparece en la lista de campañas con la siguiente actualización.
+Se guarda en `ad_whatsapp_drafts` (migraciones `143_ad_whatsapp.sql` y `177_ad_destinations.sql`); al publicarlo, la campaña aparece en la lista de campañas con la siguiente actualización.
 
 ## Revisor de campañas
 
-El revisor decide, cada hora, si cada anuncio a WhatsApp publicado **sigue, se vigila, espera más datos, se pausa o merece más presupuesto**, y explica por qué con las cifras reales («Cada chat cuesta $166.67 MXN (3 chats con $500 MXN); tu meta es $100 MXN y se tolera hasta $150 MXN»). Está en *Anuncios → Revisor de campañas* (solo administradores) y el Copiloto lo lee con `ver_revisor_campanas`.
+El revisor decide, cada hora, si cada anuncio publicado que abre un chat **sigue, se vigila, espera más datos, se pausa o merece más presupuesto**, y explica por qué con las cifras reales («Cada chat cuesta $166.67 MXN (3 chats con $500 MXN); tu meta es $100 MXN y se tolera hasta $150 MXN»). Está en *Anuncios → Revisor de campañas* (solo administradores) y el Copiloto lo lee con `ver_revisor_campanas`.
 
 **De qué anuncio vino cada chat.** Meta manda el anuncio en el primer mensaje que el cliente escribe al tocarlo: por Evolution llega en `contextInfo.externalAdReply` (`sourceType: 'ad'`, `sourceId`, `sourceUrl`, `title`, `ctwaClid`; se busca en cualquier `contextInfo` del mensaje) y por Zernio en `metadata.referral` (el `referral` de Meta: `ad_id` de Messenger/Instagram o `source_id` con `source_type: 'ad'` de WhatsApp Cloud). Solo se acepta lo que claramente es un anuncio, con id de hasta 80 caracteres (`[A-Za-z0-9_.:-]`), enlaces https de hasta 500 y título recortado a 200 (`src/ads/referral.ts`). Se guarda una fila por conversación y anuncio en `ad_referrals` (con cuántos mensajes trajo); si algo falla al guardarla, el mensaje se atiende igual.
 
@@ -122,9 +133,9 @@ Zernio cobra 0.01 USD por anuncio activo al mes, con 500 gratis por cuenta de Ze
 
 ## Al actualizar el servidor
 
-`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas), 152 (ventas a Meta, apagado), 155 (subida manual de fotos/videos) y 156 (Meta Ads MCP oficial). Para ver anuncios por Zernio basta con la llave en *Sistema → Redes sociales*; para usar **Meta Ads MCP** basta con conectar tu cuenta en *Anuncios → Meta Ads MCP oficial*; para publicar anuncios a WhatsApp, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
+`./riverrun update` aplica las migraciones 142, 143 (anuncios a WhatsApp), 144 (historia de Actividad), 145 (inventario en Contenido), 146 (revisor de campañas), 152 (ventas a Meta, apagado), 155 (subida manual de fotos/videos), 156 (Meta Ads MCP oficial) y 177 (a dónde lleva el anuncio, último día y categoría especial). Para ver anuncios por Zernio basta con la llave en *Conexiones*; para usar **Meta Ads MCP** basta con conectar tu cuenta en *Anuncios → Meta Ads MCP oficial*; para publicar anuncios, además encender *Sistema › Publicar anuncios* (o `ADS_LAUNCH_ENABLED=true` en el `.env`).
 
-Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/meta-mcp-client.ts` y `src/ads/meta-mcp.ts` (Meta Ads MCP oficial y sincronización directa), `src/ads/whatsapp.ts` (anuncio a WhatsApp), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts`, `test/meta-mcp.unit.test.ts`, `test/meta-mcp.test.ts` y `npm run test:ads:ux`.
+Código: `src/ads/ads.ts` (conexión, sincronización y resumen), `src/ads/meta-mcp-client.ts` y `src/ads/meta-mcp.ts` (Meta Ads MCP oficial y sincronización directa), `src/ads/whatsapp.ts` (crear, revisar y publicar anuncios) y `src/ads/destinations.ts` (lo que cambia según el destino), `src/ads/referral.ts` y `src/ads/judge.ts` (revisor de campañas), `src/routes/ads.ts` (rutas), `public/js/ads.js` (pantalla). Pruebas: `test/ads.test.ts`, `test/ads-whatsapp.test.ts`, `test/ad-judge.test.ts`, `test/ad-judge.unit.test.ts`, `test/ad-referral.unit.test.ts`, `test/meta-mcp.unit.test.ts`, `test/meta-mcp.test.ts` y `npm run test:ads:ux`.
 
 ## Actividad
 

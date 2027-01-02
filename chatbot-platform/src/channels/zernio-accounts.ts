@@ -62,7 +62,7 @@ export async function createConnectSession(
   const network = networkOf(platform);
   if (!network) throw new HttpError(400, 'Elige una red válida');
   if (network.flow !== 'oauth') throw new HttpError(400, `${network.label} se conecta desde su conexión de mensajes (con código o contraseña de aplicación), no con un enlace`);
-  if (!config.publicBaseUrl.startsWith('https://')) throw new HttpError(400, 'Zernio exige HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
+  if (!config.publicBaseUrl.startsWith('https://')) throw new HttpError(400, 'Para conectar redes se necesita HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
   let reconnect = '';
   const options: ConnectOptions = {};
   if (opts.reconnect) {
@@ -113,7 +113,7 @@ export async function connectAuthUrl(session: ConnectSession, token: string): Pr
   }
   const r = await clientFor().call<any>('GET', `/connect/${encodeURIComponent(session.platform)}?${q}`);
   const url = r?.authUrl ?? r?.url ?? r?.data?.authUrl;
-  if (!url) throw new Error('Zernio no devolvió la URL de autorización');
+  if (!url) throw new Error('La conexión con las redes no devolvió la URL de autorización');
   return url;
 }
 
@@ -182,7 +182,7 @@ export async function finishConnect(token: string, q: Record<string, string | un
   }
   if (!session.fresh) return { code: 'expired', session };
   if (q.error || !q.accountId) {
-    await logEvent({ level: 'warn', source: 'channel', message: `Zernio: la conexión de ${networkOf(session.platform)?.label ?? session.platform} no se completó${q.error ? ` (${[q.error, q.error_message].filter(Boolean).map((v) => String(v).slice(0, 200)).join(': ')})` : ''}`, accountId: session.account_id });
+    await logEvent({ level: 'warn', source: 'channel', message: `Conexión: la conexión de ${networkOf(session.platform)?.label ?? session.platform} no se completó${q.error ? ` (${[q.error, q.error_message].filter(Boolean).map((v) => String(v).slice(0, 200)).join(': ')})` : ''}`, accountId: session.account_id });
     return { code: q.error ? RETURN_ERRORS.get(String(q.error)) ?? 'cancelled' : 'error', session };
   }
   try {
@@ -190,7 +190,7 @@ export async function finishConnect(token: string, q: Record<string, string | un
   } catch (e: any) {
     if (e instanceof ZernioOwnershipError) return { code: e.code, session };
     if (e instanceof HttpError && e.issues?.includes('limit_reached')) return { code: 'limit', session };
-    await logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo guardar la red conectada: ${e?.message ?? e}`, accountId: session.account_id });
+    await logEvent({ level: 'error', source: 'channel', message: `Conexión: no se pudo guardar la red conectada: ${e?.message ?? e}`, accountId: session.account_id });
     return { code: 'error', session };
   }
   if (session.kind === 'link') await query(`UPDATE zernio_connect_sessions SET used_at = now() WHERE id = $1 AND used_at IS NULL`, [session.id]);
@@ -205,7 +205,7 @@ export async function adoptAccount(accountId: string, platform: string, zernioAc
   const profileId = opts.profileId && (await tenantProfile(accountId, opts.profileId)) ? opts.profileId : await accountProfile(accountId);
   const info = await accountInfo(clientFor(), profileId, zernioAccountId);
   if (!info || (info.platform && info.platform !== platform)) {
-    await logEvent({ level: 'warn', source: 'channel', message: 'Zernio: la cuenta devuelta no pertenece al perfil de este negocio; no se conectó', accountId, details: { account: zernioAccountId } });
+    await logEvent({ level: 'warn', source: 'channel', message: 'Conexión: la cuenta devuelta no pertenece al perfil de este negocio; no se conectó', accountId, details: { account: zernioAccountId } });
     throw new ZernioOwnershipError('not_yours', 'Esa cuenta no pertenece a este negocio. Vuelve a pulsar "Conectar" e inicia sesión con la cuenta correcta.');
   }
   await assertSocialRoom(accountId, zernioAccountId);
@@ -221,15 +221,15 @@ export async function adoptAccount(accountId: string, platform: string, zernioAc
   const label = networkOf(platform)?.label ?? platform;
   if (zernioHandlesDm(platform)) await linkChannel(accountId, row, { platform, zid: zernioAccountId, profileId, info, chatbotId: opts.chatbotId ?? row.chatbot_id, noAgent: opts.noAgent });
   await ensurePlatformWebhook(clientFor()).catch((e) =>
-    logEvent({ level: 'error', source: 'channel', message: `Zernio: no se pudo registrar el webhook de la plataforma: ${e?.message ?? e}`, accountId }));
+    logEvent({ level: 'error', source: 'channel', message: `Conexión: no se pudo registrar el webhook de la plataforma: ${e?.message ?? e}`, accountId }));
   // Comentarios y reseñas de los últimos días: se traen en segundo plano (no retrasan la conexión).
   const net = networkOf(platform);
   if (net?.comments || net?.reviews) {
     await query(`INSERT INTO jobs (account_id, type, payload, run_at, dedupe_key) VALUES ($1, 'social_sync', $2, now() + interval '1 minute', $3) ON CONFLICT DO NOTHING`,
       [accountId, JSON.stringify({ social_account_id: row.id }), `social_sync:${row.id}`]);
   }
-  const how = opts.via === 'link' ? ' con el enlace de conexión' : opts.via === 'sync' ? ' (sincronizada desde Zernio)' : '';
-  await logEvent({ level: 'info', source: 'channel', message: `Zernio: ${label} conectada${info.username ? ` (@${info.username})` : ''}${how}`, accountId });
+  const how = opts.via === 'link' ? ' con el enlace de conexión' : opts.via === 'sync' ? ' (sincronizada)' : '';
+  await logEvent({ level: 'info', source: 'channel', message: `Conexión: ${label} conectada${info.username ? ` (@${info.username})` : ''}${how}`, accountId });
   return row.id;
 }
 
@@ -259,7 +259,7 @@ async function linkChannel(
         await assertWithinLimit(accountId, 'channels');
       } catch (e) {
         if (!(e instanceof HttpError)) throw e;
-        await logEvent({ level: 'warn', source: 'channel', message: `Zernio: ${networkOf(a.platform)?.label} quedó conectada sin mensajes: tu plan no permite más conexiones`, accountId });
+        await logEvent({ level: 'warn', source: 'channel', message: `Conexión: ${networkOf(a.platform)?.label} quedó conectada sin mensajes: tu plan no permite más conexiones`, accountId });
         return null;
       }
       try {
@@ -271,7 +271,7 @@ async function linkChannel(
       } catch (e: any) {
         // Otra conexión ocupó el último lugar mientras tanto: igual que sin lugar, la red queda sin mensajes.
         if (!e?.issues?.includes?.('limit_reached')) throw e;
-        await logEvent({ level: 'warn', source: 'channel', message: `Zernio: ${networkOf(a.platform)?.label} quedó conectada sin mensajes: tu plan no permite más conexiones`, accountId });
+        await logEvent({ level: 'warn', source: 'channel', message: `Conexión: ${networkOf(a.platform)?.label} quedó conectada sin mensajes: tu plan no permite más conexiones`, accountId });
         return null;
       }
     }
@@ -338,7 +338,7 @@ export async function disconnectSocialAccount(accountId: string, id: string) {
   const ch = row.channel_id ? await store.getChannel(row.channel_id) : null;
   if (ch && ch.config.account_id === row.zernio_account_id) await disconnectZernio(ch, 'skip');
   await query(`DELETE FROM social_accounts WHERE id = $1 AND account_id = $2`, [row.id, accountId]);
-  await logEvent({ level: 'warn', source: 'admin', message: `Zernio: ${networkOf(row.platform)?.label ?? row.platform}${row.username ? ` (@${row.username})` : ''} desconectada desde Redes sociales`, accountId });
+  await logEvent({ level: 'warn', source: 'admin', message: `Conexión: ${networkOf(row.platform)?.label ?? row.platform}${row.username ? ` (@${row.username})` : ''} desconectada desde Conexiones`, accountId });
 }
 
 /* ------------------------------ Administrador de la plataforma ------------------------------ */
@@ -443,8 +443,8 @@ export async function redeliverWebhook(webhookId: string, eventId: string) {
   try {
     await clientFor().call('POST', '/webhooks/logs/redeliver', { webhookId, eventId });
   } catch (e) {
-    if (e instanceof ZernioError && e.status === 422) throw new HttpError(400, 'Ese evento ya no se puede reenviar (Zernio lo guarda 30 días).');
-    if (e instanceof ZernioError && e.status === 502) throw new HttpError(502, `Zernio lo reenvió, pero tu servidor volvió a fallar: ${String(e.data?.message ?? '').slice(0, 200)}`);
+    if (e instanceof ZernioError && e.status === 422) throw new HttpError(400, 'Ese evento ya no se puede reenviar (se guarda 30 días).');
+    if (e instanceof ZernioError && e.status === 502) throw new HttpError(502, `Se reenvió, pero tu servidor volvió a fallar: ${String(e.data?.message ?? '').slice(0, 200)}`);
     throw e;
   }
 }

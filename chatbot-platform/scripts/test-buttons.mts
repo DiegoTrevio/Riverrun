@@ -38,7 +38,7 @@ function defaultReason(c: { site: string; file: string; label: string; tag: stri
     [/^meta\.js$/, null, 'Servicio real: Facebook (lista manual)'],
     [/^(agenda|integrations)\.js$/, /Conectar|Desconectar/, 'Servicio real: Google Calendar / Outlook (lista manual)'],
     [/^billing\.js$/, /pago|tarjeta|plan/i, 'Servicio real: Stripe / Mercado Pago (lista manual)'],
-    [/^system\.js$/, /llave|probar/i, 'Servicio real: llave de Zernio (lista manual)'],
+    [/^connection-key\.js$/, /llave|probar/i, 'Servicio real: llave de conexión (lista manual)'],
     [/^channels\.js$/, /correo|Telegram|número|Desconectar/i, 'Servicio real: WhatsApp, Telegram o correo de verdad (lista manual)'],
   ];
   const hit = real.find(([f, l]) => f.test(c.file) && (!l || l.test(c.label)));

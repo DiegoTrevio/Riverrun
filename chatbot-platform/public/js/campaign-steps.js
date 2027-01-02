@@ -11,7 +11,7 @@ import { ZERNIO_STEP } from './module-setup.js';
 const zernioStep = (s, superadmin) => ({
   key: 'zernio', done: s.zernio, needed: true, title: 'Activar las redes en esta instalación',
   hint: superadmin ? ZERNIO_STEP : 'Pide al administrador de la plataforma que las active.',
-  href: superadmin ? '#/sistema' : '', action: superadmin ? 'Ir a Sistema' : '',
+  href: superadmin ? '#/conexiones' : '', action: superadmin ? 'Ir a Conexiones' : '',
 });
 
 /** Publicar en las redes: la IA escribe con la información del agente y sale en las redes conectadas. */
@@ -23,7 +23,7 @@ export function postSteps(s, { superadmin } = {}) {
     ...(s.zernio ? [] : [zernioStep(s, superadmin)]),
     { key: 'networks', done: s.networks.ready > 0, needed: true, title: 'Conectar tus redes',
       hint: s.networks.broken ? 'Una de tus redes se desconectó: vuelve a conectarla.' : 'Instagram, Facebook, TikTok, LinkedIn u otra. Se conecta en un minuto.',
-      href: '#/redes', action: s.networks.broken ? 'Volver a conectar' : 'Conectar redes' },
+      href: '#/conexiones', action: s.networks.broken ? 'Volver a conectar' : 'Conectar redes' },
     { key: 'agent', done: s.agent.active, needed: true, title: 'Tener un agente encendido', ...agent },
     { key: 'knowledge', done: s.agent.knowledge > 0, needed: false, title: 'Darle información de tu negocio',
       hint: 'Con tus productos y precios, los textos salen concretos y sin datos inventados.',
@@ -41,7 +41,7 @@ function metaStep(s) {
     hint: s.meta_ads.broken ? 'La conexión con Meta venció: vuelve a conectarla.' : 'Inicia sesión con la cuenta de Facebook con la que pagas tus anuncios.' };
 }
 
-/** Anuncio pagado a WhatsApp: la cuenta de Meta que paga, quién contesta y el permiso para gastar. */
+/** Anuncio pagado: la cuenta de Meta que paga, quién contesta y el permiso para gastar. */
 export function adSteps(s, { superadmin } = {}) {
   return [
     ...(s.zernio ? [] : [zernioStep(s, superadmin)]),
@@ -88,7 +88,36 @@ export function defaultNetworks(accounts, rules = {}) {
   return accounts.filter((a) => rules[a.platform]?.mediaRequired !== 'video' && (a.via === 'meta' || !direct.has(a.platform))).map((a) => a.id);
 }
 
-/* ------------------------------ Anuncio a WhatsApp ------------------------------ */
+/* ------------------------------ Anuncio pagado ------------------------------ */
+
+/** A dónde lleva el anuncio: nombre, icono, botón que ve la gente y dónde cae el chat (vacío: no abre un chat). */
+export const AD_DESTINATIONS = {
+  whatsapp: { label: 'Abre tu WhatsApp', short: 'WhatsApp', icon: 'whatsapp', button: 'Enviar mensaje', headline: 'Cotiza hoy por WhatsApp', chat: true },
+  messenger: { label: 'Abre tu Messenger de Facebook', short: 'Messenger', icon: 'messenger', button: 'Enviar mensaje', headline: 'Escríbenos y te cotizamos', chat: true },
+  instagram: { label: 'Abre los mensajes de tu Instagram', short: 'Instagram', icon: 'instagram', button: 'Enviar mensaje', headline: 'Escríbenos y te cotizamos', chat: true },
+  web: { label: 'Lleva a tu página web', short: 'Página web', icon: 'globe', button: '', headline: 'Conoce nuestras promociones', chat: false },
+};
+export const destinationOf = (d) => AD_DESTINATIONS[d?.destination] || AD_DESTINATIONS.whatsapp;
+/** Botones para un anuncio que lleva a una página web. */
+export const WEB_BUTTONS = [['LEARN_MORE', 'Más información'], ['SHOP_NOW', 'Comprar'], ['BOOK_NOW', 'Reservar'], ['SIGN_UP', 'Registrarte'], ['CONTACT_US', 'Contactarnos'], ['GET_QUOTE', 'Solicitar cotización'], ['APPLY_NOW', 'Postularme']];
+export const adButton = (d) => destinationOf(d).button || (WEB_BUTTONS.find(([k]) => k === d.cta) || WEB_BUTTONS[0])[1];
+/** Meta obliga a declararlos y no deja elegir edades. */
+export const SPECIAL_CATEGORIES = [['', 'No'], ['EMPLOYMENT', 'Sí, empleo o vacantes'], ['HOUSING', 'Sí, venta o renta de vivienda'], ['FINANCIAL_PRODUCTS_SERVICES', 'Sí, créditos o servicios financieros']];
+/** La página que abre el anuncio: completa y con https (sin eso Meta no la acepta). Si falta «https://» se le pone. */
+export function webLink(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);
+    return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password ? u.href : '';
+  } catch { return ''; }
+}
+/** Días que se muestra un anuncio de `today` a `endsOn`, contando los dos (0: sin fecha final o ya pasó). */
+export const daysUntil = (endsOn, today) => {
+  const n = Math.round((Date.parse(`${endsOn}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400_000) + 1;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
 
 export const COUNTRY_CHOICES = [['MX', 'México'], ['US', 'Estados Unidos'], ['MX,US', 'México y Estados Unidos'], ['otros', 'Otros países']];
 const codes = (value) => String(value || '').toUpperCase().split(/[\s,]+/).filter(Boolean);

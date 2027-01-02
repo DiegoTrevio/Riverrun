@@ -241,6 +241,14 @@ t('anuncios publicados sin un agente con WhatsApp que conteste', async () => {
   assert.deepEqual(await issues('ads_no_answer'), []);
   await pool.query(`UPDATE channels SET active = false WHERE id = $1`, [ch]);
   assert.equal((await issues('ads_no_answer')).length, 1);
+  // Uno que lleva a una página web no abre un chat; uno a Messenger pide un agente en Messenger.
+  await pool.query(`UPDATE ad_whatsapp_drafts SET destination = 'web', link_url = 'https://hotel.mx', cta = 'LEARN_MORE' WHERE id = $1`, [live.id]);
+  assert.deepEqual(await issues('ads_no_answer'), []);
+  await pool.query(`UPDATE channels SET active = true WHERE id = $1`, [ch]);
+  await pool.query(`UPDATE ad_whatsapp_drafts SET destination = 'messenger' WHERE id = $1`, [live.id]);
+  assert.equal((await issues('ads_no_answer')).length, 1);
+  await pool.query(`INSERT INTO channels (account_id, chatbot_id, type, name, webhook_token, config, active) VALUES ($1, $2, 'zernio', 'FB', 'tok-pano-fb', '{"platform":"facebook","account_id":"fb_1"}', true)`, [h.accountId, bot.id]);
+  assert.deepEqual(await issues('ads_no_answer'), []);
   await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'paused' WHERE id = $1`, [live.id]);
   assert.deepEqual(await issues('ads_no_answer'), []);
 });

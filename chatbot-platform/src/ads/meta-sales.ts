@@ -14,6 +14,7 @@
  *  - El id del evento es fijo por tarjeta (`riverrun-venta-<tarjeta>`): si llega dos veces, Meta lo cuenta una.
  *  - Solo se manda la cifra de la venta, la moneda y el chat; nada del cliente.
  */
+import { hideProvider } from '../connection-name.js';
 import { query, queryOne } from '../db.js';
 import { logEvent } from '../logs.js';
 import { clientForAccount, ZernioError, zernioEnabled } from '../channels/zernio.js';
@@ -122,15 +123,15 @@ export function readOutcome(r: any): SendOutcome {
 
 /** Qué hacer con un error de Zernio: reintentar más tarde o dejarla como omitida (no se arregla repitiendo). */
 export function classifyError(e: unknown): { retry: boolean; error: string } {
-  if (e instanceof ZernioBusyError) return { retry: true, error: 'Zernio estaba ocupado; se vuelve a intentar.' };
+  if (e instanceof ZernioBusyError) return { retry: true, error: 'La conexión con las redes estaba ocupada; se vuelve a intentar.' };
   if (e instanceof ZernioError) {
-    const msg = clip(e.message.replace(/^Zernio [^→]*→ \d+: /, ''));
+    const msg = clip(e.message.replace(/^Conexión [^→]*→ \d+: /, ''));
     if (e.status === 422 && /dataset/i.test(e.message)) {
       return { retry: true, error: 'Falta preparar Meta para recibir ventas: toca «Preparar Meta» en Anuncios.' };
     }
     if (e.status === 422 && /clid|click|ctwa/i.test(e.message)) return { retry: false, error: 'Meta no tiene el clic del anuncio de este chat.' };
-    if (e.status === 429 || e.status === 409 || e.status === 402 || e.status >= 500) return { retry: true, error: `Zernio: ${msg}` };
-    return { retry: false, error: `Zernio: ${msg}` };
+    if (e.status === 429 || e.status === 409 || e.status === 402 || e.status >= 500) return { retry: true, error: `Conexión: ${msg}` };
+    return { retry: false, error: `Conexión: ${msg}` };
   }
   return { retry: true, error: clip((e as any)?.message ?? e) };
 }
@@ -168,7 +169,7 @@ export async function sendDue(accountId: string, settings: MetaSalesSettings, se
       continue;
     }
     if (d.channel_type !== 'zernio' || d.platform !== 'whatsapp' || !d.zernio_account || !d.zernio_conversation) {
-      await mark(d.id, { status: 'omitida', error: 'El chat no es de WhatsApp con la API oficial (en Zernio): Meta solo recibe ventas de esos chats.' });
+      await mark(d.id, { status: 'omitida', error: 'El chat no es de WhatsApp con la API oficial (en Conexiones): Meta solo recibe ventas de esos chats.' });
       continue;
     }
     const attempt = d.attempts + 1;
@@ -251,7 +252,7 @@ const zernioDataset: DatasetCall = (a, z) => clientForAccount(a, 'interactive').
  */
 export async function prepareMeta(accountId: string, call: DatasetCall = zernioDataset): Promise<{ name: string; ok: boolean; error?: string }[]> {
   const chans = await officialWhatsapps(accountId);
-  if (!chans.length) throw new MetaSalesError('Conecta primero tu WhatsApp con la API oficial (Canales › Redes sociales › WhatsApp Business).');
+  if (!chans.length) throw new MetaSalesError('Conecta primero tu WhatsApp con la API oficial (Conexiones › WhatsApp Business).');
   const out: { name: string; ok: boolean; error?: string }[] = [];
   for (const c of chans) {
     try {
@@ -289,6 +290,6 @@ export async function metaSalesOverview(accountId: string) {
     available: zernioEnabled(),
     whatsapps: chans.map((c) => c.name),
     counts: { pendiente: by.pendiente ?? 0, enviada: by.enviada ?? 0, fallida: by.fallida ?? 0, omitida: by.omitida ?? 0 },
-    recent,
+    recent: recent.map((r) => ({ ...r, last_error: hideProvider(r.last_error ?? '') })),
   };
 }

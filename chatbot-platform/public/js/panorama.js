@@ -20,7 +20,7 @@ const plural = (n, one, many) => (n === 1 ? one : many);
 /** Qué no cuadra, qué hacer y a dónde ir. */
 export function describeIssue(i) {
   switch (i.kind) {
-    case 'ads_no_answer': return { bad: true, title: 'Tienes anuncios que traen chats y ningún agente que los conteste', body: `Anuncios publicados: ${i.count}. Enciende un agente con WhatsApp conectado o pausa los anuncios.`, action: 'Ver agentes' };
+    case 'ads_no_answer': return { bad: true, title: 'Tienes anuncios que traen chats y ningún agente que los conteste', body: `Anuncios publicados: ${i.count}. Enciende un agente conectado al chat que abre el anuncio, o pausa los anuncios.`, action: 'Ver agentes' };
     case 'ad_unavailable': return { bad: true, title: `Un anuncio sigue gastando en «${i.unit}», que ${WHY[i.why] || 'ya no se ofrece'}`, body: `Anuncio: ${i.name}`, action: 'Ver anuncio' };
     case 'ad_price': return { bad: true, title: `El precio de «${i.unit}» cambió después de publicar su anuncio`, body: `Anuncio: ${i.name}. Se publicó con ${i.before} y hoy cuesta ${i.now}. Si el precio sale en la imagen o el texto, haz uno nuevo.`, action: 'Ver anuncio' };
     case 'post_unavailable': return { bad: false, title: `Una publicación programada muestra «${i.unit}», que ${WHY[i.why] || 'ya no se ofrece'}`, body: `${i.name ? `«${i.name}». ` : ''}${i.at ? `Sale el ${fmtDate(i.at)}.` : ''}`, action: 'Ver publicación' };

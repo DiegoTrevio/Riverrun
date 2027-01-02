@@ -34,7 +34,7 @@ async function setAnalytics(available: boolean) {
   const prev = (await queryOne<{ value: any }>(`SELECT value FROM system_state WHERE key = 'zernio_analytics'`))?.value;
   await query(`INSERT INTO system_state (key, value, updated_at) VALUES ('zernio_analytics', $1, now()) ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()`, [{ available }]);
   if (prev?.available !== available) {
-    await logEvent({ level: available ? 'info' : 'warn', source: 'channel', message: available ? 'Zernio: las estadísticas de las redes están disponibles' : 'Zernio: la cuenta de Zernio de la plataforma no tiene el complemento de estadísticas (Analytics); no se traen estadísticas' });
+    await logEvent({ level: available ? 'info' : 'warn', source: 'channel', message: available ? 'Conexión: las estadísticas de las redes están disponibles' : 'Conexión: la cuenta de conexión de la plataforma no tiene el complemento de estadísticas (Analytics); no se traen estadísticas' });
   }
 }
 
@@ -81,7 +81,7 @@ export async function syncStatsBatch(rows: DueRow[], client: ZernioClient = clie
       } catch (e) {
         // Una cuenta que Zernio rechaza no frena a las demás: esas cuentas quedan sin seguidores hoy y siguen con lo demás.
         if (e instanceof ZernioBusyError || addonMissing(e)) throw e;
-        await logEvent({ level: 'warn', source: 'channel', message: `Estadísticas de redes: Zernio no dio los seguidores de ${chunk.length} cuenta(s): ${(e as any)?.message ?? e}` });
+        await logEvent({ level: 'warn', source: 'channel', message: `Estadísticas de redes: la conexión no dio los seguidores de ${chunk.length} cuenta(s): ${(e as any)?.message ?? e}` });
         continue;
       }
       for (const row of chunk) {

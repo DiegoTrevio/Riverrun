@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { capValue, runtimeEnv, validateConfig } from './config-check.js';
 import { parseAlertMute } from './alert-mute.js';
+import { usableGraphVersion } from './graph-version.js';
 
 function env(name: string, fallback = ''): string {
   const v = process.env[name];
@@ -80,7 +81,7 @@ export const config = {
     configId: env('META_CONFIG_ID', ''),
     /** Token que Meta envía al verificar el webhook; vacío = derivado de la clave del servidor. */
     verifyToken: env('META_VERIFY_TOKEN', ''),
-    graphVersion: env('META_GRAPH_VERSION', 'v21.0'),
+    graphVersion: usableGraphVersion(env('META_GRAPH_VERSION', '')),
     dialogUrl: env('META_DIALOG_URL', 'https://www.facebook.com').replace(/\/$/, ''),
   },
   /** Base de la API de Zernio (https://zernio.com/api + /v1). */

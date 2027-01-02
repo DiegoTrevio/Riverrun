@@ -21,7 +21,7 @@ export type ZernioPriority = 'messages' | 'interactive' | 'background';
 /** Lo que corre en segundo plano no encontró lugar: se vuelve a intentar más tarde. */
 export class ZernioBusyError extends Error {
   constructor() {
-    super('Zernio está ocupado (límite de llamadas por minuto de la plataforma); se reintenta más tarde');
+    super('La conexión con las redes está ocupada (límite de llamadas por minuto de la plataforma); se reintenta más tarde');
   }
 }
 

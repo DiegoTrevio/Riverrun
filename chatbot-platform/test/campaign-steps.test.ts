@@ -1,7 +1,7 @@
 /** Campañas: qué falta y cuál es el siguiente paso, y los atajos con que empiezan una campaña de redes y un anuncio. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adDefaults, adSteps, countryChoice, defaultNetworks, lengthOf, lengthPlan, LENGTHS, monthlySpend, postSteps, progress } from '../public/js/campaign-steps.js';
+import { adButton, adDefaults, adSteps, countryChoice, daysUntil, defaultNetworks, destinationOf, lengthOf, lengthPlan, LENGTHS, monthlySpend, postSteps, progress, webLink } from '../public/js/campaign-steps.js';
 
 const setup = (o: Record<string, unknown> = {}) => ({
   zernio: true, agent: { id: 'b1', active: true, knowledge: 3 }, networks: { ready: 2, broken: 0 }, meta_ads: { ready: 1, connected: 1, broken: 0 },
@@ -18,7 +18,7 @@ test('una cuenta nueva: primero lo que impide empezar, y cada paso dice a dónde
   const posts = progress(postSteps(empty, ME));
   assert.equal(posts.ready, false);
   assert.equal(posts.next!.key, 'networks');
-  assert.equal(posts.next!.href, '#/redes');
+  assert.equal(posts.next!.href, '#/conexiones');
   const ads = progress(adSteps(empty, ME));
   assert.equal(ads.ready, false);
   assert.equal(ads.next!.key, 'meta');
@@ -48,7 +48,7 @@ test('Meta recién conectado sin cuentas todavía: se espera, no se pide conecta
 test('lo que solo resuelve la plataforma: la cuenta maestra tiene el botón; los demás saben a quién pedirlo', () => {
   const off = setup({ zernio: false, launch: { enabled: false, max_daily_budget: 1000 } });
   const step = (steps: any[], key: string) => steps.find((x) => x.key === key);
-  assert.equal(step(postSteps(off, { superadmin: true }), 'zernio').href, '#/sistema');
+  assert.equal(step(postSteps(off, { superadmin: true }), 'zernio').href, '#/conexiones');
   assert.equal(step(postSteps(off, ME), 'zernio').action, '');
   assert.match(step(postSteps(off, ME), 'zernio').hint, /administrador/);
   assert.equal(step(adSteps(off, ME), 'launch').action, '');
@@ -81,4 +81,17 @@ test('un anuncio empieza con un presupuesto chico en su moneda, bajo el tope, y 
   assert.equal(adDefaults('MXN', 60).daily_budget, 60);
   assert.equal(monthlySpend(100), 3000);
   assert.deepEqual(['MX', 'us, mx', 'CO', ''].map(countryChoice), ['MX', 'MX,US', 'otros', 'otros']);
+});
+
+test('anuncio a una página web: el enlace se completa con https y se rechaza lo que Meta no acepta', () => {
+  assert.equal(webLink('tunegocio.com/promo'), 'https://tunegocio.com/promo');
+  assert.equal(webLink(' https://tunegocio.com '), 'https://tunegocio.com/');
+  for (const bad of ['', 'http://tunegocio.com', 'javascript:alert(1)', 'https://yo:clave@tunegocio.com', 'hola']) assert.equal(webLink(bad), '', bad);
+});
+
+test('botón, destino y días de un anuncio', () => {
+  assert.equal(adButton({ destination: 'web', cta: 'BOOK_NOW' }), 'Reservar');
+  assert.equal(adButton({ destination: 'messenger' }), 'Enviar mensaje');
+  assert.equal(destinationOf({}).short, 'WhatsApp');
+  assert.deepEqual([daysUntil('2027-01-10', '2027-01-04'), daysUntil('2027-01-04', '2027-01-04'), daysUntil('2027-01-01', '2027-01-04'), daysUntil('', '2027-01-04')], [7, 1, 0, 0]);
 });

@@ -13,6 +13,7 @@ import { logEvent } from '../logs.js';
 import { assertLive } from './engagement.js';
 import { freshMedia, mediaGone, type PostMedia, validMediaToken } from './media.js';
 import { unbackedOffers } from './offer-checks.js';
+import { hideProvider } from '../connection-name.js';
 import { placeholderIn, unbackedPromises } from './text-checks.js';
 
 /**
@@ -175,10 +176,10 @@ function publicView(p: PublicationRow, targets: TargetRow[]) {
   const margin = Math.max(...targets.map((t) => EDIT_MARGIN_MIN(t.platform)), 2) * 60_000;
   return {
     id: p.id, via: p.via, status: p.status, text: p.text, media: (p.media ?? []).map((m) => ({ url: m.url, type: m.type, name: m.name ?? '', size: m.size ?? 0, token: m.token ?? '', ...(m.asset_id ? { asset_id: m.asset_id } : {}) })),
-    scheduled_for: p.scheduled_for, published_at: p.published_at, created_at: p.created_at, error: p.error, version: p.version,
+    scheduled_for: p.scheduled_for, published_at: p.published_at, created_at: p.created_at, error: p.error && hideProvider(p.error), version: p.version,
     campaign_id: p.campaign_id, plan: { visual: p.plan?.visual ?? '', review: p.plan?.review ?? [], rules: p.plan?.rules ?? [] },
     targets: targets.map((t) => ({
-      id: t.id, social_account_id: t.social_account_id, platform: t.platform, username: t.username, status: t.status, url: httpUrl(t.url), error: t.error,
+      id: t.id, social_account_id: t.social_account_id, platform: t.platform, username: t.username, status: t.status, url: httpUrl(t.url), error: t.error && hideProvider(t.error),
       text: t.text_override, options: t.options ?? {}, published_at: t.published_at,
     })),
     can: {
@@ -713,17 +714,17 @@ const surelyNotSent = (e: unknown) =>
 const isLimit = (e: unknown) => e instanceof ZernioBusyError || (e instanceof ZernioError && e.status === 429);
 
 /** Lo que dijo la red, en corto, para guardarlo con la publicación. */
-const reasonOf = (e: unknown) => String((e as any)?.data?.error?.message ?? (e as any)?.data?.error ?? (e as any)?.message ?? e).slice(0, 500);
+const reasonOf = (e: unknown) => hideProvider(String((e as any)?.data?.error?.message ?? (e as any)?.data?.error ?? (e as any)?.message ?? e)).slice(0, 500);
 
 /** Un error de Zernio llega como un aviso claro para el panel. */
 function explain(e: unknown): HttpError | unknown {
-  if (e instanceof ZernioBusyError) return new HttpError(503, 'Zernio está ocupado en este momento; inténtalo de nuevo en un minuto.');
+  if (e instanceof ZernioBusyError) return new HttpError(503, 'La conexión con las redes está ocupada en este momento; inténtalo de nuevo en un minuto.');
   if (e instanceof ZernioError) {
     const code = String(e.data?.error?.code ?? e.data?.code ?? '');
     if (e.status === 409 && e.data?.details?.existingPostId) return new HttpError(409, 'Ya publicaste lo mismo en esa cuenta en las últimas 24 horas');
-    if (code === 'ACCOUNT_DISCONNECTED') return new HttpError(409, 'Una de las cuentas está desconectada: vuelve a conectarla en Redes sociales');
+    if (code === 'ACCOUNT_DISCONNECTED') return new HttpError(409, 'Una de las cuentas está desconectada: vuelve a conectarla en Conexiones');
     if (e.status === 429) return new HttpError(429, 'La red no acepta más publicaciones por ahora en esa cuenta; inténtalo más tarde');
-    return new HttpError(e.status >= 400 && e.status < 500 ? 400 : 502, `La red no aceptó la publicación: ${String(e.data?.error?.message ?? e.data?.message ?? e.data?.error ?? e.message).slice(0, 300)}`);
+    return new HttpError(e.status >= 400 && e.status < 500 ? 400 : 502, `La red no aceptó la publicación: ${hideProvider(String(e.data?.error?.message ?? e.data?.message ?? e.data?.error ?? e.message)).slice(0, 300)}`);
   }
   return e;
 }
@@ -789,7 +790,7 @@ async function send(accountId: string, pubId: string, now: boolean, resend = fal
     if (settled) return scheduleFollowUp(pubId);
     // No se sabe si llegó: la revisión lo confirma o lo vuelve a mandar con la misma llave.
     await scheduleCheck(pubId, new Date(Date.now() + (resend ? 10 : 2) * 60_000));
-    await logEvent({ level: 'warn', source: 'channel', message: `Zernio no confirmó una publicación; se revisará en unos minutos: ${(e as any)?.message ?? e}`, accountId });
+    await logEvent({ level: 'warn', source: 'channel', message: `La red no confirmó una publicación; se revisará en unos minutos: ${(e as any)?.message ?? e}`, accountId });
     return;
   }
   await query(`UPDATE social_publications SET busy_until = NULL WHERE id = $1`, [pubId]);
@@ -809,7 +810,7 @@ async function settleResend(p: PublicationRow, e: unknown): Promise<boolean> {
     else await leaveInDoubt(p, `La red rechazó el segundo intento (${reasonOf(e).slice(0, 300)}) y no sabemos si el primero salió: revisa en tus redes antes de volver a publicarla`);
     return true;
   } catch (err) {
-    await logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo confirmar si una publicación salió; se reintentará: ${(err as any)?.message ?? err}`, accountId: p.account_id });
+    await logEvent({ level: 'warn', source: 'channel', message: `Conexión: no se pudo confirmar si una publicación salió; se reintentará: ${(err as any)?.message ?? err}`, accountId: p.account_id });
     return false;
   }
 }
@@ -963,7 +964,7 @@ export async function handlePostEvent(event: string, body: any) {
   if (!p) return;
   const external = (Array.isArray(body?.profiles) ? body.profiles : []).map((x: any) => String(x?.externalId ?? '')).filter(Boolean);
   if (external.length && !external.some((x: string) => x === p!.account_id || x.startsWith(`${p!.account_id}:`))) {
-    await logEvent({ level: 'warn', source: 'webhook', message: `Zernio: evento ${event} de una publicación con un perfil de otro negocio; se ignora` });
+    await logEvent({ level: 'warn', source: 'webhook', message: `Conexión: evento ${event} de una publicación con un perfil de otro negocio; se ignora` });
     return;
   }
   // Estaba en duda y sí llegó a Zernio: vuelve a seguirse desde aquí, con lo que diga este aviso y la revisión.
@@ -1083,7 +1084,7 @@ export async function checkPublication(payload: { publication_id?: string; confi
       await query(`UPDATE social_publications SET zernio_post_id = NULL WHERE id = $1 AND status = 'fallida'`, [p.id]);
       return;
     }
-    await logEvent({ level: 'warn', source: 'channel', message: `Zernio: no se pudo revisar una publicación; se reintentará: ${(e as any)?.message ?? e}`, accountId: p.account_id });
+    await logEvent({ level: 'warn', source: 'channel', message: `Conexión: no se pudo revisar una publicación; se reintentará: ${(e as any)?.message ?? e}`, accountId: p.account_id });
     return again();
   }
   const after = await queryOne<PublicationRow>(`SELECT * FROM social_publications WHERE id = $1`, [p.id]);

@@ -62,16 +62,16 @@ t('un negocio no puede quedarse con la cuenta de Zernio de otro armando el retor
   assert.notEqual(mc.profile_id, tc.profile_id, 'cada negocio tiene su perfil');
   const r = await callback(mine, mc.connect_state, 'acc_ajena');
   assert.equal(r.statusCode, 302);
-  assert.match(String(r.headers.location), /\?zernio=not_yours$/);
+  assert.match(String(r.headers.location), /\?conexion=not_yours$/);
   assert.equal((await cfg(mine.id)).account_id, '', 'no se guarda la cuenta ajena');
   assert.equal((await cfg(theirs.id)).account_id, 'acc_ajena', 'el otro negocio la conserva');
-  const log = await pool.query(`SELECT 1 FROM event_logs WHERE channel_id = $1 AND message LIKE 'Zernio: la cuenta devuelta no pertenece%'`, [mine.id]);
+  const log = await pool.query(`SELECT 1 FROM event_logs WHERE channel_id = $1 AND message LIKE 'Conexión: la cuenta devuelta no pertenece%'`, [mine.id]);
   assert.equal(log.rowCount, 1);
 
   // Una cuenta de su perfil pero de otra red tampoco sirve.
   const st = (await connect(owner, mine.id)).connect_state;
   zAccount('acc_fb_propia', mc.profile_id, 'facebook');
-  assert.match(String((await callback(mine, st, 'acc_fb_propia')).headers.location), /zernio=not_yours/);
+  assert.match(String((await callback(mine, st, 'acc_fb_propia')).headers.location), /conexion=not_yours/);
 });
 
 t('una cuenta solo puede estar en una conexión; el retorno con error de Zernio no conecta nada', async () => {
@@ -83,14 +83,14 @@ t('una cuenta solo puede estar en una conexión; el retorno con error de Zernio 
   assert.equal((await cfg(a.id)).account_id, 'acc_unica');
   const bc = await connect(owner, b.id);
   const r = await callback(b, bc.connect_state, 'acc_unica');
-  assert.match(String(r.headers.location), /\?zernio=in_use$/);
+  assert.match(String(r.headers.location), /\?conexion=in_use$/);
   assert.equal((await cfg(b.id)).account_id, '');
   // El índice también lo impide en la base, por cualquier otra vía.
   await assert.rejects(pool.query(`UPDATE channels SET config = config || '{"account_id":"acc_unica"}'::jsonb WHERE id = $1`, [b.id]), /channels_zernio_account_idx/);
 
   const st = (await connect(owner, b.id)).connect_state;
   const cancelled = await h.app.inject({ method: 'GET', url: `/zernio/callback/${b.webhook_token}/${st}?error=access_denied&is_user_fixable=true` });
-  assert.match(String(cancelled.headers.location), /\?zernio=cancelled$/);
+  assert.match(String(cancelled.headers.location), /\?conexion=cancelled$/);
   assert.equal((await cfg(b.id)).account_id, '');
 });
 

@@ -51,7 +51,7 @@ export async function campaignSetup(accountId: string): Promise<CampaignSetup> {
   };
 }
 
-/** Los últimos anuncios a WhatsApp, para verlos junto a las campañas de redes. */
-export const recentAds = (accountId: string) => query<{ id: string; name: string; status: string; daily_budget: number | null; currency: string; created_at: string }>(
-  `SELECT id, name, status, daily_budget::float8 AS daily_budget, currency, created_at FROM ad_whatsapp_drafts
+/** Los últimos anuncios pagados, para verlos junto a las campañas de redes. */
+export const recentAds = (accountId: string) => query<{ id: string; name: string; status: string; destination: string; daily_budget: number | null; currency: string; created_at: string }>(
+  `SELECT id, name, status, destination, daily_budget::float8 AS daily_budget, currency, created_at FROM ad_whatsapp_drafts
     WHERE account_id = $1 ORDER BY created_at DESC LIMIT ${RECENT_ADS}`, [accountId]);

@@ -138,7 +138,7 @@ function checkDraft(p: CampaignPublication): { missing: string[]; warnings: stri
   const gone = p.targets.filter((t) => !t.social_account_id);
   if (gone.length) return { missing: [`Ya no está conectada: ${gone.map((t) => networkName(t.platform)).join(', ')}`], warnings: [] };
   const off = p.targets.filter((t) => !t.connected);
-  if (off.length) return { missing: [`Vuelve a conectar en Redes sociales: ${off.map((t) => `${networkName(t.platform)}${t.username ? ` (@${t.username})` : ''}`).join(', ')}`], warnings: [] };
+  if (off.length) return { missing: [`Vuelve a conectar en Conexiones: ${off.map((t) => `${networkName(t.platform)}${t.username ? ` (@${t.username})` : ''}`).join(', ')}`], warnings: [] };
   const { errors, warnings } = validatePublication(
     { text: p.text, media: p.media, targets: p.targets.map((t) => ({ social_account_id: t.social_account_id!, text: t.text, options: t.options })) },
     p.targets.map((t) => ({ id: t.social_account_id!, platform: t.platform, username: t.username, display_name: '', zernio_account_id: '', via: p.via })));

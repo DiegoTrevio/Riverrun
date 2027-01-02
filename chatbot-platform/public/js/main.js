@@ -69,12 +69,14 @@ export async function render() {
   }
   // Crear un agente tiene su propia página (antes era una tarjeta dentro de la lista).
   if (['agentes', 'asistentes'].includes(parts[0]) && !parts[1] && params.get('new') === '1') { location.replace('#/agentes/nuevo'); return; }
+  // Direcciones anteriores de Conexiones (avisos y correos ya enviados, marcadores).
+  if (parts[0] === 'redes' || (parts[0] === 'sistema' && parts[1] === 'zernio')) { location.replace(location.hash.replace(/^#\/(redes|sistema\/zernio)/, (_, p) => (p === 'redes' ? '#/conexiones' : '#/conexiones/negocios'))); return; }
   const pending = loadingSkeleton();
   const content = h('div', { 'aria-busy': 'true' }, pending);
   fill($app, shell(parts[0] || 'home', content));
   try {
     // El maestro con «Todos los perfiles»: lo que es de un perfil pide elegirlo (en vez de un error del servidor).
-    if (isSuper() && !state.accountId && ['comentarios', 'campanas', 'publicaciones', 'anuncios', 'panorama', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'redes', 'datos-clientes', 'autorizar-ia', 'equipo', 'identidad'].includes(parts[0])) await view('admin', 'needAccount', content);
+    if (isSuper() && !state.accountId && (parts[0] === 'conexiones' ? parts[1] === 'whatsapp' : ['comentarios', 'campanas', 'publicaciones', 'anuncios', 'panorama', 'actividad', 'contenido', 'publicidad', 'cobros', 'estadisticas', 'integraciones', 'datos-clientes', 'autorizar-ia', 'equipo', 'identidad'].includes(parts[0]))) await view('admin', 'needAccount', content);
     else if (parts[0] === 'agentes' && parts[1] === 'conexion') await view('channels', 'viewChannel', content, parts[2]);
     else if (parts[0] === 'agentes' && parts[1] === 'nuevo') await view('agentwizard', 'viewNewAgent', content, params);
     else if (!parts.length || ['agentes', 'asistentes'].includes(parts[0])) await view('dashboard', 'viewDashboard', content, params, !parts.length);
@@ -90,10 +92,10 @@ export async function render() {
     else if (parts[0] === 'datos-clientes') await view('contact-fields', 'viewContactFields', content);
     else if (parts[0] === 'identidad') await view('identity', 'viewIdentity', content);
     else if (parts[0] === 'marcas') await view('brandadmin', 'viewBrands', content);
-    else if (parts[0] === 'sistema' && parts[1] === 'zernio') await view('zernio-admin', 'viewZernioAdmin', content);
     else if (parts[0] === 'sistema') await view('system', 'viewSystem', content);
-    else if (parts[0] === 'redes' && parts[1] === 'whatsapp' && parts[2]) await view('wa-templates', 'viewWaTemplates', content, parts[2]);
-    else if (parts[0] === 'redes') await view('social-accounts', 'viewSocialAccounts', content, params);
+    else if (parts[0] === 'conexiones' && parts[1] === 'negocios') await view('zernio-admin', 'viewZernioAdmin', content);
+    else if (parts[0] === 'conexiones' && parts[1] === 'whatsapp' && parts[2]) await view('wa-templates', 'viewWaTemplates', content, parts[2]);
+    else if (parts[0] === 'conexiones') await view('social-accounts', 'viewConnections', content, params);
     else if (parts[0] === 'comentarios') await view('social-inbox', 'viewSocialInbox', content, params);
     else if (parts[0] === 'contenido' || parts[0] === 'publicidad') await view('creative', 'viewCreative', content, parts[0], parts[1], params);
     else if (parts[0] === 'campanas') await view('campaigns-home', 'viewCampaignsHome', content);

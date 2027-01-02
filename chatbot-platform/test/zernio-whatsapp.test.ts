@@ -35,7 +35,7 @@ async function connectWhatsapp(zid: string, onboarding: 'api' | 'business_app') 
   const profileId = q.get('profileId')!;
   zer.accounts.set(zid, { _id: zid, platform: 'whatsapp', profileId, username: `+52 81 ${zid}`, displayName: `Hotel ${zid}`, isActive: true });
   const ret = await back(tokenOf(q.get('redirect_url')!), `connected=whatsapp&profileId=${profileId}&accountId=${zid}`);
-  assert.match(String(ret.headers.location), /zernio=ok$/);
+  assert.match(String(ret.headers.location), /conexion=ok$/);
   const account = (await owner('GET', '/api/social-accounts')).json().accounts.find((a: any) => a.platform === 'whatsapp' && a.display_name === `Hotel ${zid}`);
   return { account, profileId, query: q };
 }

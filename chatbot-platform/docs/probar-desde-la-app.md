@@ -22,7 +22,7 @@ Estas tres cosas no se hacen desde el panel:
 
 ## 1. Como superadministrador, en Sistema
 
-1. **Redes sociales:** pega la llave de Zernio y pulsa *Probar y reparar*. Debe quedar «Activa».
+1. **Conexiones:** pega la llave de conexión (la de Zernio) y pulsa *Probar y reparar*. Debe quedar «Activa».
 2. **Publicar anuncios:** marca *Dejar publicar anuncios*, pon el *Tope diario por anuncio* (por ejemplo 150, en la
    moneda de la cuenta publicitaria) y *Guardar*. Te pide confirmar y tu código. Encenderlo no gasta nada: cada
    anuncio se revisa en Meta y se lanza a mano.
@@ -63,10 +63,10 @@ anuncios.
 4. Después de unos días, enciende el resto (Estratega, Contenido, Campaña, Seguimiento, Orgánico, Probador de
    creativos, Calidad de chats y Entrenador).
 
-## 5. Primer anuncio a WhatsApp
+## 5. Primer anuncio pagado
 
 1. En **Contenido**, trae un producto del inventario y genera o sube la foto o el video.
-2. En **Anuncios**, en anuncios a WhatsApp, arma el borrador (o deja que Campaña lo proponga) y pulsa *Revisar*.
+2. En **Anuncios**, en *Crear anuncios*, elige a dónde lleva, arma el borrador (o deja que Campaña lo proponga) y pulsa *Revisar*.
 3. Para lanzarlo: tu código, escribir el mismo presupuesto diario y que no pase del tope de Sistema. Meta cobra a la
    tarjeta de la cuenta publicitaria del negocio.
 

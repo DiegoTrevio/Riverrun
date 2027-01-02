@@ -78,7 +78,7 @@ t('sin aceptar el cobro de Meta no se conecta WhatsApp; al aceptarlo queda regis
   const profileId = q.get('profileId')!;
   zer.accounts.set('acc_cobro', { _id: 'acc_cobro', platform: 'whatsapp', profileId, username: '+52 81 1111 2222', displayName: 'Hotel Cobro', isActive: true });
   const ret = await back(tokenOf(q.get('redirect_url')!), `connected=whatsapp&profileId=${profileId}&accountId=acc_cobro`);
-  assert.match(String(ret.headers.location), /zernio=ok$/);
+  assert.match(String(ret.headers.location), /conexion=ok$/);
   wa = (await owner('GET', '/api/social-accounts')).json().accounts.find((a: any) => a.platform === 'whatsapp');
   assert.ok(wa);
   assert.equal(wa.meta_payment_issue, false);
@@ -164,7 +164,7 @@ t('si Meta rechaza mensajes por falta de pago, los administradores reciben un av
   assert.equal(n.length, 1);
   assert.match(n[0].body, /tarjeta/);
   assert.match(n[0].body, /Meta/);
-  assert.equal(n[0].link, '#/redes');
+  assert.equal(n[0].link, '#/conexiones');
   const listed = (await owner('GET', '/api/social-accounts')).json().accounts.find((a: any) => a.id === wa.id);
   assert.equal(listed.meta_payment_issue, true);
 

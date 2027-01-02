@@ -12,6 +12,7 @@ import { withExtraFiles, type ChannelAdapter, type InboundMessage, type ParseRes
 import { fetchSend, NotSentError, type TextLimit } from './delivery.js';
 import { platformSecret } from '../platform-secrets.js';
 import { fromMetaReferral } from '../ads/referral.js';
+import { hideProvider } from '../connection-name.js';
 import { drainZernioBudget, noteZernioLimit, takeZernioAccountBudget, takeZernioBudget, type ZernioPriority } from './zernio-budget.js';
 
 /**
@@ -97,7 +98,7 @@ export class ZernioClient {
   constructor(private apiKey: string, private base = config.zernioApiUrl) {}
 
   async call<T = any>(method: Method, path: string, body?: unknown, opts: { idempotencyKey?: string; timeoutMs?: number; scopedLimits?: boolean } = {}): Promise<T> {
-    if (!this.apiKey) throw new NotSentError('Zernio no está configurado en esta instalación (falta ZERNIO_API_KEY)');
+    if (!this.apiKey) throw new NotSentError('La conexión con las redes no está configurada en esta instalación (falta la llave de conexión)');
     let res = await this.send(method, path, body, opts);
     // Publicaciones: un límite de una cuenta o de la red (p. ej. 25 por hora en una cuenta) trae detalles y no es el de la
     // llave, así que no se frena a todos los negocios ni se repite. Solo quien lo pide (las publicaciones) lo distingue.
@@ -116,7 +117,7 @@ export class ZernioClient {
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok) {
       const why = data?.error?.message ?? data?.message ?? (typeof data?.error === 'string' ? data.error : 'error');
-      throw new ZernioError(`Zernio ${path.split('?')[0]} → ${res.status}: ${why}`, res.status, data);
+      throw new ZernioError(`Conexión ${path.split('?')[0]} → ${res.status}: ${hideProvider(String(why))}`, res.status, data);
     }
     return data as T;
   }
@@ -173,9 +174,9 @@ export class ZernioClient {
     const r = await this.call<any>('POST', '/media/presign', { filename, contentType, size: buffer.length });
     const uploadUrl = r?.uploadUrl ?? r?.data?.uploadUrl;
     const publicUrl = r?.publicUrl ?? r?.data?.publicUrl;
-    if (!uploadUrl || !publicUrl) throw new Error('Zernio no devolvió dónde subir el archivo');
+    if (!uploadUrl || !publicUrl) throw new Error('La conexión con las redes no devolvió dónde subir el archivo');
     const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'content-type': contentType }, body: new Uint8Array(buffer), signal: AbortSignal.timeout(120000) });
-    if (!put.ok) throw new Error(`No se pudo subir el archivo a Zernio (${put.status})`);
+    if (!put.ok) throw new Error(`No se pudo subir el archivo a la red (${put.status})`);
     return publicUrl;
   }
 }
@@ -238,27 +239,27 @@ export function parseZernioEvent(body: any, accountId = ''): ParseResult {
   const event = typeof body?.event === 'string' ? body.event : '';
   const eventAccount = eventAccountId(body);
   if (accountId && eventAccount && eventAccount !== accountId) {
-    return { messages: [], notices: [{ level: 'info', message: `Zernio: evento de otra cuenta (${eventAccount}) ignorado` }] };
+    return { messages: [], notices: [{ level: 'info', message: `Conexión: evento de otra cuenta (${eventAccount}) ignorado` }] };
   }
   if (event === 'account.disconnected') {
     const why = body?.account?.reason ? `: ${String(body.account.reason).slice(0, 200)}` : '';
-    return { messages: [], connection: 'close', notices: [{ level: 'warn', message: `Zernio: la cuenta se desconectó${why}; hay que volver a conectarla` }] };
+    return { messages: [], connection: 'close', notices: [{ level: 'warn', message: `Conexión: la cuenta se desconectó${why}; hay que volver a conectarla` }] };
   }
-  if (event === 'account.connected') return { messages: [], connection: 'open', notices: [{ level: 'info', message: 'Zernio: la cuenta quedó conectada' }] };
+  if (event === 'account.connected') return { messages: [], connection: 'open', notices: [{ level: 'info', message: 'Conexión: la cuenta quedó conectada' }] };
   if (event === 'message.failed') {
     const e = body?.error;
     const why = e?.message ?? e?.title ?? '';
-    return { messages: [], notices: [{ level: 'warn', message: `Zernio: un mensaje no se pudo entregar${why ? `: ${String(why).slice(0, 200)}` : ''}` }] };
+    return { messages: [], notices: [{ level: 'warn', message: `Conexión: un mensaje no se pudo entregar${why ? `: ${String(why).slice(0, 200)}` : ''}` }] };
   }
   if (event !== 'message.received' && event !== 'message.sent') {
-    return { messages: [], notices: [{ level: 'info', message: `Zernio: evento ignorado (${event || 'sin nombre'})` }] };
+    return { messages: [], notices: [{ level: 'info', message: `Conexión: evento ignorado (${event || 'sin nombre'})` }] };
   }
   const legacy = body?.payload && !body?.message;
   const m = (legacy ? body.payload.message : body.message) ?? {};
   const conversationId = String(m.conversationId ?? body?.conversation?.id ?? body?.payload?.conversationId ?? '');
   const messageId = String(m.platformMessageId ?? m.id ?? '');
   if (!conversationId || !messageId) {
-    return { messages: [], notices: [{ level: 'warn', message: `Zernio: evento ${event} con forma no reconocida (claves: ${Object.keys((legacy ? body.payload : body) ?? {}).join(', ') || 'ninguna'})` }] };
+    return { messages: [], notices: [{ level: 'warn', message: `Conexión: evento ${event} con forma no reconocida (claves: ${Object.keys((legacy ? body.payload : body) ?? {}).join(', ') || 'ninguna'})` }] };
   }
   const fromMe = event === 'message.sent' || m.direction === 'outgoing';
   const sender = (legacy ? body.payload.sender : m.sender) ?? {};
@@ -452,12 +453,12 @@ export async function profileFor(client: ZernioClient, account: { id: string; na
   try {
     const r = await client.call<any>('POST', '/profiles', { name: (account.name || 'Negocio').slice(0, 100), externalId: account.id }, { idempotencyKey: `profile-${account.id}` });
     const id = idOf(r?.profile ?? r?.data ?? r);
-    if (!id) throw new Error('Zernio no devolvió el perfil creado');
+    if (!id) throw new Error('La conexión con las redes no devolvió el perfil creado');
     return id;
   } catch (e) {
     if (e instanceof ZernioError && e.status === 409 && e.data?.existingProfileId) return String(e.data.existingProfileId);
     if (e instanceof ZernioError && e.status === 403 && /PROFILE_OVER_LIMIT|limit/i.test(JSON.stringify(e.data ?? {}))) {
-      throw new Error('Tu plan de Zernio no permite más perfiles (uno por negocio). Amplía el plan en zernio.com o pásate a precios por uso.');
+      throw new Error('Tu plan del servicio de conexión no permite más perfiles (uno por negocio). Amplíalo ahí o pásate a precios por uso.');
     }
     throw e;
   }
@@ -511,7 +512,7 @@ export async function disconnectAccount(client: ZernioClient, accountId: string)
  */
 export async function ensurePlatformWebhook(client: ZernioClient, { force = false } = {}): Promise<void> {
   const url = platformWebhookUrl();
-  if (!url.startsWith('https://')) throw new Error('Zernio exige HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
+  if (!url.startsWith('https://')) throw new Error('Para conectar redes se necesita HTTPS: define PUBLIC_BASE_URL con tu dominio (https://...)');
   const hooks = listOf(await client.call('GET', '/webhooks/settings'), 'webhooks');
   const mine = hooks.find((w) => w.url === url);
   const body = { name: 'Panel de chatbots', url, secret: platformWebhookSecret(), events: EVENTS, isActive: true };
@@ -533,14 +534,14 @@ export async function zernioAuthUrl(channel: Channel, redirectUrl: string): Prom
   }
   const r = await clientFor(channel).call<any>('GET', `/connect/${encodeURIComponent(platform)}?${q}`);
   const url = r?.authUrl ?? r?.url ?? r?.data?.authUrl;
-  if (!url) throw new Error('Zernio no devolvió la URL de autorización');
+  if (!url) throw new Error('La conexión con las redes no devolvió la URL de autorización');
   return url;
 }
 
 /** Telegram: código que el negocio envía a su bot; luego se consulta hasta que queda conectado. */
 export async function telegramCode(channel: Channel): Promise<{ code: string; botUsername: string; expiresAt: string; instructions: string[] }> {
   const r = await clientFor(channel).call<any>('GET', `/connect/telegram?profileId=${encodeURIComponent(channel.config.profile_id)}`);
-  if (!r?.code) throw new Error('Zernio no devolvió el código de Telegram');
+  if (!r?.code) throw new Error('La conexión con las redes no devolvió el código de Telegram');
   return { code: String(r.code), botUsername: String(r.botUsername ?? ''), expiresAt: String(r.expiresAt ?? ''), instructions: Array.isArray(r.instructions) ? r.instructions.map(String) : [] };
 }
 
@@ -555,7 +556,7 @@ export async function blueskyConnect(channel: Channel, identifier: string, appPa
   const client = clientFor(channel);
   const me = await client.call<any>('GET', '/users');
   const userId = me?.currentUserId ?? me?.data?.currentUserId;
-  if (!userId) throw new Error('Zernio no devolvió el usuario de la plataforma');
+  if (!userId) throw new Error('La conexión con las redes no devolvió el usuario de la plataforma');
   const r = await client.call<any>('POST', '/connect/bluesky/credentials', { identifier, appPassword, state: `${userId}-${channel.config.profile_id}` });
   if (!r?.account) throw new Error(r?.message ?? 'Bluesky no aceptó la cuenta');
   return toAccount(r.account);
@@ -563,7 +564,7 @@ export async function blueskyConnect(channel: Channel, identifier: string, appPa
 
 export const zernioAdapter: ChannelAdapter = {
   type: 'zernio',
-  label: 'Redes sociales (Zernio)',
+  label: 'Redes sociales',
   configSchema: ChannelConfigSchemas.zernio,
 
   verifyRequest,
@@ -586,7 +587,7 @@ export const zernioAdapter: ChannelAdapter = {
     const client = clientFor(channel);
     await ensurePlatformWebhook(client);
     const info = await accountInfo(client, channel.config.profile_id, channel.config.account_id);
-    if (!info) return { ok: false, message: 'La cuenta ya no está en Zernio: vuelve a conectarla' };
+    if (!info) return { ok: false, message: 'La cuenta ya no está conectada: vuelve a conectarla' };
     return {
       ok: info.active,
       message: info.active ? `Cuenta conectada${info.username ? ` (@${info.username})` : ''}; los mensajes llegan por el webhook de la plataforma` : 'La red pide volver a autorizar la cuenta',
@@ -599,7 +600,7 @@ export const zernioAdapter: ChannelAdapter = {
     const info = await accountInfo(clientFor(channel), channel.config.profile_id, channel.config.account_id);
     return {
       state: info?.active ? 'open' : 'close',
-      details: info ? { username: info.username, display_name: info.displayName, picture: info.picture } : { reason: 'la cuenta ya no está en Zernio' },
+      details: info ? { username: info.username, display_name: info.displayName, picture: info.picture } : { reason: 'la cuenta ya no está conectada' },
     };
   },
 };

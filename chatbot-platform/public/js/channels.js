@@ -224,7 +224,7 @@ function channelConfigFields(ch, cfg) {
           : field('Red', select(cfg, 'platform', (state.meta.social_networks || []).map((n) => [n.id, n.label]), () => document.dispatchEvent(new CustomEvent('cp-social-platform')))),
         isSuper() ? h('details', {}, h('summary', {}, 'Datos técnicos (solo superadmin)'),
           h('p', { class: 'small muted' }, 'Perfil: ', h('code', {}, cfg.profile_id || '—'), ' · Cuenta: ', h('code', {}, cfg.account_id || '—')),
-          secret('api_key', 'API key propia (opcional)', 'Vacía = la de la plataforma (ZERNIO_API_KEY). Solo para canales anteriores.')) : null,
+          secret('api_key', 'API key propia (opcional)', 'Vacía = la de la plataforma. Solo para canales anteriores.')) : null,
       ];
     case 'webchat':
       return [
