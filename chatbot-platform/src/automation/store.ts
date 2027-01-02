@@ -244,8 +244,17 @@ export async function finishJob(id: number, status: 'done' | 'failed' | 'cancell
   await query(`UPDATE jobs SET status = $2, last_error = $3, finished_at = now() WHERE id = $1`, [id, status, error.slice(0, 1000)]);
 }
 
+/**
+ * Una tarea que anotó su siguiente vuelta (misma llave) y después falló o se cayó ya tiene quien siga: se cierra. Regresarla
+ * a la cola chocaría con la llave de la otra, y ese error detendría todas las tareas de la plataforma.
+ */
+const closeReplaced = (where: string, params: unknown[] = []) => query(
+  `UPDATE jobs j SET status = 'cancelled', last_error = 'replaced_by_next_run', finished_at = now()
+    WHERE ${where} AND j.dedupe_key IS NOT NULL AND EXISTS (SELECT 1 FROM jobs n WHERE n.dedupe_key = j.dedupe_key AND n.status = 'pending' AND n.id <> j.id)`, params);
+
 export async function retryJob(id: number, runAt: Date, error: string) {
-  await query(`UPDATE jobs SET status = 'pending', run_at = $2, last_error = $3 WHERE id = $1`, [id, runAt, error.slice(0, 1000)]);
+  await closeReplaced('j.id = $1', [id]);
+  await query(`UPDATE jobs SET status = 'pending', run_at = $2, last_error = $3 WHERE id = $1 AND status <> 'cancelled'`, [id, runAt, error.slice(0, 1000)]);
 }
 
 /** Llaves por las que se cancelan trabajos pendientes: cada una tiene su índice (087 y, la de cobros, 081). */
@@ -266,6 +275,7 @@ export async function cancelJobs(payloadKey: JobKey, value: string, db?: pg.Pool
  * tumba el proceso cada vez no se retoma para siempre (queda fallida, con su motivo).
  */
 export async function recoverStaleJobs() {
+  await closeReplaced(`j.status = 'running' AND j.started_at < now() - interval '5 minutes'`);
   const dead = await query<Pick<Job, 'id' | 'type' | 'account_id' | 'payload'>>(
     `UPDATE jobs SET status = 'failed', last_error = 'recovered_too_often', finished_at = now()
      WHERE status = 'running' AND started_at < now() - interval '5 minutes' AND attempts >= 3 RETURNING id, type, account_id, payload`,

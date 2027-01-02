@@ -102,8 +102,8 @@ async function list(root, params) {
     box.append(h('h2', { class: 'small muted', style: 'margin:16px 0 4px' }, dayLabel(whenOf(ps[0]), tz)), ...ps.map((p) => publicationCard(p, tz)));
   }
   root.append(box);
-  // Mientras algo se está enviando, se actualiza solo.
-  if (data.items.some((p) => p.status === 'enviando' || p.status === 'publicando')) poll(async () => { render(); }, 10000, root);
+  // Mientras algo se está enviando o ya le tocaba salir, se actualiza solo.
+  if (data.items.some((p) => p.status === 'enviando' || p.status === 'publicando' || (p.status === 'programada' && Date.parse(p.scheduled_for) < Date.now() + 60_000))) poll(async () => { render(); }, 10000, root);
 }
 
 function monthGrid(month, items, tz) {
@@ -194,6 +194,7 @@ export function publicationCard(p, tz, { withDay = false, notes = null, full = f
       safeUrl(t.url) ? h('a', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, 'Ver en la red') : null,
       t.error ? h('span', { class: 'error' }, t.error) : null))),
     p.error ? h('p', { class: 'small error', style: 'margin:8px 0 0' }, p.error) : null,
+    p.status === 'borrador' && p.scheduled_for && !full ? h('p', { class: 'small muted', style: 'margin:8px 0 0' }, 'Es un borrador: no saldrá a esa hora hasta que la programes.') : null,
     notes,
     h('div', { class: 'social-pub-foot' },
       p.can.edit ? h('a', { class: 'btn small', href: `#/publicaciones/${p.id}` }, 'Editar') : null,
@@ -239,7 +240,8 @@ async function compose(root, id, params) {
     custom: Object.fromEntries((existing?.targets || []).map((t) => [t.social_account_id, t.text || ''])),
     options: Object.fromEntries((existing?.targets || []).map((t) => [t.social_account_id, { ...(t.options || {}) }])),
     // Un borrador de campaña se programa desde la campaña: aquí se guarda sin publicarlo.
-    mode: editing && existing.status === 'programada' ? 'schedule' : editing && existing.campaign_id ? 'draft' : !editing && params.get('programar') === '1' ? 'schedule' : 'now',
+    // Un borrador con fecha (la red lo rechazó o se detuvo) abre en «Programar»: con «Publicar ahora» saldría en el momento.
+    mode: editing && existing.campaign_id && existing.status === 'borrador' ? 'draft' : editing && existing.scheduled_for ? 'schedule' : !editing && params.get('programar') === '1' ? 'schedule' : 'now',
     // Un borrador guarda su fecha solo si se eligió una (al programar o porque ya la tenía).
     keepDate: !!(editing && existing.scheduled_for) || (!editing && params.get('programar') === '1'),
     uploading: 0,

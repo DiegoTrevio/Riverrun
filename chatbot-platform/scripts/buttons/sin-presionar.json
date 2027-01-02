@@ -821,7 +821,12 @@
     "creative.js|select||change|6",
     "ads.js|button|Volver a intentar|click|0",
     "ads.js|button|Sí se publicó|click|0",
-    "ads.js|button|No se publicó|click|0"
+    "ads.js|button|No se publicó|click|0",
+    "account-switch.js|a| Nuevo cliente|click|0",
+    "clients.js|button||click|0",
+    "clients.js|button|Nuevo enlace de acceso|click|0",
+    "clients.js|button|Dar acceso al dueño|click|0",
+    "clients.js|select||change|0"
   ],
   "sin_presionar": {
     "activity.js|select||change|0": "Otra prueba: test:ads:ux lo presiona",
@@ -1253,6 +1258,11 @@
     "creative.js|select||change|6": "Estado no alcanzado: select solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Volver a intentar|click|0": "Estado no alcanzado: button «Volver a intentar» solo aparece en un estado que el recorrido no prepara",
     "ads.js|button|Sí se publicó|click|0": "Otra prueba: test:ads:ux lo presiona",
-    "ads.js|button|No se publicó|click|0": "Otra prueba: test:ads:ux lo presiona"
+    "ads.js|button|No se publicó|click|0": "Otra prueba: test:ads:ux lo presiona",
+    "account-switch.js|a| Nuevo cliente|click|0": "Otra prueba: test:account:ux lo presiona",
+    "clients.js|button||click|0": "Otra prueba: test:account:ux lo presiona",
+    "clients.js|button|Nuevo enlace de acceso|click|0": "Otra prueba: test:account:ux lo presiona",
+    "clients.js|button|Dar acceso al dueño|click|0": "Otra prueba: test:account:ux lo presiona",
+    "clients.js|select||change|0": "Otra prueba: test:account:ux lo presiona"
   }
 }

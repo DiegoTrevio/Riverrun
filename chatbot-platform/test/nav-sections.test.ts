@@ -22,6 +22,15 @@ test('la cuenta maestra ve el apartado de Publicidad aunque el servidor aún no 
   assert.ok(!sections['Conversaciones y ventas'].includes('cobros'));
 });
 
+test('solo la cuenta maestra ve «Clientes», y va primero', () => {
+  const meta = { zernio_enabled: true, creative_enabled: true, receivables_enabled: true };
+  const [first] = navSections(meta, { admin: true, superadmin: true });
+  assert.deepEqual([first.title, first.entries.map((e) => e[1])], ['Cuenta maestra', ['#/clientes']]);
+  for (const admin of [true, false]) {
+    assert.ok(!navSections(meta, { admin, superadmin: false }).flatMap((s) => s.entries).some((e) => e[0] === 'clientes'));
+  }
+});
+
 test('quien no es administrador no ve el apartado de Publicidad ni el general', () => {
   const sections = navSections({ zernio_enabled: true, creative_enabled: true }, { admin: false, superadmin: false });
   assert.deepEqual(keys(sections), { 'Conversaciones y ventas': ['conversations', 'contacts', 'comentarios', 'agenda', 'pipeline'] });
