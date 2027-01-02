@@ -309,7 +309,7 @@ test('llave: sin la del canal se usa ZERNIO_API_KEY de la plataforma; sin ningun
     assert.equal((calls[0].init.headers as Record<string, string>).authorization, 'Bearer zk_plataforma');
     calls = [];
     delete process.env.ZERNIO_API_KEY;
-    await assert.rejects(zernioAdapter.transport(channel({ api_key: '' }), { external_id: 'conv_9' } as any).sendText('Hola', 0), /ZERNIO_API_KEY/);
+    await assert.rejects(zernioAdapter.transport(channel({ api_key: '' }), { external_id: 'conv_9' } as any).sendText('Hola', 0), /falta la llave de conexión/);
     assert.equal(calls.length, 0);
   } finally { if (prev === undefined) delete process.env.ZERNIO_API_KEY; else process.env.ZERNIO_API_KEY = prev; }
 });
