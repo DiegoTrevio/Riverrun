@@ -19,13 +19,33 @@ let adminA: Api, agentA: Api, adminB: Api;
 const MARK = 'SECRETO-B';
 const B: Record<string, string> = {};
 
-/** Rutas autenticadas declaradas en src/routes (método + ruta). */
+/** Lo que vale cada `${…}` en las rutas armadas con una plantilla (ver creative.ts, receivables.ts y team.ts). */
+const TEMPLATE_VALUES: Record<string, string[]> = {
+  base: ['/api/creative', '/api/advertising'],
+  path: ['paid', 'cancel'],
+  action: ['approve', 'reject', 'retire'],
+};
+/** Solo existen para aprobar y rechazar. */
+const NOT_A_ROUTE = new Set(['/api/team/levels/:id/retire']);
+
+/** Rutas autenticadas declaradas en src/ (método + ruta), también las de plantilla y las de fuera de src/routes. */
 function routes() {
-  const dir = path.resolve(import.meta.dirname, '../src/routes');
+  const src = path.resolve(import.meta.dirname, '../src');
+  const files = [
+    ...fs.readdirSync(path.join(src, 'routes')).map((f) => path.join(src, 'routes', f)),
+    ...['copilot/routes.ts', 'mcp/routes.ts', 'mcp/oauth.ts'].map((f) => path.join(src, f)),
+  ];
   const out: { method: string; url: string }[] = [];
-  for (const f of fs.readdirSync(dir)) {
-    const src = fs.readFileSync(path.join(dir, f), 'utf8');
-    for (const m of src.matchAll(/api\.(get|post|put|delete)\('([^']+)'/g)) out.push({ method: m[1].toUpperCase(), url: m[2] });
+  for (const f of files) {
+    const code = fs.readFileSync(f, 'utf8');
+    for (const m of code.matchAll(/\bapi\.(get|post|put|patch|delete)(?:<[^(]*>)?\((['`])([^'`]+)\2/g)) {
+      let urls = [m[3]];
+      for (const [, name] of m[3].matchAll(/\$\{(\w+)\}/g)) {
+        assert.ok(TEMPLATE_VALUES[name], `ruta con \${${name}} sin valores en la prueba (agrégalos a TEMPLATE_VALUES): ${m[3]}`);
+        urls = urls.flatMap((u) => TEMPLATE_VALUES[name].map((v) => u.replace(`\${${name}}`, v)));
+      }
+      for (const url of urls) if (!NOT_A_ROUTE.has(url)) out.push({ method: m[1].toUpperCase(), url });
+    }
   }
   return out;
 }
@@ -101,6 +121,18 @@ function fillParams(url: string): string | null {
     [/^\/api\/creative\/products\/:id/, 'creative_product'],
     [/^\/api\/creative\/jobs\/:id/, 'creative_job'],
     [/^\/api\/creative\/assets\/:id/, 'creative_asset'],
+    [/^\/api\/creative\/ideas\/:id/, 'creative_idea'],
+    [/^\/api\/advertising\/jobs\/:id/, 'advertising_job'],
+    [/^\/api\/advertising\/assets\/:id/, 'advertising_asset'],
+    [/^\/api\/team\/notices\/:id/, 'team_notice'],
+    // Llaves de asistentes de IA y Copiloto de B (con sus conversaciones, pedidos, propuestas y archivos).
+    [/^\/api\/mcp-keys\/:id/, 'mcp_key'],
+    // El pedido de conexión no es de ninguna cuenta hasta que alguien lo aprueba en la suya: uno que no existe da 404.
+    [/^\/api\/mcp-oauth\/requests\/:id/, 'account'],
+    [/^\/api\/copilot\/threads\/:id/, 'copilot_thread'],
+    [/^\/api\/copilot\/turns\/:id/, 'copilot_turn'],
+    [/^\/api\/copilot\/actions\/:id/, 'copilot_action'],
+    [/^\/api\/copilot\/files\/:id/, 'copilot_file'],
     // Solo el superadmin: la cuenta A debe recibir 403.
     [/^\/api\/system\/zernio\/tenants\/:id/, 'account'],
     [/^\/api\/system\/zernio\/webhook-logs\/:id/, 'bot'],
@@ -115,6 +147,31 @@ function fillParams(url: string): string | null {
 
 /** Lo que nunca debe aparecer en una respuesta del panel. */
 const FORBIDDEN = [/password_hash/, /key_hash/, /refresh_token/, /token_hash/, /access_token_enc/, /"qr_code"/, /"pairing_code"/, /llave-global-de-pruebas/, /TG-SECRETO-123/, /APP-SECRETO-456/, /PAGE-SECRETO-789/];
+
+/** Lo de B que vive fuera de src/routes (Copiloto y llaves de asistentes de IA) y lo de rutas armadas con plantilla. */
+async function seedAssistants() {
+  const insert = async (sql: string, params: unknown[]) => String((await pool.query(`${sql} RETURNING id`, params)).rows[0].id);
+  const ownerB = (await pool.query(`SELECT id FROM users WHERE email = 'admin@b.mx'`)).rows[0].id;
+  // Encendido en las dos cuentas: así A llega hasta la revisión de la cuenta y no se queda en «no está activado».
+  await pool.query('UPDATE accounts SET copilot_enabled = true');
+  B.copilot_thread = await insert(`INSERT INTO copilot_threads (account_id, user_id, title) VALUES ($1, $2, $3)`, [B.account, ownerB, `Plática ${MARK}`]);
+  B.copilot_turn = await insert(`INSERT INTO copilot_turns (thread_id, account_id, user_id, status) VALUES ($1, $2, $3, 'done')`, [B.copilot_thread, B.account, ownerB]);
+  B.copilot_action = await insert(
+    `INSERT INTO copilot_actions (thread_id, turn_id, account_id, user_id, tool, risk, status, title) VALUES ($1, $2, $3, $4, 'crear_etiqueta', 'confirm', 'proposed', $5)`,
+    [B.copilot_thread, B.copilot_turn, B.account, ownerB, `Propuesta ${MARK}`]);
+  B.copilot_file = await insert(
+    `INSERT INTO copilot_files (account_id, thread_id, user_id, name, mime, kind, size_bytes, sha256, file_path, expires_at) VALUES ($1, $2, $3, $4, 'text/csv', 'document', 4, 'x', $5, now() + interval '1 day')`,
+    [B.account, B.copilot_thread, ownerB, `lista-${MARK}.csv`, `${B.account}/copiloto.csv`]);
+  B.mcp_key = await insert(
+    `INSERT INTO mcp_keys (user_id, account_id, name, prefix, key_hash, areas, expires_at) VALUES ($1, $2, $3, 'rr_b', 'huella-b', ARRAY['inicio'], now() + interval '7 days')`,
+    [ownerB, B.account, `Asistente ${MARK}`]);
+  B.team_notice = await insert(`INSERT INTO seller_notices (account_id, from_role, kind, text) VALUES ($1, 'calidad_chats', 'regla', $2)`, [B.account, `Aviso al Vendedor ${MARK}`]);
+  B.creative_idea = await insert(`INSERT INTO creative_ideas (account_id, job_id, position, title, brief) VALUES ($1, $2, 0, $3, 'Una idea')`, [B.account, B.creative_job, `Idea ${MARK}`]);
+  B.advertising_job = await insert(`INSERT INTO creative_jobs (account_id, product_id, kind, status, idempotency_key, settled_at) VALUES ($1, $2, 'anuncios', 'done', 'llave-de-b-0002', now())`, [B.account, B.creative_product]);
+  B.advertising_asset = await insert(
+    `INSERT INTO creative_assets (account_id, job_id, product_id, kind, motor_output_id, file_path, sha256, bytes, meta) VALUES ($1, $2, $3, 'image', 'out-b-2', 'b/anuncio.png', $4, 10, $5)`,
+    [B.account, B.advertising_job, B.creative_product, 'd'.repeat(64), JSON.stringify({ copy: { headline: `Anuncio ${MARK}` } })]);
+}
 
 before(async () => {
   if (!ok) return;
@@ -263,6 +320,7 @@ before(async () => {
   B.team_digest = (await pool.query(
     `INSERT INTO team_digest_items (account_id, kind, source, title, body, link) VALUES ($1, 'campana_lista', 'campana', $2, $3, '#/equipo?aprobar=1') RETURNING id`,
     [B.account, `Campaña ${MARK}`, `Resumen ${MARK}`])).rows[0].id;
+  await seedAssistants();
   B.user_session = (await pool.query(`SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'admin@b.mx' AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 1`)).rows[0].id;
   await h.idle();
 });
@@ -336,6 +394,47 @@ t('todas las rutas con :id de la cuenta B: el admin y el agente de A reciben 403
   assert.deepEqual(jefeB.lessons.proposed.map((l: any) => l.text), [`Lección propuesta ${MARK}`]);
   assert.equal(jefeB.level.pending.id, B.team_level);
   assert.equal(jefeB.level.history[0].reason, `Bajó ${MARK}`);
+});
+
+t('con un cuerpo válido tampoco: lo que se valida antes de la cuenta responde 403/404 a A', async () => {
+  // Con el cuerpo vacío estas rutas responden 400 antes de mirar de quién es el recurso: aquí llevan datos buenos.
+  const valid: [string, string, Record<string, unknown>][] = [
+    ['PUT', `/api/ads/whatsapp/${B.ad_whatsapp}`, { connection_id: B.ad_connection, ad_account_id: 'act_b', name: 'x', headline: 'x', body: 'x', daily_budget: 10 }],
+    ['POST', `/api/ads/whatsapp/${B.ad_whatsapp}/launch`, { confirm_budget: 100 }],
+    ['POST', `/api/ads/whatsapp/${B.ad_whatsapp}/resolve`, { published: false }],
+    ['PATCH', `/api/creative/ideas/${B.creative_idea}`, { status: 'saved' }],
+    ['POST', `/api/social-campaigns/${B.social_campaign}/posts/${B.social_publication}/confirm`, {}],
+    ['POST', `/api/social-comments/${B.social_comment}/reply`, { text: 'hola' }],
+    ['POST', `/api/social-comments/${B.social_comment}/private-reply`, { text: 'hola' }],
+    ['POST', `/api/social-reviews/${B.social_review}/reply`, { text: 'hola' }],
+    ['PUT', `/api/social-publications/${B.social_publication}`, { text: 'cambiada', targets: [{ social_account_id: B.social }] }],
+    ['PUT', `/api/social-accounts/${B.social}`, { chatbot_id: B.bot }],
+    ['POST', `/api/social-accounts/${B.social}/whatsapp-pin`, { pin: '123456' }],
+  ];
+  for (const [method, url, body] of valid) {
+    for (const [who, api] of [['admin A', adminA], ['agente A', agentA]] as const) {
+      const res = await api(method, url, body);
+      assert.ok([403, 404].includes(res.statusCode), `${who} → ${method} ${url} respondió ${res.statusCode}: ${res.body.slice(0, 300)}`);
+      assert.ok(!res.body.includes(MARK), `${who} → ${method} ${url} filtró datos de B`);
+    }
+  }
+  assert.equal((await pool.query('SELECT text FROM social_publications WHERE id = $1', [B.social_publication])).rows[0].text, `Publicación ${MARK}`);
+});
+
+t('el Copiloto, las llaves de asistentes y lo armado con plantilla de B siguen intactos, y B sí los ve', async () => {
+  const value = async (sql: string, id: string) => Object.values((await pool.query(sql, [id])).rows[0] ?? {})[0];
+  assert.equal(await value('SELECT title FROM copilot_threads WHERE id = $1', B.copilot_thread), `Plática ${MARK}`, 'nadie de A renombró ni borró la plática');
+  assert.equal(await value('SELECT status FROM copilot_actions WHERE id = $1', B.copilot_action), 'proposed', 'nadie de A confirmó ni rechazó la propuesta');
+  assert.ok(await value('SELECT id FROM copilot_files WHERE id = $1', B.copilot_file), 'nadie de A borró el archivo');
+  assert.equal(await value('SELECT revoked_at FROM mcp_keys WHERE id = $1', B.mcp_key), null, 'nadie de A revocó la llave');
+  assert.equal(await value('SELECT status FROM seller_notices WHERE id = $1', B.team_notice), 'propuesto');
+  assert.equal(await value('SELECT status FROM creative_ideas WHERE id = $1', B.creative_idea), 'new');
+  // Control: las rutas existen y B las alcanza (lo de arriba no pasa solo porque respondan 404 a todos).
+  for (const url of [`/api/copilot/threads/${B.copilot_thread}`, '/api/copilot/threads', '/api/mcp-keys', '/api/creative/ideas', '/api/advertising/assets']) {
+    const res = await adminB('GET', url);
+    assert.equal(res.statusCode, 200, `${url}: ${res.body.slice(0, 200)}`);
+    assert.ok(res.body.includes(MARK), `B ve lo suyo en ${url}`);
+  }
 });
 
 t('listados y rutas sin parámetros: A nunca ve datos de B (aunque pida ?account_id=B)', async () => {

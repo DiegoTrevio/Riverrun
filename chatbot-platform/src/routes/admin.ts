@@ -370,7 +370,7 @@ export async function adminRoutes(api: FastifyInstance, service: ChatService) {
          (SELECT max(cv.last_message_at) FROM conversations cv WHERE cv.account_id = a.id) AS last_activity_at,
          (SELECT u.email FROM users u WHERE u.id = a.owner_user_id) AS owner_email,
          (SELECT u.email_verified_at IS NOT NULL FROM users u WHERE u.id = a.owner_user_id) AS owner_verified,
-         -- Un administrador activo pasa a ser dueño solo (ver accountOwner): a ese perfil no se le ofrece «Dar acceso al dueño».
+         -- Un administrador activo pasa a ser dueño solo (ver accountOwner): en ese perfil «Accesos» ya no sale resaltado.
          EXISTS (SELECT 1 FROM users u WHERE u.account_id = a.id AND u.role = 'admin' AND u.active) AS has_admin,
          (SELECT json_build_object('id', i.id, 'email', i.email) FROM account_invitations i WHERE i.account_id = a.id AND i.role = 'admin'
             AND i.accepted_at IS NULL AND i.revoked_at IS NULL ORDER BY i.created_at DESC LIMIT 1) AS owner_invite,
