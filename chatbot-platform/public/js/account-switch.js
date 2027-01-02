@@ -108,7 +108,8 @@ export function accountPicker() {
   const status = h('p', { class: 'small muted account-switch-empty', role: 'status' });
   const panel = h('div', { id: `profile-panel-${n}`, class: 'account-switch-panel', hidden: true,
     // Con Tab fuera del selector, se cierra (sin robar el foco a donde fue).
-    onfocusout: (e) => { if (!panel.hidden && e.relatedTarget && !wrap.contains(e.relatedTarget)) close(); } }, input, list, status);
+    onfocusout: (e) => { if (!panel.hidden && e.relatedTarget && !wrap.contains(e.relatedTarget)) close(); } }, input, list, status,
+    h('a', { class: 'btn small', href: '#/clientes/nuevo', onclick: () => close() }, icon('plus', 14), ' Nuevo cliente'));
 
   function entries() {
     const q = fold(input.value.trim());

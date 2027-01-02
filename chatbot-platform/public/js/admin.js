@@ -88,7 +88,7 @@ async function inviteResult(r, account, sent) {
 }
 
 /** Perfil sin dueño (se creó sin invitar a nadie): invita al cliente como administrador y, al aceptar, queda como dueño. */
-async function giveAccess(a) {
+export async function giveAccess(a) {
   const inv = { name: '', email: '', role: 'admin' };
   const email = text(inv, 'email', { type: 'email', required: true, autocomplete: 'off', placeholder: 'dueño@cliente.com' });
   const body = h('div', {},
@@ -103,7 +103,7 @@ async function giveAccess(a) {
 }
 
 /** El dueño ya está invitado y no ha entrado: un enlace nuevo (el anterior deja de servir), no una segunda invitación. */
-async function renewAccess(a) {
+export async function renewAccess(a) {
   if (!(await confirmAction(`¿Crear un enlace nuevo para ${a.owner_invite.email}? El anterior deja de servir. Si el correo está mal, cancela la invitación en Usuarios.`, 'Crear enlace'))) return;
   const r = await run(() => api('POST', `/api/invitations/${a.owner_invite.id}/resend?account_id=${a.id}`));
   if (!r) return;
@@ -213,14 +213,42 @@ export async function viewUsers(root) {
 
 /* ------------------------------ Cuentas ------------------------------ */
 
-export async function viewAccounts(root) {
-  const [accounts, brake, team] = await Promise.all([api('GET', '/api/accounts'), api('GET', '/api/billing/card-check-brake').catch(() => ({ on: false })), api('GET', '/api/system/team').catch(() => null)]);
-  state.accounts = accounts;
-  const n = { name: '', business_type: 'otro', withOwner: true, owner: { name: '', email: '' } };
-  const ownerBox = h('div', {},
+/**
+ * El alta de un perfil de negocio: su nombre, su giro y, si se quiere, la invitación a su dueño. La usan Clientes y
+ * Perfiles de negocio. `onCreated(perfil, invitado)` decide a dónde ir después.
+ */
+export function newProfileForm({ inviteOwner, onCreated }) {
+  const n = { name: '', business_type: 'otro', withOwner: inviteOwner, owner: { name: '', email: '' } };
+  const ownerBox = h('div', { hidden: !inviteOwner },
     h('div', { class: 'grid' },
       field('Nombre del dueño', text(n.owner, 'name')),
       field('Correo', text(n.owner, 'email', { type: 'email', placeholder: 'dueño@cliente.com' }), 'Le llega una invitación: elige su propia contraseña y queda como dueño de la cuenta.')));
+  const create = async (e) => {
+    const button = e.currentTarget;
+    const name = n.name.trim();
+    // Un nombre repetido casi siempre es el mismo cliente dado de alta dos veces: se pregunta antes.
+    const same = (x) => x.trim().toLocaleLowerCase();
+    if (name && state.accounts.some((a) => same(a.name) === same(name)) && !(await confirmAction(`Ya tienes un perfil que se llama «${name}». ¿Crear otro con el mismo nombre?`, 'Crear otro'))) return;
+    button.disabled = true;
+    const created = await run(() => api('POST', '/api/accounts', { name, business_type: n.business_type, ...(n.withOwner ? { owner: n.owner } : {}) }));
+    button.disabled = false;
+    if (!created) return;
+    const { invitation, ...acc } = created;
+    if (invitation) await inviteResult(invitation, acc.name, `Cuenta creada: invitamos a ${n.owner.email}`);
+    state.accounts = [...state.accounts, acc];
+    await onCreated(acc, !!invitation);
+  };
+  return h('div', {},
+    field('Nombre del cliente', text(n, 'name', { placeholder: 'Hotel Las Palmas', maxlength: 120, autocomplete: 'off' })),
+    field('Tipo de negocio', select(n, 'business_type', (state.meta.business_types || []).map((b) => [b.key, b.label])), 'Su agente empieza con las preguntas y reglas de su giro.'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: inviteOwner, onchange: (e) => { n.withOwner = e.target.checked; ownerBox.hidden = !n.withOwner; } }), 'Invitar a su dueño'),
+    ownerBox,
+    h('button', { class: 'primary', onclick: create }, 'Crear perfil'));
+}
+
+export async function viewAccounts(root) {
+  const [accounts, brake, team] = await Promise.all([api('GET', '/api/accounts'), api('GET', '/api/billing/card-check-brake').catch(() => ({ on: false })), api('GET', '/api/system/team').catch(() => null)]);
+  state.accounts = accounts;
   // Freno contra prueba de tarjetas: muchas verificaciones abiertas y casi ninguna terminada en la última hora.
   const brakeNotice = brake.on
     ? h('div', { class: 'banner danger', role: 'status' }, h('span', { class: 'text' }, h('strong', {}, 'Freno a las verificaciones de tarjeta. '),
@@ -236,22 +264,12 @@ export async function viewAccounts(root) {
     h('div', { class: 'card' },
       h('p', { class: 'muted', style: 'margin-top:0' }, 'Cada perfil es una subcuenta con sus propios usuarios, asistentes, canales, conversaciones y agenda. El maestro puede abrirlos todos.'),
       h('h2', {}, 'Nuevo perfil'),
-      field('Nombre del cliente', text(n, 'name', { placeholder: 'Hotel Las Palmas' })),
-      field('Tipo de negocio', select(n, 'business_type', (state.meta.business_types || []).map((b) => [b.key, b.label])), 'Su agente empieza con las preguntas y reglas de su giro.'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => { n.withOwner = e.target.checked; ownerBox.hidden = !n.withOwner; } }), 'Invitar a su dueño'),
-      ownerBox,
-      h('button', { class: 'primary', onclick: async () => {
-        const body = { name: n.name, business_type: n.business_type, ...(n.withOwner ? { owner: n.owner } : {}) };
-        const created = await run(() => api('POST', '/api/accounts', body));
-        if (!created) return;
-        const { invitation, ...acc } = created;
-        if (invitation) await inviteResult(invitation, acc.name, `Cuenta creada: invitamos a ${n.owner.email}`);
-        else toast('Cuenta creada');
-        state.accounts = [...state.accounts, acc];
+      newProfileForm({ inviteOwner: true, onCreated: async (acc, invited) => {
+        if (!invited) toast('Cuenta creada');
         await enterAccount(acc.id, { redraw: false });
         state.me = null;
         render();
-      } }, 'Crear perfil')),
+      } })),
     team ? teamOverviewCard(team) : null,
     h('div', { class: 'card table-scroll' },
       h('table', { class: 'profiles-table' },
