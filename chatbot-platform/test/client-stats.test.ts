@@ -62,7 +62,7 @@ t('un cliente recién creado sale con todo en cero', async () => {
   const nuevo = await h.addAccount({ name: 'Nuevo sin nada' });
   assert.deepEqual(of(await stats(), nuevo.id), {
     id: nuevo.id, conversations: 0, conversations_prev: 0, replies: 0, appointments: 0, quotes: 0, quotes_accepted: 0,
-    sales: 0, sales_amounts: [], waiting: 0, ai_cost_usd: 0,
+    sales: 0, sales_amounts: [], waiting: 0, last_activity_at: null, ai_cost_usd: 0,
   });
 });
 
@@ -97,6 +97,15 @@ t('cada cliente trae solo lo suyo y el simulador no cuenta', async () => {
   assert.deepEqual(u.sales_amounts, [{ currency: 'MXN', amount: 1500 }, { currency: 'USD', amount: 100 }], 'por moneda, sin sumarlas');
   const d = of(s, dos.id);
   assert.deepEqual([d.conversations, d.replies, d.waiting, d.quotes, d.sales, d.ai_cost_usd], [1, 1, 0, 0, 0, 0]);
+});
+
+t('probar el agente en el simulador no cuenta como actividad del cliente', async () => {
+  const b = await business('Solo pruebas');
+  await chat(b, { channel: b.test, replies: 2 });
+  assert.equal(of(await stats(), b.id).last_activity_at, null);
+  await chat(b, { at: `now() - interval '3 days'` });
+  const days = (Date.now() - Date.parse(of(await stats(), b.id).last_activity_at)) / 86400_000;
+  assert.ok(days > 2.9 && days < 3.1);
 });
 
 t('las cifras cuadran con los Reportes de ese cliente, también en otra zona horaria', async () => {

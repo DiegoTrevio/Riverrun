@@ -383,16 +383,39 @@ try {
   if (process.env.SHOTS) {
     await sa.page.screenshot({ path: `${process.env.SHOTS}/clientes.png`, fullPage: true });
     await sa.page.setViewportSize({ width: 390, height: 844 });
+    await sa.page.waitForTimeout(500); // el menú termina de plegarse
     await sa.page.screenshot({ path: `${process.env.SHOTS}/clientes-celular.png`, fullPage: true });
     await sa.page.setViewportSize({ width: 1366, height: 900 });
   }
+  // Si un periodo no carga, el selector regresa al de las cifras que siguen en pantalla.
+  await sa.page.route('**/api/accounts/stats?range=90', (r) => r.fulfill({ status: 500, json: { error: 'Falla de prueba' } }));
+  await sa.page.getByLabel('Periodo').selectOption('90');
+  await sa.page.getByText('Falla de prueba').waitFor();
+  assert.equal(await sa.page.getByLabel('Periodo').inputValue(), '30');
   const weekly = sa.page.waitForResponse((r) => r.url().endsWith('/api/accounts/stats?range=7'));
   await sa.page.getByLabel('Periodo').selectOption('7');
   assert.equal((await weekly).status(), 200);
-  await busy.getByRole('link', { name: /^Ver estadísticas de/ }).click();
+  await busy.getByRole('button', { name: /^Ver estadísticas de/ }).click();
   await sa.page.getByRole('heading', { name: 'Estadísticas', level: 1 }).waitFor();
   assert.equal(await sa.page.getByLabel('Periodo').inputValue(), '7', 'los Reportes abren con el mismo periodo');
   assert.equal(await sa.page.evaluate(() => localStorage.getItem('cp-account')), h.accountId, 'entró a ese perfil');
+  // Cada botón de la tarjeta abre lo suyo, ya dentro de ese cliente.
+  const tile = (name: string) => sa.page.locator('.client-card', { hasText: name }).first();
+  const press = async (name: string, button: string) => {
+    await go(sa.page, 'clientes', 'Clientes');
+    await tile(name).getByRole('button', { name: button }).click();
+  };
+  await press('nora@cuenta-ux.mx', 'Abrir perfil');
+  await sa.page.getByRole('heading', { name: 'Agentes', level: 1 }).waitFor();
+  await press('nora@cuenta-ux.mx', 'Atender a quien espera');
+  await sa.page.waitForURL(/#\/conversations\?status=human/);
+  await press('Cafetería Ñam', 'Crear su agente');
+  await sa.page.waitForURL(/#\/agentes\/nuevo/);
+  await sa.page.locator('.banner.master').getByText('Cafetería Ñam').waitFor();
+  await press('Talento Ñu', 'Accesos');
+  const invited = sa.page.getByRole('dialog', { name: 'Accesos de Talento Ñu' });
+  await invited.getByRole('button', { name: 'Nuevo enlace para tere@cuenta-ux.mx' }).waitFor();
+  await invited.getByRole('button', { name: 'Listo' }).click();
   // El mismo nombre otra vez: pregunta antes, y «Cancelar» no crea nada.
   await go(sa.page, 'clientes/nuevo', 'Nuevo cliente');
   await sa.page.getByLabel('Nombre del cliente').fill(' cafetería ñam ');
