@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHarness, dbAvailable, ext, pool, zer } from './harness.js';
 const { config } = await import('../src/config.js');
-const { releaseStuckLaunches } = await import('../src/ads/whatsapp.js');
+const { closeEndedAds, releaseStuckLaunches, setVideoWait } = await import('../src/ads/whatsapp.js');
 
 const ok = await dbAvailable();
 const t = (name: string, fn: () => Promise<void>) => test(name, { skip: !ok && 'PostgreSQL de pruebas no disponible' }, fn);
@@ -122,14 +122,25 @@ t('armar: la cuenta publicitaria debe ser de su conexión de Meta, la pieza suya
   assert.deepEqual([r.json().status, r.json().currency, r.json().countries, r.json().daily_budget], ['draft', 'MXN', ['MX'], 150]);
 });
 
-t('con un video: se sube una vez y va a Meta como `video` (sin `imageUrl`); un PNG con nombre de video no pasa', async () => {
+const lastSent = (path: string) => [...ext.requests].reverse().find((x) => x.path === `/api/v1${path}`)!;
+const videoUploads = () => ext.requests.filter((x) => x.path === '/api/v1/ads/videos' && x.method === 'POST').length;
+
+t('con un video: se sube una vez a la cuenta publicitaria, Meta lo revisa por su id y con ese mismo se publica; un PNG con nombre de video no pasa', async () => {
   const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ asset_id: video, name: 'Con video' }))).json();
   const r = await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
   assert.equal(r.statusCode, 200, r.body);
-  const sent = [...ext.requests].reverse().find((x) => x.path === '/api/v1/ads/messaging')!;
-  assert.match(sent.body.video?.url, /^https:\/\/cdn\.zernio\.example\/up\//);
+  assert.deepEqual([r.json().status, r.json().problems], ['checked', []]);
+  const up = lastSent('/ads/videos').body;
+  assert.match(up.videoUrl, /^https:\/\/cdn\.zernio\.example\/up\//);
+  assert.deepEqual([up.accountId, up.adAccountId, up.async], ['ads_meta', 'act_111', true]);
+  const sent = lastSent('/ads/messaging');
+  assert.match(sent.body.video.id, /^vid_/);
   assert.equal(sent.body.imageUrl, undefined, 'foto o video, nunca los dos');
-  assert.equal(r.json().status, 'checked');
+  const uploads = videoUploads();
+  await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
+  await withLaunch(true, async () => assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150 })).json().status, 'launched'));
+  assert.equal(videoUploads(), uploads, 'no se vuelve a subir');
+  assert.deepEqual(zer.adsCreated.at(-1).video, sent.body.video);
 
   const fake = await asset(h.accountId, 'video', 'no-es-video.mp4');
   fs.writeFileSync(path.join(config.uploadsDir, `${h.accountId}/creativo/no-es-video.mp4`), PNG);
@@ -140,6 +151,94 @@ t('con un video: se sube una vez y va a Meta como `video` (sin `imageUrl`); un P
   assert.match(c.json().error, /MP4/);
   assert.equal(zer.adsCreated.length, n);
 });
+
+t('un video que Meta sigue procesando no se da por bueno y se retoma sin subirlo otra vez; uno que no pudo procesar se dice', async () => {
+  setVideoWait({ totalMs: 30, everyMs: 10 });
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ asset_id: video, name: 'Video lento' }))).json();
+  const check = () => owner('POST', `/api/ads/whatsapp/${d.id}/check`);
+  try {
+    zer.adVideoStatus = 'processing';
+    const slow = await check();
+    assert.equal(slow.statusCode, 409, slow.body);
+    assert.match(slow.json().error, /todavía está procesando/);
+    const n = videoUploads();
+    const id = (await draftRow(d.id)).ads_video_id;
+    zer.adVideos.set(id, 'ready');
+    assert.equal((await check()).json().status, 'checked');
+    assert.equal(videoUploads(), n, 'sigue con el mismo');
+    // Lo borraron en Meta: se dice y la siguiente revisión lo sube otra vez.
+    zer.adVideos.delete(id);
+    assert.match((await check()).json().error, /ya no tiene ese video/);
+    zer.adVideoStatus = 'error';
+    const bad = await check();
+    assert.equal(bad.statusCode, 400);
+    assert.match(bad.json().error, /no pudo procesar/);
+    assert.equal((await draftRow(d.id)).ads_video_id, '', 'el que falló no se reutiliza');
+  } finally { zer.adVideoStatus = 'ready'; }
+});
+
+t('a una página web: pide un enlace https y un botón, va por la creación de tráfico y no lleva mensaje de bienvenida', async () => {
+  for (const link_url of ['', 'http://hotel.mx', 'https://usuario:clave@hotel.mx', 'hotel.mx']) {
+    const r = await owner('POST', '/api/ads/whatsapp', draftBody({ destination: 'web', link_url }));
+    assert.equal(r.statusCode, 400, link_url);
+    assert.match(r.json().error, /https:\/\//);
+  }
+  assert.equal((await owner('POST', '/api/ads/whatsapp', draftBody({ destination: 'web', link_url: 'https://hotel.mx', cta: 'WHATSAPP_MESSAGE' }))).statusCode, 400);
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ destination: 'web', link_url: 'HTTPS://Hotel.mx/promo?x=1', cta: 'BOOK_NOW', ends_on: '2099-01-31' }))).json();
+  assert.deepEqual([d.destination, d.welcome_text, d.ends_on], ['web', '', '2099-01-31']);
+  const c = (await owner('POST', `/api/ads/whatsapp/${d.id}/check`)).json();
+  assert.equal(c.status, 'checked', JSON.stringify(c.problems));
+  assert.ok(!c.warnings.some((w: string) => /agente encendido/.test(w)), 'nadie tiene que contestar');
+  const { imageUrl, ...sent } = lastSent('/ads/create').body;
+  assert.match(imageUrl, /^https:/);
+  assert.deepEqual(sent, { accountId: 'ads_meta', adAccountId: 'act_111', name: 'Promo diciembre', goal: 'traffic', linkUrl: 'https://hotel.mx/promo?x=1', callToAction: 'BOOK_NOW',
+    budgetAmount: 150, budgetType: 'daily', currency: 'MXN', headline: 'Habitación doble 20% menos', body: 'Escríbenos por WhatsApp y apartamos tu fecha.',
+    countries: ['MX'], ageMin: 25, ageMax: 55, endDate: '2099-01-31', validateOnly: true });
+  await withLaunch(true, async () => {
+    const r = await owner('POST', `/api/ads/whatsapp/${d.id}/launch`, { confirm_budget: 150 });
+    assert.equal(r.json().status, 'launched', r.body);
+  });
+  assert.deepEqual([zer.adsCreated.at(-1).path, zer.adsCreated.at(-1).validateOnly], ['/ads/create', undefined]);
+});
+
+t('a Messenger o Instagram: abre ese chat y avisa si ningún agente lo contesta', async () => {
+  for (const [destination, sentAs, name] of [['messenger', 'messenger', 'Messenger'], ['instagram', 'instagram_direct', 'Instagram']]) {
+    const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ destination, link_url: 'https://no-se-usa.mx' }))).json();
+    assert.equal(d.link_url, '');
+    const c = (await owner('POST', `/api/ads/whatsapp/${d.id}/check`)).json();
+    assert.equal(c.status, 'checked');
+    assert.ok(c.warnings.some((w: string) => w.includes(`contestando en ${name}`)), c.warnings.join(' | '));
+    const sent = lastSent('/ads/messaging').body;
+    assert.deepEqual([sent.destination, sent.preset], [sentAs, undefined]);
+  }
+});
+
+t('empleo, vivienda y crédito: se declara a Meta con sus países y las edades quedan en 18 a 65', async () => {
+  const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ special_category: 'EMPLOYMENT', age_min: 25, age_max: 35 }))).json();
+  assert.deepEqual([d.age_min, d.age_max], [18, 65]);
+  await owner('POST', `/api/ads/whatsapp/${d.id}/check`);
+  const sent = lastSent('/ads/messaging').body;
+  assert.deepEqual([sent.specialAdCategories, sent.specialAdCategoryCountry, sent.ageMin, sent.ageMax], [['EMPLOYMENT'], ['MX'], 18, 65]);
+  assert.equal((await owner('POST', '/api/ads/whatsapp', draftBody({ special_category: 'OTRA' }))).statusCode, 400);
+});
+
+t('fecha final: no se acepta una que ya pasó, ni al revisar, publicar o reanudar un anuncio que se quedó guardado', async () => withLaunch(true, async () => {
+  assert.match((await owner('POST', '/api/ads/whatsapp', draftBody({ ends_on: '2020-01-01' }))).json().error, /ya pasó/);
+  assert.equal((await owner('POST', '/api/ads/whatsapp', draftBody({ ends_on: '2099-02-31' }))).statusCode, 400);
+  const id = await ready({ ends_on: '2099-01-31' });
+  const before = zer.adsCreated.length;
+  await pool.query(`UPDATE ad_whatsapp_drafts SET ends_on = '2020-01-01' WHERE id = $1`, [id]);
+  assert.match((await launchIt(id)).json().error, /ya pasó/);
+  assert.match((await owner('POST', `/api/ads/whatsapp/${id}/check`)).json().error, /ya pasó/);
+  assert.equal(zer.adsCreated.length, before);
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'paused', platform_campaign_id = 'cmp_vieja' WHERE id = $1`, [id]);
+  assert.match((await owner('POST', `/api/ads/whatsapp/${id}/resume`)).json().error, /ya terminó/);
+  // Uno publicado que ya terminó deja de contar como activo; uno que termina hoy, no.
+  const live = await ready({ ends_on: '2099-01-31' });
+  await pool.query(`UPDATE ad_whatsapp_drafts SET status = 'launched', ends_on = CASE WHEN id = $1 THEN current_date - 5 ELSE current_date END WHERE id = ANY($2::uuid[])`, [id, [id, live]]);
+  await closeEndedAds();
+  assert.deepEqual([(await draftRow(id)).status, (await draftRow(live)).status], ['paused', 'launched']);
+}));
 
 t('un borrador de hace más de una semana vuelve a subir su foto: Zernio ya borró la primera', async () => {
   const d = (await owner('POST', '/api/ads/whatsapp', draftBody({ name: 'De hace días' }))).json();
@@ -289,6 +388,8 @@ t('si se corta la conexión y el anuncio sí se creó: queda «sin confirmar», 
   assert.equal((await owner('POST', `/api/ads/whatsapp/${id}/check`)).statusCode, 409);
   assert.equal((await owner('DELETE', `/api/ads/whatsapp/${id}`)).statusCode, 409);
   const shown = (await owner('GET', '/api/ads/whatsapp')).json().drafts.find((d: any) => d.id === id);
+  const left = (await pool.query(`SELECT extract(epoch FROM retry_until - launch_started_at) / 60 AS min FROM ad_whatsapp_drafts WHERE id = $1`, [id])).rows[0].min;
+  assert.ok(Number(left) < 15, 'pasados 15 minutos la misma llave podría crear (y cobrar) otro anuncio');
   assert.deepEqual([shown.ready_to_launch, shown.can_retry], [false, true]);
   // Un rechazo al reintentar (p. ej. la llave de Zernio) no dice nada del primer intento: sigue la duda.
   zer.adsMessagingFail = { status: 401, body: { error: 'Unauthorized' } };
@@ -373,6 +474,14 @@ t('si Meta crea el anuncio pero no lo enciende, queda en pausa sin gastar y se d
   } finally {
     zer.adsActivationFails = false;
   }
+  // Reanudar enciende también el conjunto y el anuncio: solo con la campaña se vería «Publicado» sin mostrarse.
+  const row = await draftRow(d.id);
+  const n = zer.adPartStatusChanges.length;
+  assert.equal((await owner('POST', `/api/ads/whatsapp/${d.id}/resume`)).json().status, 'launched');
+  assert.deepEqual(zer.adPartStatusChanges.slice(n), [{ part: 'ad', id: row.platform_ad_id, status: 'active' }, { part: 'adset', id: row.platform_adset_id, status: 'active' }]);
+  await owner('POST', `/api/ads/whatsapp/${d.id}/pause`);
+  await owner('POST', `/api/ads/whatsapp/${d.id}/resume`);
+  assert.equal(zer.adPartStatusChanges.length, n + 2, 'después basta la campaña');
 }));
 
 t('pausar y reanudar la campaña en Meta; reanudar vuelve a gastar y pide el lanzamiento encendido', async () => {

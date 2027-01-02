@@ -710,7 +710,7 @@ export const editarListaDePrecios = defineTool({
 // --- Estadísticas ---------------------------------------------------------------------------------------------------
 
 const ISSUE_ES: Record<string, string> = {
-  ads_no_answer: 'anuncios publicados sin ningún agente con WhatsApp que conteste',
+  ads_no_answer: 'anuncios publicados que abren un chat sin ningún agente que lo conteste',
   ad_unavailable: 'anuncio publicado de una unidad que ya no se ofrece (sigue gastando)',
   ad_price: 'el precio cambió después de publicar el anuncio',
   post_unavailable: 'publicación programada de una unidad que ya no se ofrece',
